@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 process.env.DATABASE_URL ??= "postgres://fixture:fixture@127.0.0.1:1/fixture";
 process.env.ENVIRONMENT ??= "test";
@@ -131,6 +132,19 @@ async function main() {
     assert.equal(overrideCalls, 0, "A fetch override cannot seed metadata through a nested guarded read and return unvalidated outer rows"); cases++;
     report = () => response(document(rootToken("urn:uuid:after-failure")));
     assert.equal((await read()).syncToken, "urn:uuid:after-failure"); cases++;
+
+    // Node 22 keeps every AsyncLocalStorage that ever ran in its async_hooks list,
+    // so each client must reuse the module stores instead of creating its own.
+    const storages = new Set<AsyncLocalStorage<unknown>>(), originalRun = AsyncLocalStorage.prototype.run;
+    AsyncLocalStorage.prototype.run = function (this: AsyncLocalStorage<unknown>, ...args: Parameters<typeof originalRun>) { storages.add(this); return originalRun.apply(this, args); } as typeof originalRun;
+    try {
+      const readWith = async (other: typeof client) => (await other.syncCollectionWithToken({ url: collection, props: { "d:getetag": {} }, syncLevel: 1, syncToken: "urn:uuid:prior" })).syncToken;
+      assert.equal(await readWith(await createCaldavClient(origin, "fixture", "fixture")), "urn:uuid:after-failure");
+      const used = storages.size;
+      for (let at = 0; at < 3; at++) assert.equal(await readWith(await createCaldavClient(origin, "fixture", "fixture")), "urn:uuid:after-failure");
+      assert.equal(storages.size, used, "Creating CalDAV clients must not create AsyncLocalStorage instances");
+    } finally { AsyncLocalStorage.prototype.run = originalRun; }
+    cases++;
     assert.ok(reportCalls > cases);
     console.log(`CalDAV sync token actual guarded-client: ${cases} cases; zero-row metadata, exact opaque token, strict failures, scope binding and concurrent/stale isolation OK`);
   } finally { globalThis.fetch = originalFetch; config.security.federationAllowPrivateHosts = originalPrivate; }
