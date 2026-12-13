@@ -18,6 +18,11 @@ export type CaldavDiscoveryMaterialPort = Readonly<{
 }>;
 export type CaldavRequestScope = <T>(run: () => Promise<T>) => Promise<T>;
 const CALDAV_MULTIGET_BATCH_SIZE = 100;
+// Module-scoped: on Node 22 every AsyncLocalStorage that has run stays in the
+// async_hooks propagation list forever, so one per client grows CPU and heap
+// without bound. The owner keeps each store private to the client that set it.
+const resourceReads = new AsyncLocalStorage<{ owner: object; resources: Map<string, string> }>();
+const syncReads = new AsyncLocalStorage<{ owner: object; expectedURL: string; token?: string }>();
 
 const fetchPinned = createPinnedCaldavFetch(observedProviderFetch);
 /** New provider telemetry records each raw leaf; legacy leaves remain observed above. */
@@ -56,9 +61,12 @@ export function createCaldavClient(
 ) {
   signal?.throwIfAborted();
   const guarded = createGuardedCaldavFetch();
-  const resourceReads = new AsyncLocalStorage<Map<string, string>>();
-  const syncReads = new AsyncLocalStorage<{ expectedURL: string; token?: string }>();
   let discoveryFailure: unknown;
+  const owner = {};
+  const ownStore = <T extends { owner: object }>(storage: AsyncLocalStorage<T>) => {
+    const store = storage.getStore();
+    return store?.owner === owner ? store : undefined;
+  };
   const verified: typeof globalThis.fetch = async (input, init) => {
     signal?.throwIfAborted();
     if (discoveryFailure) throw discoveryFailure;
@@ -81,7 +89,7 @@ export function createCaldavClient(
       if (!/^(?:application|text)\/(?:[a-z0-9!#$&^_.+-]+\+)?xml(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) throw new DavReadResponseError("http-content-type", { readKind: kind, httpStatus: response.status });
       const xml = await response.text();
       const syncToken = assertDavReadResponse(xml, response.url || String(input), kind, kind === "multiget" ? requestedDavHrefs(body) : undefined, response.headers.get("content-location") ?? undefined);
-      const syncRead = kind === "sync" ? syncReads.getStore() : undefined;
+      const syncRead = kind === "sync" ? ownStore(syncReads) : undefined;
       if (syncRead) {
         // A token-only REPORT has no resource href that could bind its scope.
         // Keep root metadata only after complete validation of this exact call.
@@ -92,7 +100,7 @@ export function createCaldavClient(
         syncRead.token = syncToken;
       }
       if (kind === "multiget") {
-        const resources = resourceReads.getStore();
+        const resources = ownStore(resourceReads)?.resources;
         for (const row of davMultistatus(xml, response.url || String(input))) {
           const data = successfulDavProperty(row, CALDAV, "calendar-data")!;
           if (resources?.has(row.href)) throw new Error("CalDAV resource appeared twice in one read.");
@@ -147,7 +155,7 @@ export function createCaldavClient(
       } catch (error) { materialPort?.invalidate(); throw error; }
     };
     const fetchObjects = client.fetchCalendarObjects.bind(client);
-    client.fetchCalendarObjects = parameters => resourceReads.run(new Map(), async () => {
+    client.fetchCalendarObjects = parameters => resourceReads.run({ owner, resources: new Map() }, async () => {
       const urls = parameters.objectUrls;
       let objects: Awaited<ReturnType<typeof fetchObjects>>;
       if (urls && urls.length > CALDAV_MULTIGET_BATCH_SIZE) {
@@ -160,7 +168,7 @@ export function createCaldavClient(
           objects.push(...await fetchObjects({ ...parameters, objectUrls: urls.slice(at, at + CALDAV_MULTIGET_BATCH_SIZE) }));
         }
       } else objects = await fetchObjects(parameters);
-      const resources = resourceReads.getStore()!;
+      const resources = resourceReads.getStore()!.resources;
       // Use the validated namespace-preserving scalar, not tsdav's trimmed text.
       // The map belongs to this read only, including concurrent calls.
       return objects.map(object => {
@@ -180,7 +188,7 @@ export function createCaldavClient(
       let expectedURL: string;
       try { expectedURL = new URL(parameters.url).href; }
       catch { throw new DavReadResponseError("invalid-structure", { readKind: "sync" }); }
-      const context: { expectedURL: string; token?: string } = { expectedURL };
+      const context: { owner: object; expectedURL: string; token?: string } = { owner, expectedURL };
       return syncReads.run(context, async () => {
         const responses = await syncCollection(parameters);
         if (context.token === undefined) throw new DavReadResponseError("invalid-structure", { readKind: "sync" });
