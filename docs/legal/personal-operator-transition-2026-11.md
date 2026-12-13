@@ -92,7 +92,7 @@ The prepared policy still needs a verified operational inventory: backup/log and
 analytics retention or usable criteria, transactional mail provider, CDN/hosting
 for the website, any newsletter list and its consent provenance, and international
 processing. The website has a Cloudflare assets configuration and an external
-`analytics.frgtn.dev` endpoint; those names alone do not prove the current legal
+`analytics.f-tuma.dev` endpoint; those names alone do not prove the current legal
 customer or deployment. Remove company infrastructure access only after safe
 handover, and document any residual company copies/retention obligations.
 
