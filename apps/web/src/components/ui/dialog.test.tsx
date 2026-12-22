@@ -103,6 +103,7 @@ describe("Dialog", () => {
   it("leaves focus in the dialog that replaced it", async () => {
     const user = userEvent.setup();
     let returned = 0;
+    const closed: boolean[] = [];
     function Replaced() {
       const [step, setStep] = useState<"none" | "details" | "editor">("none");
       const origin = useRef<HTMLButtonElement>(null);
@@ -112,7 +113,11 @@ describe("Dialog", () => {
             Open details
           </button>
           <Dialog open={step === "details"} onOpenChange={() => setStep("none")}>
-            <DialogContent aria-describedby={undefined} returnFocus={origin}>
+            <DialogContent
+              aria-describedby={undefined}
+              onCloseAutoFocus={(event) => closed.push(event.defaultPrevented)}
+              returnFocus={origin}
+            >
               <DialogTitle>Details</DialogTitle>
               <button type="button" onClick={() => setStep("editor")}>
                 Edit
@@ -136,6 +141,8 @@ describe("Dialog", () => {
     await new Promise((resolve) => setTimeout(resolve));
 
     expect(returned).toBe(0);
+    // The caller still learns of the close, and that the focus is taken.
+    expect(closed).toEqual([true]);
     expect(screen.getByRole("dialog", { name: "Editor" }).contains(document.activeElement)).toBe(true);
   });
 });

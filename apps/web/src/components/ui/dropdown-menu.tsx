@@ -2,7 +2,7 @@ import * as React from "react";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { cn } from "~/lib/utils";
-import { useElevatedLayer } from "~/components/ui/layer";
+import { closeAutoFocus, useElevatedLayer } from "~/components/ui/layer";
 
 const DropdownMenuContext = React.createContext<{
   open: boolean;
@@ -87,6 +87,7 @@ function DropdownMenuContent({
   className,
   sideOffset = 6,
   collisionPadding = 12,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const elevated = useElevatedLayer();
@@ -96,6 +97,7 @@ function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
+        onCloseAutoFocus={(event) => closeAutoFocus(event, onCloseAutoFocus)}
         className={cn(
           surface,
           "max-h-(--radix-dropdown-menu-content-available-height) origin-(--radix-dropdown-menu-content-transform-origin)",

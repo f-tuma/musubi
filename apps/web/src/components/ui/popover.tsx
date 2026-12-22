@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { cn } from "~/lib/utils";
-import { useElevatedLayer } from "~/components/ui/layer";
+import { closeAutoFocus, useElevatedLayer } from "~/components/ui/layer";
 
 function Popover(props: React.ComponentProps<typeof PopoverPrimitive.Root>) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />;
@@ -38,6 +38,7 @@ function PopoverContent({
   collisionPadding = 12,
   mobileSurface = "sheet",
   showArrow = false,
+  onCloseAutoFocus,
   ...props
 }: PopoverContentProps) {
   const elevated = useElevatedLayer();
@@ -57,6 +58,7 @@ function PopoverContent({
           elevated ? "z-popover-elevated" : "z-popover",
           className,
         )}
+        onCloseAutoFocus={(event) => closeAutoFocus(event, onCloseAutoFocus)}
         {...props}
       >
         {children}

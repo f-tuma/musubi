@@ -31,11 +31,15 @@ const served = new Map<string, string>([
 type RouteRecord = { url: string; method: string; action: "fulfilled" | "aborted"; count: number };
 
 export type ExternalBrandFixture = {
-  /** Attaches the route record and fails on any request outside the two known marks. */
+  /**
+   * Attaches the route record, then fails on any request outside the two known
+   * marks and on any page of the context that Vite reloaded.
+   */
   finish(testInfo: TestInfo, name?: string): Promise<void>;
 };
 
 export async function installExternalBrandFixture(context: BrowserContext): Promise<ExternalBrandFixture> {
+  const expectNoReload = watchViteReloads(context);
   const records = new Map<string, RouteRecord>();
   const unexpected: string[] = [];
   const record = (url: string, method: string, action: RouteRecord["action"]) => {
@@ -65,8 +69,18 @@ export async function installExternalBrandFixture(context: BrowserContext): Prom
         contentType: "application/json",
       });
       expect(unexpected, "requests to the external brand host outside the served marks").toEqual([]);
+      expectNoReload();
     },
   };
+}
+
+function isFullReload(payload: string) {
+  try {
+    return (JSON.parse(payload) as { type?: unknown } | null)?.type === "full-reload";
+  } catch {
+    // The app's own sockets may carry text; every message of Vite's is JSON.
+    return false;
+  }
 }
 
 /**
@@ -78,7 +92,7 @@ function watchViteReloads(context: BrowserContext) {
   context.on("page", (page) =>
     page.on("websocket", (socket) =>
       socket.on("framereceived", ({ payload }) => {
-        if (String(payload).startsWith('{"type":"full-reload"')) reloads.push(page.url());
+        if (isFullReload(String(payload))) reloads.push(page.url());
       }),
     ),
   );
@@ -86,15 +100,7 @@ function watchViteReloads(context: BrowserContext) {
     expect(reloads, "Vite reloaded the page during the test; prebundle the dependency its log names in optimizeDeps").toEqual([]);
 }
 
-export const test = base.extend<{ externalBrand: ExternalBrandFixture; viteReloads: void }>({
-  viteReloads: [
-    async ({ context }, use) => {
-      const expectNoReload = watchViteReloads(context);
-      await use();
-      expectNoReload();
-    },
-    { auto: true },
-  ],
+export const test = base.extend<{ externalBrand: ExternalBrandFixture }>({
   externalBrand: [
     async ({ context }, use, testInfo) => {
       const fixture = await installExternalBrandFixture(context);

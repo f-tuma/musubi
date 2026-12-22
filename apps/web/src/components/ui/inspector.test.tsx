@@ -106,12 +106,13 @@ describe("Inspector", () => {
   it("leaves focus in the dialog that replaced it", async () => {
     const user = userEvent.setup();
     let returned = 0;
+    const closed: boolean[] = [];
     function Expandable() {
       const [step, setStep] = useState<"none" | "details" | "editor">("none");
       return <>
         <Inspector open={step === "details"} onOpenChange={open => setStep(open ? "details" : "none")} onRequestClose={after => { setStep("none"); after(); }}>
           <InspectorTrigger onFocus={() => returned++}>Inspect Event</InspectorTrigger>
-          <InspectorContent accessibleTitle="Event">
+          <InspectorContent accessibleTitle="Event" onCloseAutoFocus={event => closed.push(event.defaultPrevented)}>
             <button onClick={() => setStep("editor")}>Expand editor</button>
           </InspectorContent>
         </Inspector>
@@ -127,6 +128,8 @@ describe("Inspector", () => {
     // Radix returns focus in a timer queued when the old surface unmounts.
     await new Promise(resolve => setTimeout(resolve));
     expect(returned).toBe(0);
+    // The caller still learns of the close, and that the focus is taken.
+    expect(closed).toEqual([true]);
     expect(screen.getByRole("dialog", { name: "Editor" }).contains(document.activeElement)).toBe(true);
   });
 });

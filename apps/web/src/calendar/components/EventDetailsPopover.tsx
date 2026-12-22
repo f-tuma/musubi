@@ -78,6 +78,7 @@ import {
 	updateEventFromForm,
 	type EventFormValues,
 } from "../event-form";
+import { rememberEventPlace } from "../event-focus";
 import { connectionOfCalendar } from "../federation-routing";
 import {
 	canEditEvent,
@@ -649,6 +650,7 @@ function CalendarEventDetailsPopover({
 			<Popover open={open} onOpenChange={handleOpenChange} onRequestClose={after => requestExit(after)}>
 				<PopoverTrigger
 					asChild
+					data-calendar-event={event.id}
 					onClick={(clickEvent) => {
 						setTriggerElement(clickEvent.currentTarget);
 					}}
@@ -732,6 +734,7 @@ function CalendarEventDetailsPopover({
 																}).updates[0]!,
 															)
 														: values;
+												rememberEventPlace(master.id, event.id, eventFormValues(event).date, triggerElement);
 												handleOpenChange(false);
 												onOpenFullEditor({ ...expandedDraft, privateDraftFields: draft?.ownedFields }, master);
 											}

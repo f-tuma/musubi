@@ -9352,10 +9352,105 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     await editor.screenshot({ path: testInfo.outputPath("utc-series-editor.png") });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(editor).toHaveCount(0);
+    await expect(page.locator('[data-day-key="2026-10-24"]').getByRole("button", { name: /UTC clock series/ })).toBeFocused();
     expect(writes).toHaveLength(1);
     expect(writes[0]).toMatchObject({ scope: "series", action: "update", expectedRevision: 1, patch: {}, time: { kind: "zoned", timeZone: "UTC", startLocal: "2026-10-23T02:30:00.000", endLocal: "2026-10-23T03:30:00.000" } });
   });
 }
+
+async function expandClientCall(page: Page, view = "month", mockMore?: (page: Page) => Promise<unknown>) {
+  await mockAuthenticatedReads(page);
+  await mockMore?.(page);
+  await page.goto(`/app/p/${DEFAULT_PAGE_ID}/${view}?date=2026-07-08`);
+  const opened = page.locator('[data-calendar-event="client-call"]').first();
+  await opened.click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Expand event editor", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Edit event", exact: true });
+  await expect(editor.getByRole("textbox", { name: "Event title" })).toBeFocused();
+  return { editor, opened };
+}
+
+async function pickEditorDay(editor: Locator, date: string) {
+  await editor.getByRole("button", { name: /^Date: / }).click();
+  const entry = editor.page().getByRole("textbox", { name: "Exact date", exact: true });
+  await entry.fill(date);
+  await entry.press("Enter");
+  await expect(entry).toHaveCount(0);
+}
+
+const editorCloses: Record<string, (page: Page, editor: Locator) => Promise<void>> = {
+  Escape: page => page.keyboard.press("Escape"),
+  X: (_, editor) => editor.getByRole("button", { name: "Close event editor", exact: true }).click(),
+  Cancel: (_, editor) => editor.getByRole("button", { name: "Cancel", exact: true }).click(),
+  Save: async (_, editor) => {
+    await editor.getByPlaceholder("Add location").fill("Studio C");
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+  },
+  Discard: async (page, editor) => {
+    await editor.getByPlaceholder("Add location").fill("Studio C");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+  },
+};
+
+for (const [width, view] of [[1280, "month"], [1280, "week"], [390, "month"]] as const) {
+  for (const [way, close] of Object.entries(editorCloses)) {
+    test(`returns focus to the event after ${way} closes the expanded editor: ${view} ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const { editor, opened } = await expandClientCall(page, view);
+      await close(page, editor);
+      await expect(editor).toHaveCount(0);
+      await expect(opened).toBeFocused();
+    });
+  }
+}
+
+test("returns focus to the event on the day it was moved to", async ({ page }) => {
+  const { editor } = await expandClientCall(page);
+  await pickEditorDay(editor, "15/07/2026");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator('[data-day-key="2026-07-15"] [data-calendar-event="client-call"]')).toBeFocused();
+});
+
+test("returns focus to the day an event left when it moved off screen", async ({ page }) => {
+  const { editor, opened } = await expandClientCall(page);
+  await pickEditorDay(editor, "15/10/2026");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(opened).toHaveCount(0);
+  await expect(page.locator('[data-day-key="2026-07-08"]')).toBeFocused();
+});
+
+test("returns focus to the day of an event deleted while its editor was open", async ({ page }) => {
+  let announceDeletion = () => {};
+  const deleted = new Promise<void>(resolve => { announceDeletion = resolve; });
+  const { opened } = await expandClientCall(page, "month", page => page.route("**/api/stream?clientVersion=*", async route => {
+    await deleted;
+    return route.fulfill({ body: `data: ${JSON.stringify({ payload: {}, type: "event_removed" })}\n\n`, contentType: "text/event-stream" });
+  }));
+  await page.evaluate(() => fetch("/api/v1/events", {
+    body: JSON.stringify({ expectedRevision: 1, id: "client-call" }),
+    headers: { "content-type": "application/json" },
+    method: "DELETE",
+  }));
+  announceDeletion();
+  const gone = page.getByRole("dialog", { name: "Event not found", exact: true });
+  await expect(gone).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(gone).toHaveCount(0);
+  await expect(opened).toHaveCount(0);
+  await expect(page.locator('[data-day-key="2026-07-08"]')).toBeFocused();
+});
+
+test("focuses the event the full editor created", async ({ page }) => {
+  await mockAuthenticatedReads(page);
+  await page.goto(`/app/p/${DEFAULT_PAGE_ID}/month/event/new?date=2026-07-15&title=Rotation`);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "New event", exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-day-key="2026-07-15"] [data-calendar-event]').filter({ hasText: "Rotation" })).toBeFocused();
+});
 
 for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
   test(`K13 CalDAV RSVP editor preserves retry: ${theme} ${width}`, async ({ page }) => {
