@@ -111,6 +111,7 @@ test("a step that hangs is killed and fails, and the machine is given back", asy
   assert.equal((await run(f)).code, EXIT.failed);
   assert.deepEqual(stepsOf(resultOf(f)), { "Job install/install": "passed", "Job a/hang": "failed", "Job a/ok": "blocked", "Job b/ok": "passed" });
   assert.match(resultOf(f).steps.find(({ name }) => name === "hang").reason, /still running after 0\.01 minutes/);
+  assert.ok(existsSync(resultOf(f).steps.find(({ name }) => name === "hang").log), "how far it got");
   const [pid] = readFileSync(f.marker, "utf8").split("\n");
   assert.equal(existsSync(`/proc/${pid}`), false, "the hanging process");
   execFileSync("flock", ["--nonblock", join(f.root, "lock"), "true"]);

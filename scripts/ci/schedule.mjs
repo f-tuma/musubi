@@ -65,6 +65,7 @@ async function runSteps(job, open, signal) {
         reason = end.code === 0 ? "" : `exit ${end.code}`;
       } catch (error) {
         reason = error.message;
+        log = error.log ?? null;
       }
       if (limit.aborted && !signal.aborted) {
         reason = `stopped: still running after ${step.minutes} minutes`;

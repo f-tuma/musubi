@@ -156,8 +156,13 @@ export async function createDockerExecutor({ checkout, runId, runDir, cacheDir, 
       close,
       async step(step, stepLimit) {
         const log = join(logs, `${String(++order).padStart(2, "0")}-${step.id}.log`);
-        const { code } = await docker(["exec", name, "scripts/ci.sh", "step", step.id, ...step.args], { log, signal: stepLimit, check: false });
-        return { code, log };
+        try {
+          const { code } = await docker(["exec", name, "scripts/ci.sh", "step", step.id, ...step.args], { log, signal: stepLimit, check: false });
+          return { code, log };
+        } catch (cause) {
+          // A step that was stopped still says how far it got.
+          throw Object.assign(new Error(cause.message, { cause }), { log });
+        }
       },
     };
   }

@@ -18,7 +18,7 @@ export const localExecutor = marker => async ({ checkout, sha, logDir }) => ({
       const stop = () => process.kill(-child.pid, "SIGKILL");
       signal.addEventListener("abort", stop, { once: true });
       child.once("error", reject);
-      child.once("close", code => { signal.removeEventListener("abort", stop); signal.aborted ? reject(signal.reason) : resolve({ code, log }); });
+      child.once("close", code => { signal.removeEventListener("abort", stop); signal.aborted ? reject(Object.assign(new Error("stopped"), { log })) : resolve({ code, log }); });
     }),
   }),
 });
