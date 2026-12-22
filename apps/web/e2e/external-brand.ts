@@ -32,15 +32,27 @@ type RouteRecord = { url: string; method: string; action: "fulfilled" | "aborted
 
 export type ExternalBrandFixture = {
   /**
-   * Attaches the route record, then fails on any request outside the two known
-   * marks and on any page of the context that Vite reloaded.
+   * Attaches the route record and the app's start times, then fails on any
+   * request outside the two known marks, on any page of the context that Vite
+   * reloaded and on a start over the budget.
    */
   finish(testInfo: TestInfo, name?: string): Promise<void>;
 };
 
-export async function installExternalBrandFixture(context: BrowserContext): Promise<ExternalBrandFixture> {
+export type AppStartOptions = {
+  /** Longest time from a `goto` or `reload` to the hydrated app; null for no limit. */
+  appStartBudgetMs: number | null;
+};
+
+type AppStart = { url: string; ms: number };
+
+export async function installExternalBrandFixture(
+  context: BrowserContext,
+  { appStartBudgetMs }: AppStartOptions = { appStartBudgetMs: null },
+): Promise<ExternalBrandFixture> {
   const expectNoReload = watchViteReloads(context);
-  context.on("page", finishNavigationWhenHydrated);
+  const starts: AppStart[] = [];
+  context.on("page", (page) => finishNavigationWhenHydrated(page, starts));
   const records = new Map<string, RouteRecord>();
   const unexpected: string[] = [];
   const record = (url: string, method: string, action: RouteRecord["action"]) => {
@@ -69,8 +81,18 @@ export async function installExternalBrandFixture(context: BrowserContext): Prom
         body: JSON.stringify({ routes: [...records.values()], unexpected }, null, 2),
         contentType: "application/json",
       });
+      await testInfo.attach(`${name}-app-start`, {
+        body: JSON.stringify({ budgetMs: appStartBudgetMs, starts }, null, 2),
+        contentType: "application/json",
+      });
+      if (appStartBudgetMs !== null) {
+        for (const { url, ms } of starts) console.log(`App start ${ms} ms, budget ${appStartBudgetMs} ms: ${url}`);
+      }
       expect(unexpected, "requests to the external brand host outside the served marks").toEqual([]);
       expectNoReload();
+      if (appStartBudgetMs !== null) {
+        expect(starts.filter(({ ms }) => ms > appStartBudgetMs), `app starts over the budget of ${appStartBudgetMs} ms`).toEqual([]);
+      }
     },
   };
 }
@@ -105,30 +127,34 @@ function watchViteReloads(context: BrowserContext) {
  * `goto` and `reload` resolve once the app runs, not at the `load` event. That
  * event only covers the server-rendered page: the dev server's client entry
  * then imports hundreds of modules, which on a busy machine outlasts the
- * timeout of the first assertion. Loading is part of the navigation, so it is
- * the test's own timeout that bounds it.
+ * timeout of the first assertion. Loading is part of the navigation, so the
+ * test's own timeout bounds it, and `appStartBudgetMs` where it is set. A start
+ * that never finishes is recorded with the time it was given.
  */
-function finishNavigationWhenHydrated(page: Page) {
+function finishNavigationWhenHydrated(page: Page, starts: AppStart[]) {
   // TanStack Start's inline bootstrap, deleted once the matched routes are loaded.
   const hydrated = () => page.waitForFunction(() => !("$_TSR" in window));
   const goto = page.goto.bind(page);
   const reload = page.reload.bind(page);
-  page.goto = async (...args) => {
-    const response = await goto(...args);
-    await hydrated();
-    return response;
+  const measured = async <T>(navigate: () => Promise<T>) => {
+    const began = performance.now();
+    try {
+      const response = await navigate();
+      await hydrated();
+      return response;
+    } finally {
+      starts.push({ url: page.url(), ms: Math.round(performance.now() - began) });
+    }
   };
-  page.reload = async (...args) => {
-    const response = await reload(...args);
-    await hydrated();
-    return response;
-  };
+  page.goto = (...args) => measured(() => goto(...args));
+  page.reload = (...args) => measured(() => reload(...args));
 }
 
-export const test = base.extend<{ externalBrand: ExternalBrandFixture }>({
+export const test = base.extend<AppStartOptions & { externalBrand: ExternalBrandFixture }>({
+  appStartBudgetMs: [null, { option: true }],
   externalBrand: [
-    async ({ context }, use, testInfo) => {
-      const fixture = await installExternalBrandFixture(context);
+    async ({ context, appStartBudgetMs }, use, testInfo) => {
+      const fixture = await installExternalBrandFixture(context, { appStartBudgetMs });
       await use(fixture);
       await fixture.finish(testInfo);
     },
