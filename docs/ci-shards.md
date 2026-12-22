@@ -14,6 +14,8 @@ node scripts/ci-shards.mjs web 1/4 --list
 Omit `--list` to execute it. Database jobs need the same environment and migrated
 Postgres as `pnpm test:db`; the local command `pnpm test:db` still runs everything.
 Web jobs keep the existing Playwright configuration, fixtures, retries and browser.
+They run two Playwright workers on any machine, which is what a four-core runner
+picks by itself.
 
 ## Coverage and balancing
 
