@@ -10,6 +10,7 @@
 readonly database_url=postgresql://postgres:postgres@localhost:5432/musubi
 readonly api_container="musubi-api${CI_RUN_ID:+-$CI_RUN_ID}"
 readonly web_container="musubi-web-smoke${CI_RUN_ID:+-$CI_RUN_ID}"
+readonly radicale_container="musubi-radicale${CI_RUN_ID:+-$CI_RUN_ID}"
 readonly image_tag="smoke${CI_RUN_ID:+-$CI_RUN_ID}"
 
 # @musubi/config reads the root .env at import time, which a clean checkout
@@ -276,6 +277,49 @@ serves_metrics() {
   grep '^musubi_http_requests_total' <<< "$body"
 }
 step_api_metrics() { logs_on_failure "$api_container" serves_metrics; }
+
+# --- Tasks through a real CalDAV server ---------------------------------------
+# The only check where a task edited in the browser goes through the API and
+# PostgreSQL to a CalDAV server and is read back from there. Radicale proves
+# nothing about iCloud.
+
+# The account is the one task-radicale.spec.ts signs in with.
+step_radicale_start() {
+  local network=(-p 127.0.0.1:5232:5232)
+  [ -z "${CI_CONTAINER_ARGS:-}" ] || read -ra network <<< "$CI_CONTAINER_ARGS"
+  docker run -d --name "$radicale_container" "${network[@]}" \
+    --health-cmd 'wget -q -O /dev/null http://127.0.0.1:5232/.web/' --health-interval 1s \
+    --entrypoint sh ghcr.io/kozea/radicale:3.8.0@sha256:0d60d544710bda0fa83bfdea685db731b6cbf74e12d7f22b4997e9cff3a50468 \
+    -c 'echo musubi:musubi-radicale-test > /tmp/users && exec /app/bin/python /app/bin/radicale --hosts 0.0.0.0:5232 \
+      --auth-type htpasswd --auth-htpasswd-filename /tmp/users --auth-htpasswd-encryption plain'
+}
+
+step_radicale_healthy() { wait_healthy "$radicale_container" 30; }
+
+# Runs the API from source on an empty database, which it migrates at boot.
+# `pnpm test:e2e:radicale` brings its own DATABASE_URL.
+step_radicale_round_trip() {
+  export DATABASE_URL="${DATABASE_URL:-$database_url}" ENVIRONMENT=dev BETTER_AUTH_URL=http://127.0.0.1:7531
+  export BETTER_AUTH_SECRET=task-e2e-secret-with-at-least-32-characters
+  export CALDAV_ENC_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  export FEDERATION_ALLOW_PRIVATE_HOSTS=true EXTERNAL_SYNC_INTERVAL_MIN=0 REQUIRE_EMAIL_VERIFICATION=false
+  local health=http://127.0.0.1:7531/api/v1/server/ok
+  if curl -s --max-time 5 -o /dev/null "$health"; then
+    echo "::error::Port 7531 already answers; refusing to test against an unknown API and database"
+    return 1
+  fi
+  api_log=$(mktemp)
+  pnpm --filter @musubi/api exec tsx src/index.ts > "$api_log" 2>&1 &
+  api_pid=$!
+  trap 'status=$?; kill "$api_pid" 2> /dev/null || true; [ "$status" -eq 0 ] || cat "$api_log"; rm -f "$api_log"' EXIT
+  for _ in $(seq 1 60); do
+    ! curl -fs --max-time 5 -o /dev/null "$health" || break
+    kill -0 "$api_pid"
+    sleep 1
+  done
+  curl -fsS --max-time 5 -o /dev/null "$health"
+  RADICALE_E2E=true pnpm --filter @musubi/web exec playwright test e2e/task-radicale.spec.ts --workers=1 --retries=0
+}
 
 # --- iOS widgets -------------------------------------------------------------
 
