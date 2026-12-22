@@ -123,7 +123,7 @@ that has a real `.env` — the actual values in it. CI runs it as its own job.
 ## Continuous integration
 
 [`.github/workflows/quality.yml`](https://github.com/f-tuma/musubi/blob/main/.github/workflows/quality.yml)
-runs for every pull request and every push to `main`. It has 21 jobs. One of
+has 21 jobs. One of
 them runs `pnpm check` and verifies that generating Drizzle migrations leaves no
 diff. The others cover database integration (four shards against PostgreSQL),
 web E2E (four shards), Storybook interaction and accessibility, the browser
@@ -132,6 +132,34 @@ API container smoke tests, the native Android build, old-client compatibility
 contracts and observability (metrics, log redaction, alert and Prometheus
 configuration). The job names in the workflow are
 the authority.
+
+### Local CI
+
+```sh
+scripts/ci.sh                # every check of HEAD
+scripts/ci.sh --fast [commit] # only the seconds-long ones
+```
+
+`scripts/ci.sh` runs the jobs of the Quality and iOS widget workflows on one
+Linux machine, each in its own container. It needs Node, git, Docker and an
+Android SDK. The commands live in `scripts/ci/steps.sh`; the workflows call the
+same ones, so change a check there and nowhere else.
+
+It tests a commit in a clean checkout and refuses a dirty tree. Every step runs
+even after a failure. A full run takes `/tmp/heavy-gate.lock`, so only one runs
+at a time.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every check passed. |
+| 1 | A check failed or could not start. |
+| 2 | Refused or broken; no result was written. |
+| 3 | Everything that can run here passed, but some checks are NOT RUN. |
+
+ARM64 images and everything that needs Xcode are NOT RUN on an x86-64 Linux
+machine, so a full run there ends with 3 at best. The result is written to
+`~/.local/state/musubi-ci/musubi/<commit>.json` (`<commit>.fast.json` with
+`--fast`), next to the logs.
 
 A green `pnpm check` or `pnpm verify` on your machine does not mean Quality is
 green. Pull requests merge only when every required check passes for the head

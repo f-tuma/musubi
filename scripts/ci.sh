@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The one entry point for this repository's checks.
+#
+#   scripts/ci.sh [commit]          every check, for a commit (default HEAD)
+#   scripts/ci.sh --fast [commit]   the seconds-long checks, without the heavy lock
+#   scripts/ci.sh step <id> [arg]   one check, in the current environment
+#
+# The first two run each job in its own container (scripts/ci/run.mjs). The
+# last is what .github/workflows calls, so the commands exist once, in
+# scripts/ci/steps.sh.
+#
+# A full run takes /tmp/heavy-gate.lock itself: never wrap it in flock.
+#
+# Exit codes: 0 every check passed; 1 a check failed or could not start;
+# 2 refused or broken before the checks could be judged; 3 everything that can
+# run here passed, but some checks are NOT RUN on this machine.
+set -euo pipefail
+
+here=${BASH_SOURCE[0]%/*}
+[ "$here" != "${BASH_SOURCE[0]}" ] || here=.
+
+if [ "${1:-}" = step ]; then
+  shift
+  source "$here/ci/steps.sh"
+  run_step "$@"
+else
+  exec node "$here/ci/run.mjs" "$@"
+fi
