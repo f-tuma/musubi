@@ -147,7 +147,7 @@ same ones, so change a check there and nowhere else.
 
 <Aside type="danger" title="Only for our own branches">
 Never run it for a pull request from a stranger; this repository is public. The
-tested commit's `plan.mjs` runs directly on your machine, six jobs get the Docker
+tested commit's `plan.mjs` runs directly on your machine, seven jobs get the Docker
 socket, which is as good as root, and all jobs write to caches that later runs
 use (pnpm, Gradle, Playwright). The containers are not a security boundary.
 </Aside>
