@@ -9,7 +9,8 @@ FROM node:${NODE_VERSION}-bookworm-slim AS node
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 ARG PNPM_VERSION
 ARG PLAYWRIGHT_VERSION
-ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 JAVA_HOME_17_X64=/opt/java/17
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 JAVA_HOME=/opt/java/17 JAVA_HOME_17_X64=/opt/java/17 \
+  PATH=/opt/java/17/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
