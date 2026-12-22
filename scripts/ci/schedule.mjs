@@ -21,6 +21,12 @@ export const fastJobs = jobs => jobs
   .map(job => ({ ...job, postgres: false, needs: [], evidence: [], steps: job.steps.filter(step => step.fast) }))
   .filter(job => job.steps.length);
 
+// What is left of a job's share for the container its steps run in.
+export function ownShare({ cpus, memoryGb, postgres, service }) {
+  for (const part of [postgres, service]) if (part) { cpus -= part.cpus; memoryGb -= part.memoryGb; }
+  return { cpus, memoryGb };
+}
+
 export function validatePlan(jobs, budget) {
   const seen = new Set();
   for (const job of jobs) {
@@ -33,6 +39,8 @@ export function validatePlan(jobs, budget) {
       if (!step.notRun && !(step.minutes > 0)) throw new Error(`${job.id}/${step.id} has no time limit`);
       steps.add(step.id);
     }
+    const own = ownShare(job);
+    if (needsRunning(job) && !(own.cpus > 0 && own.memoryGb > 0)) throw new Error(`${job.id} leaves nothing for its own container`);
     if (needsRunning(job) && !(job.cpus <= budget.cpus && job.memoryGb <= budget.memoryGb)) {
       throw new Error(`${job.id} does not fit the budget of ${budget.cpus} CPUs and ${budget.memoryGb} GB`);
     }

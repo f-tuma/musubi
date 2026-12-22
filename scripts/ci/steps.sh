@@ -99,9 +99,10 @@ step_logs() { use_test_environment; pnpm --filter @musubi/config exec tsx src/lo
 # `--entrypoint`: the image runs the prometheus binary by default, which takes
 # `promtool` as an argument it does not recognise.
 promtool() {
-  local target=$1
+  local target=$1 container=()
   shift
-  docker run --rm -v "${CI_HOST_WORKSPACE:-$PWD}/ops/prometheus:$target:ro" \
+  [ -z "${CI_CONTAINER_ARGS:-}" ] || read -ra container <<< "$CI_CONTAINER_ARGS"
+  docker run --rm "${container[@]}" -v "${CI_HOST_WORKSPACE:-$PWD}/ops/prometheus:$target:ro" \
     --entrypoint /bin/promtool prom/prometheus:v3.7.3 "$@"
 }
 

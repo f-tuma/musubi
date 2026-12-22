@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { exec, firstLine } from "./host.mjs";
+import { ownShare } from "./schedule.mjs";
 
 const REPO_LABEL = "musubi-ci.repo=musubi";
 const RUN_LABEL = "musubi-ci.run";
@@ -95,11 +96,11 @@ export async function createDockerExecutor({ checkout, runId, runDir, cacheDir, 
     pnpm_config_store_dir: "/cache/pnpm-store", PLAYWRIGHT_BROWSERS_PATH: "/cache/playwright", GRADLE_USER_HOME: "/cache/gradle",
   };
   const labels = ["--label", REPO_LABEL, "--label", `${RUN_LABEL}=${runId}`];
-  const limits = job => ["--cpus", String(job.cpus), "--memory", `${job.memoryGb}g`, "--memory-swap", `${job.memoryGb}g`, "--cpu-shares", "512"];
+  const limits = ({ cpus, memoryGb }) => ["--cpus", String(cpus), "--memory", `${memoryGb}g`, "--memory-swap", `${memoryGb}g`, "--cpu-shares", "512"];
 
   async function startPostgres(job, name, own, limit) {
     const since = String(Date.now() / 1000);
-    await docker(["run", "--detach", "--name", name, ...labels, ...own, ...limits(job), "--tmpfs", "/var/lib/postgresql/data",
+    await docker(["run", "--detach", "--name", name, ...labels, ...own, ...limits(job.postgres), "--tmpfs", "/var/lib/postgresql/data",
       "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=musubi",
       // Over TCP: the server that initialises the database listens on the socket only.
       "--health-cmd", "pg_isready -h 127.0.0.1 -U postgres -d musubi", "--health-interval", "1s", "--health-timeout", "5s", "--health-retries", "60",
@@ -132,14 +133,16 @@ export async function createDockerExecutor({ checkout, runId, runDir, cacheDir, 
       for (const part of ["home", "temp"]) await mkdir(join(directory, part), { recursive: true });
       await inTurn(() => copyTree(tree, join(directory, "checkout"), limit));
       if (job.postgres) await startPostgres(job, database, own, limit);
-      const args = ["run", "--detach", "--init", "--name", name, ...labels, ...own, ...limits(job), "--user", user, "--shm-size", "1g",
+      const args = ["run", "--detach", "--init", "--name", name, ...labels, ...own, ...limits(ownShare(job)), "--user", user, "--shm-size", "1g",
         ...(job.postgres ? ["--network", `container:${database}`] : []),
         "--volume", `${directory}:/work`, "--volume", `${cacheDir}:/cache`, "--workdir", "/work/checkout"];
       const variables = { ...environment };
       if (job.docker) {
         args.push("--volume", `${DOCKER_SOCKET}:${DOCKER_SOCKET}`, "--group-add", String(statSync(DOCKER_SOCKET).gid));
         variables.CI_HOST_WORKSPACE = join(directory, "checkout");
-        variables.CI_CONTAINER_ARGS = [...labels, ...own, ...limits(job), "--network", `container:${job.postgres ? database : name}`].join(" ");
+      }
+      if (job.service) {
+        variables.CI_CONTAINER_ARGS = [...labels, ...own, ...limits(job.service), "--network", `container:${job.postgres ? database : name}`].join(" ");
       }
       if (job.android) {
         if (!existsSync(join(androidHome, "platforms"))) throw new Error(`no Android SDK in ${androidHome}`);

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { POSTGRES_IMAGE, install, jobs } from "./plan.mjs";
-import { fastJobs, validatePlan } from "./schedule.mjs";
+import { fastJobs, ownShare, validatePlan } from "./schedule.mjs";
 import { BUDGET } from "./run.mjs";
 
 const read = path => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -85,6 +85,16 @@ test("every step that is called exists, and every step that exists is called", (
   const defined = [...script.matchAll(/^step_(\w+)\(\)/gm)].map(([, name]) => name.replaceAll("_", "-")).sort();
   const called = new Set([install, ...jobs].flatMap(job => job.steps.map(step => step.id)).concat("browser-system"));
   assert.deepEqual([...called].sort(), defined);
+});
+
+test("the containers of a job share its cap, and every container a step starts is one of them", () => {
+  const [database] = jobs.filter(job => job.postgres);
+  assert.deepEqual(ownShare(database), { cpus: 1, memoryGb: 3 });
+  const greedy = { id: "greedy", cpus: 1, memoryGb: 2, service: { cpus: 1, memoryGb: 1 }, steps: [{ id: "a", needs: [], minutes: 1 }] };
+  assert.throws(() => validatePlan([greedy], BUDGET), /leaves nothing for its own container/);
+  const functions = script.split(/^(?=\w+\(\))/m).filter(body => body.includes("docker run"));
+  assert.equal(functions.length, 3);
+  for (const body of functions) assert.match(body, /<<< "\$CI_CONTAINER_ARGS/);
 });
 
 test("the plan is runnable and its fast part needs no database, image or other job", () => {

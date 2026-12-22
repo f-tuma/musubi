@@ -2,8 +2,10 @@
 // ios-widgets.yml, each with its steps from steps.sh. plan.test.mjs fails when
 // a workflow and this plan stop agreeing.
 //
-// `cpus` and `memoryGb` cap a job's container and are what the scheduler adds
-// up. Steps run in order even after a failure, except those that `need` a step
+// `cpus` and `memoryGb` cap a job as a whole and are what the scheduler adds
+// up. The job's PostgreSQL (`postgres`) and the container its steps start
+// (`service`) take their share of that, the steps' own container the rest. Only
+// image builds escape the cap: they run inside the Docker daemon. Steps run in order even after a failure, except those that `need` a step
 // that did not pass. A step's `minutes`, 5 unless it says otherwise, are at
 // least twice what it normally takes; a step that exceeds them has hung.
 // `fast` steps are the seconds-long ones that `--fast` runs.
@@ -38,7 +40,7 @@ const SHARDS = [1, 2, 3, 4];
 const databaseJob = shard => ({
   id: `integration-${shard}`,
   name: `Database integration (${shard}/4)`,
-  cpus: 2, memoryGb: 4, postgres: true,
+  cpus: 2, memoryGb: 5, postgres: { cpus: 1, memoryGb: 2 },
   evidence: ["temp/ci-db", ...(shard === 1 ? CONFORMANCE_EVIDENCE : [])],
   steps: [
     step("db-migrate", "Apply migrations to an empty database"),
@@ -106,7 +108,7 @@ export const jobs = [
   {
     id: "web-smoke",
     name: "Web production container boots in Chromium",
-    cpus: 2, memoryGb: 4, docker: true, needs: ["docker-web"],
+    cpus: 3, memoryGb: 5, docker: true, service: { cpus: 1, memoryGb: 1 }, needs: ["docker-web"],
     failureEvidence: ["checkout/apps/web/test-results"],
     steps: [
       browser,
@@ -118,7 +120,7 @@ export const jobs = [
   {
     id: "smoke",
     name: "API container boots and serves",
-    cpus: 1, memoryGb: 2, docker: true, postgres: true, dependencies: false, needs: ["docker-api"],
+    cpus: 2, memoryGb: 3, docker: true, postgres: { cpus: 0.5, memoryGb: 1 }, service: { cpus: 1, memoryGb: 1 }, dependencies: false, needs: ["docker-api"],
     steps: [
       step("api-start", "Start the API"),
       step("api-healthy", "Wait for the container to report healthy", { needs: ["api-start"] }),
@@ -141,7 +143,7 @@ export const jobs = [
   {
     id: "observability",
     name: "Observability",
-    cpus: 1, memoryGb: 2, docker: true,
+    cpus: 2, memoryGb: 3, docker: true, service: { cpus: 1, memoryGb: 1 },
     steps: [
       step("metrics", "Metrics read by dashboards and alerts still exist", fast),
       step("logs", "Logs stay parseable and redact credentials", fast),
