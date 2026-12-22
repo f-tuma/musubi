@@ -66,7 +66,7 @@ export function summary(result, path) {
   const lines = [
     `Local CI ${result.mode}: ${result.result.toUpperCase()}  ${result.repo} ${result.sha}`,
     `${count(RESULTS.passed)} steps passed, ${count(RESULTS.failed)} failed, ${count(RESULTS.blocked)} blocked, ${count(RESULTS.notRun)} not run` +
-      ` in ${duration(result.seconds)}${result.mode === "full" ? ` (and ${duration(result.lockWaitSeconds)} waiting for the lock)` : ""}`,
+      ` in ${duration(result.seconds)}${result.mode === "full" ? ` (and ${duration(result.waitSeconds)} waiting for a turn)` : ""}`,
     "",
     ...jobs.map(job => `${job.label.padEnd(8)}${duration(job.seconds).padStart(7)}  ${job.name}`),
   ];

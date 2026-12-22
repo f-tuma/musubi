@@ -1,5 +1,5 @@
 // The promises of scripts/ci.sh, against a small repository of its own and
-// without Docker: the real runner, lock, clone, steps and result files.
+// without Docker: the real runner, clone, steps and result files.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -43,7 +43,9 @@ function fixture(t, jobs) {
     return git("rev-parse", "HEAD");
   };
   git("init", "--quiet");
-  const options = { repo, cacheDir: join(root, "cache"), stateDir: join(root, "state"), lockPath: join(root, "lock") };
+  const options = { repo, cacheDir: join(root, "cache"), stateDir: join(root, "state"), heavy: join(root, "heavy") };
+  // Stands in for the machine's `heavy`: one turn at a time.
+  writeFileSync(options.heavy, `#!/bin/sh\n[ "$1" = --status ] && exit\nexec flock -o "${root}/lock" "$@"\n`, { mode: 0o755 });
   return { root, repo, git, commit, options, sha: commit(jobs), marker: join(root, "marker") };
 }
 
@@ -130,14 +132,31 @@ test("the named commit is tested with its own plan, not the one checked out", as
   assert.deepEqual(Object.keys(stepsOf(resultOf(f))), ["Job install/install", "Job old/ok"]);
 });
 
-test("--fast runs the fast steps without the lock and never writes the full result", async t => {
+test("--fast runs the fast steps without waiting for a turn and never writes the full result", async t => {
   const f = fixture(t, [job("a", [step("ok", { fast: true }), step("bad")]), job("b", [step("bad")])]);
-  const holder = spawn("flock", [f.options.lockPath, "sh", "-c", "echo held; cat"], { stdio: ["pipe", "pipe", "inherit"] });
+  const holder = spawn("flock", [join(f.root, "lock"), "sh", "-c", "echo held; cat"], { stdio: ["pipe", "pipe", "inherit"] });
   t.after(() => holder.stdin.end());
   await once(holder.stdout, "data");
   assert.equal((await run(f, ["--fast"])).code, EXIT.passed);
   assert.deepEqual(Object.keys(stepsOf(resultOf(f, f.sha, ".fast"))), ["Job install/install", "Job a/ok"]);
   assert.equal(existsSync(join(f.options.stateDir, `${f.sha}.json`)), false);
+});
+
+test("a full run waits for its turn, and is refused where heavy is missing", async t => {
+  const f = fixture(t, [job("a", [step("ok")])]);
+  await assert.rejects(run(f, [], { heavy: join(f.root, "missing") }), /missing is not installed/);
+  assert.equal(existsSync(f.options.stateDir), false);
+  const holder = spawn("flock", [join(f.root, "lock"), "sh", "-c", "echo held; cat"], { stdio: ["pipe", "pipe", "inherit"] });
+  await once(holder.stdout, "data");
+  const printed = [];
+  let waiting;
+  const asked = new Promise(resolve => { waiting = resolve; });
+  const running = run(f, [], { print: line => { printed.push(line); if (line.startsWith("Waiting for a turn")) waiting(); } });
+  await asked;
+  assert.ok(!printed.some(line => line.startsWith("Started")));
+  holder.stdin.end();
+  assert.equal((await running).code, EXIT.passed);
+  assert.ok(printed.some(line => line.startsWith("Started")));
 });
 
 test("a newer result replaces the older one together with its logs", async t => {
@@ -175,7 +194,7 @@ for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     const output = [];
     for await (const line of createInterface({ input: child.stdout })) {
       output.push(line);
-      if (line.startsWith("Got the lock")) child.kill(signal);
+      if (line.startsWith("Started after")) child.kill(signal);
     }
     assert.deepEqual(await closed, [status, null]);
     assert.doesNotMatch(output.join("\n"), /Job a/, "a step cut short gets no verdict");
@@ -183,6 +202,6 @@ for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     assert.equal(readFileSync(join(f.options.stateDir, `${f.sha}.json`), "utf8"), earlier);
     assert.deepEqual(readdirSync(join(f.options.stateDir, "logs")).filter(name => name.startsWith(sha)), []);
     assert.deepEqual(leftovers(f), []);
-    execFileSync("flock", ["--nonblock", f.options.lockPath, "true"]);
+    execFileSync("flock", ["--nonblock", join(f.root, "lock"), "true"]);
   });
 }

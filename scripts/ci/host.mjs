@@ -1,4 +1,4 @@
-// Processes, the lock and run identities on the host.
+// Processes, the turn on this machine and run identities on the host.
 import { spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import { once } from "node:events";
@@ -68,21 +68,32 @@ export function isRunAlive(runId) {
   return Boolean(match) && startTicks(match[1]) === match[2];
 }
 
-// Holds the machine-wide lock until release() or until this process dies: the
-// holder waits for the end of a pipe that only this process keeps open. It is
-// in its own process group, so Ctrl-C reaches it through release(), after the
-// clean-up.
-export async function takeLock(path, signal) {
+// Fails unless `heavy`, which keeps heavy runs on this machine from piling up,
+// is installed: without it a full run would start unprotected.
+export async function requireHeavy(heavy) {
+  try {
+    await exec(heavy, ["--status"]);
+  } catch (error) {
+    throw error.code === "ENOENT" ? new Error(`${heavy} is not installed, and a full run must not start without it`) : error;
+  }
+}
+
+// Holds a normal `heavy` turn until release() or until this process dies: the
+// holder waits for the end of a pipe that only this process keeps open. Inside
+// `heavy scripts/ci.sh` the turn is already held, and heavy lets this through.
+// The holder is in its own process group, so Ctrl-C reaches it through
+// release(), after the clean-up.
+export async function takeTurn(heavy, signal) {
   signal.throwIfAborted();
-  const holder = spawn("flock", ["-o", path, "sh", "-c", "echo locked; exec cat"], { stdio: ["pipe", "pipe", "inherit"], detached: true });
+  const holder = spawn(heavy, ["sh", "-c", "echo started; exec cat"], { stdio: ["pipe", "pipe", "inherit"], detached: true });
   const closed = once(holder, "close");
   closed.catch(() => {});
   const stop = () => holder.kill("SIGTERM");
   signal.addEventListener("abort", stop, { once: true });
   try {
-    const acquired = await Promise.race([once(holder.stdout, "data").then(() => true), closed.then(() => false)]);
+    const started = await Promise.race([once(holder.stdout, "data").then(() => true), closed.then(() => false)]);
     signal.throwIfAborted();
-    if (!acquired) throw new Error(`Could not take the lock ${path}`);
+    if (!started) throw new Error(`${heavy} ended without giving this run its turn`);
   } finally {
     signal.removeEventListener("abort", stop);
   }

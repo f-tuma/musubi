@@ -14,12 +14,13 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createDockerExecutor, defaultAndroidHome, removeTree, sweepDocker } from "./docker.mjs";
-import { exec, isRunAlive, ownRunId, takeLock } from "./host.mjs";
+import { exec, isRunAlive, ownRunId, requireHeavy, takeTurn } from "./host.mjs";
 import { EXIT, pruneState, resultPath, summary, verdict, writeResult } from "./result.mjs";
 import { RESULTS, fastJobs, runJobs, validatePlan } from "./schedule.mjs";
 
-// Peak share of the machine: 14 of 20 cores and 28 of 62 GB.
-export const BUDGET = { cpus: 14, memoryGb: 28 };
+// Peak share of the machine, half of its 20 cores and 62 GB at most: `heavy`
+// lets a second run work beside this one.
+export const BUDGET = { cpus: 10, memoryGb: 28 };
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 
 const tenths = seconds => Math.round(seconds * 10) / 10;
@@ -70,7 +71,7 @@ async function sweep({ stateDir, runsDir, sweepExecutor }) {
   await pruneState(stateDir, isRunAlive);
 }
 
-async function runPlan({ plan, executor, mode, lockPath, signal, print }) {
+async function runPlan({ plan, executor, mode, heavy, signal, print }) {
   const progress = (job, steps) => {
     const result = steps.every(step => step.result === RESULTS.notRun) ? "not run" : verdict(steps);
     print(`${new Date().toTimeString().slice(0, 8)} ${result.padEnd(10)} ${job.name}`);
@@ -83,16 +84,16 @@ async function runPlan({ plan, executor, mode, lockPath, signal, print }) {
       job: job.name, name: step.name, id: [step.id, ...step.args].join(" "), seconds: 0, log: null,
       result: step.notRun ? RESULTS.notRun : RESULTS.blocked, reason: step.notRun || reason,
     })));
-    return { steps: [...installed, ...rest], lockWaitSeconds: 0 };
+    return { steps: [...installed, ...rest], waitSeconds: 0 };
   }
-  if (mode === "fast") return { steps: [...installed, ...await run(plan.jobs)], lockWaitSeconds: 0 };
-  print(`Waiting for ${lockPath}`);
+  if (mode === "fast") return { steps: [...installed, ...await run(plan.jobs)], waitSeconds: 0 };
+  print("Waiting for a turn (heavy --status shows the queue)");
   const asked = performance.now();
-  const release = await takeLock(lockPath, signal);
-  const lockWaitSeconds = (performance.now() - asked) / 1000;
-  print(`Got the lock after ${Math.round(lockWaitSeconds)}s`);
+  const release = await takeTurn(heavy, signal);
+  const waitSeconds = (performance.now() - asked) / 1000;
+  print(`Started after waiting ${Math.round(waitSeconds)}s`);
   try {
-    return { steps: [...installed, ...await run(plan.jobs)], lockWaitSeconds };
+    return { steps: [...installed, ...await run(plan.jobs)], waitSeconds };
   } finally {
     await release();
   }
@@ -102,11 +103,12 @@ export async function runCi({
   argv, repo, signal, print = console.log,
   cacheDir = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "musubi-ci/musubi"),
   stateDir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "musubi-ci/musubi"),
-  lockPath = "/tmp/heavy-gate.lock",
+  heavy = "heavy",
   createExecutor = createDockerExecutor, sweepExecutor = sweepDocker,
 }) {
   const { mode, commit } = parseArguments(argv);
   const sha = await resolveCommit(repo, commit);
+  if (mode === "full") await requireHeavy(heavy);
   const runId = ownRunId();
   const runsDir = join(cacheDir, "runs"), runDir = join(runsDir, runId);
   const logDir = join(stateDir, "logs", `${sha}.${mode}.${runId}`);
@@ -126,13 +128,13 @@ export async function runCi({
       postgresImage: plan.POSTGRES_IMAGE, androidHome: defaultAndroidHome(),
     });
     const versions = await executor.versions();
-    const { steps, lockWaitSeconds } = await runPlan({ plan, executor, mode, lockPath, signal, print });
+    const { steps, waitSeconds } = await runPlan({ plan, executor, mode, heavy, signal, print });
     const end = new Date();
     result = {
       schemaVersion: 1, repo: "musubi", sha, mode, result: verdict(steps),
       start: start.toISOString(), end: end.toISOString(),
-      // Without the time spent waiting for the lock.
-      seconds: tenths((end - start) / 1000 - lockWaitSeconds), lockWaitSeconds: tenths(lockWaitSeconds),
+      // Without the time spent waiting for its turn.
+      seconds: tenths((end - start) / 1000 - waitSeconds), waitSeconds: tenths(waitSeconds),
       steps: steps.map(step => ({ ...step, seconds: tenths(step.seconds) })),
       versions, log: logDir,
     };

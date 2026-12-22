@@ -2,14 +2,15 @@
 # The one entry point for this repository's checks.
 #
 #   scripts/ci.sh [commit]          every check, for a commit (default HEAD)
-#   scripts/ci.sh --fast [commit]   the seconds-long checks, without the heavy lock
+#   scripts/ci.sh --fast [commit]   the seconds-long checks, without a turn
 #   scripts/ci.sh step <id> [arg]   one check, in the current environment
 #
 # The first two run each job in its own container (scripts/ci/run.mjs). The
 # last is what .github/workflows calls, so the commands exist once, in
 # scripts/ci/steps.sh.
 #
-# A full run takes /tmp/heavy-gate.lock itself: never wrap it in flock.
+# A full run takes its turn on the machine itself, through `heavy`, and refuses
+# to start where that is missing. `heavy scripts/ci.sh` works too.
 #
 # Exit codes: 0 every check passed; 1 a check failed or could not start;
 # 2 refused or broken before the checks could be judged; 3 everything that can
