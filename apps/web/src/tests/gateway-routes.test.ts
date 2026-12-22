@@ -99,8 +99,17 @@ describe("gateway routes", () => {
       expect(from).toBeGreaterThan(-1);
       return source.slice(from, source.indexOf("\n\t}", from));
     };
-    expect(block("handle @webclient {")).toContain(noindex);
-    expect(block("handle /app/sw.js {")).toContain(noindex);
+    for (const start of [
+      "handle @webclient {",
+      "handle /app/sw.js {",
+      // Also where the API answers, for what Caddy says when the API is down.
+      "handle @stream {",
+      "handle /api/* {",
+      "handle /reset-password {",
+      "handle /delete-account {",
+      "handle /email-verified {",
+    ])
+      expect(block(start), start).toContain(noindex);
     // The marketing site decides its own indexing, page by page.
     const marketing = source.slice(source.lastIndexOf("\thandle {"));
     expect(marketing).toContain("reverse_proxy {env.MARKETING_UPSTREAM}");

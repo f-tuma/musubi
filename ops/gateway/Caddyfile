@@ -26,6 +26,7 @@
 	# updates arrive in clumps (or not at all).
 	@stream path /api/stream
 	handle @stream {
+		header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy {env.API_UPSTREAM} {
 			flush_interval -1
 			transport http {
@@ -37,7 +38,11 @@
 
 	# The API owns /api/* — Better Auth on /api/auth/*, the REST surface on
 	# /api/v1/*, and the federation gateway underneath it.
+	# The API sends X-Robots-Tag itself. It is repeated here and on the hand-off
+	# pages below for the answers Caddy gives in the API's place, such as a 502
+	# while the API restarts.
 	handle /api/* {
+		header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy {env.API_UPSTREAM}
 	}
 
@@ -51,12 +56,15 @@
 	# as a page you can read and accept. The API's own invite page is the fallback
 	# for API-only installs, where the phone app is the only client there is.
 	handle /reset-password {
+		header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy {env.API_UPSTREAM}
 	}
 	handle /delete-account {
+		header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy {env.API_UPSTREAM}
 	}
 	handle /email-verified {
+		header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy {env.API_UPSTREAM}
 	}
 	handle /.well-known/apple-app-site-association {
