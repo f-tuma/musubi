@@ -4,7 +4,7 @@ import { XIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
-import { ElevatedLayerContext } from "~/components/ui/layer";
+import { ElevatedLayerContext, focusMovedToOpenLayer } from "~/components/ui/layer";
 
 type FocusTarget = HTMLElement | React.RefObject<HTMLElement | null> | null | undefined;
 
@@ -106,6 +106,10 @@ function DialogContent({
         initialFocus.current.focus();
       }}
       onCloseAutoFocus={(event) => {
+        if (focusMovedToOpenLayer(event.currentTarget)) {
+          event.preventDefault();
+          return;
+        }
         onCloseAutoFocus?.(event);
         const target = resolveFocusTarget(returnFocus);
         if (event.defaultPrevented || !target?.isConnected) return;

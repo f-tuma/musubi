@@ -69,7 +69,32 @@ export async function installExternalBrandFixture(context: BrowserContext): Prom
   };
 }
 
-export const test = base.extend<{ externalBrand: ExternalBrandFixture }>({
+/**
+ * Fails a test whose page Vite reloaded. A dependency missing from the startup
+ * prebundle reloads every open page, which breaks whichever test is running.
+ */
+function watchViteReloads(context: BrowserContext) {
+  const reloads: string[] = [];
+  context.on("page", (page) =>
+    page.on("websocket", (socket) =>
+      socket.on("framereceived", ({ payload }) => {
+        if (String(payload).startsWith('{"type":"full-reload"')) reloads.push(page.url());
+      }),
+    ),
+  );
+  return () =>
+    expect(reloads, "Vite reloaded the page during the test; prebundle the dependency its log names in optimizeDeps").toEqual([]);
+}
+
+export const test = base.extend<{ externalBrand: ExternalBrandFixture; viteReloads: void }>({
+  viteReloads: [
+    async ({ context }, use) => {
+      const expectNoReload = watchViteReloads(context);
+      await use();
+      expectNoReload();
+    },
+    { auto: true },
+  ],
   externalBrand: [
     async ({ context }, use, testInfo) => {
       const fixture = await installExternalBrandFixture(context);

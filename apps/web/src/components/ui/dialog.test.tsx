@@ -99,4 +99,43 @@ describe("Dialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Event on Tuesday" }));
   });
+
+  it("leaves focus in the dialog that replaced it", async () => {
+    const user = userEvent.setup();
+    let returned = 0;
+    function Replaced() {
+      const [step, setStep] = useState<"none" | "details" | "editor">("none");
+      const origin = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button ref={origin} type="button" onFocus={() => returned++} onClick={() => setStep("details")}>
+            Open details
+          </button>
+          <Dialog open={step === "details"} onOpenChange={() => setStep("none")}>
+            <DialogContent aria-describedby={undefined} returnFocus={origin}>
+              <DialogTitle>Details</DialogTitle>
+              <button type="button" onClick={() => setStep("editor")}>
+                Edit
+              </button>
+            </DialogContent>
+          </Dialog>
+          <Dialog open={step === "editor"} onOpenChange={() => setStep("none")}>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>Editor</DialogTitle>
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+    render(<Replaced />);
+
+    await user.click(screen.getByRole("button", { name: "Open details" }));
+    returned = 0;
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    // Radix returns focus in a timer queued when the old surface unmounts.
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(returned).toBe(0);
+    expect(screen.getByRole("dialog", { name: "Editor" }).contains(document.activeElement)).toBe(true);
+  });
 });

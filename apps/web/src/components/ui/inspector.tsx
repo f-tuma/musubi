@@ -15,6 +15,7 @@ import {
 } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
+import { focusMovedToOpenLayer } from "~/components/ui/layer";
 import { useInspectorPreference, type InspectorPresentation } from "~/components/ui/inspector-preferences";
 
 type WindowPosition = { x: number; y: number };
@@ -333,7 +334,7 @@ export function InspectorContent({
           delete event.currentTarget.dataset.dragging;
         }}
         onCloseAutoFocus={(event) => {
-          if (activeInspector && activeInspector.id !== identity) {
+          if ((activeInspector && activeInspector.id !== identity) || focusMovedToOpenLayer(event.currentTarget)) {
             event.preventDefault();
             return;
           }
