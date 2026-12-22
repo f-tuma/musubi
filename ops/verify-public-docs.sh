@@ -3,6 +3,7 @@
 # site: the index, a deep page and a stylesheet the index links. The marketing
 # site answers any path the docs route does not claim, so a page counts only
 # with a 200 and Starlight's generator tag.
+# Run by hand after deploying the docs or the website.
 set -eu
 
 origin=${1:-https://musubi.pro}
