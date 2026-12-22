@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { test as base, expect, type BrowserContext, type Route, type TestInfo } from "@playwright/test";
+import { test as base, expect, type BrowserContext, type Page, type Route, type TestInfo } from "@playwright/test";
 import { BRAND_ASSETS } from "../src/brand";
 
 // BrandMark masks its arms with two images from the external brand host. Tests
@@ -40,6 +40,7 @@ export type ExternalBrandFixture = {
 
 export async function installExternalBrandFixture(context: BrowserContext): Promise<ExternalBrandFixture> {
   const expectNoReload = watchViteReloads(context);
+  context.on("page", finishNavigationWhenHydrated);
   const records = new Map<string, RouteRecord>();
   const unexpected: string[] = [];
   const record = (url: string, method: string, action: RouteRecord["action"]) => {
@@ -98,6 +99,30 @@ function watchViteReloads(context: BrowserContext) {
   );
   return () =>
     expect(reloads, "Vite reloaded the page during the test; prebundle the dependency its log names in optimizeDeps").toEqual([]);
+}
+
+/**
+ * `goto` and `reload` resolve once the app runs, not at the `load` event. That
+ * event only covers the server-rendered page: the dev server's client entry
+ * then imports hundreds of modules, which on a busy machine outlasts the
+ * timeout of the first assertion. Loading is part of the navigation, so it is
+ * the test's own timeout that bounds it.
+ */
+function finishNavigationWhenHydrated(page: Page) {
+  // TanStack Start's inline bootstrap, deleted once the matched routes are loaded.
+  const hydrated = () => page.waitForFunction(() => !("$_TSR" in window));
+  const goto = page.goto.bind(page);
+  const reload = page.reload.bind(page);
+  page.goto = async (...args) => {
+    const response = await goto(...args);
+    await hydrated();
+    return response;
+  };
+  page.reload = async (...args) => {
+    const response = await reload(...args);
+    await hydrated();
+    return response;
+  };
 }
 
 export const test = base.extend<{ externalBrand: ExternalBrandFixture }>({

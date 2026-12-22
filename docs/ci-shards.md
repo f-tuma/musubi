@@ -17,6 +17,10 @@ Web jobs keep the existing Playwright configuration, fixtures and browser. Brows
 tests have no retries, so a test that fails once fails the job. They run two
 Playwright workers on any machine, which is what a four-core runner picks by itself.
 
+Judge a browser failure by a run inside a container of `scripts/ci.sh`. On the host,
+starting or stopping any container changes the network interfaces, and Chromium then
+fails open requests with `ERR_NETWORK_CHANGED`.
+
 ## Coverage and balancing
 
 The database inventory expands the existing `test:db` package scripts. Adding a
