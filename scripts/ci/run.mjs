@@ -144,7 +144,7 @@ export async function runCi({
         try {
           await checkOut(repo, sha, checkout, preparing);
           plan = await loadPlan(checkout, mode, notRun);
-          executor = await createExecutor({ checkout, mode, runDir, cacheDir: join(cacheDir, "shared"), sha, logDir, signal: preparing, postgresImage: plan.POSTGRES_IMAGE });
+          executor = await createExecutor({ checkout, mode, runDir, cacheDir: join(cacheDir, "shared"), sha, atOnce: AT_ONCE, logDir, signal: preparing, postgresImage: plan.POSTGRES_IMAGE });
         } catch (cause) {
           throw limit.aborted && !signal.aborted ? new Error(`The checkout and the tool image took more than ${PREPARE_MINUTES} minutes`, { cause }) : cause;
         }
