@@ -116,7 +116,7 @@ async function main() {
    * What the served deletion page shows for an answer of the confirm route:
    * its own script, run against the few DOM calls it makes.
    */
-  const pageLines = async (providers: unknown) => {
+  const pageLines = async (providers: unknown, unknown = false) => {
     const html = await (await realFetch(`${origin}/delete-account`)).text();
     const script = html.slice(html.indexOf("<script>") + 8, html.lastIndexOf("</script>"));
     type Node = { tag: string; text: string; href?: string; children: Node[]; hidden: boolean };
@@ -146,7 +146,7 @@ async function main() {
       getElementById: (id: string) => byId.get(id) ?? byId.set(id, node(id)).get(id)!,
     };
     const context = { document, location: { search: "" }, URLSearchParams, fetch: undefined } as Record<string, unknown>;
-    runInNewContext(`${script}\n;showProviders(${JSON.stringify(providers)});`, context);
+    runInNewContext(`${script}\n;${unknown ? "showUnknown()" : `showProviders(${JSON.stringify(providers)})`};`, context);
     const render = (item: Node): string =>
       item.tag === "a" ? `[${item.text}](${item.href})` : item.text + item.children.map(render).join("");
     const list = document.getElementById("providers");
@@ -229,6 +229,11 @@ async function main() {
       ]);
       // A provider name the page does not know, or markup in place of one, shows nothing.
       assert.deepEqual(await pageLines([{ provider: "<img src=x onerror=alert(1)>", outcome: "withdrawn" }]), []);
+
+      // When the server could not read the grants, the page names every provider.
+      assert.deepEqual(await pageLines([], true), [
+        "Musubi could not check its access at your providers. If you connected an account, remove Musubi there: [Google](https://myaccount.google.com/permissions) \u00b7 [Apple](https://account.apple.com) \u00b7 [Microsoft](https://account.live.com/consent/Manage)",
+      ]);
 
       // A repeated confirmation: the link is used up and no provider is asked again.
       const before = calls.length;
@@ -332,7 +337,9 @@ async function main() {
 
       calls.length = 0;
       const one = await post("/api/v1/connections/disconnect", { provider: "google", accountId: "google-one" }, person);
-      assert.equal(one.status, 200, await one.text());
+      const oneText = await one.text();
+      assert.equal(one.status, 200, oneText);
+      assert.deepEqual(JSON.parse(oneText), { providers: [{ provider: "google", outcome: "withdrawn" }] });
       // Withdrawn at Google with its own token; its credentials are gone here.
       assert.deepEqual(tokensSent(), ["oauth2.googleapis.com 1//refresh-one"]);
       assert.deepEqual((await stored("google-one")).filter(Boolean), []);
@@ -343,6 +350,8 @@ async function main() {
       calls.length = 0;
       const shared = await post("/api/v1/connections/disconnect", { provider: "google", accountId: "google-also-theirs" }, person);
       assert.equal(shared.status, 200);
+      // The person is told that the access stayed, and why.
+      assert.deepEqual(await shared.json(), { providers: [{ provider: "google", outcome: "shared" }] });
       assert.equal(calls.length, 0);
       assert.deepEqual((await stored("google-also-theirs")).filter(Boolean), ["1//refresh-theirs"]);
 
@@ -353,6 +362,7 @@ async function main() {
       calls.length = 0;
       const down = await post("/api/v1/connections/disconnect", { provider: "google", accountId: "google-two" }, person);
       assert.equal(down.status, 200);
+      assert.deepEqual(await down.json(), { providers: [{ provider: "google", outcome: "failed" }] });
       assert.equal(calls.length, 1);
       assert.deepEqual((await stored("google-two")).filter(Boolean), []);
 
@@ -360,8 +370,75 @@ async function main() {
       reply = () => new Response(null, { status: 200 });
       await link(person, "google", "google-legacy", { refresh: "1//refresh-legacy" });
       calls.length = 0;
-      assert.equal((await post("/api/v1/google/revoke", {}, person)).status, 200);
+      const legacy = await post("/api/v1/google/revoke", {}, person);
+      assert.equal(legacy.status, 200);
+      // Provider-wide: the account connected just now is withdrawn; the rows
+      // disconnected above hold nothing any more.
+      assert.equal(outcomes((await legacy.json()).providers).filter((entry) => entry === "google:withdrawn").length, 1);
       assert.deepEqual(tokensSent(), ["oauth2.googleapis.com 1//refresh-legacy"]);
+    }
+
+    // ── 6. Connected again before Google was asked: the grant stays ────────
+    {
+      const person = await makeUser();
+      watch = "";
+      await link(person, "credential", person);
+      await link(person, "google", "google-again", { refresh: "1//refresh-old", access: "ya29.access-old" });
+      // Google no longer knows the old refresh token. While that answer is on
+      // its way, the person connects the same Google account again.
+      reply = async (call) => {
+        if (call.body.get("token") === "1//refresh-old") {
+          await db.update(account).set({ refreshToken: "1//refresh-new" }).where(eq(account.accountId, "google-again"));
+          return Response.json({ error: "invalid_token" }, { status: 400 });
+        }
+        return new Response(null, { status: 200 });
+      };
+      calls.length = 0;
+      const response = await post("/api/v1/connections/disconnect", { provider: "google", accountId: "google-again" }, person);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { providers: [{ provider: "google", outcome: "reconnected" }] });
+      // The live access token was not sent: it would have ended the new connection.
+      assert.deepEqual(tokensSent(), ["oauth2.googleapis.com 1//refresh-old"]);
+    }
+
+    // ── 7. Nothing is sent after the limit ────────────────────────────────
+    {
+      const person = await makeUser();
+      watch = person;
+      await link(person, "google", "google-slow", { refresh: "1//refresh-slow", access: "ya29.access-slow" });
+      const started = Date.now();
+      const aborted: number[] = [];
+      // The first answer takes 4.5 s; the second call never answers. Without
+      // the shared limit it would be given a fresh 5 s and run until 9.5 s.
+      reply = (call, signal) =>
+        new Promise((resolve, reject) => {
+          let open = true;
+          signal?.addEventListener(
+            "abort",
+            () => {
+              // A request that was already answered has nothing left to abort.
+              if (open) aborted.push(Date.now() - started);
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+          if (call.body.get("token") === "1//refresh-slow") {
+            setTimeout(() => {
+              open = false;
+              resolve(Response.json({ error: "invalid_token" }, { status: 400 }));
+            }, 4_500);
+          }
+        });
+      calls.length = 0;
+      const response = await confirm(await deletionToken(person));
+      const waited = Date.now() - started;
+      assert.equal(response.status, 200);
+      // Cut off before it was complete, so it is not reported as done.
+      assert.deepEqual(outcomes((await response.json()).providers), ["google:failed"]);
+      assert.equal(calls.length, 2);
+      assert.equal(aborted.length, 1, "the open request is aborted, not left running");
+      assert.ok(aborted[0] < 8_400, `aborted after ${aborted[0]} ms`);
+      assert.ok(waited < 8_600, `answered after ${waited} ms`);
     }
   } finally {
     globalThis.fetch = realFetch;

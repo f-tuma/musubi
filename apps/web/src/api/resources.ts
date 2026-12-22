@@ -527,6 +527,8 @@ export function disconnectAccount(input: {
   return apiRequest("/api/v1/users/connections/disconnect", {
     body: input,
     method: "POST",
+    // `{ providers: [{ provider, outcome }] }`; a server from before that
+    // answers with plain text, so the shape is read leniently by the caller.
     responseSchema: z.unknown(),
   });
 }

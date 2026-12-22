@@ -86,9 +86,11 @@ export async function handlerDisconnectAccount(req: Request, res: Response) {
 
   // Local state is gone. Now the provider is asked, within a fixed time. A
   // grant that a row of another user here still uses is left in place.
-  await withdrawProviderGrants(grants, "disconnected");
+  // The person is told what happened, so that access left at the provider
+  // does not go unnoticed.
+  const providers = await withdrawProviderGrants(grants, "disconnected");
 
-  res.sendStatus(200);
+  res.status(200).json({ providers });
 }
 
 // Opt ONE external calendar out of sync without disconnecting its account: the

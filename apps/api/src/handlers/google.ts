@@ -13,9 +13,9 @@ export async function handlerRevokeGoogle(req: Request, res: Response) {
   // Legacy endpoint has no accountId and is intentionally provider-wide.
   const grants = await collectProviderGrants(req.user!.id, { provider: "google" }).catch(() => []);
   await cleanProviderOAuthTokens(req.user!.id, "google");
-  await withdrawProviderGrants(grants, "disconnected");
+  const providers = await withdrawProviderGrants(grants, "disconnected");
 
-  res.sendStatus(200);
+  res.status(200).json({ providers });
 }
 
 export async function handlerGetGoogleCalendars(req: Request, res: Response) {

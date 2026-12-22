@@ -4,13 +4,13 @@ import { useSettingsStore } from "@/store/useSettingsStore";
 import CreateCalendarModal from "@/components/calendar/CreateCalendarModal";
 import SyncCalendarModal from "@/components/calendar/SyncCalendarModal";
 import { colors, styles } from "@/constants/theme";
-import { Calendar, providerFlavor } from "@musubi/types";
+import { Calendar, providerAccessLeft, providerFlavor } from "@musubi/types";
 import { useApi } from "@/services/api";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { useEventsStore } from "@/store/useEventsStore";
 import { Feather } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
-import { Alert, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Alert, Linking, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useRefreshData } from "@/hooks/useRefreshData";
 import { Btn } from "@/components/ui/Btn";
 import { Empty } from "@/components/ui/Empty";
@@ -123,7 +123,22 @@ export default function CalendarsTab() {
         confirmLabel: "Disconnect",
       },
       async () => {
-        try { await api.disconnectAccount(provider, accountId); await onRefresh(); }
+        try {
+          const left = providerAccessLeft(await api.disconnectAccount(provider, accountId));
+          await onRefresh();
+          // The account is gone from Musubi, but the provider did not confirm
+          // the end of Musubi's access: say so, with the place to remove it.
+          if (left) {
+            Alert.alert(
+              `Musubi still has access at ${left.name}`,
+              `${label} is disconnected. To end Musubi's access at ${left.name} as well, remove it in your ${left.name} account.`,
+              [
+                ...left.links.map((link) => ({ text: link.label, onPress: () => void Linking.openURL(link.href) })),
+                { text: "Not now", style: "cancel" as const },
+              ],
+            );
+          }
+        }
         catch (e) { console.error(e); warn(); Alert.alert("Could not disconnect", userFacingError(e)); }
       },
     );

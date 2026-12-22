@@ -58,7 +58,7 @@ const PROVIDER_RESULT_SCRIPT = `
     var DONE={withdrawn:1,already_invalid:1};
     function providerLine(key,outcomes){
       var info=PROVIDERS[key];if(!info)return null;
-      var done=0,shared=0;outcomes.forEach(function(o){if(DONE[o])done++;if(o==='shared')shared++});
+      var done=0,shared=0;outcomes.forEach(function(o){if(DONE[o])done++;if(o==='shared'||o==='reconnected')shared++});
       var li=document.createElement('li'),text;
       if(done===outcomes.length){li.textContent=info.name+': Musubi\u2019s access has been withdrawn.';return li}
       if(key==='microsoft')text='Microsoft does not let an app withdraw its own access. Remove Musubi here: ';
@@ -71,6 +71,15 @@ const PROVIDER_RESULT_SCRIPT = `
         var a=document.createElement('a');a.href=link[1];a.textContent=link[0];a.rel='noopener noreferrer';a.target='_blank';li.appendChild(a);
       });
       return li;
+    }
+    function showUnknown(){
+      var ul=document.getElementById('providers'),li=document.createElement('li');
+      li.appendChild(document.createTextNode('Musubi could not check its access at your providers. If you connected an account, remove Musubi there: '));
+      ['google','apple','microsoft'].forEach(function(key,i){
+        if(i)li.appendChild(document.createTextNode(' \u00b7 '));
+        var a=document.createElement('a');a.href=PROVIDERS[key].links[0][1];a.textContent=PROVIDERS[key].name;a.rel='noopener noreferrer';a.target='_blank';li.appendChild(a);
+      });
+      ul.appendChild(li);document.getElementById('access').classList.remove('hidden');
     }
     function showProviders(list){
       var by={};list.forEach(function(e){if(e&&typeof e.provider==='string'&&typeof e.outcome==='string'&&Object.prototype.hasOwnProperty.call(PROVIDERS,e.provider))(by[e.provider]=by[e.provider]||[]).push(e.outcome)});
@@ -126,7 +135,7 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
         <li>Shared calendar access for everyone you invited</li>
         <li>Connected external calendar credentials</li>
       </ul>
-      <p style="margin:12px 0 0;color:var(--muted)">Musubi also withdraws its access to your Google and Apple accounts where they allow it. If another Musubi server is connected to the same Google account through the same Google app, it loses that access too and has to be connected again.</p>
+      <p style="margin:12px 0 0;color:var(--muted)">Musubi also withdraws its access at Google, and at Apple if you signed in with Apple on the web. If another Musubi server is connected to the same Google account through the same Google app, it loses that access too and has to be connected again.</p>
     </div>
     <p class="err hidden" id="err" role="alert"></p>
     <button class="danger" id="go" type="button">Delete my account permanently</button>
@@ -148,7 +157,7 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
         var r=await fetch('/api/v1/users/delete/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token})});
         if(!r.ok){var d=await r.json().catch(function(){return{}});throw new Error(d.error||'Something went wrong. Please try again.')}
         var result=await r.json().catch(function(){return{}});
-        showProviders(Array.isArray(result.providers)?result.providers:[]);
+        if(result.providersUnknown)showUnknown();else showProviders(Array.isArray(result.providers)?result.providers:[]);
         document.getElementById('lead').classList.add('hidden');document.getElementById('warn').classList.add('hidden');go.classList.add('hidden');document.getElementById('done').classList.remove('hidden');
       }catch(x){fail(x.message||'Something went wrong.');go.disabled=false;go.textContent='Delete my account permanently'}
     });`;

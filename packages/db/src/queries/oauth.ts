@@ -333,3 +333,20 @@ export async function getProviderGrantRows(userID: string, onlyProvider?: string
     ))
     .orderBy(account.id);
 }
+
+/**
+ * Whether any row on this server holds a token for this provider account
+ * right now. Asked after a person's own credentials were removed: a hit then
+ * means a connection made since, or one of another user.
+ */
+export async function providerAccountHasGrant(provider: string, accountID: string) {
+  const [row] = await db.select({ id: account.id })
+    .from(account)
+    .where(and(
+      eq(account.providerId, provider),
+      eq(account.accountId, accountID),
+      sql`(coalesce(length(${account.refreshToken}), 0) > 0 or coalesce(length(${account.accessToken}), 0) > 0)`,
+    ))
+    .limit(1);
+  return Boolean(row);
+}

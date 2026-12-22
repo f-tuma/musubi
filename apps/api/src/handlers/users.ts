@@ -49,6 +49,7 @@ export async function handlerConfirmDeleteUser(req: Request, res: Response) {
   }
 
   let grants: ProviderGrant[] = [];
+  let providersUnknown = false;
   await withMediaLock(avatarKey(pending.value), async () => {
     const record =
       await ctx.internalAdapter.consumeVerificationValue(identifier);
@@ -64,6 +65,7 @@ export async function handlerConfirmDeleteUser(req: Request, res: Response) {
     try {
       grants = await collectProviderGrants(userId);
     } catch {
+      providersUnknown = true;
       logger.warn("provider_access.collect_failed", { reason: "account_deleted" });
     }
     await ctx.internalAdapter.deleteUser(userId);
@@ -80,7 +82,9 @@ export async function handlerConfirmDeleteUser(req: Request, res: Response) {
   // The data is gone. Only now are the providers asked, within a fixed time,
   // and the page is told what happened at each.
   const providers = await withdrawProviderGrants(grants, "account_deleted");
-  res.status(200).json({ providers });
+  // `providersUnknown`: the grants could not be read, so the page tells the
+  // person to check each provider themselves.
+  res.status(200).json(providersUnknown ? { providers, providersUnknown } : { providers });
 }
 
 // Validation here is the trust boundary: size cap + magic bytes.
