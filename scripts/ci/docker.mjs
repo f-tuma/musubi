@@ -15,6 +15,7 @@ import { exec, firstLine } from "./host.mjs";
 
 const REPO_LABEL = "musubi-ci.repo=musubi";
 const RUN_LABEL = "musubi-ci.run";
+const CLEAN_UP_MS = 5 * 60_000;
 const DOCKER_SOCKET = "/var/run/docker.sock";
 const SMOKE_IMAGE = /^musubi-(?:api|web|docs):smoke-(\d+-\d+)$/;
 const lines = text => text.split("\n").filter(Boolean);
@@ -24,19 +25,20 @@ const docker = (args, options) => exec("docker", args, options);
 export const copyTree = (from, to, signal) => exec("cp", ["-a", "--reflink=auto", from, to], { signal });
 
 // Tests leave read-only directories behind, which rm refuses to empty.
-export async function removeTree(path) {
-  const removed = await exec("rm", ["-rf", path], { check: false });
+export async function removeTree(path, signal) {
+  const removed = await exec("rm", ["-rf", path], { signal, check: false });
   if (removed.code === 0) return;
-  await exec("chmod", ["-R", "u+rwX", path]);
-  await exec("rm", ["-rf", path]);
+  await exec("chmod", ["-R", "u+rwX", path], { signal });
+  await exec("rm", ["-rf", path], { signal });
 }
 
 async function removeRun(runId) {
-  const containers = lines((await docker(["ps", "-aq", "--filter", `label=${RUN_LABEL}=${runId}`])).stdout);
-  if (containers.length) await docker(["rm", "--force", "--volumes", ...containers]);
-  const images = lines((await docker(["images", "--format", "{{.Repository}}:{{.Tag}}"])).stdout);
+  const signal = AbortSignal.timeout(CLEAN_UP_MS);
+  const containers = lines((await docker(["ps", "-aq", "--filter", `label=${RUN_LABEL}=${runId}`], { signal })).stdout);
+  if (containers.length) await docker(["rm", "--force", "--volumes", ...containers], { signal });
+  const images = lines((await docker(["images", "--format", "{{.Repository}}:{{.Tag}}"], { signal })).stdout);
   const own = images.filter(image => SMOKE_IMAGE.exec(image)?.[1] === runId);
-  if (own.length) await docker(["image", "rm", ...own]);
+  if (own.length) await docker(["image", "rm", ...own], { signal });
 }
 
 // Removes what runs that were killed outright left in Docker.
@@ -115,15 +117,15 @@ export async function createDockerExecutor({ checkout, runId, runDir, cacheDir, 
     const own = ["--label", `musubi-ci.job=${job.id}`];
     const logs = join(logDir, job.id);
     let order = 0;
-    const close = async ({ failed }) => {
-      const containers = lines((await docker(["ps", "-aq", "--filter", `label=${RUN_LABEL}=${runId}`, "--filter", `label=musubi-ci.job=${job.id}`])).stdout);
-      if (containers.length) await docker(["rm", "--force", "--volumes", ...containers]);
+    const close = async ({ failed, signal: closing }) => {
+      const containers = lines((await docker(["ps", "-aq", "--filter", `label=${RUN_LABEL}=${runId}`, "--filter", `label=musubi-ci.job=${job.id}`], { signal: closing })).stdout);
+      if (containers.length) await docker(["rm", "--force", "--volumes", ...containers], { signal: closing });
       for (const path of [...(job.evidence ?? []), ...(failed ? job.failureEvidence ?? [] : [])]) {
         if (!existsSync(join(directory, path))) continue;
         await mkdir(dirname(join(logs, "evidence", path)), { recursive: true });
         await cp(join(directory, path), join(logs, "evidence", path), { recursive: true });
       }
-      await inTurn(() => removeTree(directory));
+      await inTurn(() => removeTree(directory, closing));
     };
     try {
       await mkdir(logs, { recursive: true });
@@ -147,7 +149,7 @@ export async function createDockerExecutor({ checkout, runId, runDir, cacheDir, 
       args.push(...Object.entries(variables).flatMap(([key, value]) => ["-e", `${key}=${value}`]), image, "sleep", "infinity");
       await docker(args, { signal: limit });
     } catch (error) {
-      await close({ failed: true });
+      await close({ failed: true, signal: AbortSignal.timeout(CLEAN_UP_MS) });
       throw error;
     }
     return {

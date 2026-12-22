@@ -4,9 +4,14 @@
 // Guarantees: every step of every job ends up in the outcome; a step is
 // `passed` only when its command exited 0; a failure stops only the steps that
 // need it; a step that could not start is `blocked`, which fails the run.
+// Nothing waits for ever: a step that exceeds its `minutes` fails and ends its
+// job, which removes the job's containers with every process in them, and
+// opening and closing a job have limits too.
 
 export const RESULTS = Object.freeze({ passed: "passed", failed: "failed", blocked: "blocked", notRun: "not-run" });
 
+const OPEN_MINUTES = 10, CLOSE_MINUTES = 5;
+const timeLimit = minutes => AbortSignal.timeout(minutes * 60_000);
 const needsRunning = job => job.steps.some(step => !step.notRun);
 const outcome = (job, step, result, seconds = 0, reason = "", log = null) =>
   ({ job: job.name, name: step.name, id: [step.id, ...step.args].join(" "), result, seconds, reason, log });
@@ -25,9 +30,10 @@ export function validatePlan(jobs, budget) {
     const steps = new Set();
     for (const step of job.steps) {
       for (const need of step.needs) if (!steps.has(need)) throw new Error(`${job.id}/${step.id} needs ${need}, which is not an earlier step`);
+      if (!step.notRun && !(step.minutes > 0)) throw new Error(`${job.id}/${step.id} has no time limit`);
       steps.add(step.id);
     }
-    if (needsRunning(job) && !(job.cpus <= budget.cpus && job.memoryGb <= budget.memoryGb && job.minutes > 0)) {
+    if (needsRunning(job) && !(job.cpus <= budget.cpus && job.memoryGb <= budget.memoryGb)) {
       throw new Error(`${job.id} does not fit the budget of ${budget.cpus} CPUs and ${budget.memoryGb} GB`);
     }
   }
@@ -37,11 +43,9 @@ export function validatePlan(jobs, budget) {
 async function runSteps(job, open, signal) {
   const results = [];
   const passed = new Set();
-  const deadline = AbortSignal.timeout(job.minutes * 60_000);
-  const limit = AbortSignal.any([signal, deadline]);
-  let session = null, unavailable = "";
+  let session = null, unavailable = "", hung = "";
   try {
-    session = await open(job, limit);
+    session = await open(job, AbortSignal.any([signal, timeLimit(OPEN_MINUTES)]));
   } catch (error) {
     unavailable = `the job could not start: ${error.message}`;
   }
@@ -49,25 +53,29 @@ async function runSteps(job, open, signal) {
     const missing = step.needs.find(need => !passed.has(need));
     if (step.notRun) results.push(outcome(job, step, RESULTS.notRun, 0, step.notRun));
     else if (unavailable) results.push(outcome(job, step, RESULTS.blocked, 0, unavailable));
-    else if (deadline.aborted) results.push(outcome(job, step, RESULTS.blocked, 0, `the job ran out of its ${job.minutes} minutes`));
+    else if (hung) results.push(outcome(job, step, RESULTS.blocked, 0, `"${hung}" hung, which ended the job`));
     else if (missing) results.push(outcome(job, step, RESULTS.blocked, 0, `needs "${missing}", which did not pass`));
     else {
       const start = performance.now();
+      const limit = timeLimit(step.minutes);
       let reason, log = null;
       try {
-        const end = await session.step(step, limit);
+        const end = await session.step(step, AbortSignal.any([signal, limit]));
         log = end.log;
         reason = end.code === 0 ? "" : `exit ${end.code}`;
       } catch (error) {
         reason = error.message;
       }
-      if (deadline.aborted) reason = `stopped after the job's ${job.minutes} minutes`;
+      if (limit.aborted && !signal.aborted) {
+        reason = `stopped: still running after ${step.minutes} minutes`;
+        hung = step.id;
+      }
       const seconds = (performance.now() - start) / 1000;
       if (!reason) passed.add(step.id);
       results.push(outcome(job, step, reason ? RESULTS.failed : RESULTS.passed, seconds, reason, log));
     }
   }
-  await session?.close({ failed: results.some(({ result }) => result === RESULTS.failed) });
+  await session?.close({ failed: results.some(({ result }) => result === RESULTS.failed), signal: timeLimit(CLOSE_MINUTES) });
   return results;
 }
 

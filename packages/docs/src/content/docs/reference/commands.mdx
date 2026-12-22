@@ -146,7 +146,8 @@ Android SDK. The commands live in `scripts/ci/steps.sh`; the workflows call the
 same ones, so change a check there and nowhere else.
 
 It tests a commit in a clean checkout and refuses a dirty tree. Every step runs
-even after a failure. A full run waits for its turn on the machine through
+even after a failure; a step that exceeds its time limit is killed and fails.
+A full run waits for its turn on the machine through
 the `heavy` command and refuses to start without it; `--fast` does not need it.
 
 | Exit code | Meaning |

@@ -16,14 +16,14 @@ import { EXIT } from "./result.mjs";
 import { runCi } from "./run.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const step = (id, extra = {}) => ({ id, args: [], name: id, needs: [], fast: false, ...extra });
-const job = (id, steps, extra = {}) => ({ id, name: `Job ${id}`, cpus: 2, memoryGb: 2, minutes: 1, steps, ...extra });
+const step = (id, extra = {}) => ({ id, args: [], name: id, needs: [], fast: false, minutes: 1, ...extra });
+const job = (id, steps, extra = {}) => ({ id, name: `Job ${id}`, cpus: 2, memoryGb: 2, steps, ...extra });
 
 const STEPS = `
 step_install() { echo installed > installed.txt; }
 step_ok() { test -f installed.txt; echo fine; }
 step_bad() { echo broken; return 7; }
-step_hang() { echo hanging > "$MARKER"; sleep 300; }
+step_hang() { echo "$BASHPID" > "$MARKER"; sleep 300; }
 run_step() { local name="step_$1"; shift; cd "$GITHUB_WORKSPACE"; "$name" "$@"; }
 `;
 
@@ -95,15 +95,26 @@ test("a step that cannot run here is NOT RUN and the run is not a pass", async t
   assert.match(output, /NOT RUN on this machine, so unproven:\n- Job a \/ bad: needs a Mac/);
 });
 
-test("a job that cannot start or runs out of time fails the run", async t => {
-  const f = fixture(t, [job("a", [step("ok")]), job("b", [step("hang"), step("ok")], { minutes: 0.005 })]);
+test("a job that cannot start fails the run", async t => {
+  const f = fixture(t, [job("a", [step("ok")]), job("b", [step("ok")])]);
   const executor = localExecutor(f.marker);
   const { code } = await run(f, [], { createExecutor: async context => {
     const real = await executor(context);
     return { ...real, open: async opened => { if (opened.id === "a") throw new Error("no machine"); return real.open(opened); } };
   } });
   assert.equal(code, EXIT.failed);
-  assert.deepEqual(stepsOf(resultOf(f)), { "Job install/install": "passed", "Job a/ok": "blocked", "Job b/hang": "failed", "Job b/ok": "blocked" });
+  assert.deepEqual(stepsOf(resultOf(f)), { "Job install/install": "passed", "Job a/ok": "blocked", "Job b/ok": "passed" });
+});
+
+test("a step that hangs is killed and fails, and the machine is given back", async t => {
+  const f = fixture(t, [job("a", [step("hang", { minutes: 0.01 }), step("ok")]), job("b", [step("ok")])]);
+  assert.equal((await run(f)).code, EXIT.failed);
+  assert.deepEqual(stepsOf(resultOf(f)), { "Job install/install": "passed", "Job a/hang": "failed", "Job a/ok": "blocked", "Job b/ok": "passed" });
+  assert.match(resultOf(f).steps.find(({ name }) => name === "hang").reason, /still running after 0\.01 minutes/);
+  const [pid] = readFileSync(f.marker, "utf8").split("\n");
+  assert.equal(existsSync(`/proc/${pid}`), false, "the hanging process");
+  execFileSync("flock", ["--nonblock", join(f.root, "lock"), "true"]);
+  assert.deepEqual(leftovers(f), []);
 });
 
 test("a failed installation blocks every other step", async t => {

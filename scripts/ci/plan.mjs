@@ -3,8 +3,9 @@
 // a workflow and this plan stop agreeing.
 //
 // `cpus` and `memoryGb` cap a job's container and are what the scheduler adds
-// up. `minutes` stops a job that hangs. Steps run in order even after a
-// failure, except those that `need` a step that did not pass.
+// up. Steps run in order even after a failure, except those that `need` a step
+// that did not pass. A step's `minutes`, 5 unless it says otherwise, are at
+// least twice what it normally takes; a step that exceeds them has hung.
 // `fast` steps are the seconds-long ones that `--fast` runs.
 
 // `evidence` is kept with the logs, `failureEvidence` only when the job failed;
@@ -16,16 +17,16 @@ export const POSTGRES_IMAGE = "postgres:17-alpine";
 export const install = {
   id: "install",
   name: "Dependencies",
-  install: true, cpus: 4, memoryGb: 6, minutes: 15,
-  steps: [{ id: "install", args: [], name: "pnpm install --frozen-lockfile", needs: [] }],
+  install: true, cpus: 4, memoryGb: 6,
+  steps: [{ id: "install", args: [], name: "pnpm install --frozen-lockfile", needs: [], minutes: 15 }],
 };
 
 const step = (id, name, options = {}) => {
   const [command, ...args] = id.split(" ");
-  return { id: command, args, name, needs: [], fast: false, ...options };
+  return { id: command, args, name, needs: [], fast: false, minutes: 5, ...options };
 };
 const fast = { fast: true };
-const browser = step("browser", "Install pinned Playwright Chromium");
+const browser = step("browser", "Install pinned Playwright Chromium", { minutes: 10 });
 const CONFORMANCE_EVIDENCE = [
   "sync-alpha/package-receipt.json",
   "sync-alpha-deterministic.json", "sync-alpha-deterministic.json.conformance.json",
@@ -37,32 +38,32 @@ const SHARDS = [1, 2, 3, 4];
 const databaseJob = shard => ({
   id: `integration-${shard}`,
   name: `Database integration (${shard}/4)`,
-  cpus: 2, memoryGb: 4, minutes: shard === 1 ? 30 : 20, postgres: true,
+  cpus: 2, memoryGb: 4, postgres: true,
   evidence: ["temp/ci-db", ...(shard === 1 ? CONFORMANCE_EVIDENCE : [])],
   steps: [
     step("db-migrate", "Apply migrations to an empty database"),
     step("shard-planner", "Shard planner tests", shard === 1 ? fast : {}),
-    step(`db-shard ${shard}/4`, "Database suites", { needs: ["db-migrate"] }),
-    ...(shard === 1 ? [step("conformance", "Frozen standalone candidate and installed conformance", { needs: ["db-migrate"] })] : []),
+    step(`db-shard ${shard}/4`, "Database suites", { needs: ["db-migrate"], minutes: 25 }),
+    ...(shard === 1 ? [step("conformance", "Frozen standalone candidate and installed conformance", { needs: ["db-migrate"], minutes: 25 })] : []),
   ],
 });
 
 const webJob = shard => ({
   id: `e2e-${shard}`,
   name: `Web end-to-end (${shard}/4)`,
-  cpus: 3, memoryGb: 5, minutes: 30, evidence: ["temp/ci-web"], failureEvidence: ["checkout/apps/web/test-results"],
+  cpus: 3, memoryGb: 5, evidence: ["temp/ci-web"], failureEvidence: ["checkout/apps/web/test-results"],
   steps: [
     browser,
     step("shard-planner", "Shard planner tests"),
-    step(`web-shard ${shard}/4`, "Playwright tests", { needs: ["browser"] }),
+    step(`web-shard ${shard}/4`, "Playwright tests", { needs: ["browser"], minutes: 25 }),
   ],
 });
 
 const imageJob = (id, label, dockerfile) => ({
   id: `docker-${id}`,
   name: `Build ${label} image`,
-  cpus: 2, memoryGb: 2, minutes: 20, docker: true, dependencies: false,
-  steps: [step(`image ${id} ${dockerfile}`, `Build ${dockerfile} for linux/amd64`)],
+  cpus: 2, memoryGb: 2, docker: true, dependencies: false,
+  steps: [step(`image ${id} ${dockerfile}`, `Build ${dockerfile} for linux/amd64`, { minutes: 15 })],
 });
 
 const NO_ARM = "needs a native ARM64 machine: this one is x86-64 without emulation, and QEMU crashes during `pnpm deploy`";
@@ -79,12 +80,12 @@ export const jobs = [
   {
     id: "android-system-bars",
     name: "Android system bars",
-    cpus: 4, memoryGb: 10, minutes: 25, android: true,
+    cpus: 4, memoryGb: 10, android: true,
     evidence: ["temp/android-ci", "checkout/apps/client/android/build/reports/profile", "checkout/apps/client/android/app/build/reports/musubi-system-bars.json"],
     steps: [
       step("android-scanner", "Verify artifact scanner and native cutout compatibility", fast),
       step("android-prebuild", "Generate Android project"),
-      step("android-build", "Build native APK and AAB with system bar verification", { needs: ["android-prebuild"] }),
+      step("android-build", "Build native APK and AAB with system bar verification", { needs: ["android-prebuild"], minutes: 35 }),
       step("android-dex", "Verify shipped DEX", { needs: ["android-build"] }),
     ],
   },
@@ -92,9 +93,9 @@ export const jobs = [
   {
     id: "verify",
     name: "Typecheck, test, lint, docs, and migrations",
-    cpus: 4, memoryGb: 8, minutes: 30,
+    cpus: 4, memoryGb: 8,
     steps: [
-      step("check", "pnpm check"),
+      step("check", "pnpm check", { minutes: 25 }),
       step("migrations-committed", "Verify generated migrations are committed"),
     ],
   },
@@ -105,7 +106,7 @@ export const jobs = [
   {
     id: "web-smoke",
     name: "Web production container boots in Chromium",
-    cpus: 2, memoryGb: 4, minutes: 10, docker: true, needs: ["docker-web"],
+    cpus: 2, memoryGb: 4, docker: true, needs: ["docker-web"],
     failureEvidence: ["checkout/apps/web/test-results"],
     steps: [
       browser,
@@ -117,7 +118,7 @@ export const jobs = [
   {
     id: "smoke",
     name: "API container boots and serves",
-    cpus: 1, memoryGb: 2, minutes: 10, docker: true, postgres: true, dependencies: false, needs: ["docker-api"],
+    cpus: 1, memoryGb: 2, docker: true, postgres: true, dependencies: false, needs: ["docker-api"],
     steps: [
       step("api-start", "Start the API"),
       step("api-healthy", "Wait for the container to report healthy", { needs: ["api-start"] }),
@@ -128,19 +129,19 @@ export const jobs = [
   {
     id: "storybook",
     name: "Component interaction and accessibility",
-    cpus: 3, memoryGb: 5, minutes: 20,
-    steps: [browser, step("storybook", "Storybook tests", { needs: ["browser"] })],
+    cpus: 3, memoryGb: 5,
+    steps: [browser, step("storybook", "Storybook tests", { needs: ["browser"], minutes: 10 })],
   },
   {
     id: "bundle",
     name: "Client bundle secret scan",
-    cpus: 2, memoryGb: 4, minutes: 15,
+    cpus: 2, memoryGb: 4,
     steps: [step("bundle-scan", "Build with canaries and scan")],
   },
   {
     id: "observability",
     name: "Observability",
-    cpus: 1, memoryGb: 2, minutes: 10, docker: true,
+    cpus: 1, memoryGb: 2, docker: true,
     steps: [
       step("metrics", "Metrics read by dashboards and alerts still exist", fast),
       step("logs", "Logs stay parseable and redact credentials", fast),
@@ -151,7 +152,7 @@ export const jobs = [
   {
     id: "compat",
     name: "Old client compatibility",
-    cpus: 2, memoryGb: 3, minutes: 10,
+    cpus: 2, memoryGb: 3,
     steps: [
       step("compat-wire", "Wire contract", fast),
       step("compat-routes", "Route contract", fast),
@@ -163,7 +164,7 @@ export const jobs = [
   {
     id: "ios-widgets",
     name: "WidgetKit and iOS bridge",
-    cpus: 2, memoryGb: 3, minutes: 10,
+    cpus: 2, memoryGb: 3,
     steps: [
       step("apple-toolchain", "Verify Apple toolchain", { notRun: NO_XCODE }),
       step("ios-storage", "Native storage and action invariants", { notRun: `${NO_XCODE}: the widget store uses App Group containers and NSFileCoordinator, which Linux Foundation lacks` }),
