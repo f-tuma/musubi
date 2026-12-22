@@ -120,8 +120,8 @@ export async function createDockerExecutor({ checkout, mode, runDir, cacheDir, s
     let order = 0;
     const close = async closing => {
       await removeContainers(own, closing);
-      free.push(cpus);
       for (const release of held) await release(closing);
+      free.push(cpus);
       for (const path of (job.evidence ?? []).filter(path => existsSync(join(directory, path)))) {
         await mkdir(dirname(join(logs, "evidence", path)), { recursive: true });
         await cp(join(directory, path), join(logs, "evidence", path), { recursive: true });

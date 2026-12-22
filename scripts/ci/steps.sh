@@ -309,9 +309,10 @@ step_radicale_round_trip() {
     return 1
   fi
   api_log=$(mktemp)
-  pnpm --filter @musubi/api exec tsx src/index.ts > "$api_log" 2>&1 &
+  # One process, so that stopping it leaves nothing on the port.
+  (cd apps/api && exec node --import tsx src/index.ts) > "$api_log" 2>&1 &
   api_pid=$!
-  trap 'status=$?; kill "$api_pid" 2> /dev/null || true; [ "$status" -eq 0 ] || cat "$api_log"; rm -f "$api_log"' EXIT
+  trap 'status=$?; kill "$api_pid" 2> /dev/null || true; wait "$api_pid" || true; [ "$status" -eq 0 ] || cat "$api_log"; rm -f "$api_log"' EXIT
   for _ in $(seq 1 60); do
     ! curl -fs --max-time 5 -o /dev/null "$health" || break
     kill -0 "$api_pid"
