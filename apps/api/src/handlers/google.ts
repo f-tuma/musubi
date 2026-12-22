@@ -1,9 +1,8 @@
-import { cleanProviderOAuthTokens, getOAuthRefreshToken, oauthConnectionCheck } from "@musubi/db";
+import { cleanProviderOAuthTokens, oauthConnectionCheck } from "@musubi/db";
 import { BadRequestError } from "@musubi/types";
 import type { Request, Response } from "express";
 import { syncUser } from "../sync/engine";
-import { revokeGoogleToken } from "../sync/oauth";
-import { decryptToken } from "../tokenCrypto";
+import { collectProviderGrants, withdrawProviderGrants } from "../provider_access";
 
 export async function handlerCheckGoogleStatus(req: Request, res: Response) {
   const result = await oauthConnectionCheck(req.user!.id, "google");
@@ -11,11 +10,10 @@ export async function handlerCheckGoogleStatus(req: Request, res: Response) {
 }
 
 export async function handlerRevokeGoogle(req: Request, res: Response) {
-  const refreshToken = await decryptToken(await getOAuthRefreshToken(req.user!.id, "google"));
-  if (refreshToken) await revokeGoogleToken(refreshToken);
-
   // Legacy endpoint has no accountId and is intentionally provider-wide.
+  const grants = await collectProviderGrants(req.user!.id, { provider: "google" }).catch(() => []);
   await cleanProviderOAuthTokens(req.user!.id, "google");
+  await withdrawProviderGrants(grants, "disconnected");
 
   res.sendStatus(200);
 }

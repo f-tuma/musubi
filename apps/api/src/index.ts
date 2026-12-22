@@ -153,6 +153,7 @@ import { monitored, nonOverlapping } from "./scheduling";
 import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground } from "./sync/background";
 import { acquireApiSingletonLock } from "./singleton";
 import { trustPrivateProxies } from "./middleware/proxy";
+import { registerAccountDeletionWithdrawal } from "./provider_access";
 
 const app = express();
 // Only infrastructure addresses may supply X-Forwarded-For. Direct public
@@ -184,6 +185,9 @@ function originsFor(path: string) {
     ? [...allowedOrigins, APPLE_FORM_POST_ORIGIN]
     : allowedOrigins;
 }
+
+// Better Auth's own account-deletion route withdraws provider access too.
+registerAccountDeletionWithdrawal();
 
 // ── Middleware ────────────────────────────────────────────────────────────────
 
