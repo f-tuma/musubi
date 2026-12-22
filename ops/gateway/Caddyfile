@@ -70,6 +70,7 @@
 	# Keep its response uncacheable even if an upstream static policy changes.
 	# External CDN rules must also respect this path's origin policy.
 	handle /app/sw.js {
+		header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy {env.WEB_UPSTREAM} {
 			header_down Cache-Control "no-store, no-cache, must-revalidate"
 			header_down CDN-Cache-Control "no-store"
@@ -91,6 +92,12 @@
 	@webclient path /app /app/* /login /login/ /invite/* /healthz /healthz/ /favicon.svg /assets/* /_serverFn/*
 	handle @webclient {
 		reverse_proxy {env.WEB_UPSTREAM}
+		# The app, the sign-in page and invitation links are not for search
+		# engines, and an invitation address is itself the credential. A
+		# robots.txt Disallow does not keep a linked address out of an index;
+		# this header on the response does. The API sends the same header for
+		# everything it serves, so only the marketing site below is indexable.
+		header X-Robots-Tag "noindex, nofollow"
 	}
 
 	# Everything left over, which is `/` and whatever a marketing site puts

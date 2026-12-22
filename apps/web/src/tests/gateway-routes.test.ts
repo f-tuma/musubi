@@ -91,6 +91,24 @@ describe("gateway routes", () => {
       expect(source).toContain(`handle /.well-known/${route} {\n\t\treverse_proxy {env.API_UPSTREAM}`);
   });
 
+  it("keeps the app, sign-in and invitation links out of search indexes, and only those", () => {
+    const source = readFileSync(CADDYFILE, "utf8");
+    const noindex = 'header X-Robots-Tag "noindex, nofollow"';
+    const block = (start: string) => {
+      const from = source.indexOf(start);
+      expect(from).toBeGreaterThan(-1);
+      return source.slice(from, source.indexOf("\n\t}", from));
+    };
+    expect(block("handle @webclient {")).toContain(noindex);
+    expect(block("handle /app/sw.js {")).toContain(noindex);
+    // The marketing site decides its own indexing, page by page.
+    const marketing = source.slice(source.lastIndexOf("\thandle {"));
+    expect(marketing).toContain("reverse_proxy {env.MARKETING_UPSTREAM}");
+    expect(marketing).not.toContain("X-Robots-Tag");
+    // Not in the site-wide header block either, which the marketing site shares.
+    expect(block("\theader {")).not.toContain("X-Robots-Tag");
+  });
+
   it("keeps the mutable worker outside upstream asset cache policy", () => {
     const source = readFileSync(CADDYFILE, "utf8");
     const worker = source.indexOf("handle /app/sw.js {");
