@@ -172,9 +172,13 @@ for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     `);
     const child = spawn(process.execPath, [driver], { stdio: ["ignore", "pipe", "pipe"] });
     const closed = once(child, "close");
-    for await (const line of createInterface({ input: child.stdout })) if (line.startsWith("Got the lock")) break;
-    child.kill(signal);
+    const output = [];
+    for await (const line of createInterface({ input: child.stdout })) {
+      output.push(line);
+      if (line.startsWith("Got the lock")) child.kill(signal);
+    }
     assert.deepEqual(await closed, [status, null]);
+    assert.doesNotMatch(output.join("\n"), /Job a/, "a step cut short gets no verdict");
     assert.equal(existsSync(join(f.options.stateDir, `${sha}.json`)), false);
     assert.equal(readFileSync(join(f.options.stateDir, `${f.sha}.json`), "utf8"), earlier);
     assert.deepEqual(readdirSync(join(f.options.stateDir, "logs")).filter(name => name.startsWith(sha)), []);

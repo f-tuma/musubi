@@ -80,7 +80,8 @@ export async function runJobs({ jobs, budget, open, signal, onJob = () => {} }) 
   const free = { ...budget };
   let failure = null;
 
-  const settle = (job, steps) => { done.set(job.id, steps); onJob(job, steps); };
+  // What an abort cut short is not a verdict, so it is not reported as one.
+  const settle = (job, steps) => { done.set(job.id, steps); if (!signal.aborted) onJob(job, steps); };
   const start = job => {
     free.cpus -= job.cpus;
     free.memoryGb -= job.memoryGb;
