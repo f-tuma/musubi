@@ -451,7 +451,7 @@ can apply them.
 | `GET /api/v1/users/connections/caldav` | List the caller's CalDAV accounts |
 | `POST /api/v1/users/connections/caldav` | Validate credentials, store encrypted password, strict initial sync |
 | `DELETE /api/v1/users/connections/caldav` | Remove one account and its mirrors |
-| `POST /api/v1/users/connections/disconnect` | Disconnect one `{ provider, accountId }` |
+| `POST /api/v1/users/connections/disconnect` | Disconnect one `{ provider, accountId }`. Answers `{ providers: [{ provider, outcome }] }`: whether Musubi's access at the provider ended |
 | `POST /api/v1/users/connections/calendars/disconnect` | Disable one mirrored `{ calendarId }` without touching provider; returns `{ id }` |
 
 The exact-account disconnect accepts `google`, `microsoft`, or `caldav`.
