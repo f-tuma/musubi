@@ -99,10 +99,10 @@ step_logs() { use_test_environment; pnpm --filter @musubi/config exec tsx src/lo
 # `--entrypoint`: the image runs the prometheus binary by default, which takes
 # `promtool` as an argument it does not recognise.
 promtool() {
-  local target=$1 container=()
+  local target=$1 container=(--rm)
   shift
   [ -z "${CI_CONTAINER_ARGS:-}" ] || read -ra container <<< "$CI_CONTAINER_ARGS"
-  docker run --rm "${container[@]}" -v "${CI_HOST_WORKSPACE:-$PWD}/ops/prometheus:$target:ro" \
+  docker run "${container[@]}" -v "${CI_HOST_WORKSPACE:-$PWD}/ops/prometheus:$target:ro" \
     --entrypoint /bin/promtool prom/prometheus:v3.7.3 "$@"
 }
 
@@ -204,7 +204,7 @@ step_image() {
 wait_healthy() {
   local container=$1 attempts=$2 state
   for _ in $(seq 1 "$attempts"); do
-    state=$(docker inspect -f '{{.State.Running}} {{.State.Health.Status}}' "$container")
+    state=$(docker inspect -f '{{.State.Running}} {{.State.Health.Status}}' "$container") || state=gone
     case "$state" in
       "true healthy") return 0 ;;
       "true "*) sleep 2 ;;

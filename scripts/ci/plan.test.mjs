@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { POSTGRES_IMAGE, install, jobs } from "./plan.mjs";
-import { fastJobs, ownShare, validatePlan } from "./schedule.mjs";
-import { BUDGET } from "./run.mjs";
+import { NOT_RUN } from "./run.mjs";
+import { fastJobs, validatePlan } from "./schedule.mjs";
 
 const read = path => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const quality = read(".github/workflows/quality.yml");
@@ -61,10 +61,17 @@ test("every job runs the same steps in the same order in both places", () => {
 
 test("every image of the matrix is built locally or listed as NOT RUN", () => {
   for (const job of github.filter(job => job.image)) {
-    const { steps: [step] } = jobs.find(({ name }) => name === job.name);
+    const { id, steps: [step] } = jobs.find(({ name }) => name === job.name);
     assert.equal(step.args[1], job.image.dockerfile);
-    assert.equal(Boolean(step.notRun), job.image.platform !== "linux/amd64", job.name);
+    assert.equal(`${id}/${step.id}` in NOT_RUN, job.image.platform !== "linux/amd64", job.name);
   }
+});
+
+test("NOT RUN lists steps of the plan, none of them in a job that has to pass", () => {
+  const steps = jobs.flatMap(job => job.steps.map(step => `${job.id}/${step.id}`));
+  assert.deepEqual(Object.keys(NOT_RUN).filter(key => !steps.includes(key)), []);
+  assert.deepEqual([...new Set(Object.keys(NOT_RUN).map(key => key.split("/")[0]))], ["docker-api-arm64", "docker-web-arm64", "ios-widgets"]);
+  assert.ok(Object.values(NOT_RUN).every(Boolean));
 });
 
 test("the workflows keep no command of their own that the local run would miss", () => {
@@ -87,21 +94,17 @@ test("every step that is called exists, and every step that exists is called", (
   assert.deepEqual([...called].sort(), defined);
 });
 
-test("the containers of a job share its cap, and every container a step starts is one of them", () => {
-  const [database] = jobs.filter(job => job.postgres);
-  assert.deepEqual(ownShare(database), { cpus: 1, memoryGb: 3 });
-  const greedy = { id: "greedy", cpus: 1, memoryGb: 2, service: { cpus: 1, memoryGb: 1 }, steps: [{ id: "a", needs: [], minutes: 1 }] };
-  assert.throws(() => validatePlan([greedy], BUDGET), /leaves nothing for its own container/);
+test("every container a step starts is tied to its job", () => {
   const functions = script.split(/^(?=\w+\(\))/m).filter(body => body.includes("docker run"));
   assert.equal(functions.length, 3);
   for (const body of functions) assert.match(body, /<<< "\$CI_CONTAINER_ARGS/);
 });
 
 test("the plan is runnable and its fast part needs no database, image or other job", () => {
-  validatePlan([install], BUDGET);
-  validatePlan(jobs, BUDGET);
+  validatePlan([install]);
+  validatePlan(jobs);
   const fast = fastJobs(jobs);
-  validatePlan(fast, BUDGET);
+  validatePlan(fast);
   assert.ok(fast.length > 0);
-  assert.ok(fast.every(job => !job.postgres && !job.needs.length && job.steps.every(step => step.fast && !step.notRun)));
+  assert.ok(fast.every(job => !job.postgres && !job.needs.length && job.steps.every(step => step.fast && !(`${job.id}/${step.id}` in NOT_RUN))));
 });

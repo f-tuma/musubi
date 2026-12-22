@@ -10,14 +10,13 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { ownRunId } from "./host.mjs";
-import { localExecutor } from "./local-executor.mjs";
-import { EXIT } from "./result.mjs";
+import { EXIT, retriedTests } from "./result.mjs";
 import { runCi } from "./run.mjs";
+import { localExecutor } from "./test/local-executor.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const step = (id, extra = {}) => ({ id, args: [], name: id, needs: [], fast: false, minutes: 1, ...extra });
-const job = (id, steps, extra = {}) => ({ id, name: `Job ${id}`, cpus: 2, memoryGb: 2, steps, ...extra });
+const job = (id, steps, extra = {}) => ({ id, name: `Job ${id}`, steps, ...extra });
 
 const STEPS = `
 step_install() { echo installed > installed.txt; }
@@ -53,13 +52,13 @@ async function run(f, argv = [], extra = {}) {
   const output = [];
   const code = await runCi({
     ...f.options, argv, signal: new AbortController().signal, print: line => output.push(line),
-    createExecutor: localExecutor(f.marker), sweepExecutor: async () => {}, ...extra,
+    createExecutor: localExecutor(f.marker), cleanUp: async () => {}, ...extra,
   });
   return { code, output: output.join("\n") };
 }
 const resultOf = (f, sha = f.sha, suffix = "") => JSON.parse(readFileSync(join(f.options.stateDir, `${sha}${suffix}.json`), "utf8"));
 const stepsOf = result => Object.fromEntries(result.steps.map(({ job, name, result }) => [`${job}/${name}`, result]));
-const leftovers = f => ["runs"].flatMap(name => existsSync(join(f.options.cacheDir, name)) ? readdirSync(join(f.options.cacheDir, name)) : []);
+const leftovers = f => readdirSync(f.options.cacheDir).filter(name => !name.endsWith(".lock"));
 
 test("a commit whose checks all pass exits 0 and leaves a result and its logs", async t => {
   const f = fixture(t, [job("a", [step("ok")])]);
@@ -67,6 +66,7 @@ test("a commit whose checks all pass exits 0 and leaves a result and its logs", 
   assert.equal(code, EXIT.passed);
   const result = resultOf(f);
   assert.equal(result.sha, f.sha);
+  assert.equal(result.runner, f.sha);
   assert.equal(result.result, "passed");
   assert.ok(Date.parse(result.start) <= Date.parse(result.end));
   assert.ok(existsSync(result.steps.at(-1).log));
@@ -87,12 +87,56 @@ test("a failing step fails the run, and everything that does not need it still r
 });
 
 test("a step that cannot run here is NOT RUN and the run is not a pass", async t => {
-  const f = fixture(t, [job("a", [step("ok"), step("bad", { notRun: "needs a Mac" })])]);
-  const { code, output } = await run(f);
+  const f = fixture(t, [job("a", [step("ok"), step("bad")])]);
+  const { code, output } = await run(f, [], { notRun: { "a/bad": "needs a Mac" } });
   assert.equal(code, EXIT.incomplete);
   assert.equal(resultOf(f).result, "incomplete");
   assert.equal(stepsOf(resultOf(f))["Job a/bad"], "not-run");
   assert.match(output, /NOT RUN on this machine, so unproven:\n- Job a \/ bad: needs a Mac/);
+});
+
+test("a commit cannot declare a step NOT RUN: the step runs", async t => {
+  const f = fixture(t, [job("a", [step("ok"), step("bad", { notRun: "not today" })])]);
+  assert.equal((await run(f)).code, EXIT.failed);
+  assert.equal(stepsOf(resultOf(f))["Job a/bad"], "failed");
+});
+
+test("a step passes only on exit code 0, whatever else its executor does", async t => {
+  const ends = { silent: () => { throw new Error(""); }, nothing: () => ({}), text: () => ({ code: "0" }), killed: () => ({ code: "signal SIGKILL" }) };
+  const f = fixture(t, [job("a", Object.keys(ends).map(id => step(id)))]);
+  const executor = localExecutor(f.marker);
+  const { code } = await run(f, [], { createExecutor: async context => {
+    const real = await executor(context);
+    return { ...real, open: async opened => {
+      const session = await real.open(opened);
+      return { ...session, step: async (wanted, signal) => ends[wanted.id]?.() ?? session.step(wanted, signal) };
+    } };
+  } });
+  assert.equal(code, EXIT.failed);
+  const { steps } = resultOf(f);
+  assert.deepEqual(steps.slice(1).map(({ result }) => result), ["failed", "failed", "failed", "failed"]);
+  assert.equal(steps[1].reason, "did not finish");
+});
+
+test("a test that passed only when retried is named in the result and the summary", async t => {
+  const f = fixture(t, [job("a", [step("ok")])]);
+  const report = join(f.root, "report.json");
+  const tests = (...statuses) => statuses.map(status => ({ projectName: "dark", status }));
+  writeFileSync(report, JSON.stringify({ suites: [{ title: "a.spec.ts", specs: [{ title: "top", tests: tests("expected") }],
+    suites: [{ title: "group", specs: [{ title: "wobbles", tests: tests("flaky", "expected") }] }] }] }));
+  const retried = ["a.spec.ts > group > wobbles > [dark]"];
+  assert.deepEqual(await retriedTests(report), retried);
+  const executor = localExecutor(f.marker);
+  const { code, output } = await run(f, [], { createExecutor: async context => {
+    const real = await executor(context);
+    return { ...real, open: async opened => {
+      const session = await real.open(opened);
+      return { ...session, step: async (...args) => ({ ...await session.step(...args), retried: opened.id === "a" ? retried : [] }) };
+    } };
+  } });
+  assert.equal(code, EXIT.passed);
+  assert.deepEqual(resultOf(f).steps.at(-1).retried, retried);
+  assert.match(output, /Failed once and passed when retried:\n- Job a: a\.spec\.ts > group > wobbles > \[dark\]/);
 });
 
 test("a job that cannot start fails the run", async t => {
@@ -149,14 +193,16 @@ test("--fast runs the fast steps without waiting for a turn and never writes the
   const holder = spawn("flock", [join(f.root, "lock"), "sh", "-c", "echo held; cat"], { stdio: ["pipe", "pipe", "inherit"] });
   t.after(() => holder.stdin.end());
   await once(holder.stdout, "data");
-  assert.equal((await run(f, ["--fast"])).code, EXIT.passed);
+  const { code, output } = await run(f, ["--fast"]);
+  assert.equal(code, EXIT.passed);
+  assert.match(output, /NOT THE GATE/);
   assert.deepEqual(Object.keys(stepsOf(resultOf(f, f.sha, ".fast"))), ["Job install/install", "Job a/ok"]);
   assert.equal(existsSync(join(f.options.stateDir, `${f.sha}.json`)), false);
 });
 
 test("a full run waits for its turn, and is refused where heavy is missing", async t => {
   const f = fixture(t, [job("a", [step("ok")])]);
-  await assert.rejects(run(f, [], { heavy: join(f.root, "missing") }), /missing is not installed/);
+  await assert.rejects(run(f, [], { heavy: join(f.root, "missing") }), /must not start without a working .*missing/);
   assert.equal(existsSync(f.options.stateDir), false);
   const holder = spawn("flock", [join(f.root, "lock"), "sh", "-c", "echo held; cat"], { stdio: ["pipe", "pipe", "inherit"] });
   await once(holder.stdout, "data");
@@ -175,19 +221,42 @@ test("a newer result replaces the older one together with its logs", async t => 
   const f = fixture(t, [job("a", [step("ok")])]);
   await run(f);
   const first = resultOf(f).log;
-  // This process is one run identity, so give the first run's logs another.
-  const stale = join(f.options.stateDir, "logs", `${f.sha}.full.1-1`);
+  const logs = join(f.options.stateDir, "logs-full"), stale = join(logs, `${f.sha}.1`);
   mkdirSync(stale);
-  mkdirSync(join(f.options.cacheDir, "runs/1-1"));
-  writeFileSync(join(f.options.stateDir, `.${f.sha}.json.1-1`), "{");
-  assert.equal(first.endsWith(ownRunId()), true);
+  writeFileSync(join(stale, "result.json"), "{");
+  mkdirSync(join(f.options.cacheDir, "run-full/checkout"), { recursive: true });
   f.git("commit", "--quiet", "--allow-empty", "-m", "next");
   await run(f);
-  assert.equal(existsSync(stale), false, "logs of a dead run");
-  assert.equal(existsSync(join(f.options.stateDir, `.${f.sha}.json.1-1`)), false, "a staged result of a dead run");
-  assert.deepEqual(leftovers(f), [], "the checkout of a dead run");
+  assert.equal(existsSync(stale), false, "logs of a killed run");
+  assert.deepEqual(leftovers(f), [], "the checkout of a killed run");
   assert.equal(existsSync(first), true, "logs that a result points to");
+  await run(f, [f.sha]);
+  assert.equal(existsSync(first), false, "logs of a replaced result");
+  assert.equal(existsSync(resultOf(f).log), true);
 });
+
+test("a run that is killed outright gives its turn back", async t => {
+  const f = fixture(t, [job("a", [step("hang")])]);
+  const child = spawn(process.execPath, [driver(f)], { stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => { if (existsSync(f.marker)) execFileSync("sh", ["-c", "kill -9 $(cat \"$1\") 2> /dev/null || true", "sh", f.marker]); });
+  const closed = once(child, "close");
+  for await (const line of createInterface({ input: child.stdout })) if (line.startsWith("Started after")) child.kill("SIGKILL");
+  await closed;
+  execFileSync("flock", ["--timeout", "10", join(f.root, "lock"), "true"]);
+  execFileSync("flock", ["--timeout", "10", join(f.options.cacheDir, "full.lock"), "true"]);
+  assert.equal(existsSync(join(f.options.stateDir, `${f.sha}.json`)), false);
+});
+
+// A program that makes one full run, for the tests that stop it from outside.
+function driver(f) {
+  const path = join(f.root, "driver.mjs");
+  writeFileSync(path, `
+    const { main } = await import(${JSON.stringify(pathToFileURL(join(here, "run.mjs")).href)});
+    const { localExecutor } = await import(${JSON.stringify(pathToFileURL(join(here, "test/local-executor.mjs")).href)});
+    process.exitCode = await main({ ...${JSON.stringify(f.options)}, argv: [], createExecutor: localExecutor(${JSON.stringify(f.marker)}), cleanUp: async () => {} });
+  `);
+  return path;
+}
 
 for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143]]) {
   test(`${signal} ends the run with ${status}, no result and nothing left behind`, async t => {
@@ -195,13 +264,7 @@ for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     await run(f);
     const earlier = readFileSync(join(f.options.stateDir, `${f.sha}.json`), "utf8");
     const sha = f.commit([job("a", [step("hang")])]);
-    const driver = join(f.root, "driver.mjs");
-    writeFileSync(driver, `
-      const { main } = await import(${JSON.stringify(pathToFileURL(join(here, "run.mjs")).href)});
-      const { localExecutor } = await import(${JSON.stringify(pathToFileURL(join(here, "local-executor.mjs")).href)});
-      process.exitCode = await main({ ...${JSON.stringify(f.options)}, argv: [], createExecutor: localExecutor(${JSON.stringify(f.marker)}), sweepExecutor: async () => {} });
-    `);
-    const child = spawn(process.execPath, [driver], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [driver(f)], { stdio: ["ignore", "pipe", "pipe"] });
     const closed = once(child, "close");
     const output = [];
     for await (const line of createInterface({ input: child.stdout })) {
@@ -212,7 +275,7 @@ for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     assert.doesNotMatch(output.join("\n"), /Job a/, "a step cut short gets no verdict");
     assert.equal(existsSync(join(f.options.stateDir, `${sha}.json`)), false);
     assert.equal(readFileSync(join(f.options.stateDir, `${f.sha}.json`), "utf8"), earlier);
-    assert.deepEqual(readdirSync(join(f.options.stateDir, "logs")).filter(name => name.startsWith(sha)), []);
+    assert.deepEqual(readdirSync(join(f.options.stateDir, "logs-full")).filter(name => name.startsWith(sha)), []);
     assert.deepEqual(leftovers(f), []);
     execFileSync("flock", ["--nonblock", join(f.root, "lock"), "true"]);
   });

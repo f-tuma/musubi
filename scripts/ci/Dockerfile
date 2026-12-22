@@ -7,6 +7,7 @@ FROM eclipse-temurin:17-jdk@sha256:1d0ac6d98a063ae0e3971141faa815077dbf7a76aff77
 FROM node:${NODE_VERSION}-bookworm-slim AS node
 
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+LABEL musubi-ci.tools=1
 ARG PNPM_VERSION
 ARG PLAYWRIGHT_VERSION
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 JAVA_HOME=/opt/java/17 JAVA_HOME_17_X64=/opt/java/17 \

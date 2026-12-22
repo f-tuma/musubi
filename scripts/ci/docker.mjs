@@ -2,28 +2,36 @@
 // network and, when it needs one, its own PostgreSQL, the way every GitHub job
 // had its own machine.
 //
-// Guarantees: every container and image of a run carries the run's id, so
-// close(), cleanUp() and a later run's sweep() remove exactly those. No port
-// is published on the host.
+// Guarantees: no container outlives the runner, however that ends. A job's
+// container and its PostgreSQL stop when the pipe from the runner closes, and
+// what a step starts shares the job container's process namespace, which the
+// kernel empties with it. All carry the run's label, so removeRun() finds what
+// is left. No port is published on the host.
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { cp, mkdir, readFile, readdir } from "node:fs/promises";
+import { cp, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { exec, firstLine } from "./host.mjs";
-import { ownShare } from "./schedule.mjs";
+import { HOLD, exec, hold } from "./host.mjs";
+import { retriedTests } from "./result.mjs";
+import { timeLimit } from "./schedule.mjs";
 
-const REPO_LABEL = "musubi-ci.repo=musubi";
-const RUN_LABEL = "musubi-ci.run";
-const CLEAN_UP_MS = 5 * 60_000;
+const LABEL = "musubi-ci.mode", JOB_LABEL = "musubi-ci.job", TOOLS_LABEL = "musubi-ci.tools";
 const DOCKER_SOCKET = "/var/run/docker.sock";
-const SMOKE_IMAGE = /^musubi-(?:api|web|docs):smoke-(\d+-\d+)$/;
+const CLEAN_UP_MINUTES = 5;
 const lines = text => text.split("\n").filter(Boolean);
 const docker = (args, options) => exec("docker", args, options);
 
-// Copies share their blocks with the original where the file system can.
-export const copyTree = (from, to, signal) => exec("cp", ["-a", "--reflink=auto", from, to], { signal });
+// Caps of a job's own container, and of its PostgreSQL and each container its
+// steps start. Image builds run in the Docker daemon, outside any cap.
+const limits = (cpus, memory) => ["--cpus", String(cpus), "--memory", memory, "--memory-swap", memory, "--cpu-shares", "512"];
+const JOB_LIMITS = limits(3, "10g"), HELPER_LIMITS = limits(1, "2g");
+
+const POSTGRES = `docker-entrypoint.sh postgres >&2 & server=$!
+# Over TCP: the server that initialises the database listens on the socket only.
+until pg_isready -q -h 127.0.0.1 -U postgres -d musubi; do kill -0 $server || exit 1; sleep 1; done
+${HOLD}`;
 
 // Tests leave read-only directories behind, which rm refuses to empty.
 export async function removeTree(path, signal) {
@@ -33,24 +41,22 @@ export async function removeTree(path, signal) {
   await exec("rm", ["-rf", path], { signal });
 }
 
-async function removeRun(runId) {
-  const signal = AbortSignal.timeout(CLEAN_UP_MS);
-  const containers = lines((await docker(["ps", "-aq", "--filter", `label=${RUN_LABEL}=${runId}`], { signal })).stdout);
-  if (containers.length) await docker(["rm", "--force", "--volumes", ...containers], { signal });
-  const images = lines((await docker(["images", "--format", "{{.Repository}}:{{.Tag}}"], { signal })).stdout);
-  const own = images.filter(image => SMOKE_IMAGE.exec(image)?.[1] === runId);
-  if (own.length) await docker(["image", "rm", ...own], { signal });
+async function removeContainers(label, signal) {
+  const found = lines((await docker(["ps", "-aq", "--filter", `label=${label}`], { signal })).stdout);
+  if (found.length) await docker(["rm", "--force", "--volumes", ...found], { signal });
 }
 
-// Removes what runs that were killed outright left in Docker.
-export async function sweepDocker(isAlive) {
-  const labels = (await docker(["ps", "-a", "--filter", `label=${REPO_LABEL}`, "--format", `{{.Label "${RUN_LABEL}"}}`])).stdout;
-  const images = (await docker(["images", "--format", "{{.Repository}}:{{.Tag}}"])).stdout;
-  const runs = new Set([...lines(labels), ...lines(images).map(image => SMOKE_IMAGE.exec(image)?.[1]).filter(Boolean)]);
-  for (const runId of runs) if (!isAlive(runId)) await removeRun(runId);
+// Removes every container and image of the run of this mode, of which there is
+// only one at a time.
+export async function removeRun(mode) {
+  const signal = timeLimit(CLEAN_UP_MINUTES);
+  await removeContainers(`${LABEL}=${mode}`, signal);
+  const images = lines((await docker(["images", "--filter", `reference=musubi-*:smoke-${mode}`, "--format", "{{.Repository}}:{{.Tag}}"], { signal })).stdout);
+  if (images.length) await docker(["image", "rm", ...images], { signal });
 }
 
-// The tool image is named after everything that goes into it.
+// The tool image is named after everything that goes into it. Building a new
+// one removes those that are unused and older than a week.
 async function toolImage(checkout, { log, signal }) {
   const directory = join(checkout, "scripts/ci");
   const manifest = JSON.parse(await readFile(join(checkout, "package.json"), "utf8"));
@@ -68,91 +74,67 @@ async function toolImage(checkout, { log, signal }) {
   if ((await docker(["image", "inspect", image], { signal, check: false })).code !== 0) {
     const args = Object.entries(versions).flatMap(([name, version]) => ["--build-arg", `${name}=${version}`]);
     await docker(["buildx", "build", "--load", "--tag", image, ...args, "--file", join(directory, "Dockerfile"), directory], { log, signal });
+    await docker(["image", "prune", "--all", "--force", "--filter", `label=${TOOLS_LABEL}`, "--filter", "until=168h"], { signal });
   }
-  return image;
+  return { image, versions };
 }
 
-const VERSIONS = `
-echo "os=$(. /etc/os-release && echo "$PRETTY_NAME")"
-echo "node=$(node --version)"
-echo "pnpm=$(pnpm --version)"
-echo "java=$("$JAVA_HOME_17_X64/bin/java" --version | head -n 1)"
-echo "python=$(python3 --version)"
-echo "openssl=$(openssl version)"
-echo "buildx=$(docker buildx version)"
-`;
-
-export async function createDockerExecutor({ checkout, runId, runDir, cacheDir, sha, postgresImage, logDir, signal, androidHome }) {
-  const image = await toolImage(checkout, { log: join(logDir, "tool-image.log"), signal });
+export async function createDockerExecutor({ checkout, mode, runDir, cacheDir, sha, postgresImage, logDir, signal }) {
+  const { image, versions } = await toolImage(checkout, { log: join(logDir, "tool-image.log"), signal });
   const user = `${process.getuid()}:${process.getgid()}`;
+  const androidHome = process.env.ANDROID_HOME ?? join(homedir(), "Android/Sdk");
   for (const name of ["pnpm-store", "playwright", "gradle"]) await mkdir(join(cacheDir, name), { recursive: true });
-  // One copy at a time: parallel copies of 270 000 files only slow each other.
-  let trees = Promise.resolve();
-  const inTurn = work => { const next = trees.then(work); trees = next.catch(() => {}); return next; };
 
   const environment = {
     CI: "true", AGENT_TEST_WINDOW: "1", HOME: "/work/home", RUNNER_TEMP: "/work/temp",
-    GITHUB_WORKSPACE: "/work/checkout", GITHUB_SHA: sha, CI_RUN_ID: runId,
+    GITHUB_WORKSPACE: "/work/checkout", GITHUB_SHA: sha, CI_RUN_ID: mode,
     pnpm_config_store_dir: "/cache/pnpm-store", PLAYWRIGHT_BROWSERS_PATH: "/cache/playwright", GRADLE_USER_HOME: "/cache/gradle",
   };
-  const labels = ["--label", REPO_LABEL, "--label", `${RUN_LABEL}=${runId}`];
-  const limits = ({ cpus, memoryGb }) => ["--cpus", String(cpus), "--memory", `${memoryGb}g`, "--memory-swap", `${memoryGb}g`, "--cpu-shares", "512"];
-
-  async function startPostgres(job, name, own, limit) {
-    const since = String(Date.now() / 1000);
-    await docker(["run", "--detach", "--name", name, ...labels, ...own, ...limits(job.postgres), "--tmpfs", "/var/lib/postgresql/data",
-      "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=musubi",
-      // Over TCP: the server that initialises the database listens on the socket only.
-      "--health-cmd", "pg_isready -h 127.0.0.1 -U postgres -d musubi", "--health-interval", "1s", "--health-timeout", "5s", "--health-retries", "60",
-      postgresImage], { signal: limit });
-    const event = await firstLine("docker", ["events", "--since", since, "--filter", `container=${name}`,
-      "--filter", "event=health_status", "--filter", "event=die", "--format", "{{.Action}}"], limit);
-    if (event !== "health_status: healthy") {
-      throw new Error(`PostgreSQL did not become healthy (${event}): ${(await docker(["logs", name])).stderr.slice(-2000)}`);
-    }
-  }
 
   async function openJob(job, tree, limit) {
-    const directory = join(runDir, "jobs", job.id);
-    const name = `musubi-ci-${runId}-${job.id}`, database = `${name}-postgres`;
-    const own = ["--label", `musubi-ci.job=${job.id}`];
-    const logs = join(logDir, job.id);
+    const directory = join(runDir, "jobs", job.id), logs = join(logDir, job.id);
+    const name = `musubi-ci-${mode}-${job.id}`, database = `${name}-postgres`;
+    const own = `${JOB_LABEL}=${mode}-${job.id}`;
+    const labels = ["--label", `${LABEL}=${mode}`, "--label", own];
+    const held = [];
+    const start = async (container, args) => held.push(await hold("docker", ["run", "--interactive", "--init", "--name", container, ...labels, ...args], limit));
     let order = 0;
-    const close = async ({ failed, signal: closing }) => {
-      const containers = lines((await docker(["ps", "-aq", "--filter", `label=${RUN_LABEL}=${runId}`, "--filter", `label=musubi-ci.job=${job.id}`], { signal: closing })).stdout);
-      if (containers.length) await docker(["rm", "--force", "--volumes", ...containers], { signal: closing });
-      for (const path of [...(job.evidence ?? []), ...(failed ? job.failureEvidence ?? [] : [])]) {
-        if (!existsSync(join(directory, path))) continue;
+    const close = async closing => {
+      await removeContainers(own, closing);
+      for (const release of held) await release(closing);
+      for (const path of (job.evidence ?? []).filter(path => existsSync(join(directory, path)))) {
         await mkdir(dirname(join(logs, "evidence", path)), { recursive: true });
         await cp(join(directory, path), join(logs, "evidence", path), { recursive: true });
       }
-      await inTurn(() => removeTree(directory, closing));
+      await removeTree(directory, closing);
     };
     try {
-      await mkdir(logs, { recursive: true });
-      for (const part of ["home", "temp"]) await mkdir(join(directory, part), { recursive: true });
-      await inTurn(() => copyTree(tree, join(directory, "checkout"), limit));
-      if (job.postgres) await startPostgres(job, database, own, limit);
-      const args = ["run", "--detach", "--init", "--name", name, ...labels, ...own, ...limits(ownShare(job)), "--user", user, "--shm-size", "1g",
-        ...(job.postgres ? ["--network", `container:${database}`] : []),
+      for (const path of [logs, join(directory, "home"), join(directory, "temp")]) await mkdir(path, { recursive: true });
+      // Copies share their blocks with the original where the file system can.
+      await exec("cp", ["-a", "--reflink=auto", tree, join(directory, "checkout")], { signal: limit });
+      if (job.postgres) {
+        await start(database, [...HELPER_LIMITS, "--tmpfs", "/var/lib/postgresql/data",
+          "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=musubi",
+          "--entrypoint", "sh", postgresImage, "-c", POSTGRES]);
+      }
+      const network = `container:${job.postgres ? database : name}`;
+      const args = [...JOB_LIMITS, "--user", user, "--shm-size", "1g", ...(job.postgres ? ["--network", network] : []),
         "--volume", `${directory}:/work`, "--volume", `${cacheDir}:/cache`, "--workdir", "/work/checkout"];
       const variables = { ...environment };
       if (job.docker) {
         args.push("--volume", `${DOCKER_SOCKET}:${DOCKER_SOCKET}`, "--group-add", String(statSync(DOCKER_SOCKET).gid));
         variables.CI_HOST_WORKSPACE = join(directory, "checkout");
-      }
-      if (job.service) {
-        variables.CI_CONTAINER_ARGS = [...labels, ...own, ...limits(job.service), "--network", `container:${job.postgres ? database : name}`].join(" ");
+        variables.CI_CONTAINER_ARGS = [...labels, ...HELPER_LIMITS, "--network", network, "--pid", `container:${name}`].join(" ");
       }
       if (job.android) {
         if (!existsSync(join(androidHome, "platforms"))) throw new Error(`no Android SDK in ${androidHome}`);
         args.push("--volume", `${androidHome}:/opt/android-sdk:ro`);
         variables.ANDROID_HOME = "/opt/android-sdk";
       }
-      args.push(...Object.entries(variables).flatMap(([key, value]) => ["-e", `${key}=${value}`]), image, "sleep", "infinity");
-      await docker(args, { signal: limit });
+      args.push(...Object.entries(variables).flatMap(([key, value]) => ["-e", `${key}=${value}`]), image, "sh", "-c", HOLD);
+      await start(name, args);
     } catch (error) {
-      await close({ failed: true, signal: AbortSignal.timeout(CLEAN_UP_MS) });
+      await close(timeLimit(CLEAN_UP_MINUTES));
       throw error;
     }
     return {
@@ -161,7 +143,10 @@ export async function createDockerExecutor({ checkout, runId, runDir, cacheDir, 
         const log = join(logs, `${String(++order).padStart(2, "0")}-${step.id}.log`);
         try {
           const { code } = await docker(["exec", name, "scripts/ci.sh", "step", step.id, ...step.args], { log, signal: stepLimit, check: false });
-          return { code, log };
+          const report = step.playwright && join(directory, step.playwright);
+          // A failed step may have ended before its report; a passed one has it.
+          const retried = report && (code === 0 || existsSync(report)) ? await retriedTests(report) : [];
+          return { code, log, retried };
         } catch (cause) {
           // A step that was stopped still says how far it got.
           throw Object.assign(new Error(cause.message, { cause }), { log });
@@ -171,36 +156,19 @@ export async function createDockerExecutor({ checkout, runId, runDir, cacheDir, 
   }
 
   // The one installed checkout that the jobs' copies are made from.
-  async function install(job, tree, limit) {
-    const session = await openJob(job, tree, limit);
+  async function install(job, limit) {
+    const session = await openJob(job, checkout, limit);
     return {
       step: session.step,
-      close: async state => {
-        if (!state.failed) await exec("mv", [join(runDir, "jobs", job.id, "checkout"), join(runDir, "installed")]);
-        await session.close(state);
+      close: async closing => {
+        await exec("mv", [join(runDir, "jobs", job.id, "checkout"), join(runDir, "installed")], { signal: closing });
+        await session.close(closing);
       },
     };
   }
 
-  async function versions() {
-    const inside = lines((await docker(["run", "--rm", ...labels, image, "bash", "-c", VERSIONS], { signal })).stdout).map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]);
-    const sdk = async part => (existsSync(join(androidHome, part)) ? (await readdir(join(androidHome, part))).sort().join(", ") : "missing");
-    return {
-      ...Object.fromEntries(inside),
-      toolImage: image,
-      docker: (await docker(["version", "--format", "{{.Server.Version}}"], { signal })).stdout.trim(),
-      postgres: postgresImage,
-      androidBuildTools: await sdk("build-tools"), androidNdk: await sdk("ndk"), androidCmake: await sdk("cmake"),
-    };
-  }
-
   return {
-    versions,
-    open: (job, limit) => job.install
-      ? install(job, checkout, limit)
-      : openJob(job, job.dependencies === false ? checkout : join(runDir, "installed"), limit),
-    cleanUp: () => removeRun(runId),
+    versions: { ...versions, toolImage: image, postgres: postgresImage },
+    open: (job, limit) => job.install ? install(job, limit) : openJob(job, job.dependencies === false ? checkout : join(runDir, "installed"), limit),
   };
 }
-
-export const defaultAndroidHome = () => process.env.ANDROID_HOME ?? join(homedir(), "Android/Sdk");

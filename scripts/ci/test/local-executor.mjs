@@ -5,8 +5,7 @@ import { join } from "node:path";
 
 // Runs the steps as plain processes in the checkout.
 export const localExecutor = marker => async ({ checkout, sha, logDir }) => ({
-  versions: async () => ({ fixture: "1" }),
-  cleanUp: async () => {},
+  versions: { fixture: "1" },
   open: async job => ({
     close: async () => {},
     step: (step, signal) => new Promise((resolve, reject) => {

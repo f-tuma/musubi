@@ -137,7 +137,7 @@ the authority.
 
 ```sh
 scripts/ci.sh                # every check of HEAD
-scripts/ci.sh --fast [commit] # only the seconds-long ones
+scripts/ci.sh --fast [commit] # only the seconds-long ones: NOT the gate
 ```
 
 `scripts/ci.sh` runs the jobs of the Quality and iOS widget workflows on one
@@ -145,20 +145,34 @@ Linux machine, each in its own container. It needs Node, git, Docker and an
 Android SDK. The commands live in `scripts/ci/steps.sh`; the workflows call the
 same ones, so change a check there and nowhere else.
 
+<Aside type="danger" title="Only for our own branches">
+Never run it for a pull request from a stranger; this repository is public. The
+tested commit's `plan.mjs` runs directly on your machine, six jobs get the Docker
+socket, which is as good as root, and all jobs write to caches that later runs
+use (pnpm, Gradle, Playwright). The containers are not a security boundary.
+</Aside>
+
 It tests a commit in a clean checkout and refuses a dirty tree. Every step runs
-even after a failure; a step that exceeds its time limit is killed and fails.
-A full run waits for its turn on the machine through
-the `heavy` command and refuses to start without it; `--fast` does not need it.
+even after a failure, except those that need the failed one; a step that exceeds
+its time limit is killed and fails. One full run works at a time. It waits for
+its turn on the machine through the `heavy` command and refuses to start without
+it. When a run ends, however it ends, its containers end with it.
+
+`--fast` waits for no turn and skips everything slow, so it proves nothing about
+a merge.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Every check passed. |
+| 0 | Every check passed. With `--fast`: every fast one. |
 | 1 | A check failed or could not start. |
 | 2 | Refused or broken; no result was written. |
-| 3 | Everything that can run here passed, but some checks are NOT RUN. |
+| 3 | Everything this machine can run passed. Only the steps on a fixed list did not run. |
 
-ARM64 images and everything that needs Xcode are NOT RUN on an x86-64 Linux
-machine, so a full run there ends with 3 at best. The result is written to
+ARM64 images and everything that needs Xcode cannot run on an x86-64 Linux
+machine, so a full run there ends with 3 at best. `NOT_RUN` in
+`scripts/ci/run.mjs` lists those steps with their reasons, and a tested commit
+cannot add to it. The result names the tested commit, the commit of the runner
+and every test that passed only when retried. It is written to
 `~/.local/state/musubi-ci/musubi/<commit>.json` (`<commit>.fast.json` with
 `--fast`), next to the logs.
 

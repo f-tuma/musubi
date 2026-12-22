@@ -27,12 +27,7 @@ const LOOPBACK = { address: "127.0.0.1", family: 4 as const };
 if (typeof tls.setDefaultCACertificates !== "function" || typeof tls.getCACertificates !== "function")
   throw new Error(`HOLD: Node >= 22.19 with tls.setDefaultCACertificates is required (running ${process.version}).`);
 const opensslVersion = execFileSync("openssl", ["version"], { encoding: "utf8" }).trim();
-// OpenSSL itself, any major from 3 up. LibreSSL and unreadable output are refused.
-const supportedOpenssl = (version: string) => Number(/^OpenSSL (\d+)\.\d+/.exec(version)?.[1] ?? 0) >= 3;
-for (const [version, supported] of [["OpenSSL 1.1.1w  11 Sep 2023", false], ["OpenSSL 3.0.0 7 sep 2021", true],
-  ["OpenSSL 4.1.1 1 Dec 2026", true], ["OpenSSL 10.0.0", true], ["LibreSSL 3.9.0", false], ["", false]] as const)
-  assert.equal(supportedOpenssl(version), supported, `OpenSSL version guard: "${version}"`);
-if (!supportedOpenssl(opensslVersion)) throw new Error(`HOLD: OpenSSL >= 3.0 is required (found "${opensslVersion}").`);
+if (!/^OpenSSL ([3-9]|\d{2,})\./.test(opensslVersion)) throw new Error(`HOLD: OpenSSL >= 3.0 is required (found "${opensslVersion}").`);
 
 // ── Isolation: no system DNS, no unguarded ambient fetch ─────────────────────
 let systemLookups = 0;
