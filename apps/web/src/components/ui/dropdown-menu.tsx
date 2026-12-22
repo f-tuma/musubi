@@ -1,12 +1,15 @@
 import * as React from "react";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
+import { useComposedRefs } from "radix-ui/internal";
 import { cn } from "~/lib/utils";
 import { closeAutoFocus, useElevatedLayer } from "~/components/ui/layer";
 
 const DropdownMenuContext = React.createContext<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Where focus returns to on close. */
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
 } | null>(null);
 const NARROW_QUERY = "(max-width: 599px)";
 const subscribeNarrow = (callback: () => void) => {
@@ -18,6 +21,7 @@ const subscribeNarrow = (callback: () => void) => {
 /** For a short list of commands. Persistent choices belong in a Select or ToggleGroup. */
 function DropdownMenu({ open, defaultOpen = false, onOpenChange, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   const [localOpen, setLocalOpen] = React.useState(defaultOpen);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
   const controlled = open !== undefined;
   const currentOpen = controlled ? open : localOpen;
   const changeOpen = (next: boolean) => {
@@ -25,20 +29,22 @@ function DropdownMenu({ open, defaultOpen = false, onOpenChange, ...props }: Rea
     onOpenChange?.(next);
   };
   return (
-    <DropdownMenuContext.Provider value={{ open: currentOpen, onOpenChange: changeOpen }}>
+    <DropdownMenuContext.Provider value={{ open: currentOpen, onOpenChange: changeOpen, triggerRef }}>
       <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} open={currentOpen} onOpenChange={changeOpen} />
     </DropdownMenuContext.Provider>
   );
 }
 
-function DropdownMenuTrigger({ onPointerDown, onPointerCancel, onKeyDown, onClick, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
+function DropdownMenuTrigger({ onPointerDown, onPointerCancel, onKeyDown, onClick, ref, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
   const menu = React.useContext(DropdownMenuContext);
+  const triggerRef = useComposedRefs(ref, menu?.triggerRef);
   const narrow = React.useSyncExternalStore(subscribeNarrow, () => matchMedia(NARROW_QUERY).matches, () => false);
   const openAtPress = React.useRef<boolean | undefined>(undefined);
   return (
     <DropdownMenuPrimitive.Trigger
       data-slot="dropdown-menu-trigger"
       {...props}
+      ref={triggerRef}
       onPointerDown={(event) => {
         openAtPress.current = undefined;
         onPointerDown?.(event);
@@ -91,13 +97,14 @@ function DropdownMenuContent({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const elevated = useElevatedLayer();
+  const menu = React.useContext(DropdownMenuContext);
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
-        onCloseAutoFocus={(event) => closeAutoFocus(event, onCloseAutoFocus)}
+        onCloseAutoFocus={(event) => closeAutoFocus(event, onCloseAutoFocus, { target: menu?.triggerRef.current })}
         className={cn(
           surface,
           "max-h-(--radix-dropdown-menu-content-available-height) origin-(--radix-dropdown-menu-content-transform-origin)",

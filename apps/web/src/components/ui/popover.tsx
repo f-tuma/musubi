@@ -1,14 +1,24 @@
 import * as React from "react";
 import { Popover as PopoverPrimitive } from "radix-ui";
+import { useComposedRefs } from "radix-ui/internal";
 import { cn } from "~/lib/utils";
 import { closeAutoFocus, useElevatedLayer } from "~/components/ui/layer";
 
+/** The trigger, so its content can tell where focus returns to on close. */
+const PopoverTriggerContext = React.createContext<React.RefObject<HTMLButtonElement | null> | null>(null);
+
 function Popover(props: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />;
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  return (
+    <PopoverTriggerContext.Provider value={triggerRef}>
+      <PopoverPrimitive.Root data-slot="popover" {...props} />
+    </PopoverTriggerContext.Provider>
+  );
 }
 
-function PopoverTrigger(props: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
-  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />;
+function PopoverTrigger({ ref, ...props }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
+  const triggerRef = useComposedRefs(ref, React.useContext(PopoverTriggerContext));
+  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} ref={triggerRef} />;
 }
 
 function PopoverAnchor(props: React.ComponentProps<typeof PopoverPrimitive.Anchor>) {
@@ -42,6 +52,7 @@ function PopoverContent({
   ...props
 }: PopoverContentProps) {
   const elevated = useElevatedLayer();
+  const triggerRef = React.useContext(PopoverTriggerContext);
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
@@ -58,7 +69,7 @@ function PopoverContent({
           elevated ? "z-popover-elevated" : "z-popover",
           className,
         )}
-        onCloseAutoFocus={(event) => closeAutoFocus(event, onCloseAutoFocus)}
+        onCloseAutoFocus={(event) => closeAutoFocus(event, onCloseAutoFocus, { target: triggerRef?.current })}
         {...props}
       >
         {children}

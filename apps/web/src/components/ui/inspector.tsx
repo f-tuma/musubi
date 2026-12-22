@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AppWindow, GripHorizontal, PanelRight } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
+import { useComposedRefs } from "radix-ui/internal";
 import {
   createContext,
   useCallback,
@@ -29,6 +30,8 @@ const InspectorContext = createContext<
       presentation: InspectorPresentation;
       setPresentation: (value: InspectorPresentation) => void;
       position: RefObject<WindowPosition | null>;
+      /** Where focus returns to on close. */
+      triggerRef: RefObject<HTMLButtonElement | null>;
     }
   | undefined
 >(undefined);
@@ -89,6 +92,7 @@ export function Inspector({
   const presentation = controlledPresentation ?? localPresentation;
   const setPresentation = onPresentationChange ?? setLocalPresentation;
   const [id] = useState(() => Symbol("inspector"));
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const close = useRef(onRequestClose);
   useLayoutEffect(() => {
     close.current = onRequestClose;
@@ -103,7 +107,7 @@ export function Inspector({
     };
   }, [open, id]);
   return (
-    <InspectorContext.Provider value={{ id, modal, open, expanded, presentation, setPresentation, position }}>
+    <InspectorContext.Provider value={{ id, modal, open, expanded, presentation, setPresentation, position, triggerRef }}>
       <DialogPrimitive.Root
         modal={modal}
         open={open}
@@ -122,8 +126,9 @@ export function Inspector({
   );
 }
 
-export function InspectorTrigger(props: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
-  return <DialogPrimitive.Trigger {...props} data-inspector-trigger="" />;
+export function InspectorTrigger({ ref, ...props }: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
+  const triggerRef = useComposedRefs(ref, useContext(InspectorContext)?.triggerRef);
+  return <DialogPrimitive.Trigger {...props} ref={triggerRef} data-inspector-trigger="" />;
 }
 export const InspectorClose = DialogPrimitive.Close;
 export const InspectorTitle = DialogPrimitive.Title;
@@ -336,6 +341,7 @@ export function InspectorContent({
         onCloseAutoFocus={(event) => {
           closeAutoFocus(event, props.onCloseAutoFocus, {
             replaced: Boolean(activeInspector && activeInspector.id !== identity),
+            target: inspector?.triggerRef.current,
           });
         }}
         ref={contentRef}

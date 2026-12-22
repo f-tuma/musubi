@@ -1159,6 +1159,8 @@ export function Workspace({
           ref={wheelPeriodRef}
           data-calendar-area=""
           // Takes focus back from the event editor when the view shows no event.
+          aria-label={`${view.label} view`}
+          role="group"
           tabIndex={-1}
           // Flick sideways to move a period, like the native client's pager.
           // Agenda is one continuous list, so it has no period to page.
