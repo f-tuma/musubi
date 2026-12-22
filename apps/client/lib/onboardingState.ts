@@ -1,13 +1,28 @@
+/** The onboarding steps, in the order the user walks them. */
+export const ONBOARDING_ROUTES = [
+  "/onboarding",
+  "/onboarding/calendar",
+  "/onboarding/sync",
+  "/onboarding/share",
+] as const;
+
+export type OnboardingRoute = (typeof ONBOARDING_ROUTES)[number];
+
 // Where in onboarding the user last was. Module-level on purpose: it survives
 // the deep-link re-navigation after an OAuth connect (which used to reset the
 // flow to step 1), and resets naturally with a full app restart.
-let lastRoute = "/onboarding";
+let lastRoute: OnboardingRoute = "/onboarding";
 
-export function setOnboardingRoute(route: string) {
-  lastRoute = route;
+function isOnboardingRoute(pathname: string): pathname is OnboardingRoute {
+  return (ONBOARDING_ROUTES as readonly string[]).includes(pathname);
 }
 
-export function getOnboardingRoute() {
+/** Records the current step. A pathname that is not a step is refused. */
+export function setOnboardingRoute(pathname: string) {
+  if (isOnboardingRoute(pathname)) lastRoute = pathname;
+}
+
+export function getOnboardingRoute(): OnboardingRoute {
   return lastRoute;
 }
 
