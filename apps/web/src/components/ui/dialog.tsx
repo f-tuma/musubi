@@ -106,7 +106,7 @@ function DialogContent({
         initialFocus.current.focus();
       }}
       onCloseAutoFocus={(event) => {
-        closeAutoFocus(event, onCloseAutoFocus);
+        closeAutoFocus(event, onCloseAutoFocus, { target: resolveFocusTarget(returnFocus) });
         const target = resolveFocusTarget(returnFocus);
         if (event.defaultPrevented || !target?.isConnected) return;
         event.preventDefault();

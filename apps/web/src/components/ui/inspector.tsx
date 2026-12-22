@@ -334,7 +334,9 @@ export function InspectorContent({
           delete event.currentTarget.dataset.dragging;
         }}
         onCloseAutoFocus={(event) => {
-          closeAutoFocus(event, props.onCloseAutoFocus, Boolean(activeInspector && activeInspector.id !== identity));
+          closeAutoFocus(event, props.onCloseAutoFocus, {
+            replaced: Boolean(activeInspector && activeInspector.id !== identity),
+          });
         }}
         ref={contentRef}
         className={cn(surfaceClassName, presentationClassName[presentation], className)}

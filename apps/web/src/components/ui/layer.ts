@@ -13,10 +13,15 @@ export function useElevatedLayer() {
 /**
  * True when focus already sits in another open layer. A surface still playing
  * its exit animation must not pull focus back behind the one that replaced it.
+ *
+ * The layer underneath is no replacement: Radix parks focus on its container
+ * when the surface above disappears, and a `target` inside it still gets focus.
  */
-function focusMovedToOpenLayer(closing: EventTarget | null) {
-  const layer = document.activeElement?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]');
-  return layer?.getAttribute("data-state") === "open" && layer !== closing;
+function focusMovedToOpenLayer(closing: EventTarget | null, target: HTMLElement | null | undefined) {
+  const active = document.activeElement;
+  const layer = active?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]');
+  if (layer?.getAttribute("data-state") !== "open" || layer === closing) return false;
+  return !(active === layer && target && layer.contains(target));
 }
 
 /**
@@ -28,8 +33,8 @@ function focusMovedToOpenLayer(closing: EventTarget | null) {
 export function closeAutoFocus(
   event: Event,
   onCloseAutoFocus: ((event: Event) => void) | undefined,
-  replaced = false,
+  { replaced = false, target }: { replaced?: boolean; target?: HTMLElement | null } = {},
 ) {
-  if (replaced || focusMovedToOpenLayer(event.currentTarget)) event.preventDefault();
+  if (replaced || focusMovedToOpenLayer(event.currentTarget, target)) event.preventDefault();
   onCloseAutoFocus?.(event);
 }

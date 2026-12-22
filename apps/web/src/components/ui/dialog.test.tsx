@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { describe, expect, it } from "vitest";
 import {
   Dialog,
@@ -144,5 +145,57 @@ describe("Dialog", () => {
     // The caller still learns of the close, and that the focus is taken.
     expect(closed).toEqual([true]);
     expect(screen.getByRole("dialog", { name: "Editor" }).contains(document.activeElement)).toBe(true);
+  });
+
+  it("returns focus into the dialog underneath when the control that opened it is gone", async () => {
+    const user = userEvent.setup();
+    function Stacked() {
+      const [step, setStep] = useState<"idle" | "confirming" | "done">("idle");
+      const [reviewable, setReviewable] = useState(true);
+      const refresh = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <Dialog open>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>Delivery</DialogTitle>
+              {reviewable ? (
+                <button type="button" onClick={() => setStep("confirming")}>
+                  Review
+                </button>
+              ) : null}
+              <button ref={refresh} type="button">
+                Refresh
+              </button>
+            </DialogContent>
+          </Dialog>
+          {step === "confirming" ? (
+            <Dialog open>
+              <DialogContent aria-describedby={undefined} returnFocus={refresh}>
+                <DialogTitle>Confirm</DialogTitle>
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Content that leaves the dialog underneath after the
+                    // confirmation did makes Radix park focus on its container.
+                    flushSync(() => setStep("done"));
+                    flushSync(() => setReviewable(false));
+                  }}
+                >
+                  Accept
+                </button>
+              </DialogContent>
+            </Dialog>
+          ) : null}
+        </>
+      );
+    }
+    render(<Stacked />);
+
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await user.click(screen.getByRole("button", { name: "Accept" }));
+    // Radix returns focus in a timer queued when the old surface unmounts.
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refresh" }));
   });
 });
