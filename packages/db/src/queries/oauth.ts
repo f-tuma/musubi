@@ -316,6 +316,7 @@ export async function getProviderGrantRows(userID: string, onlyProvider?: string
     provider: account.providerId,
     accountID: account.accountId,
     refreshToken: account.refreshToken,
+    refreshTokenIssuedTo: account.refreshTokenIssuedTo,
     accessToken: account.accessToken,
     // Outer columns are written out: inside a subquery on the same table an
     // unqualified column would bind to the inner row.
@@ -351,7 +352,12 @@ export async function providerAccountHasGrant(provider: string, accountID: strin
   return Boolean(row);
 }
 
-/** Keeps a refresh token, already encrypted, on one account row. */
-export async function storeOAuthRefreshToken(rowID: string, encryptedRefreshToken: string) {
-  await db.update(account).set({ refreshToken: encryptedRefreshToken }).where(eq(account.id, rowID));
+/**
+ * Keeps a refresh token, already encrypted, on one account row, with the note
+ * of which provider client issued it (see `refreshTokenIssuedTo` in the schema).
+ */
+export async function storeOAuthRefreshToken(rowID: string, encryptedRefreshToken: string, issuedTo: string) {
+  await db.update(account)
+    .set({ refreshToken: encryptedRefreshToken, refreshTokenIssuedTo: issuedTo })
+    .where(eq(account.id, rowID));
 }

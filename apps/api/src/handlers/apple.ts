@@ -4,6 +4,7 @@ import { getProviderGrantRows, storeOAuthRefreshToken } from "@musubi/db";
 import { BadRequestError } from "@musubi/types";
 import type { Request, Response } from "express";
 import { z } from "zod";
+import { revokeAppleToken, tokenIssuerNote } from "../provider_access";
 import { encryptToken } from "../tokenCrypto";
 
 /**
@@ -26,6 +27,7 @@ import { encryptToken } from "../tokenCrypto";
  */
 
 const APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token";
+const APPLE_ISSUER = "https://appleid.apple.com";
 const EXCHANGE_TIMEOUT_MS = 5_000;
 
 const body = z.object({ code: z.string().min(1).max(4096) }).strict();
@@ -40,19 +42,17 @@ type ExchangeOutcome =
   | "exchange_failed"
   /** Apple accepted the code but returned no refresh token. */
   | "no_refresh_token"
-  /** The code belongs to an Apple account other than the user's own. */
+  /** The code was for another Apple account or another app; its token was revoked at once. */
   | "other_account";
 
-/** The `sub` claim of a JWT that came straight from Apple's token endpoint over TLS. */
-function subjectOf(idToken: unknown): string | undefined {
-  if (typeof idToken !== "string") return undefined;
+/** The claims of a JWT that came straight from Apple's token endpoint over TLS. */
+function claimsOf(idToken: unknown): { aud?: unknown; iss?: unknown; sub?: unknown } {
+  if (typeof idToken !== "string") return {};
   try {
-    const payload = JSON.parse(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8")) as {
-      sub?: unknown;
-    };
-    return typeof payload.sub === "string" ? payload.sub : undefined;
+    const claims: unknown = JSON.parse(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8"));
+    return claims && typeof claims === "object" ? claims : {};
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -81,14 +81,25 @@ async function exchange(userID: string, code: string): Promise<ExchangeOutcome> 
     // Unreachable, too slow or not JSON. The error is dropped: it may quote the request.
     return "exchange_failed";
   }
-  if (typeof answer.refresh_token !== "string" || !answer.refresh_token) return "no_refresh_token";
+  const refreshToken = answer.refresh_token;
+  if (typeof refreshToken !== "string" || !refreshToken) return "no_refresh_token";
 
-  // The code proves an Apple account; it must be the one this user signed in with.
-  const subject = subjectOf(answer.id_token);
-  const row = rows.find((candidate) => candidate.accountID === subject);
-  if (!row) return "other_account";
+  // The code proves an Apple account. It must be the one this user signed in
+  // with, issued by Apple to this app.
+  const claims = claimsOf(answer.id_token);
+  const row =
+    claims.iss === APPLE_ISSUER && claims.aud === client.clientId
+      ? rows.find((candidate) => candidate.accountID === claims.sub)
+      : undefined;
+  if (!row) {
+    // Apple has issued a grant, and the code that could have fetched it again
+    // is spent. Nobody will ever hold this token but this request, so it is
+    // revoked here instead of being left alive at Apple.
+    await revokeAppleToken(client, refreshToken, AbortSignal.timeout(EXCHANGE_TIMEOUT_MS)).catch(() => false);
+    return "other_account";
+  }
 
-  await storeOAuthRefreshToken(row.id, await encryptToken(answer.refresh_token));
+  await storeOAuthRefreshToken(row.id, await encryptToken(refreshToken), tokenIssuerNote(client.clientId, refreshToken));
   return "stored";
 }
 

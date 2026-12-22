@@ -1,4 +1,5 @@
-import { appleRevocationClients, observeAccountDeletion } from "@musubi/auth";
+import { createHash } from "node:crypto";
+import { appleRevocationClients, observeAccountDeletion, type AppleClient } from "@musubi/auth";
 import { logger } from "@musubi/config";
 import type { ProviderAccessOutcome } from "@musubi/types";
 import { getCaldavAccountsByUser, getProviderGrantRows, providerAccountHasGrant } from "@musubi/db";
@@ -64,6 +65,8 @@ export type ProviderGrant = {
   /** The provider's id of the account; never logged or returned. */
   accountID: string;
   tokens: string[];
+  /** The provider client that issued `tokens[0]`, where a note on the row says so. */
+  issuedTo?: string;
   shared: boolean;
 };
 
@@ -89,7 +92,7 @@ export async function collectProviderGrants(
   for (const row of rows) {
     if (!isWithdrawalProvider(row.provider)) continue; // "credential" and anything unknown hold no grant
     const key = `${row.provider}\0${row.accountID}`;
-    const grant = grants.get(key) ?? {
+    const grant: ProviderGrant & { accessTokens: string[] } = grants.get(key) ?? {
       provider: row.provider,
       accountID: row.accountID,
       tokens: [],
@@ -98,7 +101,11 @@ export async function collectProviderGrants(
     };
     const refreshToken = await decryptToken(row.refreshToken);
     const accessToken = await decryptToken(row.accessToken);
-    if (refreshToken) grant.tokens.push(refreshToken);
+    if (refreshToken) {
+      // The note counts only while it describes the token beside it.
+      if (grant.tokens.length === 0) grant.issuedTo = tokenIssuer(row.refreshTokenIssuedTo, refreshToken);
+      grant.tokens.push(refreshToken);
+    }
     if (accessToken) grant.accessTokens.push(accessToken);
     grant.shared ||= row.usedByAnotherUser;
     grants.set(key, grant);
@@ -116,11 +123,43 @@ export async function collectProviderGrants(
   return collected;
 }
 
+/**
+ * The note kept beside a refresh token this server obtained itself: the client
+ * it was issued to and a digest of the token. Better Auth can replace the
+ * token without knowing about the note, so the digest ties the two together.
+ */
+export function tokenIssuerNote(clientId: string, token: string) {
+  return `${clientId}:${createHash("sha256").update(token).digest("hex")}`;
+}
+
+/** The client a note names, if the note is about this very token. */
+function tokenIssuer(note: string | null, token: string) {
+  const separator = note?.lastIndexOf(":") ?? -1;
+  if (!note || separator < 1) return undefined;
+  const clientId = note.slice(0, separator);
+  return note === tokenIssuerNote(clientId, token) ? clientId : undefined;
+}
+
+/**
+ * Asks Apple to revoke one token as one client. Resolves whether Apple
+ * accepted the request; Apple documents no answer that says whether the token
+ * was that client's.
+ */
+export async function revokeAppleToken(client: AppleClient, token: string, signal: AbortSignal) {
+  const response = await fetch(APPLE_REVOKE_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, token }),
+    signal,
+  });
+  return response.ok;
+}
+
 /** Thrown inside a call that found the grant in use again; never leaves this module. */
 class GrantInUseAgain extends Error {}
 
 /**
- * One call to a provider, the last thing before the grant is gone.
+ * Runs one call to a provider, the last thing before the grant is gone.
  *
  * Right before the request leaves, and after any wait for a place in the
  * provider budget, it checks twice: the step's deadline has not passed, and no
@@ -130,18 +169,12 @@ class GrantInUseAgain extends Error {}
  * it. The request is aborted at the deadline. A request the provider has
  * already received may still take effect; nothing can undo that from here.
  */
-async function post(url: string, body: URLSearchParams, grant: ProviderGrant, deadline: AbortSignal): Promise<Response> {
+async function guarded<T>(grant: ProviderGrant, deadline: AbortSignal, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const send = async () => {
     deadline.throwIfAborted();
     if (await providerAccountHasGrant(grant.provider, grant.accountID)) throw new GrantInUseAgain();
     deadline.throwIfAborted();
-    return (grant.provider === "google" ? observedProviderFetch : fetch)(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      // URLSearchParams encodes the token, whatever characters it holds.
-      body,
-      signal: AbortSignal.any([deadline, AbortSignal.timeout(CALL_TIMEOUT_MS)]),
-    });
+    return call(AbortSignal.any([deadline, AbortSignal.timeout(CALL_TIMEOUT_MS)]));
   };
   return grant.provider === "google" ? withProviderRevokeBudgetScope("google", send) : send();
 }
@@ -151,7 +184,15 @@ async function withdrawGoogle(grant: ProviderGrant, deadline: AbortSignal): Prom
   for (const token of grant.tokens) {
     let outcome: WithdrawalOutcome;
     try {
-      const response = await post(GOOGLE_REVOKE_URL, new URLSearchParams({ token }), grant, deadline);
+      const response = await guarded(grant, deadline, (signal) =>
+        observedProviderFetch(GOOGLE_REVOKE_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          // URLSearchParams encodes the token, whatever characters it holds.
+          body: new URLSearchParams({ token }),
+          signal,
+        }),
+      );
       if (response.ok) return "withdrawn";
       const answer = (await response.json().catch(() => null)) as { error?: unknown } | null;
       // Google answers 400 invalid_token for a token it no longer knows.
@@ -174,27 +215,25 @@ async function withdrawApple(grant: ProviderGrant, deadline: AbortSignal): Promi
   // A row holds a refresh token once the browser flow ran, or once the native
   // app handed over its authorization code (handlers/apple.ts). An older app
   // sends only an identity token, which Apple does not accept for revocation.
-  if (grant.tokens.length === 0) return "no_token";
-  const clients = appleRevocationClients();
-  if (clients.length === 0) return "failed";
-  try {
-    // Apple answers 200 for a token that is not this client's, or that it
-    // does not know, exactly as for one it revoked. The row does not record
-    // which client its token came from, so each one is asked; the grant counts
-    // as withdrawn when every call was accepted.
-    for (const client of clients) {
-      const response = await post(
-        APPLE_REVOKE_URL,
-        new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, token: grant.tokens[0] }),
-        grant,
-        deadline,
-      );
-      if (!response.ok) return "failed";
+  const token = grant.tokens[0];
+  if (!token) return "no_token";
+  const configured = appleRevocationClients();
+  // A token this server exchanged itself carries a note of its client, and
+  // only that client is asked. A token Better Auth stored has none: Apple's
+  // documentation does not say how it answers a client the token does not
+  // belong to, so every client is asked, each whatever the one before said.
+  const issuer = configured.find((client) => client.clientId === grant.issuedTo);
+  const clients = issuer ? [issuer] : configured;
+  let accepted = 0;
+  for (const client of clients) {
+    try {
+      if (await guarded(grant, deadline, (signal) => revokeAppleToken(client, token, signal))) accepted++;
+    } catch (error) {
+      if (error instanceof GrantInUseAgain) return "reconnected";
+      // Unreachable or too slow as this client; the next one is still asked.
     }
-    return "withdrawn";
-  } catch (error) {
-    return error instanceof GrantInUseAgain ? "reconnected" : "failed";
   }
+  return accepted > 0 ? "withdrawn" : "failed";
 }
 
 async function withdrawOne(grant: ProviderGrant, deadline: AbortSignal): Promise<WithdrawalOutcome> {

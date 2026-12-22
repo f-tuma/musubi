@@ -168,7 +168,8 @@ async function main() {
     return (list.children as Node[]).map(render);
   };
   const jwtPayload = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString()) as { sub?: string };
-  const fakeIdToken = (sub: string) => `e30.${Buffer.from(JSON.stringify({ sub })).toString("base64url")}.signature`;
+  const fakeIdToken = (sub: string, aud = BUNDLE_ID, iss = "https://appleid.apple.com") =>
+    `e30.${Buffer.from(JSON.stringify({ aud, iss, sub })).toString("base64url")}.signature`;
   const secrets: string[] = [];
   const secret = (value: string) => {
     secrets.push(value);
@@ -481,10 +482,25 @@ async function main() {
         throw new Error("network down");
       };
       assert.deepEqual(await (await authorize(secret("code-unreachable"))).json(), { stored: false });
-      // A code for some other Apple account is not attached to this user.
+      // A code for some other Apple account is not attached to this user. Apple
+      // has issued a grant for it all the same, so that grant is revoked at once.
+      reply = () => new Response(null, { status: 200 });
+      calls.length = 0;
       exchangeReply = () => Response.json({ refresh_token: secret("apple-refresh-foreign"), id_token: fakeIdToken("someone-else") });
       assert.deepEqual(await (await authorize(secret("code-foreign"))).json(), { stored: false });
       assert.equal(await storedToken(), null);
+      assert.deepEqual(
+        calls.map((call) => `${call.body.get("client_id")} ${call.body.get("token")}`),
+        [`${BUNDLE_ID} apple-refresh-foreign`],
+      );
+      // The same for a token Apple issued to another client or that is not Apple's.
+      for (const idToken of [fakeIdToken("apple-subject-1", "some.other.app"), fakeIdToken("apple-subject-1", BUNDLE_ID, "https://evil.example")]) {
+        calls.length = 0;
+        exchangeReply = () => Response.json({ refresh_token: "apple-refresh-misissued", id_token: idToken });
+        assert.deepEqual(await (await authorize("code-misissued")).json(), { stored: false });
+        assert.equal(await storedToken(), null);
+        assert.equal(calls.length, 1);
+      }
       // A user without an Apple account has nothing to attach it to.
       const other = await makeUser();
       assert.deepEqual(await (await authorize("code-no-row", other)).json(), { stored: false });
@@ -508,7 +524,7 @@ async function main() {
       assert.equal(await decryptToken(atRest), nativeRefresh);
       // Neither a code nor a token in any log record; the outcome is there.
       const logged = records.slice(before);
-      assert.equal(logged.filter((record) => record.includes("apple.authorization_code")).length, 5);
+      assert.equal(logged.filter((record) => record.includes("apple.authorization_code")).length, 7);
       for (const record of logged) {
         // The request log names the signed-in user, as for every route; this route's own record does not.
         const own = record.includes("apple.authorization_code");
@@ -523,10 +539,64 @@ async function main() {
       calls.length = 0;
       const response = await confirm(await deletionToken(person));
       assert.deepEqual(outcomes((await response.json()).providers), ["apple:withdrawn"]);
+      // Only as the client that issued it: the row carries the note.
       assert.deepEqual(
         calls.map((call) => `${call.body.get("client_id")} ${call.body.get("token")} ${call.userRowsLeft}`),
-        [`${SERVICES_ID} ${nativeRefresh} 0`, `${BUNDLE_ID} ${nativeRefresh} 0`],
+        [`${BUNDLE_ID} ${nativeRefresh} 0`],
       );
+    }
+
+    // ── 9. Apple tokens without a usable note are sent as every client ────
+    {
+      watch = "";
+      const refusesServicesId: Reply = (call) =>
+        call.body.get("client_id") === SERVICES_ID
+          ? Response.json({ error: "invalid_client" }, { status: 400 })
+          : new Response(null, { status: 200 });
+
+      // A browser-flow row has no note. If Apple refuses the first client, the
+      // second is still asked, and one acceptance is enough.
+      const browser = await makeUser();
+      await link(browser, "apple", "apple-browser", { refresh: "apple-refresh-browser" });
+      reply = refusesServicesId;
+      calls.length = 0;
+      const first = await confirm(await deletionToken(browser));
+      assert.deepEqual(outcomes((await first.json()).providers), ["apple:withdrawn"]);
+      assert.deepEqual(calls.map((call) => call.body.get("client_id")), [SERVICES_ID, BUNDLE_ID]);
+
+      // The same when the first client cannot be reached at all.
+      const flaky = await makeUser();
+      await link(flaky, "apple", "apple-flaky", { refresh: "apple-refresh-flaky" });
+      reply = (call) => {
+        if (call.body.get("client_id") === SERVICES_ID) throw new Error("network down");
+        return new Response(null, { status: 200 });
+      };
+      calls.length = 0;
+      const second = await confirm(await deletionToken(flaky));
+      assert.deepEqual(outcomes((await second.json()).providers), ["apple:withdrawn"]);
+      assert.equal(calls.length, 2);
+
+      // Refused by every client: failed.
+      const refusedUser = await makeUser();
+      await link(refusedUser, "apple", "apple-refused", { refresh: "apple-refresh-refused" });
+      reply = () => Response.json({ error: "invalid_client" }, { status: 400 });
+      calls.length = 0;
+      const third = await confirm(await deletionToken(refusedUser));
+      assert.deepEqual(outcomes((await third.json()).providers), ["apple:failed"]);
+      assert.equal(calls.length, 2);
+
+      // A note about an earlier token says nothing about the one stored now
+      // (the browser flow replaced it), so again every client is asked.
+      const { tokenIssuerNote } = await import("../provider_access");
+      const stale = await makeUser();
+      await link(stale, "apple", "apple-stale", { refresh: "apple-refresh-from-browser" });
+      await db.update(account)
+        .set({ refreshTokenIssuedTo: tokenIssuerNote(BUNDLE_ID, "apple-refresh-from-the-app-earlier") })
+        .where(eq(account.accountId, "apple-stale"));
+      reply = () => new Response(null, { status: 200 });
+      calls.length = 0;
+      await confirm(await deletionToken(stale));
+      assert.deepEqual(calls.map((call) => call.body.get("client_id")), [SERVICES_ID, BUNDLE_ID]);
     }
   } finally {
     globalThis.fetch = realFetch;
