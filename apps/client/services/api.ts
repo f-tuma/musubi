@@ -1039,6 +1039,24 @@ export function useApi() {
       return data;
     },
 
+    /**
+     * Hands Apple's authorization code to the server, which exchanges it for a
+     * refresh token so that deleting the account can end the grant at Apple.
+     * Resolves whether or not the server kept one; signing in never depends on it.
+     */
+    async storeAppleAuthorization(code: string) {
+      const { error } = await authClient.$fetch(
+        `${apiUrl}/api/${apiVersion}/users/apple/authorization`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        },
+      );
+
+      throwOnError(error);
+    },
+
     async revokeGoogleConnection() {
       const { error } = await authClient.$fetch(
         `${apiUrl}/api/${apiVersion}/users/connections/google/revoke`,

@@ -12,13 +12,15 @@ const SERVICES_ID = "test.musubi.signin";
 process.env.APPLE_SERVICES_ID = SERVICES_ID;
 process.env.APPLE_TEAM_ID = "TEAM123456";
 process.env.APPLE_KEY_ID = "KEY1234567";
-process.env.APPLE_CLIENT_ID = "dev.frgtn.musubi";
+process.env.APPLE_CLIENT_ID = "dev.frgtn.musubi"; // BUNDLE_ID, set before the constants exist
 process.env.APPLE_PRIVATE_KEY = generateKeyPairSync("ec", { namedCurve: "P-256" })
   .privateKey.export({ format: "pem", type: "pkcs8" })
   .toString();
 
 const GOOGLE = "https://oauth2.googleapis.com/revoke";
 const APPLE = "https://appleid.apple.com/auth/revoke";
+const APPLE_TOKEN = "https://appleid.apple.com/auth/token";
+const BUNDLE_ID = "dev.frgtn.musubi";
 
 type ProviderCall = { url: string; body: URLSearchParams; userRowsLeft: number };
 type Reply = (call: ProviderCall, signal: AbortSignal | undefined) => Promise<Response> | Response;
@@ -34,6 +36,8 @@ async function main() {
   const { handlerDeleteAccountPage } = await import("./pages");
   const { handlerDisconnectAccount } = await import("./connections");
   const { handlerRevokeGoogle } = await import("./google");
+  const { handlerStoreAppleAuthorization } = await import("./apple");
+  const { decryptToken } = await import("../tokenCrypto");
   const { middlewareErrorHandler } = await import("../middleware/error_handler");
   const { registerAccountDeletionWithdrawal } = await import("../provider_access");
   const { encryptToken } = await import("../tokenCrypto");
@@ -49,10 +53,18 @@ async function main() {
   // moment a provider is called, to prove the deletion came first.
   const calls: ProviderCall[] = [];
   let reply: Reply = () => new Response(null, { status: 200 });
+  // Apple's token endpoint, where the native app's authorization code is exchanged.
+  const exchanges: URLSearchParams[] = [];
+  let exchangeReply: (body: URLSearchParams) => Promise<Response> | Response = () => new Response(null, { status: 500 });
   let watch = "";
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
+    if (url === APPLE_TOKEN) {
+      const body = new URLSearchParams(String(init?.body));
+      exchanges.push(body);
+      return exchangeReply(body);
+    }
     if (url !== GOOGLE && url !== APPLE) return realFetch(input, init);
     const userRowsLeft = watch ? (await db.select({ id: user.id }).from(user).where(eq(user.id, watch))).length : -1;
     const call = { url, body: new URLSearchParams(String(init?.body)), userRowsLeft };
@@ -98,6 +110,7 @@ async function main() {
   };
   app.post("/api/v1/connections/disconnect", as as never, (req, res, next) => handlerDisconnectAccount(req, res).catch(next));
   app.post("/api/v1/google/revoke", as as never, (req, res, next) => handlerRevokeGoogle(req, res).catch(next));
+  app.post("/api/v1/users/apple/authorization", as as never, (req, res, next) => handlerStoreAppleAuthorization(req, res).catch(next));
   app.use(middlewareErrorHandler);
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -154,6 +167,8 @@ async function main() {
     assert.equal(document.getElementById("access").hidden, list.children.length === 0);
     return (list.children as Node[]).map(render);
   };
+  const jwtPayload = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString()) as { sub?: string };
+  const fakeIdToken = (sub: string) => `e30.${Buffer.from(JSON.stringify({ sub })).toString("base64url")}.signature`;
   const secrets: string[] = [];
   const secret = (value: string) => {
     secrets.push(value);
@@ -205,6 +220,8 @@ async function main() {
       assert.deepEqual(await db.select().from(user).where(eq(user.id, person)), []);
       assert.deepEqual(await db.select().from(account).where(eq(account.userId, person)), []);
       assert.deepEqual(tokensSent().sort(), [
+        // Sent as both Apple clients: the row does not say which one the token belongs to.
+        "appleid.apple.com apple-refresh-web",
         "appleid.apple.com apple-refresh-web",
         // Decrypted, and sent once although two rows hold a token for it.
         `oauth2.googleapis.com ${googleRefresh}`,
@@ -213,10 +230,11 @@ async function main() {
         "oauth2.googleapis.com ya29.access-B",
       ]);
       // The data was gone before any provider was asked.
-      assert.deepEqual(calls.map((call) => call.userRowsLeft), [0, 0, 0, 0]);
-      const apple = calls.find((call) => call.url === APPLE)!;
-      assert.equal(apple.body.get("client_id"), SERVICES_ID);
-      assert.equal(apple.body.get("client_secret")!.split(".").length, 3, "a signed JWT");
+      assert.deepEqual(calls.map((call) => call.userRowsLeft), [0, 0, 0, 0, 0]);
+      const apple = calls.filter((call) => call.url === APPLE);
+      assert.deepEqual(apple.map((call) => call.body.get("client_id")), [SERVICES_ID, BUNDLE_ID]);
+      // Each secret is a signed JWT that speaks for the client it accompanies.
+      for (const call of apple) assert.equal(jwtPayload(call.body.get("client_secret")!).sub, call.body.get("client_id"));
       // The token travels in the body, encoded, never in the address.
       assert.ok(calls.every((call) => !call.url.includes("?")));
 
@@ -439,6 +457,76 @@ async function main() {
       assert.equal(aborted.length, 1, "the open request is aborted, not left running");
       assert.ok(aborted[0] < 8_400, `aborted after ${aborted[0]} ms`);
       assert.ok(waited < 8_600, `answered after ${waited} ms`);
+    }
+
+    // ── 8. Native Sign in with Apple: the code becomes a revocable grant ──
+    {
+      const person = await makeUser();
+      watch = "";
+      await link(person, "credential", person);
+      // What the native sign-in leaves: an identity token, nothing to revoke.
+      await link(person, "apple", "apple-subject-1", { id: "apple.identity.token" });
+      const authorize = (code: unknown, userId = person) => post("/api/v1/users/apple/authorization", { code }, userId);
+      const storedToken = async () =>
+        (await db.select().from(account).where(eq(account.accountId, "apple-subject-1")))[0]!.refreshToken;
+      const before = records.length;
+
+      // Apple refuses the code (used twice, or older than five minutes), or is
+      // unreachable: the answer is still 200 and nothing is stored.
+      exchangeReply = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+      const refused = await authorize(secret("code-refused"));
+      assert.equal(refused.status, 200);
+      assert.deepEqual(await refused.json(), { stored: false });
+      exchangeReply = () => {
+        throw new Error("network down");
+      };
+      assert.deepEqual(await (await authorize(secret("code-unreachable"))).json(), { stored: false });
+      // A code for some other Apple account is not attached to this user.
+      exchangeReply = () => Response.json({ refresh_token: secret("apple-refresh-foreign"), id_token: fakeIdToken("someone-else") });
+      assert.deepEqual(await (await authorize(secret("code-foreign"))).json(), { stored: false });
+      assert.equal(await storedToken(), null);
+      // A user without an Apple account has nothing to attach it to.
+      const other = await makeUser();
+      assert.deepEqual(await (await authorize("code-no-row", other)).json(), { stored: false });
+      // No code at all is a bad request.
+      assert.equal((await authorize(undefined)).status, 400);
+
+      // The exchange as Apple documents it for the native app.
+      exchanges.length = 0;
+      const nativeRefresh = secret("apple-refresh-native");
+      exchangeReply = () => Response.json({ access_token: "a", refresh_token: nativeRefresh, id_token: fakeIdToken("apple-subject-1") });
+      const stored = await authorize(secret("code-good"));
+      assert.deepEqual(await stored.json(), { stored: true });
+      assert.equal(exchanges.length, 1);
+      assert.equal(exchanges[0]!.get("grant_type"), "authorization_code");
+      assert.equal(exchanges[0]!.get("code"), "code-good");
+      assert.equal(exchanges[0]!.get("client_id"), BUNDLE_ID);
+      assert.equal(jwtPayload(exchanges[0]!.get("client_secret")!).sub, BUNDLE_ID);
+      // Kept encrypted, like the other providers' tokens.
+      const atRest = await storedToken();
+      assert.ok(atRest && atRest !== nativeRefresh && !atRest.includes(nativeRefresh));
+      assert.equal(await decryptToken(atRest), nativeRefresh);
+      // Neither a code nor a token in any log record; the outcome is there.
+      const logged = records.slice(before);
+      assert.equal(logged.filter((record) => record.includes("apple.authorization_code")).length, 5);
+      for (const record of logged) {
+        // The request log names the signed-in user, as for every route; this route's own record does not.
+        const own = record.includes("apple.authorization_code");
+        for (const needle of ["code-refused", "code-unreachable", "code-foreign", "code-good", nativeRefresh, "apple-refresh-foreign", ...(own ? [person] : [])]) {
+          assert.ok(!record.includes(needle), `"${needle}" leaked into: ${record.slice(0, 200)}`);
+        }
+      }
+
+      // Deleting the account now ends the grant at Apple.
+      watch = person;
+      reply = () => new Response(null, { status: 200 });
+      calls.length = 0;
+      const response = await confirm(await deletionToken(person));
+      assert.deepEqual(outcomes((await response.json()).providers), ["apple:withdrawn"]);
+      assert.deepEqual(
+        calls.map((call) => `${call.body.get("client_id")} ${call.body.get("token")} ${call.userRowsLeft}`),
+        [`${SERVICES_ID} ${nativeRefresh} 0`, `${BUNDLE_ID} ${nativeRefresh} 0`],
+      );
     }
   } finally {
     globalThis.fetch = realFetch;

@@ -1,4 +1,4 @@
-import { appleRevocationClient, observeAccountDeletion } from "@musubi/auth";
+import { appleRevocationClients, observeAccountDeletion } from "@musubi/auth";
 import { logger } from "@musubi/config";
 import type { ProviderAccessOutcome } from "@musubi/types";
 import { getCaldavAccountsByUser, getProviderGrantRows, providerAccountHasGrant } from "@musubi/db";
@@ -171,20 +171,27 @@ async function withdrawGoogle(grant: ProviderGrant, deadline: AbortSignal): Prom
 }
 
 async function withdrawApple(grant: ProviderGrant, deadline: AbortSignal): Promise<WithdrawalOutcome> {
-  // The native sign-in sends only an identity token, which Apple does not
-  // accept for revocation; only the browser flow leaves a token here.
+  // A row holds a refresh token once the browser flow ran, or once the native
+  // app handed over its authorization code (handlers/apple.ts). An older app
+  // sends only an identity token, which Apple does not accept for revocation.
   if (grant.tokens.length === 0) return "no_token";
-  const client = appleRevocationClient();
-  if (!client) return "failed";
+  const clients = appleRevocationClients();
+  if (clients.length === 0) return "failed";
   try {
-    const response = await post(
-      APPLE_REVOKE_URL,
-      new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, token: grant.tokens[0] }),
-      grant,
-      deadline,
-    );
-    // Apple answers 200 for a token it does not know as well.
-    return response.ok ? "withdrawn" : "failed";
+    // Apple answers 200 for a token that is not this client's, or that it
+    // does not know, exactly as for one it revoked. The row does not record
+    // which client its token came from, so each one is asked; the grant counts
+    // as withdrawn when every call was accepted.
+    for (const client of clients) {
+      const response = await post(
+        APPLE_REVOKE_URL,
+        new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, token: grant.tokens[0] }),
+        grant,
+        deadline,
+      );
+      if (!response.ok) return "failed";
+    }
+    return "withdrawn";
   } catch (error) {
     return error instanceof GrantInUseAgain ? "reconnected" : "failed";
   }

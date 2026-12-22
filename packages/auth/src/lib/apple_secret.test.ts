@@ -45,6 +45,9 @@ const decode = (part: string) =>
     sub: "pro.musubi.web",
   });
 
+  // The native app's tokens belong to the bundle id, and `sub` must say so.
+  assert.equal(decode(appleClientSecret(credentials, () => at, "dev.frgtn.musubi").split(".")[1]!).sub, "dev.frgtn.musubi");
+
   // Raw r|s, 64 bytes for P-256. DER encoding is the other classic failure, and
   // it is one Apple reports as a generic error.
   const raw = Buffer.from(signature!, "base64url");

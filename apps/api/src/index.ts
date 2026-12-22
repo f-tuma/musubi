@@ -154,6 +154,7 @@ import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground 
 import { acquireApiSingletonLock } from "./singleton";
 import { trustPrivateProxies } from "./middleware/proxy";
 import { registerAccountDeletionWithdrawal } from "./provider_access";
+import { handlerStoreAppleAuthorization } from "./handlers/apple";
 
 const app = express();
 // Only infrastructure addresses may supply X-Forwarded-For. Direct public
@@ -530,6 +531,14 @@ app.post(
   wrap(handlerConfirmDeleteUser),
 );
 app.post("/api/v1/users/avatar", requireAuth, wrap(handlerUploadAvatar));
+// The native app hands over Apple's authorization code after signing in, so
+// that the grant can be revoked when the account is deleted.
+app.post(
+  "/api/v1/users/apple/authorization",
+  requireAuth,
+  rateLimit(10, 15 * 60_000, { byUser: true }),
+  wrap(handlerStoreAppleAuthorization),
+);
 app.get(
   "/api/v1/users/connections/google",
   requireAuth,

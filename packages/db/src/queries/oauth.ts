@@ -350,3 +350,8 @@ export async function providerAccountHasGrant(provider: string, accountID: strin
     .limit(1);
   return Boolean(row);
 }
+
+/** Keeps a refresh token, already encrypted, on one account row. */
+export async function storeOAuthRefreshToken(rowID: string, encryptedRefreshToken: string) {
+  await db.update(account).set({ refreshToken: encryptedRefreshToken }).where(eq(account.id, rowID));
+}

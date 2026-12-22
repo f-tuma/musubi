@@ -1,5 +1,6 @@
 import { colors, fonts } from "@/constants/theme";
 import { useServer } from "@/contexts/ServerContext";
+import { useApi } from "@/services/api";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Platform, Text, View } from "react-native";
@@ -44,6 +45,7 @@ function AppleLogo({ size = 18, color = colors.fg }: { size?: number; color?: st
 // at least one button is visible).
 export default function SocialAuthButtons({ separatorLabel }: { separatorLabel?: string }) {
   const { authClient, apiUrl } = useServer();
+  const api = useApi();
   const router = useRouter();
   const [socials, setSocials] = useState<string[]>([]);
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -128,6 +130,14 @@ export default function SocialAuthButtons({ separatorLabel }: { separatorLabel?:
         warn();
         alert(userFacingError(error, "Apple sign-in failed."));
       } else {
+        // The code is single use and lives five minutes, so it goes now, in
+        // the background. Signing in is complete without it: a server that
+        // does not know the route, or an exchange Apple refuses, changes
+        // nothing here. It only decides whether deleting the account later
+        // can end Musubi's access at Apple.
+        if (credential.authorizationCode) {
+          void api.storeAppleAuthorization(credential.authorizationCode).catch(() => undefined);
+        }
         router.replace((await takePendingInviteHref() ?? "/(tabs)") as any);
       }
     } catch (e: any) {
