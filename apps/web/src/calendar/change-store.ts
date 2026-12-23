@@ -42,7 +42,7 @@ export type ChangeSnapshot = Readonly<{
   state: State;
 }>;
 
-export const idleSnapshot: ChangeSnapshot = { news: undefined, held: new Set(), state: { documents: {}, ops: [], paused: false } };
+export const idleSnapshot: ChangeSnapshot = { news: undefined, held: new Set(), state: { documents: {}, ops: [], paused: false, reconnectedAt: null } };
 
 /** What can be changed here: an event or a task. */
 export type Item = Readonly<{ id: string; revision?: number; title: string }>;
@@ -205,9 +205,13 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
 
   async function send(request: Request): Promise<Answer> {
     const op = queue.getState().ops.find(({ key }) => key === request.key)!;
-    const allowed = mayBeSent(op.attempts);
-    // Waiting for a known answer would put every request off for nothing.
-    if (!(typeof allowed === "boolean" ? allowed : await allowed) || stopped) return { type: "lost" };
+    try {
+      const allowed = mayBeSent(op.attempts);
+      // Waiting for a known answer would put every request off for nothing.
+      if (!(typeof allowed === "boolean" ? allowed : await allowed) || stopped) return { type: "lost" };
+    } catch (error) {
+      return lost(error);
+    }
     const item = items.get(request.entity)!;
     const attempt = kind.attempt(item, op, { key: request.key, userId });
     try {
@@ -318,7 +322,16 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
   const signalSeen = () => {
     if (document.visibilityState === "visible") signal();
   };
-  window.addEventListener("online", signal);
+  // Only a network that was lost before starts the pauses anew.
+  let wasOffline = !navigator.onLine;
+  const wentOffline = () => { wasOffline = true; };
+  const cameOnline = () => {
+    if (!wasOffline) return signal();
+    wasOffline = false;
+    queue.dispatch({ type: "reconnected" });
+  };
+  window.addEventListener("offline", wentOffline);
+  window.addEventListener("online", cameOnline);
   document.addEventListener("visibilitychange", signalSeen);
 
   /** Sent once more because the session was confirmed right after a refusal. */
@@ -332,8 +345,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     const waiting = queue.getState().ops.filter((op) => op.state === "unanswered" && !askedAgain.has(op.key));
     if (waiting.length === 0) return;
     for (const { key } of waiting) askedAgain.add(key);
-    // A session says nothing about a server that asked for time.
-    if (!queue.getState().paused && navigator.onLine) queue.dispatch({ type: "resume" });
+    if (navigator.onLine) queue.dispatch({ type: "confirmed" });
   });
 
   /** Resolves when the server has these changes, rejects when it does not answer. */
@@ -396,7 +408,8 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     queue.stop();
     unsubscribeQueue();
     unsubscribeCache();
-    window.removeEventListener("online", signal);
+    window.removeEventListener("offline", wentOffline);
+    window.removeEventListener("online", cameOnline);
     document.removeEventListener("visibilitychange", signalSeen);
     unsubscribeSession();
     snapshot = idleSnapshot;

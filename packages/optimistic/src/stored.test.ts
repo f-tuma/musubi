@@ -42,10 +42,21 @@ test("a restart does not shorten the pause between tries, and only the person en
   assert.equal(reduce(after, { type: "resume" }, ports).effects[0]!.type, "send");
 });
 
+test("after a restart only the person asks before the time that the server named", () => {
+  const { does, ports } = world();
+  const after = reopened(does({ entity: "e", patch: { title: "mine" }, type: "edit" }, { key: "k1", retryAt: 90_000, type: "lost" }));
+  assert.deepEqual([after.ops[0]!.retryAt, after.reconnectedAt], [90_000, null]);
+  const awake = reduce(after, { type: "wake" }, ports);
+  for (const type of ["confirmed", "reconnected"] as const)
+    assert.deepEqual(reduce(awake.state, { type }, ports).effects, [{ at: 90_000, type: "wake" }]);
+  assert.equal(reduce(awake.state, { type: "resume" }, ports).effects[0]!.type, "send");
+});
+
 test("a clock that was set back does not hold a change for longer than the longest pause", () => {
   const { does } = world();
   does({ entity: "e", patch: { title: "mine" }, type: "edit" }, { key: "k1", type: "lost" }, { key: "k1", retryAt: 9_000_000, type: "lost" });
   assert.equal(reopened(does()).ops[0]!.notBefore, 300_005);
+  assert.deepEqual([reopened(does()).ops[0]!.retryAt, reopened(does(), 8_999_999).ops[0]!.retryAt], [300_005, 9_000_000]);
   assert.equal(reopened(does(), 8_999_999).ops[0]!.notBefore, 9_000_000);
 });
 

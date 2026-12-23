@@ -1,5 +1,5 @@
 type Row = Record<string, unknown> & { id: string; revision: number };
-type Init = { body?: string; headers?: Record<string, string>; method?: string };
+type Init = { body?: string; headers?: Record<string, string>; method?: string; onError?: (context: { response: Response }) => void };
 type Reply = { data: unknown; error: Record<string, unknown> | null };
 export type Seen = Readonly<{ body: any; key?: string; method: string; user?: string }>;
 
@@ -78,7 +78,12 @@ export function changesServer(kind: "event" | "task") {
       return reply;
     }
     const fault = server.next.shift();
-    return fault ? fault(run) : run();
+    const reply = await (fault ? fault(run) : run());
+    if (reply.error) {
+      const wait = reply.error.retryAfter;
+      init.onError?.({ response: new Response(null, { headers: wait === undefined ? {} : { "Retry-After": String(wait) }, status: 503 }) });
+    }
+    return reply;
   }
   return server;
 }
@@ -87,6 +92,7 @@ export function changesServer(kind: "event" | "task") {
 export const lostBefore = () => { throw new TypeError("Network request failed"); };
 /** It was saved, but the answer did not arrive. */
 export const lostAfter = (run: () => Reply) => { run(); throw new TypeError("Network request failed"); };
+/** `retryAfter` is sent as the header. */
 export const refuse = (status: number, error: object = {}) => () => failed(status, error);
 
 /** Answers only when the test says so. */

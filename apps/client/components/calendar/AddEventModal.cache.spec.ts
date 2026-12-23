@@ -29,6 +29,7 @@ vi.mock("react-native-sse", () => ({
 }));
 vi.mock("expo-network", () => ({
   addNetworkStateListener: () => ({ remove() {} }),
+  getNetworkStateAsync: async () => ({ isConnected: true }),
 }));
 vi.mock("@/lib/serverDiagnostics", () => ({ recordServerDiagnostic: vi.fn() }));
 vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));

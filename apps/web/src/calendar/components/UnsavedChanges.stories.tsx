@@ -11,7 +11,7 @@ const insist = fn();
 function change(id: string, state: Op["state"], entry: Pick<UnsavedEntry, "fields" | "kind" | "title">, reason: string | null = null, patch: Op["patch"] = {}): UnsavedEntry {
   const op: Op = {
     acceptedRev: null, attempts: 1, baseRev: 1, creates: false, entity: id, id, key: id, patch,
-    failures: 0, notBefore: 0, reason, rebases: 0, replaced: [], signalled: false, since: 0, state, was: {},
+    failures: 0, notBefore: 0, reason, rebases: 0, replaced: [], retryAt: 0, signalled: false, since: 0, state, was: {},
   };
   return { createAgain: async () => undefined, dismiss: fn(), errorText: () => "Try again.", insist, key: id, op, retry: fn(), ...entry };
 }
@@ -20,7 +20,7 @@ function Example({ entries, waiting = [] }: { entries: UnsavedEntry[]; waiting?:
   const returnFocus = useRef<HTMLElement>(null);
   return (
     <main className="h-dialog bg-canvas" ref={returnFocus} tabIndex={-1}>
-      <UnsavedChanges entries={entries} onResume={onResume} returnFocus={returnFocus} states={[{ documents: {}, ops: waiting, paused: false }]} />
+      <UnsavedChanges entries={entries} onResume={onResume} returnFocus={returnFocus} states={[{ documents: {}, ops: waiting, paused: false, reconnectedAt: null }]} />
     </main>
   );
 }

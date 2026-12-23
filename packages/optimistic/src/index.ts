@@ -1,6 +1,6 @@
 export { createQueue } from "./queue";
 export type { Answer, Queue, QueuePorts } from "./queue";
-export { retryDelay } from "./retry";
+export { RECONNECT_INTERVAL_MS, reconnectDelay, retryDelay } from "./retry";
 export { emptyState, isActive, reduce, unsaved, view } from "./machine";
 export { restored, storable } from "./stored";
 export type {

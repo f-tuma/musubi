@@ -496,6 +496,7 @@ vi.mock("react-native-sse", () => ({
 }));
 vi.mock("expo-network", () => ({
   addNetworkStateListener: () => ({ remove: vi.fn() }),
+  getNetworkStateAsync: async () => ({ isConnected: true }),
 }));
 vi.mock("@/hooks/useRefreshData", () => ({
   useRefreshData: () => async () => {},

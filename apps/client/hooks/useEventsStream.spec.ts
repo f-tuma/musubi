@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   apiUrl: "https://old.example.test", authClient: undefined as undefined | { useSession: ReturnType<typeof vi.fn> },
   streams: [] as { url: string; options: { headers: Record<string, string> }; close: ReturnType<typeof vi.fn>; open: ReturnType<typeof vi.fn>; emit: (type: string, event: unknown) => void }[],
   session: vi.fn(), refresh: vi.fn(), network: undefined as undefined | ((value: { isConnected: boolean }) => void),
+  atStart: vi.fn(async () => ({ isConnected: true })), reconnected: vi.fn(),
 }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
@@ -29,7 +30,8 @@ vi.mock("react-native-sse", () => ({ default: class {
   addEventListener(type: string, listener: (event: unknown) => void) { this.listeners.set(type, listener); }
   emit(type: string, event: unknown) { this.listeners.get(type)?.(event); }
 } }));
-vi.mock("expo-network", () => ({ addNetworkStateListener: (callback: typeof h.network) => { h.network = callback; return { remove: vi.fn() }; } }));
+vi.mock("expo-network", () => ({ addNetworkStateListener: (callback: typeof h.network) => { h.network = callback; return { remove: vi.fn() }; }, getNetworkStateAsync: h.atStart }));
+vi.mock("@/services/changes", () => ({ reconnectChanges: h.reconnected }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: h.apiUrl, authClient: h.authClient }) }));
 vi.mock("@/hooks/useRefreshData", () => ({ useRefreshData: () => h.refresh }));
 vi.mock("@/store/useEventsStore", async original => {
@@ -140,6 +142,31 @@ it("opened without a network, keeps trying and reads everything once the server 
     vi.advanceTimersByTime(60_000);
     expect(stream.open).toHaveBeenCalledTimes(2);
   } finally { vi.useRealTimers(); }
+});
+
+it.each([
+  ["lost while the app runs", true, [false, true], 1],
+  ["missing at the start", false, [true], 1],
+  ["never lost", true, [true, true], 0],
+])("lets waiting changes go on after a network that was %s", async (_, atStart, states, times) => {
+  h.atStart.mockResolvedValueOnce({ isConnected: atStart });
+  const unmount = mount(); await settle();
+  for (const isConnected of states) h.network!({ isConnected });
+  await settle();
+  expect(h.reconnected).toHaveBeenCalledTimes(times);
+  expect(h.refresh).toHaveBeenCalledTimes(times);
+  unmount();
+});
+
+it("does not let an old start state hide a network that is back already", async () => {
+  const state = deferred<{ isConnected: boolean }>();
+  h.atStart.mockReturnValueOnce(state.promise);
+  const unmount = mount();
+  h.network!({ isConnected: true });
+  state.resolve({ isConnected: false }); await settle();
+  h.network!({ isConnected: true });
+  expect(h.reconnected).not.toHaveBeenCalled();
+  unmount();
 });
 
 it("ignores old network and SSE callbacks after reset", async () => {

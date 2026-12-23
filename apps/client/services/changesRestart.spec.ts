@@ -47,8 +47,8 @@ type App = Awaited<ReturnType<typeof start>>;
 let app: App;
 
 /** Starts the app anew on the same phone. `refresh` is its first contact with the server. */
-async function start(account: typeof me | null = me) {
-  vi.setSystemTime(Date.now() + CLOSED_MS);
+async function start(account: typeof me | null = me, closedFor = CLOSED_MS) {
+  vi.setSystemTime(Date.now() + closedFor);
   disk.closeAll();
   disk.beforeWrite(undefined);
   vi.resetModules();
@@ -100,7 +100,7 @@ beforeEach(async () => {
   app = await start();
   await app.refresh();
 });
-afterEach(() => { vi.useRealTimers(); disk.beforeWrite(undefined); });
+afterEach(() => { vi.useRealTimers(); vi.spyOn(Math, "random").mockRestore(); disk.beforeWrite(undefined); });
 
 const changesOf = {
   create: { after: ["New", "Saved"], make: () => app.add(), shown: ["New", "Saved"] },
@@ -229,6 +229,82 @@ it("keeps what the server refused, with the reason, until the person decides", a
   expect(server.seen).toHaveLength(1);
   app.eventChanges.dismiss(app.failed()[0].op);
   expect(stored()).toEqual([]);
+});
+
+/** Two requests without an answer; the next one rests for at least two seconds. */
+async function editUnanswered(...answers: ReturnType<typeof refuse>[]) {
+  server.next = answers.length ? answers : [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.seen = [];
+}
+
+it("does not shorten the pause between two tries by a restart", async () => {
+  await editUnanswered();
+  for (const closedFor of [0, 100]) {
+    app = await start(me, closedFor);
+    await app.refresh();
+    expect([server.seen, app.changes.unsavedChanges().count]).toEqual([[], 1]);
+  }
+  app = await start(me, CLOSED_MS);
+  await app.refresh();
+  await app.idle();
+  expect(server.writes).toBe(1);
+});
+
+it.each([
+  ["the person asked", () => app.changes.resumeChanges()],
+  ["the network came back", () => app.changes.reconnectChanges()],
+])("sends a resting change after a restart as soon as the server was read when %s meanwhile", async (_, sign) => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  await editUnanswered();
+  app = await start(me, 0);
+  sign();
+  expect(server.seen).toEqual([]);
+  await app.refresh();
+  await app.idle();
+  expect(server.writes).toBe(1);
+});
+
+it("comes back when the server said, also after a restart, a lost network and a sign-in; only the person may ask earlier", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  await editUnanswered(refuse(503, { retryAfter: 120 }));
+  app.changes.reconnectChanges();
+  app.changes.setChangeOwner(null); app.changes.setChangeOwner(me);
+  await app.refresh();
+  app = await start(me, 1000);
+  app.changes.reconnectChanges();
+  await app.refresh();
+  app.changes.reconnectChanges();
+  app.changes.setChangeOwner(null); app.changes.setChangeOwner(me);
+  await app.refresh();
+  expect(server.seen).toEqual([]);
+  app.changes.resumeChanges();
+  await app.idle();
+  expect(server.writes).toBe(1);
+});
+
+it("sends a resting change at once after a sign-in, once for each", async () => {
+  await editUnanswered();
+  await app.refresh();
+  expect(server.seen).toEqual([]);
+  app.changes.setChangeOwner(null);
+  // Nobody is there to send it for, and that is no try.
+  app.changes.reconnectChanges();
+  expect(app.ops()[0].attempts).toBe(2);
+  app.changes.setChangeOwner(me);
+  server.next = [lostBefore];
+  await app.refresh();
+  await vi.waitFor(() => expect(app.ops()[0]).toMatchObject({ attempts: 3, state: "unanswered" }));
+  await app.refresh();
+  expect(server.seen).toHaveLength(1);
+});
+
+it("sends a resting change when the network is back", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  await editUnanswered();
+  app.changes.reconnectChanges();
+  await app.idle();
+  expect(server.writes).toBe(1);
 });
 
 it("never sends one person's changes as another's", async () => {

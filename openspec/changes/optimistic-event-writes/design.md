@@ -20,7 +20,9 @@ the change it contains trade places in one render.
 | sending | conflicted, entity deleted | gone |
 | sending | conflicted, but the server already holds the value | accepted |
 | sending | lost | sending once more with the same key, then unanswered |
-| unanswered | resume (the person asked, or the session was confirmed) | sending with the same key |
+| unanswered | resume (the person asked) | sending with the same key |
+| unanswered | confirmed (the session), not before `Retry-After` | sending with the same key |
+| unanswered | reconnected, after up to 2 s and not before `Retry-After` | sending with the same key |
 | unanswered | signal, once the change has rested | sending with the same key |
 | unanswered | signal before that | unanswered, and sent when the pause ends |
 | accepted | a document of that revision | left |
@@ -39,8 +41,9 @@ Every other pair is refused and changes nothing.
 - **There is no retry loop.** After one repeat, the change waits for a signal: the network, the
   tab, a read that worked, `Retry-After`, or the person.
 - **Automatic repeats rest longer each time** (`retryDelay`): 2 to 4 s after the first, doubling
-  up to 5 min, with a random part. A read does not shorten the pause. A saved change, the person
-  and a confirmed session start it anew. No automatic repeat goes out before `Retry-After`.
+  up to 5 min, with a random part. A read or a tab that is shown does not shorten the pause. A
+  saved change, the person and a confirmed session start it anew; so does a network that was lost
+  and is back, after up to 2 s and at most once in 30 s. Only the person sends before `Retry-After`.
 
 Alternatives not taken:
 

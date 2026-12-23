@@ -232,6 +232,76 @@ test("the time named for one change does not cut short the longer time named for
   assert.equal(it.later(50_000).does(wake).sent.at(-1)!.key, "k1");
 });
 
+const back = { type: "reconnected" } as const;
+/** Fifth failure in a row: the pause is half a minute. */
+function longResting() {
+  const it = resting();
+  for (let turn = 0; turn < 4; turn++) it.later(300_000).does(signal).does(lostAgain);
+  return it;
+}
+
+test("a network that was lost and is back ends a long pause after a short random rest", () => {
+  const it = longResting();
+  it.ports.random = () => 0.5;
+  it.does(back);
+  assert.equal(it.sent.length, 6);
+  const rest = it.wakes.at(-1)! - it.ports.now();
+  assert.ok(rest > 900 && rest <= 1_000, `${rest}`);
+  it.later(1_000).does(wake);
+  assert.equal(it.sent.length, 7);
+  it.ports.random = () => 0;
+  it.does(lostAgain).later(2_000).does(signal);
+  assert.equal(it.sent.length, 8);
+});
+
+test("a network that comes and goes starts the pauses anew once in 30 s", () => {
+  const it = longResting().does(back).does(lostAgain);
+  assert.equal(it.sent.length, 7);
+  it.does(back).does(back);
+  assert.equal(it.sent.length, 7);
+  it.later(2_000).does(wake).does(lostAgain).does(back);
+  assert.equal(it.sent.length, 8);
+  it.later(28_000).does(wake).does(lostAgain).does(back);
+  assert.equal(it.sent.length, 10);
+});
+
+test("a try whose answer is lost after the network came back rests only shortly", () => {
+  const it = longResting().later(300_000).does(signal).does(back).does(lostAgain);
+  assert.equal(it.sent.length, 7);
+  it.later(2_000).does(signal);
+  assert.equal(it.sent.length, 8);
+});
+
+test("only the person asks before the time the server named, also when the pause of another change ended", () => {
+  const other = { document: { fields: server, rev: 1 }, entity: "other", type: "observed" } as const;
+  const named = () => resting().does({ type: "resume" }).does({ key: "k1", retryAt: 60_000, type: "lost" });
+  for (const sign of [back, { type: "confirmed" }, signal] as const) {
+    // While everything is paused, and after a wake that came for another change.
+    assert.equal(named().does(sign).later(59_000).does(sign).sent.length, 3, sign.type);
+    const it = named().later(10_000).does(wake).does(sign);
+    assert.equal(it.sent.length, 3, sign.type);
+    assert.equal(it.wakes.at(-1), 60_000, sign.type);
+    assert.equal(it.later(50_000).does(wake).sent.length, 4, sign.type);
+  }
+  const saved = named().later(10_000).does(wake).does(other).does({ entity: "other", patch: { title: "x" }, type: "edit" }).does({ key: "k2", rev: 2, type: "accepted" });
+  assert.equal(saved.sent.length, 4);
+  assert.equal(saved.wakes.at(-1), 60_000);
+  assert.equal(named().does({ type: "resume" }).sent.length, 4);
+});
+
+test("a network that is back while the server wants a pause starts nothing anew, and the next one still does", () => {
+  const it = longResting().does({ document: { fields: server, rev: 1 }, entity: "other", type: "observed" })
+    .does({ entity: "other", patch: { title: "x" }, type: "edit" });
+  it.does({ key: "k2", retryAt: it.ports.now() + 10_000, type: "lost" }).does(back);
+  it.later(10_000).does(wake);
+  assert.deepEqual(it.sent.slice(6).map(({ key }) => key), ["k2", "k2"]);
+  assert.equal(it.does(back).sent.at(-1)!.key, "k1");
+});
+
+test("a confirmed session ends a long pause at once", () => {
+  assert.equal(longResting().does({ type: "confirmed" }).sent.length, 7);
+});
+
 test("the first repeat waits for the time the server named, and a longer pause is not cut short by it", () => {
   const first = world().edit({ title: "mine" }).does({ key: "k1", retryAt: 1_000, type: "lost" }).does(signal);
   assert.equal(first.sent.length, 1);

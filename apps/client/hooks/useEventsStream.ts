@@ -11,6 +11,7 @@ import { useAttendeesStore } from "@/store/useAttendeesStore";
 import { useServer } from "@/contexts/ServerContext";
 import { useRefreshData } from "@/hooks/useRefreshData";
 import { serializeEventRefresh } from "@/lib/eventSync";
+import { reconnectChanges } from "@/services/changes";
 
 /** How long after a lost stream it is opened again. */
 const REOPEN_MS = 5000;
@@ -56,12 +57,22 @@ export function useConnectToEventStream() {
   useEffect(() => {
     const lifecycle = getEventLifecycle();
     let cancelled = false;
-    let wasOffline = false;
+    const isOffline = ({ isConnected, isInternetReachable }: Network.NetworkState) =>
+      isConnected === false || isInternetReachable === false;
+    let wasOffline: boolean | undefined;
+    // An app opened without a network gets it back as well.
+    Network.getNetworkStateAsync().then(
+      (state) => { wasOffline ??= isOffline(state); },
+      (e) => console.warn("The network state could not be read:", e),
+    );
     const sub = Network.addNetworkStateListener(
-      ({ isConnected, isInternetReachable }) => {
+      (state) => {
         if (cancelled || lifecycle !== getEventLifecycle()) return;
-        const offline = isConnected === false || isInternetReachable === false;
-        if (wasOffline && !offline) silentRefresh(true);
+        const offline = isOffline(state);
+        if (wasOffline && !offline) {
+          reconnectChanges();
+          silentRefresh(true);
+        }
         wasOffline = offline;
       },
     );

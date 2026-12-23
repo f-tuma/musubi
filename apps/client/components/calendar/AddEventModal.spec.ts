@@ -172,6 +172,7 @@ vi.mock("react-native-sse", () => ({
 }));
 vi.mock("expo-network", () => ({
   addNetworkStateListener: () => ({ remove() {} }),
+  getNetworkStateAsync: async () => ({ isConnected: true }),
 }));
 vi.mock("@/lib/serverDiagnostics", () => ({ recordServerDiagnostic: vi.fn() }));
 vi.mock("@/hooks/useRefreshData", () => ({

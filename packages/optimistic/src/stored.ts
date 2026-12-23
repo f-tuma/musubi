@@ -20,7 +20,8 @@ export function storable({ documents, ops }: State): Pick<State, "documents" | "
 
 /**
  * The state to go on from after a restart. Nothing is sent before `wake`, which
- * keeps the pauses between tries, or `resume`; a request that was out may have
+ * keeps the pauses between tries and the time that the server named, or `resume`;
+ * `confirmed` and `reconnected` count only after that. A request that was out may have
  * been saved, so its key is asked for again. No pause is longer than the longest
  * of our own: the clock may have been set back since.
  * Throws when the value is not a stored state: a change is never dropped unseen.
@@ -34,8 +35,9 @@ export function restored(value: unknown, now: number): State {
     throw new Error("Two stored changes have the same key.");
   if (!read.length) return emptyState;
   return { documents: known, ops: read.map(op => ({
-    ...op, notBefore: Math.min(op.notBefore, now + LONGEST_MS), state: op.state === "sending" ? "unanswered" : op.state,
-  })), paused: read.some(isActive) };
+    ...op, notBefore: Math.min(op.notBefore, now + LONGEST_MS), retryAt: Math.min(op.retryAt, now + LONGEST_MS),
+    state: op.state === "sending" ? "unanswered" : op.state,
+  })), paused: read.some(isActive), reconnectedAt: null };
 }
 
 function readDocument(value: unknown): Document {
@@ -62,6 +64,7 @@ function readOp(value: unknown): Op {
     reason: orNull(op.reason, item => text(item, "reason")),
     rebases: whole(op.rebases, "rebases"),
     replaced: array(op.replaced, "replaced").map(readOp),
+    retryAt: whole(op.retryAt, "retryAt"),
     signalled: op.signalled,
     since: whole(op.since, "since"),
     state: op.state as OpState,

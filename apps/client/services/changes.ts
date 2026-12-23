@@ -108,6 +108,9 @@ let signedIn = false;
 /** Counts the ends of sign-ins, where a start counts as one: an answer from before one is not taken in. */
 let signIns = 0;
 
+/** What lets waiting changes go on; the machine says what each of them means. */
+type Sign = "confirmed" | "reconnected" | "resume" | "signal" | "wake";
+
 /** `asked`: a request for it went out, so the server may have it. */
 type Unsaved = Readonly<{ asked: boolean; sendable: boolean; title: string }>;
 
@@ -115,6 +118,7 @@ const queues = new Set<{
   blocked: () => Blocked | null;
   /** Deletes what is stored for this person. */
   discard: () => void;
+  reconnected: () => void;
   reload: () => void;
   resume: () => boolean;
   sent: () => Promise<void>;
@@ -142,6 +146,8 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     /** `op.id` -> what its editor has to say although the change is saved. */
     notes: Map<string, string>;
     queue: ReturnType<typeof createQueue>;
+    /** What happened while the changes were held; it counts as soon as they go on. */
+    sign: "reconnected" | "resume" | undefined;
     /** `id` -> the foreign revision the person was told about. */
     told: Map<string, number>;
     /** `id@revision` -> the revision an own write made of it. */
@@ -186,7 +192,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     });
     const opened: Session = {
       asked: stored?.asked ?? new Map(), blocked, context: undefined, discard: () => disk?.remove(),
-      editors: new Set(), held: Boolean(stored), items: stored?.items ?? new Map(), notes: new Map(), queue, told: new Map(), written: new Map(),
+      editors: new Set(), held: Boolean(stored), items: stored?.items ?? new Map(), notes: new Map(), queue, sign: undefined, told: new Map(), written: new Map(),
     };
     queue.subscribe(() => {
       if (opened !== session) return;
@@ -460,16 +466,24 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   function resume() {
     recover();
     // Read from the disk, they go as asked once the server was read.
-    if (session.held) sentIn = 0;
+    if (session.held) session.sign = "resume";
     return go("resume");
   }
 
-  function go(type: "resume" | "signal" | "wake") {
+  /** The network was really lost and is back. */
+  function reconnected() {
+    if (session.held) session.sign ??= "reconnected";
+    if (signedIn) go("reconnected");
+  }
+
+  function go(...types: readonly Sign[]) {
     if (session.blocked) return false;
     const { ops, paused } = session.queue.getState();
-    if (session.held || !ops.some((op) => op.state === "unanswered" || (paused && isPending(op)))) return true;
+    // What is on its way may have lost its answer with the network.
+    const anew = types.some((type) => type === "confirmed" || type === "reconnected");
+    if (session.held || !ops.some((op) => op.state === "unanswered" || (paused && isPending(op)) || (anew && op.state === "sending"))) return true;
     try {
-      decide({ type });
+      decide(...types.map((type) => ({ type })));
       return true;
     } catch {
       return false;
@@ -478,20 +492,20 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
 
   /**
    * The server was read: the store holds what it has now, and its time is known.
-   * What waited goes at once after a sign-in, and else when it has rested long
-   * enough; a restart does not shorten that.
+   * What waited goes when it has rested long enough, which a restart does not
+   * shorten; a sign-in, or what happened while it was held, does.
    */
   function ready(context: C) {
     if (!signedIn) return;
     recover();
     session.context = context;
-    const { held, queue } = session;
-    session.held = false;
-    // A sign-in says nothing about a server that asked for time.
-    const asked = signIns > sentIn && (held || !queue.getState().paused);
-    const sent = go(asked ? "resume" : held ? "wake" : "signal");
-    if (sent) sentIn = signIns;
-    else session.held = held;
+    const { held, sign } = session;
+    const signs: Sign[] = [held ? "wake" : "signal"];
+    if (signIns > sentIn) signs.push("confirmed");
+    if (sign) signs.push(sign);
+    Object.assign(session, { held: false, sign: undefined });
+    if (go(...signs)) sentIn = signIns;
+    else Object.assign(session, { held, sign });
   }
 
   /** The saved items as the person should see them; the same list when nothing waits. */
@@ -539,7 +553,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     store.setState(shown());
   }
 
-  queues.add({ blocked: () => session.blocked, discard: () => session.discard(), reload, resume, sent, unsaved });
+  queues.add({ blocked: () => session.blocked, discard: () => session.discard(), reconnected, reload, resume, sent, unsaved });
   return {
     apply, create, edit, latestRevision, ready, recordWrite, remove, resume, settled, store,
     name: kind.name,
@@ -562,6 +576,11 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
 /** "Try now": sends what waits. False when this phone does not let it go on. */
 export function resumeChanges() {
   return [...queues].map((queue) => queue.resume()).every(Boolean);
+}
+
+/** The network was really lost and is back: sends what waits after a short rest. */
+export function reconnectChanges() {
+  for (const queue of queues) queue.reconnected();
 }
 
 /** Closer than this, two times of the server are the same: the disk is not written at every refresh. */
