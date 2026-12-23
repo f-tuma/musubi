@@ -37,7 +37,7 @@ export async function handlerStream(req: Request, res: Response) {
   // are re-emitted into this hub (ADR-005). External (shadow) members never own
   // federated connections, so they need no fan-in.
   if (first && !(req.user as { isExternal?: boolean }).isExternal) {
-    void startFederatedStreams(userID, emitToUser);
+    startFederatedStreams(userID, emitToUser);
   }
 
   const heartbeat = setInterval(() => {

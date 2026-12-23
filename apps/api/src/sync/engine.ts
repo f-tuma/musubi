@@ -9,7 +9,7 @@ import {
   type SyncReadWorkExecution,
   getEventOutboxRow,
   getDueEventOutboxIDs,
-  getDueTaskOutboxIDs, getTaskMirrorReadCalendars,
+  getDueTaskOutboxIDs,
   listGraphFamilyContexts, type GraphFamilyContext, type GraphFamilyObservation,
   beginGraphRead, applyGraphReadBatch, replaceGraphFamilyInTransaction, removeGraphFamilyInTransaction,
   upsertExternalEventInTransaction, deleteExternalEventInTransaction,
@@ -38,7 +38,6 @@ import {
   reconcileGoogleCalendarAccess,
   reconcileMicrosoftCalendarAccess,
   reconcileCaldavReadAccess, caldavHasRead,
-  getGoogleMirrorReadCalendars,
   sweepExternalEvents,
   sweepExternalTasks,
   upsertExternalEventFromRead,
@@ -46,7 +45,7 @@ import {
   replaceExternalEventResource,
   upsertExternalTask,
 } from "@musubi/db";
-import { notifyMembersOf, notifyUser } from "../member_notices";
+import { notifyMembersOf, notifyReadersOf, notifyUser } from "../member_notices";
 import type {
   CalendarAdapter,
   EventWriteOperation,
@@ -564,11 +563,10 @@ export async function syncProviderCollection(
       // IDs, native addresses, original slots and pending writes are retained.
       return { changed, unlinks };
     }, readWork);
-    await notifyExternalEventUnlinks(link.calendarID, committed.unlinks);
-    if (committed.changed) {
-      const calendars = [...new Set([link.calendarID, ...await getGoogleMirrorReadCalendars(link.calendarID)])];
-      await notifyMembersOf(calendars, "external_sync", { calendars }, [userID]);
-      changedCalendarIDs.push(...calendars);
+    try {
+      await notifyExternalEventUnlinks(link.calendarID, committed.unlinks);
+    } finally {
+      if (committed.changed) changedCalendarIDs.push(...await notifyReadersOf(link.calendarID, userID));
     }
     recordSyncObjects(provider, changes.filter(({ kind }) => kind === "event").length, 0);
     logger.debug("sync.calendar.completed", {
@@ -652,13 +650,12 @@ export async function syncProviderCollection(
     });
   } finally {
     // Earlier unlinks have committed even if a later resource fails.
-    await notifyExternalEventUnlinks(link.calendarID, unlinkedEventIDs);
-    if (googleReadChanged) {
-      const calendars = [...new Set([...await getGoogleMirrorReadCalendars(link.calendarID), ...await getTaskMirrorReadCalendars(link.calendarID)])];
+    try {
+      await notifyExternalEventUnlinks(link.calendarID, unlinkedEventIDs);
+    } finally {
       // Include committed partial reads if a later item fails. A linked-only
       // reader must hear about restoration as well as the earlier redaction.
-      await notifyMembersOf(calendars, "external_sync", { calendars }, [userID]);
-      changedCalendarIDs.push(...calendars);
+      if (googleReadChanged) changedCalendarIDs.push(...await notifyReadersOf(link.calendarID, userID));
     }
   }
 

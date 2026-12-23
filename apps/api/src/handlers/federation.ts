@@ -21,6 +21,7 @@ import {
 } from "../federation_tokens";
 import { assertPublicOrigin, canonicalHttpOrigin, federationFetch } from "../federation_origin";
 import { peerTooOld } from "../federation_peer";
+import { updateFederatedStreams } from "../federation_stream";
 import { config, logger } from "@musubi/config";
 
 // Federation (Musubi ↔ Musubi), v1: an invite token doubles as the cross-server
@@ -283,6 +284,7 @@ export async function handlerFederationConnect(req: Request, res: Response) {
 		payload.userID,
 		encryptSecret(payload.memberToken),
 	);
+	updateFederatedStreams(req.user!.id);
 
 	// Deliberately no token in the response.
 	res.status(200).json({ calendar: payload.calendar ?? null, server: origin });
@@ -317,6 +319,7 @@ export async function handlerDeleteMusubiAccount(req: Request, res: Response) {
 	const origin = canonicalHttpOrigin(server);
 	if (!origin) throw new BadRequestError("server must be an http(s) origin...");
 	await deleteMusubiAccount(req.user!.id, origin);
+	updateFederatedStreams(req.user!.id);
 	res.sendStatus(200);
 }
 

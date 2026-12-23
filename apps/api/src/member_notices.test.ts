@@ -10,6 +10,9 @@ const loaded = Promise.all([import("./member_notices"), import("./metrics")]);
 
 const members: Record<string, string[]> = { family: ["ann", "bob"], work: ["bob", "cid"] };
 
+/** Calendars that show events of another one. */
+const linked: Record<string, string[]> = { family: ["family", "work"] };
+
 const noConnection = { message: "no connection" };
 
 /** A server whose member reads fail `failing` times, with timers that run by hand. */
@@ -17,9 +20,13 @@ async function server(failing: number) {
   const [{ createMemberNotices }] = await loaded;
   const sent: [string[], string, Record<string, unknown>][] = [];
   const timers: { ms: number; run: () => void }[] = [];
-  const it = { failing, held: Promise.resolve(), sent, timers };
-  const tell = createMemberNotices({
+  const it = { failing, failingLinks: 0, held: Promise.resolve(), sent, timers };
+  const { notifyMembersOf: tell, notifyReadersOf: tellReaders } = createMemberNotices({
     connected: () => ["ann", "bob", "cid", "dan"],
+    linked: async (id) => {
+      if (it.failingLinks > 0) { it.failingLinks--; throw new Error("no connection"); }
+      return linked[id]!;
+    },
     members: async (id) => {
       if (it.failing > 0) { it.failing--; throw new Error("no connection"); }
       await it.held;
@@ -31,6 +38,7 @@ async function server(failing: number) {
   });
   return Object.assign(it, {
     tell,
+    tellReaders,
     /** Run the next timer and everything it started. */
     next: async () => {
       const timer = timers.shift()!;
@@ -120,4 +128,31 @@ test("when no try succeeds, everyone connected reads again, spread over time and
   // The next failure starts over.
   await assert.rejects(it.tell(["family"], "event_updated", {}), noConnection);
   assert.equal(await it.next(), 1_000);
+});
+
+test("the readers of a calendar are the members of every calendar that shows its rows", async () => {
+  const it = await server(0);
+  assert.deepEqual(await it.tellReaders("family", "eve"), ["family", "work"]);
+  assert.deepEqual(it.sent, [[["eve", "ann", "bob", "cid"], "external_sync", { calendars: ["family", "work"] }]]);
+  assert.equal(it.timers.length, 0);
+});
+
+test("when the linked calendars cannot be read, later tries read them again", async () => {
+  const it = await server(0);
+  it.failingLinks = 2;
+  await assert.rejects(it.tellReaders("family", "eve"), noConnection);
+  assert.equal(await it.next(), 1_000);
+  assert.deepEqual(it.sent, []);
+  assert.equal(await it.next(), 5_000);
+  assert.deepEqual(it.sent, [[["eve", "ann", "bob", "cid"], "external_sync", { calendars: ["family", "work"] }]]);
+  assert.equal(it.timers.length, 0);
+});
+
+test("linked calendars that stay unreadable end in a read by everyone connected", async () => {
+  const it = await server(0);
+  it.failingLinks = Infinity;
+  await assert.rejects(it.tellReaders("family", "eve"), noConnection);
+  assert.deepEqual([await it.next(), await it.next(), await it.next()], [1_000, 5_000, 30_000]);
+  while (it.timers.length) await it.next();
+  assert.deepEqual(it.sent, ["ann", "bob", "cid", "dan"].map((id) => [[id], "external_sync", {}]));
 });

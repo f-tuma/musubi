@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { type ChildProcess, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Request, Response } from "express";
+import express, { type Request, type Response } from "express";
 import { inArray } from "drizzle-orm";
 import { PRODUCT_VERSION } from "@musubi/types";
 
@@ -21,27 +21,28 @@ const REMOTE_USER = "remote-user";
 
 async function serve(port: number, userOf: (req: IncomingMessage) => { id: string; isExternal: boolean }) {
   const { handlerStream } = await hub;
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    if (req.url === "/api/v1/server") return void res.end(JSON.stringify({ version: PRODUCT_VERSION }));
-    if (req.url !== "/api/stream") return void res.writeHead(404).end();
-    void handlerStream(Object.assign(req, { user: userOf(req) }) as unknown as Request, res as unknown as Response);
-  }).listen(port, "127.0.0.1");
+  const app = express().use(express.json());
+  app.get("/api/v1/server", (_req, res) => void res.json({ version: PRODUCT_VERSION }));
+  app.get("/api/stream", (req, res) => handlerStream(Object.assign(req, { user: userOf(req) }) as Request, res));
+  const server = app.listen(port, "127.0.0.1");
   await once(server, "listening");
-  return server;
+  return { app, port: (server.address() as AddressInfo).port, server };
 }
 
 async function servePeer() {
   const { notifyCalendarMembers } = await hub;
-  const server = await serve(Number(process.argv[3]), () => {
-    process.send!({ connected: true });
+  const { app, port } = await serve(Number(process.argv[3]), (req) => {
+    process.send!({ connected: req.headers.authorization });
+    req.socket.once("close", () => process.send!({ closed: true }));
     return { id: REMOTE_USER, isExternal: true };
   });
+  app.post("/api/v1/federation/accept", (_req, res) => void res.json({ memberToken: "accepted", userID: REMOTE_USER }));
   process.on("message", (id) => notifyCalendarMembers([REMOTE_USER], "event_updated", { id }));
-  process.send!({ port: (server.address() as AddressInfo).port });
+  process.send!({ port });
 }
 
 /** The next message of the peer that has `key`. */
-async function said(peer: ChildProcess, key: "connected" | "port") {
+async function said(peer: ChildProcess, key: "closed" | "connected" | "port") {
   for (;;) {
     const [message] = await once(peer, "message", { signal: AbortSignal.timeout(20_000) });
     if (key in message) return message[key];
@@ -51,6 +52,7 @@ async function said(peer: ChildProcess, key: "connected" | "port") {
 async function main() {
   const { db, musubiAccounts, upsertMusubiAccount, user } = await import("@musubi/db");
   const { encryptSecret } = await import("./sync/crypto");
+  const { handlerDeleteMusubiAccount, handlerFederationConnect } = await import("./handlers/federation");
   const peers: ChildProcess[] = [];
   const startPeer = async (port = 0) => {
     const peer = fork(__filename, ["peer", String(port)]);
@@ -59,8 +61,13 @@ async function main() {
   };
 
   const [ann, bob] = [`stream-ann-${randomUUID()}`, `stream-bob-${randomUUID()}`];
-  const home = await serve(0, (req) => ({ id: String(req.headers["x-user"]), isExternal: false }));
-  const homeOrigin = `http://127.0.0.1:${(home.address() as AddressInfo).port}`;
+  const userOf = (req: IncomingMessage) => ({ id: String(req.headers["x-user"]), isExternal: false });
+  const { app, port, server: home } = await serve(0, userOf);
+  const signedIn = (handler: (req: Request, res: Response) => Promise<unknown>) =>
+    (req: Request, res: Response) => handler(Object.assign(req, { user: { ...userOf(req), email: "user@example.test", name: "User" } }) as Request, res);
+  app.post("/connection", signedIn(handlerFederationConnect));
+  app.delete("/connection", signedIn(handlerDeleteMusubiAccount));
+  const homeOrigin = `http://127.0.0.1:${port}`;
   const closing = new AbortController();
 
   /** A client of the home server, with all it was told. */
@@ -88,6 +95,16 @@ async function main() {
     };
   }
 
+  /** Connect the user to the server, or disconnect them, as their client does. */
+  async function change(method: "DELETE" | "POST", userID: string, server: string) {
+    const response = await fetch(`${homeOrigin}/connection`, {
+      body: JSON.stringify({ server, token: "invite" }),
+      headers: { "content-type": "application/json", "x-user": userID },
+      method,
+    });
+    assert.equal(response.status, 200, await response.text());
+  }
+
   try {
     const [first, other] = await Promise.all([startPeer(), startPeer()]);
     const [firstOrigin, otherOrigin] = [first, other].map(({ port }) => `http://127.0.0.1:${port}`) as [string, string];
@@ -96,32 +113,51 @@ async function main() {
     await upsertMusubiAccount(ann, otherOrigin, REMOTE_USER, encryptSecret("token"));
     await upsertMusubiAccount(bob, otherOrigin, REMOTE_USER, encryptSecret("token"));
 
-    const joined = Promise.all([said(first.peer, "connected"), said(other.peer, "connected")]);
-    const annClient = await client(ann);
-    await joined;
-    const bobJoined = said(other.peer, "connected");
-    const bobClient = await client(bob);
-    await bobJoined;
-
+    const connected = (server: string) => ({ payload: { server, upstreamType: "connected" }, type: "federated_sync" });
     const live = (server: string) => ({ payload: { server, upstreamType: "event_updated" }, type: "federated_sync" });
-    first.peer.send("live");
-    await annClient.hears(1);
-    assert.deepEqual(annClient.told, [live(firstOrigin)], "a first connect asks for no read");
 
+    // Each stream that opens asks for one read, because of what came before it.
+    const annClient = await client(ann);
+    await annClient.hears(2);
+    assert.deepEqual(new Set(annClient.told.map(({ payload }) => payload.server)), new Set([firstOrigin, otherOrigin]));
+    assert.deepEqual(annClient.told.map(({ payload }) => payload.upstreamType), ["connected", "connected"]);
+    const bobClient = await client(bob);
+    await bobClient.hears(1);
+
+    first.peer.send("live");
+    await annClient.hears(3);
     first.peer.kill("SIGKILL");
     await once(first.peer, "exit");
-    // Whatever was saved there while no stream was open is told to nobody.
+    // Whatever is saved there while no stream is open is told to nobody.
+    await upsertMusubiAccount(ann, firstOrigin, REMOTE_USER, encryptSecret("replaced"));
     const back = await startPeer(first.port);
-    await said(back.peer, "connected");
-    await annClient.hears(2);
-    assert.deepEqual(annClient.told[1], { payload: { server: firstOrigin, upstreamType: "reconnected" }, type: "federated_sync" });
-
-    back.peer.send("live again");
-    await annClient.hears(3);
+    assert.equal(await said(back.peer, "connected"), "Bearer replaced", "a stream opens again with the token of now");
+    await annClient.hears(4);
+    back.peer.send("live");
+    await annClient.hears(5);
     other.peer.send("live");
-    await Promise.all([annClient.hears(4), bobClient.hears(1)]);
-    assert.deepEqual(annClient.told.slice(2), [live(firstOrigin), live(otherOrigin)], "one connect asks for one read");
-    assert.deepEqual(bobClient.told, [live(otherOrigin)], "a client that sees nothing of that server is not asked");
+    await Promise.all([annClient.hears(6), bobClient.hears(2)]);
+    assert.deepEqual(annClient.told.slice(2), [live(firstOrigin), connected(firstOrigin), live(firstOrigin), live(otherOrigin)]);
+    assert.deepEqual(bobClient.told, [connected(otherOrigin), live(otherOrigin)], "a client that sees nothing of a server is not asked");
+
+    // A server that is connected while the client is online is live at once.
+    const opened = said(back.peer, "connected");
+    await change("POST", bob, firstOrigin);
+    assert.equal(await opened, "Bearer accepted");
+    await bobClient.hears(3);
+    back.peer.send("live");
+    await Promise.all([annClient.hears(7), bobClient.hears(4)]);
+
+    // Disconnected, it is silent at once. The other server and the other user stay live.
+    const closed = said(back.peer, "closed");
+    await change("DELETE", bob, firstOrigin);
+    await closed;
+    back.peer.send("live");
+    await annClient.hears(8);
+    other.peer.send("live");
+    await Promise.all([annClient.hears(9), bobClient.hears(5)]);
+    assert.deepEqual(annClient.told.slice(6), [live(firstOrigin), live(firstOrigin), live(otherOrigin)]);
+    assert.deepEqual(bobClient.told.slice(2), [connected(firstOrigin), live(firstOrigin), live(otherOrigin)]);
     console.log("federated stream reconnect integration: OK");
   } finally {
     closing.abort();

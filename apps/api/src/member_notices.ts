@@ -1,5 +1,5 @@
 import { logger } from "@musubi/config";
-import { getCalendarMembers } from "@musubi/db";
+import { getCalendarMembers, getGoogleMirrorReadCalendars, getTaskMirrorReadCalendars } from "@musubi/db";
 import { connectedUserIDs, notifyCalendarMembers } from "./handlers/stream";
 import { recordMemberNoticeFailure } from "./metrics";
 
@@ -12,6 +12,8 @@ const READ_SPREAD_MS = 3_000;
 
 type Ports = {
   connected: () => string[];
+  /** The calendar and those that show events or tasks of it. */
+  linked: (calendarID: string) => Promise<string[]>;
   members: (calendarID: string) => Promise<{ userID: string }[]>;
   notify: (userIDs: string[], type: string, payload: Record<string, unknown>) => void;
   random: () => number;
@@ -22,12 +24,18 @@ type Ports = {
 export function createMemberNotices(ports: Ports) {
   /** What is not told yet. One retry at a time serves all of it. */
   let calendars = new Set<string>();
+  /** Calendars whose linked calendars are to be told as well. */
+  let origins = new Set<string>();
   let users = new Set<string>();
   let waiting = false;
 
   async function audience(calendarIDs: Iterable<string>, also: Iterable<string>) {
     const members = await Promise.all([...new Set(calendarIDs)].map((id) => ports.members(id)));
     return [...new Set([...also, ...members.flat().map((member) => member.userID)])];
+  }
+
+  async function linkedTo(calendarIDs: Iterable<string>) {
+    return [...new Set((await Promise.all([...calendarIDs].map((id) => ports.linked(id)))).flat())];
   }
 
   /**
@@ -37,15 +45,17 @@ export function createMemberNotices(ports: Ports) {
   function retry(attempt: number) {
     waiting = true;
     ports.wait(RETRY_DELAYS_MS[attempt]!, () => void (async () => {
-      const [askedCalendars, askedUsers] = [calendars, users];
+      const [askedCalendars, askedOrigins, askedUsers] = [calendars, origins, users];
       calendars = new Set();
+      origins = new Set();
       users = new Set();
       try {
-        const members = await audience(askedCalendars, askedUsers);
-        ports.notify(members, "external_sync", { calendars: [...askedCalendars] });
+        const changed = [...new Set([...askedCalendars, ...await linkedTo(askedOrigins)])];
+        ports.notify(await audience(changed, askedUsers), "external_sync", { calendars: changed });
       } catch (error) {
         if (attempt + 1 < RETRY_DELAYS_MS.length) {
           for (const id of askedCalendars) calendars.add(id);
+          for (const id of askedOrigins) origins.add(id);
           for (const id of askedUsers) users.add(id);
           failed("retrying", error);
           return retry(attempt + 1);
@@ -57,7 +67,7 @@ export function createMemberNotices(ports: Ports) {
         }
       }
       waiting = false;
-      if (calendars.size || users.size) retry(0);
+      if (calendars.size || origins.size || users.size) retry(0);
     })());
   }
 
@@ -77,7 +87,7 @@ export function createMemberNotices(ports: Ports) {
    * Members of the calendars that `except` finds are left out. It runs here, so
    * that its failure counts as one of the message.
    */
-  return async function notifyMembersOf(
+  async function notifyMembersOf(
     calendarIDs: readonly string[],
     type: string,
     payload: Record<string, unknown>,
@@ -95,11 +105,36 @@ export function createMemberNotices(ports: Ports) {
       if (!waiting) retry(0);
       throw error;
     }
-  };
+  }
+
+  /**
+   * Ask the user and the members of every calendar that shows rows of this one
+   * to read again. Resolves to those calendars. Finding them is part of the
+   * message: when it fails, the later tries find them again.
+   */
+  async function notifyReadersOf(calendarID: string, userID: string) {
+    let readers: string[];
+    try {
+      readers = await linkedTo([calendarID]);
+    } catch (error) {
+      failed("retrying", error);
+      origins.add(calendarID);
+      users.add(userID);
+      if (!waiting) retry(0);
+      throw error;
+    }
+    await notifyMembersOf(readers, "external_sync", { calendars: readers }, [userID]);
+    return readers;
+  }
+
+  return { notifyMembersOf, notifyReadersOf };
 }
 
-export const notifyMembersOf = createMemberNotices({
+export const { notifyMembersOf, notifyReadersOf } = createMemberNotices({
   connected: connectedUserIDs,
+  linked: async (calendarID) => (await Promise.all([
+    getGoogleMirrorReadCalendars(calendarID), getTaskMirrorReadCalendars(calendarID),
+  ])).flat(),
   members: getCalendarMembers,
   notify: notifyCalendarMembers,
   random: Math.random,

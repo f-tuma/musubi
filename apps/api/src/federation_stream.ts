@@ -17,9 +17,18 @@ const RECONNECT_DELAY_MS = 5_000;
 /** A server that comes back is read by all its users; they spread over this time. */
 const READ_SPREAD_MS = 3_000;
 
-type Subscription = { abort: AbortController };
+type Connection = Awaited<ReturnType<typeof getMusubiAccounts>>[number];
+type Emit = (userID: string, type: string, payload: Record<string, unknown>) => void;
+type Subscription = {
+  emit: Emit;
+  /** The last lookup of the user's connections. The next one starts after it. */
+  lookup: Promise<void>;
+  /** The open streams by connection ID. */
+  streams: Map<string, AbortController>;
+};
 
-const subscriptions = new Map<string, Subscription[]>();
+/** The users with a client online. */
+const subscriptions = new Map<string, Subscription>();
 
 /**
  * Split a buffer into complete SSE frames.
@@ -49,27 +58,19 @@ export function parseSseFrames(buffer: string): {
   return { payloads, rest };
 }
 
-async function streamOne(
-  userID: string,
-  connection: {
-    encryptedToken: string;
-    id: string;
-    remoteUserID: string;
-    server: string;
-  },
-  abort: AbortController,
-  emit: (userID: string, type: string, payload: Record<string, unknown>) => void,
-) {
-  const origin = canonicalHttpOrigin(connection.server);
+async function streamOne(userID: string, stored: Connection, abort: AbortController, emit: Emit) {
+  const origin = canonicalHttpOrigin(stored.server);
   if (!origin) return;
 
-  // What the other server sent while no stream was open is lost: there is no log to replay.
-  let missed = false;
+  let connection: Connection | undefined = stored;
   let readAgain: NodeJS.Timeout | undefined;
   abort.signal.addEventListener("abort", () => clearTimeout(readAgain), { once: true });
 
   while (!abort.signal.aborted) {
     try {
+      // The token may have been replaced since the last connect.
+      connection ??= (await getMusubiAccounts(userID)).find(({ id }) => id === stored.id);
+      if (!connection) return;
       await assertPublicOrigin(origin);
       const incompatible = await peerTooOld(origin);
       if (incompatible) throw new Error(incompatible);
@@ -86,13 +87,13 @@ async function streamOne(
         throw new Error(`stream responded ${response.status}`);
       }
 
-      if (missed) {
-        // One that still waits runs after this connect as well, so it is enough.
-        readAgain ??= setTimeout(() => {
-          readAgain = undefined;
-          emit(userID, "federated_sync", { server: origin, upstreamType: "reconnected" });
-        }, Math.random() * READ_SPREAD_MS);
-      }
+      // What the other server sent before this stream was open is lost: there is
+      // no log to replay. A read that still waits runs after this connect as
+      // well, so it is enough.
+      readAgain ??= setTimeout(() => {
+        readAgain = undefined;
+        emit(userID, "federated_sync", { server: origin, upstreamType: "connected" });
+      }, Math.random() * READ_SPREAD_MS);
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -122,15 +123,50 @@ async function streamOne(
     } catch (error) {
       if (abort.signal.aborted) return;
       logger.warn("federation.stream.dropped", {
-        connectionId: connection.id,
+        connectionId: stored.id,
         error: error instanceof Error ? error.message : String(error),
         server: origin,
       });
     }
 
     if (abort.signal.aborted) return;
-    missed = true;
+    connection = undefined;
     await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
+  }
+}
+
+/** Open the streams that the user's connections ask for, and close the others. */
+async function matchStreams(userID: string, subscription: Subscription) {
+  while (subscriptions.get(userID) === subscription) {
+    let connections: Connection[];
+    try {
+      connections = await getMusubiAccounts(userID);
+    } catch (error) {
+      logger.warn("federation.stream.lookup_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
+      continue;
+    }
+    // The last client left while the connections were loading.
+    if (subscriptions.get(userID) !== subscription) return;
+
+    const { emit, streams } = subscription;
+    const wanted = new Set(connections.map(({ id }) => id));
+    for (const [id, abort] of streams) {
+      if (wanted.has(id)) continue;
+      abort.abort();
+      streams.delete(id);
+    }
+    for (const connection of connections) {
+      if (streams.has(connection.id)) continue;
+      const abort = new AbortController();
+      streams.set(connection.id, abort);
+      void streamOne(userID, connection, abort, emit).finally(() => {
+        if (streams.get(connection.id) === abort) streams.delete(connection.id);
+      });
+    }
+    return;
   }
 }
 
@@ -138,47 +174,32 @@ async function streamOne(
  * Subscribe to every federated server this user is connected to. Safe to call
  * repeatedly: it no-ops while subscriptions are already running.
  */
-export async function startFederatedStreams(
-  userID: string,
-  emit: (userID: string, type: string, payload: Record<string, unknown>) => void,
-) {
+export function startFederatedStreams(userID: string, emit: Emit) {
   if (subscriptions.has(userID)) return;
-  // Claim the slot before awaiting so two near-simultaneous connections from the
-  // same user can't both start a set of streams.
-  const running: Subscription[] = [];
-  subscriptions.set(userID, running);
+  subscriptions.set(userID, { emit, lookup: Promise.resolve(), streams: new Map() });
+  updateFederatedStreams(userID);
+}
 
-  let connections: Awaited<ReturnType<typeof getMusubiAccounts>>;
-  try {
-    connections = await getMusubiAccounts(userID);
-  } catch (error) {
-    if (subscriptions.get(userID) === running) subscriptions.delete(userID);
-    logger.warn("federation.stream.lookup_failed", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return;
-  }
-
-  // The user disconnected or started a newer generation while we were loading.
-  if (subscriptions.get(userID) !== running) return;
-
-  for (const connection of connections) {
-    const abort = new AbortController();
-    running.push({ abort });
-    void streamOne(userID, connection, abort, emit);
-  }
+/**
+ * Call after a connection of the user is stored or deleted: a server they
+ * connected gets its stream, one they disconnected loses it. Without a client
+ * online there is nothing to do.
+ */
+export function updateFederatedStreams(userID: string) {
+  const subscription = subscriptions.get(userID);
+  if (!subscription) return;
+  // One lookup at a time, so that an older answer never undoes a newer one.
+  subscription.lookup = subscription.lookup.then(() => matchStreams(userID, subscription));
 }
 
 /** Drop every upstream stream for a user once their last client disconnects. */
 export function stopFederatedStreams(userID: string) {
-  for (const subscription of subscriptions.get(userID) ?? []) {
-    subscription.abort.abort();
-  }
+  for (const abort of subscriptions.get(userID)?.streams.values() ?? []) abort.abort();
   subscriptions.delete(userID);
 }
 
 export function federatedStreamStats() {
   let upstream = 0;
-  for (const list of subscriptions.values()) upstream += list.length;
+  for (const { streams } of subscriptions.values()) upstream += streams.size;
   return { upstream, users: subscriptions.size };
 }
