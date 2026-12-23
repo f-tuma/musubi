@@ -102,6 +102,13 @@ A push service answering 404 or 410 means that endpoint is finished (permission
 revoked, storage cleared, browser reinstalled) and the subscription is deleted.
 That is counted as `gone`, not `failed`: it is the system working.
 
+The subscription also belongs to the session that registered it. Signing out,
+here or from another device, deletes it. Signing out everywhere or on the other
+devices, a new password and the proof of an address also delete every
+subscription without a valid session. A session that only expires keeps its
+reminders until the person signs out. A browser that is still signed in
+registers again when it next loads.
+
 The service worker is served from `/app/sw.js`, not the origin root — the
 gateway gives `/` to the marketing site, so a worker at the root would 404 on
 the hosted install and silently disable push.

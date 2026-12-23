@@ -48,7 +48,7 @@ export function SessionGate() {
           if (result.error && result.error.status !== 401) return;
           if (result.data) return session.refetch();
           unsaved.current += stopChangeStores(queryClient);
-          return signOutAndReset({ queryClient });
+          return signOutAndReset({ chosen: false, queryClient });
         })
         .catch(() => undefined)
         .finally(() => router.invalidate());

@@ -9,6 +9,7 @@ import { isStartingSession, LINK_NOT_YOURS } from "./link-return";
 import { ACCOUNT_NOT_READY, refuseUnfinished } from "./unfinished-account";
 import { addressProofObserver } from "./address-proof-observer";
 import { accountDeletionObserver } from "./provider-access-observer";
+import { everySessionEnded } from "./session-end-observer";
 import { VERIFIED_LANDING } from "./verified_landing";
 
 /** How long every emailed confirmation link stays valid. */
@@ -49,7 +50,7 @@ const SPENDS_MAIL = new Set([RESET_BY_LINK, RESET_BY_CODE, SIGN_IN_BY_CODE, "/em
 type RequestNotes = {
   /** When it began, in database time. */
   at: Date;
-  /** Whose password its reset link sets. */
+  /** Whose password its reset sets. */
   resetUserId?: string;
   /** Its proof of the address ended the account's password. */
   passwordEnded?: boolean;
@@ -100,6 +101,7 @@ export const finishRequest = createAuthMiddleware(async (ctx) => {
     return noticeSecondSignUp(ctx, returned);
   }
   if (ctx.path === "/verify-email") await signInWhereSignedUp(ctx);
+  if (!isAPIError(returned)) await endOtherSignIns(ctx, returned);
   const signInsEnded = ctx.request && begun.get(ctx.request)?.signInsEnded;
   if (!isAPIError(returned)) return signInsEnded ? ctx.json({ ...(returned as object), signInsEnded }) : undefined;
   const spent = ctx.request && begun.get(ctx.request)?.spent;
@@ -134,6 +136,15 @@ export const finishRequest = createAuthMiddleware(async (ctx) => {
     throw ctx.redirect(landing.replace(/&error_description=[^&#]*/, ""));
   }
 });
+
+/** A new password, or signing out the other devices, ends more than the sessions still there to delete. */
+async function endOtherSignIns(ctx: GenericEndpointContext, returned: unknown) {
+  let userId: string | undefined;
+  if (ctx.path === "/change-password") userId = (returned as { user: { id: string } }).user.id;
+  else if (ctx.path === "/revoke-other-sessions") userId = (await getSessionFromCtx(ctx, { disableRefresh: true }))?.user.id;
+  else if (ctx.path === RESET_BY_LINK || ctx.path === RESET_BY_CODE) userId = ctx.request && begun.get(ctx.request)?.resetUserId;
+  if (userId) await everySessionEnded(userId);
+}
 
 const withQuery = (url: string, query: string) => `${url}${url.includes("?") ? "&" : "?"}${query}`;
 
@@ -196,6 +207,8 @@ async function proveBeforeReset(ctx: HookContext, password: unknown) {
     ? (await ctx.context.internalAdapter.findUserByEmail(ctx.body.email))?.user.id
     : ctx.request && begun.get(ctx.request)?.resetUserId;
   if (!userId) throw new APIError("INTERNAL_SERVER_ERROR", { message: "The password was not changed. Request a new reset." });
+  const notes = ctx.request && begun.get(ctx.request);
+  if (notes) notes.resetUserId = userId;
   refuseUnfinished(await isAwaitingConversion(userId));
   await proveAndWithdraw(userId, { clearPassword: true });
 }

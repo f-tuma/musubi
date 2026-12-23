@@ -782,6 +782,10 @@ export const pushSubscriptions = pgTable(
     userID: text("user_id")
       .references(() => user.id, { onDelete: "cascade" })
       .notNull(),
+    // The session that registered it; null for a row from before this column.
+    // Not a foreign key: a session that merely expires keeps its reminders, and
+    // one that is ended takes them with it (apps/api session_ends.ts).
+    sessionID: text("session_id"),
     endpoint: text("endpoint").notNull().unique(),
     p256dh: text("p256dh").notNull(),
     auth: text("auth").notNull(),

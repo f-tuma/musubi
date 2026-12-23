@@ -37,13 +37,13 @@ function recorder() {
 }
 
 const request = (body: unknown) =>
-  ({ body, user: { id: "user-1" } }) as unknown as Request;
+  ({ body, sessionID: "session-1", user: { id: "user-1" } }) as unknown as Request;
 
 async function run() {
   {
     const saved: unknown[] = [];
     const handlers = createPushHandlers({
-      save: async (input) => void saved.push(input),
+      save: async (input) => { saved.push(input); return true; },
     });
 
     const { ended, response, statusCode } = recorder();
@@ -58,12 +58,22 @@ async function run() {
       auth: KEYS.auth,
       endpoint: ENDPOINT,
       p256dh: KEYS.p256dh,
+      sessionID: "session-1",
       userID: "user-1",
     });
   }
 
   {
-    const handlers = createPushHandlers({ save: async () => undefined });
+    const handlers = createPushHandlers({ save: async () => false });
+    await assert.rejects(
+      handlers.subscribe(request({ endpoint: ENDPOINT, keys: KEYS }), recorder().response),
+      /Unauthorized/,
+      "a session that ended meanwhile registered its browser",
+    );
+  }
+
+  {
+    const handlers = createPushHandlers({ save: async () => true });
     const rejected = [
       { body: {}, why: "nothing at all" },
       { body: { endpoint: ENDPOINT }, why: "no keys" },

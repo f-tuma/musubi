@@ -408,6 +408,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       providerLink={providerLink}
       onSignOut={() => {
         void signOutAndReset({
+          chosen: true,
           onDone: () => void navigate({ replace: true, to: "/login" }),
           queryClient,
         });

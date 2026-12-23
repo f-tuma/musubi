@@ -1,5 +1,5 @@
-import { and, eq, inArray, not } from "drizzle-orm";
-import { db, dispatchCursors, pushSubscriptions, user } from "..";
+import { and, eq, gt, inArray, not, notExists } from "drizzle-orm";
+import { db, dispatchCursors, pushSubscriptions, session, user } from "..";
 import { awaitsConversion } from "./federation";
 
 export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
@@ -15,25 +15,59 @@ export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
  * The endpoint moves to whoever last proved they hold it — a shared computer
  * where a second person signs in and subscribes should push to them, not go on
  * announcing the first person's meetings.
+ *
+ * False, and nothing stored, when the session has ended meanwhile. The locks
+ * make its end wait for this row, so whoever ends it also finds the row. The
+ * user goes first, as everywhere else that locks both.
  */
 export async function savePushSubscription(input: {
   auth: string;
   endpoint: string;
   p256dh: string;
+  /** Null for a caller without a session: a member from another server. */
+  sessionID: string | null;
   userID: string;
 }) {
-  await db
-    .insert(pushSubscriptions)
-    .values(input)
-    .onConflictDoUpdate({
-      target: pushSubscriptions.endpoint,
-      set: {
-        auth: input.auth,
-        lastSeenAt: new Date(),
-        p256dh: input.p256dh,
-        userID: input.userID,
-      },
-    });
+  return db.transaction(async (tx) => {
+    if (input.sessionID) {
+      await tx.select({ id: user.id }).from(user).where(eq(user.id, input.userID)).for("key share");
+      const [current] = await tx.select({ id: session.id }).from(session)
+        .where(and(eq(session.id, input.sessionID), eq(session.userId, input.userID))).for("key share");
+      if (!current) return false;
+    }
+    await tx
+      .insert(pushSubscriptions)
+      .values(input)
+      .onConflictDoUpdate({
+        target: pushSubscriptions.endpoint,
+        set: {
+          auth: input.auth,
+          lastSeenAt: new Date(),
+          p256dh: input.p256dh,
+          sessionID: input.sessionID,
+          userID: input.userID,
+        },
+      });
+    return true;
+  });
+}
+
+/** What a session registered, once it was ended on purpose. */
+export async function deletePushSubscriptionsOfSession(userID: string, sessionID: string) {
+  await db.delete(pushSubscriptions)
+    .where(and(eq(pushSubscriptions.userID, userID), eq(pushSubscriptions.sessionID, sessionID)));
+}
+
+/**
+ * Everything of the user that no valid session stands behind: what ended or
+ * expired sessions registered, and the rows that name no session.
+ */
+export async function deletePushSubscriptionsWithoutSession(userID: string) {
+  await db.delete(pushSubscriptions).where(and(
+    eq(pushSubscriptions.userID, userID),
+    notExists(db.select({ id: session.id }).from(session).where(and(
+      eq(session.id, pushSubscriptions.sessionID), eq(session.userId, userID), gt(session.expiresAt, new Date())))),
+  ));
 }
 
 /** Unsubscribe. Scoped to the caller so one account cannot drop another's. */
