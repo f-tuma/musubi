@@ -21,6 +21,10 @@ async function main() {
     syncReadWork,
     requestSyncReadWork,
     getSyncReadWorkStatus,
+    claimSyncReadWork,
+    deferSyncReadWork,
+    ackSyncReadWorkInTransaction,
+    SyncReadWorkChanged,
     events,
   } = await import("@musubi/db");
   const previousPrivate = config.security.federationAllowPrivateHosts;
@@ -337,6 +341,112 @@ async function main() {
       SyncWorkDeferred,
       "A request made after the failure is still waiting",
     );
+
+    // From here the stored failure still covers both requests. The test plays
+    // another API process, which shares the database but not the memory.
+    const makeDue = () =>
+      db
+        .update(syncReadWork)
+        .set({ notBefore: sql`clock_timestamp()-interval '1 millisecond'` })
+        .where(eq(syncReadWork.id, broken!.id));
+    const claimElsewhere = async () => {
+      await makeDue();
+      const claim = await claimSyncReadWork(broken!.id);
+      assert.ok(claim.kind === "claimed");
+      return claim.capture;
+    };
+    const failElsewhere = async () =>
+      assert.ok(
+        await deferSyncReadWork(await claimElsewhere(), Date.now() + 15_000),
+      );
+    const staysPending = (message: string) =>
+      assert.rejects(awaitReadGeneration(covered), SyncWorkDeferred, message);
+
+    const retry = await claimElsewhere();
+    await staysPending("A running retry has replaced the failure");
+    assert.ok(
+      await deferSyncReadWork(retry, Date.now() + 15_000, { reason: "budget" }),
+    );
+    await staysPending("A retry waiting for budget has not failed");
+
+    // The same row under another binding fails: not the failure stored here.
+    await requestSyncReadWork({ ...binding, policyFingerprint: "rebound" });
+    await failElsewhere();
+    await staysPending("A failure under another binding is not the result");
+
+    // Back under the first binding the row gets a new token as well, so store
+    // a fresh failure before another process succeeds and then fails.
+    const beforeSuccess = await requestSyncReadWork(binding);
+    await makeDue();
+    stopSyncWorkCoordinator();
+    initializeSyncEngine([]);
+    await assert.rejects(
+      awaitReadGeneration(beforeSuccess),
+      (error) => !(error instanceof SyncWorkDeferred),
+      "The fresh failure is the result until a read succeeds",
+    );
+    const success = await claimElsewhere();
+    await db.transaction((tx) => ackSyncReadWorkInTransaction(tx, success));
+    await requestSyncReadWork(binding);
+    await failElsewhere();
+    await assert.rejects(
+      awaitReadGeneration(beforeSuccess),
+      SyncWorkDeferred,
+      "A failure older than the last success is not the result",
+    );
+
+    // The repaired calendar is read here and settles the request.
+    invalidResource = false;
+    await makeDue();
+    stopSyncWorkCoordinator();
+    initializeSyncEngine([]);
+    const repaired = await requestSyncReadWork(binding);
+    const receipt = await awaitReadGeneration(repaired);
+    assert.ok(
+      BigInt(receipt.generation) >= BigInt(repaired.requestedGeneration),
+    );
+
+    // Read access is lost exactly between the claim and the read: the trigger
+    // commits the new role together with the claim.
+    const losing = await requestSyncReadWork(binding);
+    await db.execute(
+      sql.raw(`create function lose_read_access() returns trigger language plpgsql as $$
+        begin
+          update external_calendars set provider_access_role = 'caldav:read=no;freebusy=yes' where id = new.source_id;
+          return null;
+        end $$`),
+    );
+    await db.execute(
+      sql.raw(`create trigger lose_read_access after update on sync_read_work for each row
+        when (new.id = '${broken!.id}' and old.claim_token is null and new.claim_token is not null)
+        execute function lose_read_access()`),
+    );
+    try {
+      await assert.rejects(
+        awaitReadGeneration(losing),
+        SyncReadWorkChanged,
+        "Lost read access is an error, never a pending read",
+      );
+    } finally {
+      await db.execute(sql.raw("drop function lose_read_access() cascade"));
+    }
+    assert.equal(
+      (await getSyncReadWorkStatus(broken!.id))!.retiredAt,
+      null,
+      "The read had claimed the row before access was lost",
+    );
+    await makeDue();
+    stopSyncWorkCoordinator();
+    initializeSyncEngine([]);
+    await assert.rejects(
+      awaitReadGeneration(losing),
+      SyncReadWorkChanged,
+      "The next claim keeps the same error",
+    );
+    assert.ok(
+      (await getSyncReadWorkStatus(broken!.id))!.retiredAt,
+      "The next claim retires the row, so nothing reads it again",
+    );
     assert.equal(fixtureFailure, undefined);
     console.log(
       JSON.stringify({
@@ -351,6 +461,8 @@ async function main() {
         nativeFailureStatus: 400,
         olderFailureStatus: 202,
         failureReadByAnother: true,
+        replacedFailuresStayPending: true,
+        lostReadAccessIsTyped: true,
         preservedNotes: true,
         providerWrites: false,
       }),
