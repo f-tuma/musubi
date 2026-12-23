@@ -1,25 +1,13 @@
 import { hasKnownEventTime, type Event, type Settings } from "@musubi/types";
 import { getEventDateLabel, getEventRangeLabel } from "./calendar-math";
-import { withFields, type ShownField } from "@musubi/calendar/event-fields";
-import type { TaskField, TaskProgress, TaskTime } from "@musubi/calendar/task-fields";
+import { EVENT_FIELD_LABELS, withFields, type ShownField } from "@musubi/calendar/event-fields";
+import { TASK_FIELD_LABELS, TASK_STATUS_LABELS, type TaskField, type TaskProgress, type TaskTime } from "@musubi/calendar/task-fields";
 import { formatTaskDate } from "./task-format";
 
 type Formats = Pick<Settings, "dateFormat" | "timeFormat">;
 
-const EVENT_LABELS: Record<ShownField, string> = {
-  color: "Colour", description: "Notes", location: "Location", time: "Time", title: "Title", url: "Link",
-};
-
-const TASK_LABELS: Record<TaskField, string> = {
-  description: "Notes", priority: "Priority", progress: "Status", relatedTo: "Related task", time: "Time", title: "Title", url: "Link",
-};
-
-const STATUS_LABELS: Record<TaskProgress["status"], string> = {
-  cancelled: "Cancelled", completed: "Completed", "in-process": "In progress", "needs-action": "Needs action",
-};
-
-export const eventFieldLabel = (name: string) => EVENT_LABELS[name as ShownField];
-export const taskFieldLabel = (name: string) => TASK_LABELS[name as TaskField];
+export const eventFieldLabel = (name: string) => EVENT_FIELD_LABELS[name as ShownField];
+export const taskFieldLabel = (name: string) => TASK_FIELD_LABELS[name as TaskField];
 
 const isEmpty = (value: unknown) => value === null || value === undefined || value === "";
 
@@ -40,7 +28,7 @@ function timeText({ due, isAllDay, recurrence, start }: TaskTime, formats: Forma
 export function taskFieldText(name: string, value: unknown, formats: Formats): string | undefined {
   if (isEmpty(value)) return undefined;
   if (name === "time") return timeText(value as TaskTime, formats);
-  if (name === "progress") return STATUS_LABELS[(value as TaskProgress).status];
+  if (name === "progress") return TASK_STATUS_LABELS[(value as TaskProgress).status];
   if (name === "priority") return value === 0 ? undefined : String(value);
   return String(value);
 }

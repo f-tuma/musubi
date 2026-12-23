@@ -22,7 +22,7 @@ import {
 	GestureHandlerRootView,
 } from "react-native-gesture-handler";
 import { useSettingsStore } from "@/store/useSettingsStore";
-import { useEventsStore } from "@/store/useEventsStore";
+import { applyEventScope, forkEvent, linkEvent, removeEvent, updateEvent, useShownEvents } from "@/services/eventChanges";
 import { useApi, type Attendee } from "@/services/api";
 import { useEffect, useState } from "react";
 import CalendarPickerModal from "./CalendarPickerModal";
@@ -76,8 +76,7 @@ export default function EventDetailModal({
 	const { authClient } = useServer();
 	const { data: session } = authClient.useSession();
 	const userID = session?.user.id;
-	const { events, linkEvent, forkEvent, removeEvent, updateEvent } =
-		useEventsStore();
+	const events = useShownEvents();
 	const [linkVisible, setLinkVisible] = useState(false);
 	const [forkVisible, setForkVisible] = useState(false);
 	const [unlinkVisible, setUnlinkVisible] = useState(false);
@@ -173,7 +172,7 @@ export default function EventDetailModal({
 	const deleteScope = async (scope: EditScope) => {
 		if (!event || !master) return;
 		try {
-			await useEventsStore.getState().applyEventScope(master, eventScopeRequest(master, event, scope, undefined, uuidv7), api);
+			await applyEventScope(master, eventScopeRequest(master, event, scope, undefined, uuidv7), api);
 			handleClose();
 		} catch (error) { showToast({ message: userFacingError(error, "This occurrence could not be removed.") }); }
 	};

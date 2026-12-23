@@ -25,8 +25,9 @@ import { BackHandler, Platform, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { type Mode } from "@musubi/calendar";
 import dayjs from "dayjs";
-import { editedEvent, type Event } from "@musubi/types";
-import { useEventsStore } from "@/store/useEventsStore";
+import { type Event } from "@musubi/types";
+import { showUnlisted } from "@/lib/changeErrors";
+import { addEvent, moveEvent, undoMove, updateEvent, useShownEvents } from "@/services/eventChanges";
 import { useImportStore } from "@/store/useImportStore";
 import {
   presentEventDetail,
@@ -64,7 +65,7 @@ export default function MainTab() {
   const openCalendarTask = calendarTasks.open;
   const api = useApi();
   const consumerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const { events, addEvent, updateEvent } = useEventsStore();
+  const events = useShownEvents();
   const { weekStartsOn, defaultCalendarView } = useSettingsStore();
 
   const {
@@ -353,29 +354,22 @@ export default function MainTab() {
         n.setMinutes(n.getMinutes() + minDelta);
         return n;
       };
-      const updated = { ...ev, start: shift(ev.start), end: shift(ev.end) };
-      void updateEvent(updated, api)
+      void moveEvent(ev, shift(ev.start), shift(ev.end), api)
         .then((saved) => {
           showToast({
             message: `“${ev.title || "Event"}” moved`,
             actionLabel: "Undo",
             onAction: () => {
-              void updateEvent(editedEvent(saved, ev), api).catch((err) =>
-                showToast({
-                  message: userFacingError(err, "Move could not be undone."),
-                }),
-              );
+              void undoMove(saved, ev, api).catch(showUnlisted("Move could not be undone."));
             },
           });
         })
         .catch((err) => {
           warn();
-          showToast({
-            message: userFacingError(err, "Event could not be moved."),
-          });
+          showUnlisted("Event could not be moved.")(err);
         });
     },
-    [api, updateEvent],
+    [api],
   );
   const dockVisible = calMode !== "month" || !!drill;
   // one truth for "is the sheet peeking" — drives the sheet AND the timeline's

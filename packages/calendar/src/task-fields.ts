@@ -9,6 +9,20 @@ export type TaskField = ContentField | "progress" | "time";
 /** A status decides about the other two, so they conflict together. */
 export type TaskProgress = Readonly<{ completedAt: string | null; percentComplete: number; status: Task["status"] }>;
 
+export const TASK_FIELD_LABELS: Record<TaskField, string> = {
+  description: "Notes", priority: "Priority", progress: "Status", relatedTo: "Related task", time: "Time", title: "Title", url: "Link",
+};
+
+export const TASK_STATUS_LABELS: Record<Task["status"], string> = {
+  cancelled: "Cancelled", completed: "Completed", "in-process": "In progress", "needs-action": "Needs action",
+};
+
+/** What choosing a status does to the task. */
+export function taskProgress(task: Task, status: Task["status"]) {
+  if (status === "completed") return { completedAt: task.completedAt ?? new Date(), percentComplete: 100, status };
+  return { completedAt: null, percentComplete: task.status === "completed" ? 0 : task.percentComplete, status };
+}
+
 /** A rule repeats these dates, and all-day changes what they mean. */
 export type TaskTime = Readonly<{ due: string | null; isAllDay: boolean; recurrence: string | null; start: string | null }>;
 

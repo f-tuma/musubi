@@ -13,7 +13,7 @@ import { Event } from "@musubi/types";
 import { eventDay, isCalendarTask } from "@musubi/calendar";
 import { useApi } from "@/services/api";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
-import { useEventsStore } from "@/store/useEventsStore";
+import { addEvent, updateEvent, useShownEvents } from "@/services/eventChanges";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { presentEventDetail } from "@/store/useEventDetailStore";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
@@ -41,7 +41,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
   const api = useApi();
   const openCalendarTask = calendarTasks.open;
   const consumerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const { events, addEvent, updateEvent } = useEventsStore();
+  const events = useShownEvents();
   const {
     calendars,
     activeCals,

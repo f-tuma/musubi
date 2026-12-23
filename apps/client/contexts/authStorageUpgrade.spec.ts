@@ -33,6 +33,7 @@ vi.mock("expo-secure-store", () => ({
 }));
 vi.mock("@/services/auth-client", () => ({ createClient: h.createClient }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
 vi.mock("@/constants/theme", () => ({ colors: { fg4: "gray" } }));
 vi.mock("expo-router", () => ({ router: { replace: vi.fn() } }));
 vi.mock("@react-native-google-signin/google-signin", () => ({ GoogleSignin: { signOut: vi.fn() } }));

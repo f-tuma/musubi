@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   api: { getTasks: vi.fn(), syncProviderCalendars: vi.fn(), createTask: vi.fn() },
 }));
 vi.mock("@/services/widgetTaskActions", () => ({ completeWidgetTask: h.complete }));
+vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -31,6 +32,7 @@ vi.mock("react", async original => ({
     h.effects[index] = { deps, cleanup: effect() || undefined };
   },
   useCallback: (callback: unknown) => callback,
+  useMemo: (factory: () => unknown) => factory(),
 }));
 vi.mock("react-native", () => ({ ActivityIndicator: "ActivityIndicator", RefreshControl: "RefreshControl", ScrollView: "ScrollView", Text: "Text", View: "View" }));
 vi.mock("expo-router", () => ({
@@ -81,7 +83,7 @@ function render() {
     h.key = screen.key ?? undefined; h.slots = [];
   }
   h.index = 0; h.effectIndex = 0;
-  return (screen.type as () => ReactNode)();
+  return (screen.type as (props: object) => ReactNode)(screen.props as object);
 }
 function refresh(kind: "button" | "gesture" = "button") {
   const tree = nodes(render());

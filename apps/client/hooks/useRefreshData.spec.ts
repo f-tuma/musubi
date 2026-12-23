@@ -28,6 +28,9 @@ vi.mock("@/store/useWidgetDataStore", () => ({
   widgetCalendarsLoaded: vi.fn(), widgetEventsFailed: vi.fn(), widgetEventsLoaded: vi.fn(),
 }));
 
+const resumeChanges = vi.hoisted(() => vi.fn());
+vi.mock("@/services/changes", () => ({ resumeChanges }));
+
 const { refreshEventData } = await import("./useRefreshData");
 const { useEventsStore } = await import("@/store/useEventsStore");
 
@@ -49,6 +52,7 @@ const api = {
 } as never;
 
 beforeEach(() => {
+  resumeChanges.mockClear();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   cache.cacheGetCalendars.mockResolvedValue([remote]);
 });
@@ -64,4 +68,11 @@ it("writes only saved events when the cache cannot be read during a change", asy
   await refreshEventData(api, { full: true });
 
   expect(cache.cacheReplaceAllEvents).toHaveBeenCalledExactlyOnceWith([saved]);
+});
+
+it("sends what waited for the server once a refresh has reached it, and not after one that did not", async () => {
+  await refreshEventData({ ...(api as object), getCalendars: async () => { throw new Error("Network request failed"); } } as never, { full: true }).catch(() => {});
+  expect(resumeChanges).not.toHaveBeenCalled();
+  await refreshEventData(api, { full: true });
+  expect(resumeChanges).toHaveBeenCalledOnce();
 });

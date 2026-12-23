@@ -1,0 +1,157 @@
+import { eventDocument, eventWrite, isShownWhenNew, movedEvent, shownPatch, timeEditOf, withFields } from "@musubi/calendar/event-fields";
+import type { Op } from "@musubi/optimistic";
+import { can, editedEvent, EventMutationError, hasKnownEventTime, type Event, type EventWriteRequest } from "@musubi/types";
+import { useMemo } from "react";
+import { useStore } from "zustand";
+import { showToast } from "@/components/ui/Toast";
+import { statusOf } from "@/lib/network";
+import type { useApi } from "@/services/api";
+import { useCalendarsStore } from "@/store/useCalendarsStore";
+import { confirmedEvents } from "@/store/unconfirmedEvents";
+import { useEventsStore } from "@/store/useEventsStore";
+import { uuidv7 } from "uuidv7";
+import { createChanges, type Accepted, type Attempt, type Failed, type Sent, type Verdict } from "./changes";
+
+type Api = ReturnType<typeof useApi>;
+
+/** The new event was saved by an earlier attempt, and has changed or gone since. */
+const CREATED_BEFORE = ["event-create-changed", "event-create-no-longer-active"];
+
+const savedEvent = (id: string) => confirmedEvents(useEventsStore.getState().events).find((event) => event.id === id);
+
+/** The person's unconfirmed changes to events. */
+export const eventChanges = createChanges<Event, Api>({
+  attempt,
+  document: eventDocument,
+  duplicate: "event-mutation-duplicate",
+  async find({ id }, api) {
+    // The one read that also asks the servers of shared calendars.
+    const { refreshEventData } = await import("@/hooks/useRefreshData");
+    await refreshEventData(api, { full: true, providerSync: false });
+    return savedEvent(id);
+  },
+  name: "event",
+  saved: savedEvent,
+  tell: (message) => showToast({ message }),
+  withFields,
+});
+
+function attempt(event: Event, op: Op, sent: Sent, api: Api): Attempt {
+  const store = useEventsStore.getState();
+
+  /** The store has taken the answer in, unless it knows something newer. */
+  function accepted(): Accepted {
+    const saved = savedEvent(event.id);
+    const rev = Math.max(saved?.revision ?? 0, op.baseRev + (saved ? 0 : 1));
+    return { document: saved ? eventDocument(saved, rev) : { fields: null, rev }, rev, type: "accepted" };
+  }
+
+  async function save() {
+    if (!op.patch) await store.removeEvent({ ...event, revision: op.baseRev }, api, undefined, sent);
+    else if (op.creates) await store.addEvent(withFields(event, op.patch), api, sent);
+    else await store.updateEvent(eventWrite(event, op.was, op.patch, op.baseRev), api, sent);
+    return accepted();
+  }
+
+  async function read(error: unknown): Promise<Verdict | undefined> {
+    if (!op.patch && statusOf(error) === 404) {
+      // Deleted already, perhaps by an earlier attempt of this change.
+      await store.localRemoveEvent({ ...event, revision: op.baseRev });
+      return { answer: accepted() };
+    }
+    if (!(error instanceof EventMutationError)) return undefined;
+    if (op.creates && CREATED_BEFORE.includes(error.code!)) return { answer: accepted() };
+    const current = error.current?.id === event.id ? error.current : undefined;
+    const document = current && eventDocument(current, current.revision ?? op.baseRev);
+    if (!error.localCommitted) return document && { answer: { current: document, type: "conflicted" } };
+    const note = error.message;
+    if (document) return { answer: { document, rev: document.rev, type: "accepted" }, note };
+    // Said by this phone: the answer came after something newer. Said by the
+    // server: asking again with the same key returns the saved event.
+    return error.status === undefined || error.code === "event-mutation-no-longer-active" ? { answer: accepted(), note } : { answer: { type: "lost" } };
+  }
+
+  return { read, save };
+}
+
+/** A write that shows nothing before the server confirms it goes after the changes on their way. */
+async function afterChanges<R>(event: Event, write: (event: Event) => Promise<R>): Promise<R> {
+  const revision = await eventChanges.settled(event.id, event.revision ?? 0);
+  return write({ ...event, revision: revision || undefined });
+}
+
+/** Shows a new event now and resolves when it is saved. */
+export async function addEvent(event: EventWriteRequest, api: Api): Promise<void> {
+  if (isShownWhenNew(event)) await eventChanges.create({ ...event, revision: undefined }, api);
+  else await useEventsStore.getState().addEvent(event, api);
+}
+
+/** Shows an edit now where it can be, and resolves with the saved event. */
+export async function updateEvent(edited: EventWriteRequest, api: Api, options?: { keep: boolean }): Promise<Event> {
+  const patch = shownPatch(savedEvent(edited.id) ?? edited, edited);
+  if (patch) return eventChanges.edit(edited, patch, api, options);
+  return afterChanges(edited, async (event) => {
+    const saved = await useEventsStore.getState().updateEvent(event, api);
+    eventChanges.recordWrite(event.id, event.revision ?? 0, saved.revision ?? 0);
+    return saved;
+  });
+}
+
+/** Drags an event to another time; it keeps its own kind of time. */
+export async function moveEvent(event: Event, start: Date, end: Date, api: Api): Promise<Event> {
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  const moved = hasKnownEventTime(event) ? movedEvent(event, start, end, timeZone) : editedEvent(event, { ...event, end, start });
+  return updateEvent(moved, api, { keep: true });
+}
+
+/** Puts a dragged event back. */
+export const undoMove = (saved: Event, before: Event, api: Api) => moveEvent(saved, before.start, before.end, api);
+
+/** Makes an event anew that someone else deleted, with the person's changes. */
+export function recreateEvent({ item, op }: Failed<Event>, api: Api) {
+  const event = { ...withFields(item, { ...op.was, ...op.patch }), id: uuidv7(), revision: undefined };
+  const timeEdit = timeEditOf(event);
+  return addEvent(timeEdit ? { ...event, timeEdit } : event, api);
+}
+
+/** Without edit rights in every calendar, deleting only takes it out of some. */
+function deletesWhole(event: Event) {
+  const { calendars } = useCalendarsStore.getState();
+  return !event.seriesID && event.calendars.every((id) => can(calendars.find((calendar) => calendar.id === id)?.role, "editEvents"));
+}
+
+/** Resolves when the event is gone from the screen. */
+export async function removeEvent(event: Event, api: Api, unlinkCalendarID?: string): Promise<void> {
+  if (!unlinkCalendarID && deletesWhole(event)) return eventChanges.remove(event, api);
+  return afterChanges(event, (latest) => useEventsStore.getState().removeEvent(latest, api, unlinkCalendarID));
+}
+
+type StoreActions = ReturnType<typeof useEventsStore.getState>;
+
+export const linkEvent: StoreActions["linkEvent"] = (event, calendarID, api) =>
+  afterChanges(event, (latest) => useEventsStore.getState().linkEvent(latest, calendarID, api));
+
+export const forkEvent: StoreActions["forkEvent"] = (event, calendarID, api) =>
+  afterChanges(event, (latest) => useEventsStore.getState().forkEvent(latest, calendarID, api));
+
+export const applyEventScope: StoreActions["applyEventScope"] = (event, request, api) =>
+  afterChanges(event, (latest) => useEventsStore.getState().applyEventScope(latest, { ...request, expectedRevision: latest.revision! }, api));
+
+function overlay(events: Event[]): Event[] {
+  const shown = eventChanges.apply(events);
+  if (shown.length === events.length) return shown;
+  // Exceptions of a series have no meaning without it.
+  const ids = new Set(shown.map((event) => event.id));
+  const deleted = new Set(events.filter((event) => !ids.has(event.id)).map((event) => event.id));
+  return deleted.size ? shown.filter((event) => !event.seriesID || !deleted.has(event.seriesID)) : shown;
+}
+
+/** The events as the person should see them. What outlives the app reads the store. */
+export const shownEvents = () => overlay(useEventsStore.getState().events);
+
+export function useShownEvents(): Event[] {
+  const events = useEventsStore((state) => state.events);
+  const changes = useStore(eventChanges.store);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `overlay` reads `changes`.
+  return useMemo(() => overlay(events), [events, changes]);
+}

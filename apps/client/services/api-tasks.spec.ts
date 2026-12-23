@@ -40,9 +40,9 @@ it("treats committed access-loss as success without restoring the copied private
 it("uses only revisioned mutation paths, independent of the released product version", async () => {
   h.fetch.mockResolvedValue({ data: { task, localCommitted: true } });
   const api = useApi();
-  await api.createTask(task); await api.updateTask(task, task);
+  await api.createTask(task); await api.patchTask(task, { title: task.title });
   await api.linkTask(task, task.calendarID); await api.forkTask(task, task.calendarID);
-  await api.setTaskPriority(task, 3); await api.setTaskStatus(task, "completed");
+  await api.patchTask(task, { priority: 3 }); await api.setTaskStatus(task, "completed");
   h.fetch.mockResolvedValue({ data: { id: task.id, revision: 5, removed: true, task: null, localCommitted: true } });
   await api.removeTask(task);
   expect(h.fetch.mock.calls.map(([url]) => url)).toEqual([
@@ -97,7 +97,7 @@ it("refuses an unconfirmed production create, update or delete instead of report
   try {
     h.fetch.mockResolvedValue({ data: { task, localCommitted: false } });
     await expect(useApi().createTask(task)).rejects.toThrow("The server did not confirm the change");
-    await expect(useApi().updateTask(task, task)).rejects.toThrow("The server did not confirm the change");
+    await expect(useApi().patchTask(task, { title: task.title })).rejects.toThrow("The server did not confirm the change");
     h.fetch.mockResolvedValue({ data: { task: null, localCommitted: true } });
     await expect(useApi().removeTask(task)).rejects.toThrow("The server did not confirm the change");
   } finally { log.mockRestore(); vi.unstubAllGlobals(); }

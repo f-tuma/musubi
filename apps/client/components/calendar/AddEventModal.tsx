@@ -83,6 +83,7 @@ import { Tap } from "@/components/ui/Tap";
 import { Btn } from "@/components/ui/Btn";
 import * as haptics from "@/lib/haptics";
 import { userFacingError } from "@/lib/network";
+import { ChangeError } from "@/services/changes";
 import { showToast } from "@/components/ui/Toast";
 import { tabBarHeight } from "@/constants/layout";
 import { SettingRowAction } from "@/components/SettingRow";
@@ -828,7 +829,7 @@ export function AddEventModal({
       }
     } catch (e: any) {
       haptics.warn();
-      Alert.alert("Failed to save", userFacingError(e));
+      Alert.alert(e instanceof ChangeError && e.state === "waiting" ? "Not saved yet" : "Failed to save", userFacingError(e));
     } finally {
       setIsLoading(false);
     }

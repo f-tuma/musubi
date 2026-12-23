@@ -1,6 +1,9 @@
 import { useServer } from "@/contexts/ServerContext";
 import { taskCapabilities, taskCalendarIDs, taskDisplayCalendar, uniqueTasks } from "@musubi/calendar";
-import { acceptTaskMutation, runTaskMutation } from "@/services/taskCollection";
+import { showUnlisted } from "@/lib/changeErrors";
+import { addTask, changeTask, type QuickTaskChange } from "@/services/taskChanges";
+import { acceptTaskMutation } from "@/services/taskCollection";
+import { useTasksStore } from "@/store/useTasksStore";
 import { completeWidgetTask } from "@/services/widgetTaskActions";
 import { getEventLifecycle } from "@/store/useEventsStore";
 import { useTaskCollection } from "@/hooks/useTaskCollection";
@@ -35,11 +38,12 @@ const phases: { value: TaskStatus; label: string; icon: "circle" | "clock" | "ch
 
 export default function TasksTab() {
   const { apiUrl, authClient } = useServer();
-  const scope = JSON.stringify([apiUrl, authClient.useSession().data?.user.id]);
-  return <TasksTabScreen key={scope} />;
+  const userId = authClient.useSession().data?.user.id;
+  const scope = JSON.stringify([apiUrl, userId]);
+  return <TasksTabScreen key={scope} userId={userId ?? ""} />;
 }
 
-function TasksTabScreen() {
+function TasksTabScreen({ userId }: { userId: string }) {
   const { tasks, ready, status, refreshing, error, scope, apiRef, refresh } = useTaskCollection();
   const params = useLocalSearchParams<{ taskId?: string | string[]; widgetRefresh?: string | string[]; tasksWidgetId?: string | string[]; widgetComplete?: string | string[]; widgetAdd?: string | string[] }>();
   const taskId = Array.isArray(params.taskId) ? params.taskId[0] : params.taskId;
@@ -94,7 +98,8 @@ function TasksTabScreen() {
   }, [widgetRefresh, scope, refresh]);
   useEffect(() => {
     if (!taskId || !scope) return;
-    const task = tasks.find(item => item.id === taskId);
+    // One that is being deleted here is closed by whoever deletes it.
+    const task = tasks.find(item => item.id === taskId) ?? useTasksStore.getState().tasks.find(item => item.id === taskId);
     if (!task && (status === "ready" || status === "unauthorized")) {
       router.setParams({ taskId: "" });
       if (status === "ready") showToast({ message: "This task is no longer available." });
@@ -112,17 +117,9 @@ function TasksTabScreen() {
     if (taskId) router.setParams({ taskId: "" });
   };
 
-  const changeTask = async (task: Task | undefined, change: { status: TaskStatus } | { priority: number }) => {
-    if (!task || saving || !taskCapabilities(task, calendars).edit) return;
-    setSaving(task.id);
-    const api = apiRef.current;
-    try {
-      const saved = await runTaskMutation(scope, api, task.id, () => "status" in change
-        ? api.setTaskStatus(task, change.status) : api.setTaskPriority(task, change.priority));
-      if (!saved) closeDetail();
-    } catch (e) {
-      showToast({ message: userFacingError(e, "Could not update task.") });
-    } finally { setSaving(undefined); }
+  const change = (task: Task | undefined, wanted: QuickTaskChange) => {
+    if (!task || !taskCapabilities(task, calendars).edit) return;
+    void changeTask(task, wanted, { api: apiRef.current, scope }).catch(showUnlisted("Could not update task."));
   };
 
   const detail = tasks.find(task => task.id === (taskId && ready ? taskId : detailId));
@@ -186,14 +183,12 @@ function TasksTabScreen() {
       if (target) { newId.current = uuidv7(); setCreating(target.id); }
     }}><Text style={{ color: colors.onFill, fontSize: 28, lineHeight: 30 }}>+</Text></Tap> : null}
     {creationCalendar ? <TaskEditorModal calendarID={creationCalendar} calendars={editableCalendars} onClose={() => { setCreating(undefined); if (widgetAdd) router.setParams({ widgetAdd: "" }); }} onSave={async draft => {
-      const api = apiRef.current;
-      const saved = await runTaskMutation(scope, api, newId.current, () => api.createTask({ ...draft, id: newId.current }));
-      if (!saved) return;
+      const saved = await addTask({ ...draft, id: newId.current }, userId, { api: apiRef.current, scope });
       setPhaseFilter(saved.status);
       if (!activeCals.has(saved.calendarID)) toggleCal(saved.calendarID);
     }} /> : null}
-    {detail ? <TaskDetailModal key={detail.id} task={detail} relatedTask={tasks.find(item => item.id === detail.relatedTo)} onOpenRelated={openDetail} calendar={detailCalendar} calendars={calendars} editable={detailEditable} busy={!!saving} onSaved={saved => { if (acceptTaskMutation(scope, detail.id, saved) && !saved) closeDetail(); }} onClose={closeDetail} onStatus={status => void changeTask(detail, { status })} onPriority={priority => void changeTask(detail, { priority })} /> : null}
-    <OptionPicker visible={!!selected} title="Task status" options={phases} value={selected?.status} onSelect={value => void changeTask(selected, { status: value as TaskStatus })} onClose={() => setSelected(undefined)} />
+    {detail ? <TaskDetailModal key={detail.id} task={detail} relatedTask={tasks.find(item => item.id === detail.relatedTo)} onOpenRelated={openDetail} calendar={detailCalendar} calendars={calendars} editable={detailEditable} scope={scope} busy={!!saving} onSaved={saved => { if (acceptTaskMutation(scope, detail.id, saved) && !saved) closeDetail(); }} onClose={closeDetail} onStatus={status => change(detail, { status })} onPriority={priority => change(detail, { priority })} /> : null}
+    <OptionPicker visible={!!selected} title="Task status" options={phases} value={selected?.status} onSelect={value => change(selected, { status: value as TaskStatus })} onClose={() => setSelected(undefined)} />
     <CalendarWidgetSettingsModal kind="tasks" widgetId={widgetSettingsId} onClose={() => router.setParams({ tasksWidgetId: "" })} />
   </View>;
 }

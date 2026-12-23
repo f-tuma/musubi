@@ -21,6 +21,10 @@ const CONTENT = ["title", "color", "description", "location", "url"] as const;
 type ContentField = (typeof CONTENT)[number];
 export type ShownField = ContentField | "time";
 
+export const EVENT_FIELD_LABELS: Record<ShownField, string> = {
+  color: "Colour", description: "Notes", location: "Location", time: "Time", title: "Title", url: "Link",
+};
+
 /** Start, end and their meaning conflict together, so they are one field. */
 export type EventTime = Readonly<{
   end: string;

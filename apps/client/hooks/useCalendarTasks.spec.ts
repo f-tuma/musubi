@@ -3,14 +3,16 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { CalendarSchema, TaskSchema, type Task } from "@musubi/types";
 import { useTaskRefreshStore } from "@/store/useTaskRefreshStore";
 import { useCalendarTasks } from "./useCalendarTasks";
+import { endChanges } from "@/services/changes";
 import { resetTaskCollection } from "@/services/taskCollection";
 
 const h = vi.hoisted(() => ({
   actor: "owner", url: "https://home.test", slots: [] as unknown[], index: 0,
   effects: [] as { deps?: readonly unknown[]; cleanup?: () => void }[], effectIndex: 0,
   focus: undefined as undefined | (() => void | (() => void)),
-  api: { getTasks: vi.fn(), setTaskStatus: vi.fn(), setTaskPriority: vi.fn(), syncProviderCalendars: vi.fn() },
+  api: { getTasks: vi.fn(), patchTask: vi.fn(), syncProviderCalendars: vi.fn() },
 }));
+vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -44,7 +46,7 @@ vi.mock("@/store/useTasksStore", async original => {
 });
 vi.mock("@/components/tasks/TaskDetailModal", () => ({ TaskDetailModal: "TaskDetailModal" }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
-vi.mock("@/lib/network", () => ({ isAuthorizationError: (error: Error) => /^40[13]/.test(error.message), userFacingError: (error: Error) => error.message }));
+vi.mock("@/lib/network", async original => ({ ...await original<typeof import("@/lib/network")>(), isAuthorizationError: (error: Error) => /^40[13]/.test(error.message), userFacingError: (error: Error) => error.message }));
 
 const calendars = [CalendarSchema.parse({ role: "owner", id: "home", creatorID: "owner", name: "Home", color: "red", members: [] })];
 const task = TaskSchema.parse({ id: "task", revision: 1, creatorID: "owner", calendarID: "home", title: "Original task", due: new Date("2026-10-06T00:00:00Z") });
@@ -68,13 +70,13 @@ async function openTask() {
 beforeEach(() => {
   for (const effect of h.effects) effect.cleanup?.();
   h.effects = []; h.effectIndex = 0; h.slots = []; h.index = 0; h.actor = "owner"; h.url = "https://home.test";
-  resetTaskCollection();
+  endChanges(); resetTaskCollection();
   vi.clearAllMocks(); h.api.getTasks.mockResolvedValue([task]);
 });
 
 it("reloads an invalidation received during completion once the mutation is acknowledged", async () => {
   const pending = deferred<Task>();
-  h.api.setTaskStatus.mockReturnValue(pending.promise);
+  h.api.patchTask.mockReturnValue(pending.promise);
   details(await openTask()).onStatus("completed");
   h.api.getTasks.mockResolvedValue([saved, other]);
   useTaskRefreshStore.getState().refresh();
@@ -86,7 +88,7 @@ it("reloads an invalidation received during completion once the mutation is ackn
 
 it("flushes to the current actor/server after a switch without restoring old private rows", async () => {
   const pending = deferred<Task>();
-  h.api.setTaskStatus.mockReturnValue(pending.promise);
+  h.api.patchTask.mockReturnValue(pending.promise);
   let result = await openTask();
   details(result).onStatus("completed");
   h.focus!();

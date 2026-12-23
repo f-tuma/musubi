@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   stream: {} as Record<string, (event: { data: string }) => void>,
   refresh: vi.fn(),
 }));
+vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useEffect: (effect: () => void, deps: unknown[]) => {
@@ -216,7 +217,7 @@ vi.mock("@/store/useEventsStore", async (original) => {
   return {
     ...actual,
     useEventsStore: Object.assign(
-      () => actual.useEventsStore.getState(),
+      (selector = (state: ReturnType<typeof actual.useEventsStore.getState>): unknown => state) => selector(actual.useEventsStore.getState()),
       actual.useEventsStore,
     ),
   };
@@ -238,6 +239,7 @@ vi.mock("@/store/useEventDetailStore", async (original) => {
 const { GlobalEventModals } = await import("./GlobalEventModals");
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
 const { useEventsStore } = await import("@/store/useEventsStore");
+const { endChanges } = await import("@/services/changes");
 const { useEditComposerStore, useEventDetailStore, presentEventDetail } = await import("@/store/useEventDetailStore");
 const master = EventSchema.parse({
   revision: 1,
@@ -318,6 +320,7 @@ function saveButton(node: ReactNode): Props | undefined {
   return saveButton(node.props.children);
 }
 beforeEach(() => {
+  endChanges();
   state.platform = "android";
   state.persistent = false; state.refs = []; state.dependencies = [];
 
@@ -375,10 +378,9 @@ it("GlobalEventModals scope Cancel retains the actual draft and reminders, then 
   expect(mocks.reminder).not.toHaveBeenCalled();
   const options = mocks.request.mock.lastCall![1];
   expect(options.method).toBe("PATCH");
-  const { scopeEdit, ...update } = JSON.parse(options.body);
+  const update = JSON.parse(options.body);
   expect(update.expectedRevision).toBe(1);
   expect(update.patch).toEqual({ title: "Keep native draft" });
-  expect(scopeEdit).toEqual({ updates: [update], creates: [] });
   expect(useEventsStore.getState().events[0]).not.toHaveProperty("scopeEdit");
   complete({ error: null, data: { ...master, ...update.patch, revision: 2 } });
   await saved;
@@ -441,7 +443,7 @@ it.each([
   "401",
   "426",
 ])(
-  "K06 real composer keeps frozen master and newer SSE across %s",
+  "K06 real composer says once that a newer SSE changed the field, then keeps the draft across %s",
   async (code) => {
     titleInput(renderComposer(true))!.onChangeText("Second draft title");
     const newer = {
@@ -454,11 +456,22 @@ it.each([
     await useEventsStore.getState().localUpdateEvent(newer);
     mocks.reconcile.mockClear();
     mocks.cache.mockClear();
+    const first = saveButton(renderComposer())!.onPress!();
+    await vi.waitFor(() => expect(mocks.alert).toHaveBeenCalledOnce());
+    scopeAnswer("All events");
+    await first;
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenLastCalledWith("Failed to save", "Also changed elsewhere. Save again to use yours.");
+    expect(titleInput(renderComposer())!.value).toBe("Second draft title");
+    mocks.alert.mockClear();
+
+    const answered = { ...newer, revision: 4, title: code === "provider-conflict" ? "Second draft title" : "Third title" };
     mocks.request.mockImplementation(async (_url, options) => {
       const body = JSON.parse(options.body);
-      expect(body.expectedRevision).toBe(1);
+      expect(body.expectedRevision).toBe(3);
       expect(body.patch).toEqual({ title: "Second draft title" });
-      expect(useEventsStore.getState().events[0]).toEqual(newer);
+      // Only the field of the draft goes over the newer event.
+      expect(useEventsStore.getState().events[0]).toMatchObject({ start: newer.start, title: "Second draft title" });
       if (code === "network") throw new TypeError("Network failed");
       if (["401", "426"].includes(code))
         return {
@@ -474,7 +487,7 @@ it.each([
               : "Event changed. Refresh and reconcile.",
           code,
           localCommitted: code === "provider-conflict",
-          current: { ...newer, revision: 2 },
+          current: answered,
         },
         data: null,
       };
@@ -483,15 +496,19 @@ it.each([
     await vi.waitFor(() => expect(mocks.alert).toHaveBeenCalledOnce());
     scopeAnswer("All events");
     await pending;
-    expect(mocks.request).toHaveBeenCalledOnce();
+    // Only a request that nothing decided about is repeated, and with the same key.
+    const undecided = ["network", "401"].includes(code);
+    const keys = mocks.request.mock.calls.map(([, options]) => options.headers["Idempotency-Key"]);
+    expect(keys).toHaveLength(undecided ? 2 : 1);
+    expect(new Set(keys).size).toBe(1);
+    expect(keys[0]).toEqual(expect.any(String));
+    expect(mocks.alert).toHaveBeenLastCalledWith(undecided ? "Not saved yet" : "Failed to save", expect.any(String));
     expect(useEditComposerStore.getState().visible).toBe(true);
     expect(titleInput(renderComposer())!.value).toBe("Second draft title");
-    expect(useEventsStore.getState().events[0]).toEqual(newer);
+    expect(useEventsStore.getState().events[0]).toEqual(["network", "401", "426"].includes(code) ? newer : answered);
     expect(useEditComposerStore.getState().master?.revision).toBe(1);
     expect(mocks.close).not.toHaveBeenCalled();
     expect(mocks.reminder).not.toHaveBeenCalled();
-    expect(mocks.cache).not.toHaveBeenCalled();
-    expect(mocks.reconcile).not.toHaveBeenCalled();
   },
 );
 

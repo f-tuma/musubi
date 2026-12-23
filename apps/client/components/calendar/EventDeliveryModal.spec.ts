@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   version: 0,
   eventLifecycle: 0,
 }));
+vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useState: (initial: any) => {
@@ -29,6 +30,7 @@ vi.mock("react", async (original) => ({
       },
     ];
   },
+  useMemo: (fn: () => unknown) => fn(),
   useRef: (initial: any) => {
     const i = h.index++;
     if (!(i in h.slots)) h.slots[i] = { current: initial };
@@ -375,7 +377,7 @@ vi.mock("@/store/useCalendarsStore", () => ({
   useCalendarsStore: () => ({ calendars: [] }),
 }));
 vi.mock("@/store/useEventsStore", () => ({
-  useEventsStore: () => ({ events: [] }),
+  useEventsStore: (selector: (state: { events: never[] }) => unknown = state => state) => selector({ events: [] }),
   getEventLifecycle: () => h.eventLifecycle,
 }));
 vi.mock("@/store/useSettingsStore", () => ({

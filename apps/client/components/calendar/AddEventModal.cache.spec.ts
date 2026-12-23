@@ -31,6 +31,7 @@ vi.mock("expo-network", () => ({
   addNetworkStateListener: () => ({ remove() {} }),
 }));
 vi.mock("@/lib/serverDiagnostics", () => ({ recordServerDiagnostic: vi.fn() }));
+vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useEffect: (effect: () => void) => {
@@ -191,7 +192,7 @@ vi.mock("@/store/useEventsStore", async (original) => {
   return {
     ...actual,
     useEventsStore: Object.assign(
-      () => actual.useEventsStore.getState(),
+      (selector = (state: ReturnType<typeof actual.useEventsStore.getState>): unknown => state) => selector(actual.useEventsStore.getState()),
       actual.useEventsStore,
     ),
   };
@@ -212,6 +213,7 @@ vi.mock("@/store/useEventDetailStore", async (original) => {
 });
 const { GlobalEventModals } = await import("./GlobalEventModals");
 const { useEventsStore } = await import("@/store/useEventsStore");
+const { endChanges } = await import("@/services/changes");
 const { useEditComposerStore } = await import("@/store/useEventDetailStore");
 const master = EventSchema.parse({
   revision: 1,
@@ -299,6 +301,7 @@ let patchResult: () => Promise<unknown>;
 let initialBoot = true;
 
 beforeEach(async () => {
+  endChanges();
   if (initialBoot) {
     await migrate(db, {
       ...migrations,

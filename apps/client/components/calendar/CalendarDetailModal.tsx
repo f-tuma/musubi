@@ -2,9 +2,10 @@ import { CalendarCoverageNotice } from "@/components/calendar/CalendarCoverageNo
 import { expandCalendarView } from "@/lib/calendarExpansion";
 import { CalendarExpansionError } from "@/components/calendar/CalendarExpansionError";
 import { colors, styles } from "@/constants/theme";
-import { type Calendar, type Event, can, editedEvent } from "@musubi/types";
+import { type Calendar, type Event, can } from "@musubi/types";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
-import { useEventsStore } from "@/store/useEventsStore";
+import { showUnlisted } from "@/lib/changeErrors";
+import { addEvent, moveEvent, undoMove, updateEvent, useShownEvents } from "@/services/eventChanges";
 import { presentEventDetail } from "@/store/useEventDetailStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Text, Pressable, View, useWindowDimensions } from "react-native";
@@ -39,7 +40,6 @@ import { canEditEvent } from "@/lib/eventPermissions";
 import { warn } from "@/lib/haptics";
 import { showToast, ToastHost } from "@/components/ui/Toast";
 import { Tap } from "@/components/ui/Tap";
-import { userFacingError } from "@/lib/network";
 
 type CalMode = "month" | "week" | "day";
 
@@ -62,7 +62,7 @@ export default function CalendarDetail({
   const calendarSpace = height * 0.8;
   const api = useApi();
   const consumerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const { events, addEvent, updateEvent } = useEventsStore();
+  const events = useShownEvents();
   const { calendars, updateCalendar } = useCalendarsStore();
   // Read the calendar live from the store by id: an edit round-trip (and the SSE
   // calendar_updated frame) returns the bare calendars row without per-user
@@ -209,29 +209,22 @@ export default function CalendarDetail({
         n.setMinutes(n.getMinutes() + minDelta);
         return n;
       };
-      const updated = { ...ev, start: shift(ev.start), end: shift(ev.end) };
-      void updateEvent(updated, api)
+      void moveEvent(ev, shift(ev.start), shift(ev.end), api)
         .then((saved) => {
           showToast({
             message: `“${ev.title || "Event"}” moved`,
             actionLabel: "Undo",
             onAction: () => {
-              void updateEvent(editedEvent(saved, ev), api).catch((err) =>
-                showToast({
-                  message: userFacingError(err, "Move could not be undone."),
-                }),
-              );
+              void undoMove(saved, ev, api).catch(showUnlisted("Move could not be undone."));
             },
           });
         })
         .catch((err) => {
           warn();
-          showToast({
-            message: userFacingError(err, "Event could not be moved."),
-          });
+          showUnlisted("Event could not be moved.")(err);
         });
     },
-    [api, updateEvent],
+    [api],
   );
 
   const calendarById = useMemo(

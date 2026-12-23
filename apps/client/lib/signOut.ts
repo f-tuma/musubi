@@ -8,6 +8,8 @@ import { clearAllEventNotifications } from "@/services/notifications";
 import { resetOnboardingRoute } from "@/lib/onboardingState";
 import { clearAgendaWidget } from "@/services/agendaWidget";
 import { resetSettingsSync } from "@/services/settingsSync";
+import { showToast } from "@/components/ui/Toast";
+import { changeCount, endChanges } from "@/services/changes";
 import { resetFederatedAccounts } from "@/services/federation";
 
 // THE sign-out sequence — Settings (user action), account delete and session
@@ -15,6 +17,8 @@ import { resetFederatedAccounts } from "@/services/federation";
 // stores → launcher widget → SQLite mirror → scheduled notifications → native
 // Google session → Better Auth session → welcome screen.
 export async function resetLocalAccountState(options: { requireNotificationCancellation?: boolean } = {}) {
+  const unsaved = endChanges();
+  if (unsaved) showToast({ message: `${changeCount(unsaved)} may not have been saved.` });
   resetSettingsSync();
   await resetFederatedAccounts();
   useCalendarsStore.getState().loadCalendars([]);

@@ -7,6 +7,7 @@ import { useApi } from "@/services/api";
 import { privateEditorRefresh } from "@/lib/eventEditorPrivacy";
 import { liveEventDetail, isRetiredGoogleSnapshot } from "@/lib/liveEvent";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
+import { addEvent, applyEventScope, updateEvent, useShownEvents } from "@/services/eventChanges";
 import { useEventsStore } from "@/store/useEventsStore";
 import {
   useEditComposerStore,
@@ -21,7 +22,8 @@ import {
 export function GlobalEventModals() {
   const api = useApi();
   const { calendars } = useCalendarsStore();
-  const { events, retiredGoogleEventIDs, retiredGoogleEventRevisions, addEvent, updateEvent, applyEventScope } = useEventsStore();
+  const { events, retiredGoogleEventIDs, retiredGoogleEventRevisions } = useEventsStore();
+  const shown = useShownEvents();
   const detail = useEventDetailStore();
   const composer = useEditComposerStore();
 
@@ -34,7 +36,7 @@ export function GlobalEventModals() {
   useEffect(() => {
     if (privatePrefilled || privateMaster) refreshPrivateSnapshots(privatePrefilled, privateMaster);
   }, [privatePrefilled, privateMaster, refreshPrivateSnapshots]);
-  const liveDetail = liveEventDetail(events, detail.event, retiredGoogleEventIDs, retiredGoogleEventRevisions);
+  const liveDetail = liveEventDetail(shown, detail.event, retiredGoogleEventIDs, retiredGoogleEventRevisions);
   const detailObservationRevision = events.find(event => event.id === detail.event?.id)?.revision;
 
   const handleEdit = (event: Event) => {
@@ -64,7 +66,7 @@ export function GlobalEventModals() {
           });
         }}
         calendars={calendars}
-        seriesMaster={events.find(event => event.id === composer.master?.id && event.revision === composer.master?.revision)}
+        seriesMaster={shown.find(event => event.id === composer.master?.id && event.revision === composer.master?.revision)}
         event={composer.prefilled}
         privacyEvent={privatePrefilled ?? composer.prefilled}
         sourceRemoved={!!composer.prefilled && isRetiredGoogleSnapshot(composer.prefilled, retiredGoogleEventIDs, retiredGoogleEventRevisions)}

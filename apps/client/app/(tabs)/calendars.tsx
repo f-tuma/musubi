@@ -7,7 +7,7 @@ import { colors, styles } from "@/constants/theme";
 import { Calendar, providerAccessLeft, providerFlavor } from "@musubi/types";
 import { useApi } from "@/services/api";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
-import { useEventsStore } from "@/store/useEventsStore";
+import { useShownEvents } from "@/services/eventChanges";
 import { Feather } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
 import { Alert, Linking, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -24,7 +24,7 @@ import { queueSettingsPatch } from "@/services/settingsSync";
 export default function CalendarsTab() {
   const api = useApi();
   const { calendars, addCalendar, removeCalendar, updateCalendar } = useCalendarsStore();
-  const { events } = useEventsStore();
+  const events = useShownEvents();
   const [createModalVisible, setCreateModalVisible] = useState(false);
   const [syncModalVisible, setSyncModalVisible] = useState(false);
   const [calendarDetailVisible, setCalendarDetailVisible] = useState(false);

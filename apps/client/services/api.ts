@@ -1,10 +1,11 @@
 import { TaskForkAttempts } from "@musubi/calendar";
+import { taskProgress } from "@musubi/calendar/task-fields";
 import { uuidv7 } from "uuidv7";
 import { useTaskRefreshStore } from "@/store/useTaskRefreshStore";
 import {
   TaskDeliverySchema,
   TaskMutationResponseSchema, TaskPatchRequestSchema, TaskDeleteResponseSchema, requireTaskRevision,
-  TaskSchema, type Task, type TaskStatus, TaskCreateSchema, type TaskCreate, type TaskUpdate,
+  TaskSchema, TaskMutationError, TaskMutationFailureSchema, EXPECTED_USER_HEADER, type Task, type TaskContentPatch, type TaskStatus, TaskCreateSchema, type TaskCreate,
   ProviderOrganizerCalendarSchema, ProviderOrganizerReceiptSchema, type ProviderOrganizerRequest,
   ProviderRsvpReceiptSchema, type ProviderRsvpEdit,
   ProviderEventStateResponseSchema, ProviderReminderReceiptSchema, type AnyProviderReminderEdit,
@@ -97,8 +98,11 @@ function throwOnError(
     // layout; a no-op on auth screens). Still throws so the caller fails loudly.
     if (error.status === 401) notifySessionExpired();
     console.error("API error", error);
+    const status = Number(error.status) || undefined;
+    const task = TaskMutationFailureSchema.safeParse(error);
+    if (task.success) throw new TaskMutationError(task.data, status);
     if (typeof error.localCommitted === "boolean")
-      throw EventMutationError.from(error);
+      throw EventMutationError.from(error, status);
     if (
       ["unsupported", "denied", "unknown"].includes(String(error.reason)) &&
       typeof error.error === "string"
@@ -107,6 +111,14 @@ function throwOnError(
     }
     throw new Error(`${error.status}: ${error.message ?? error.statusText}`);
   }
+}
+
+/** Names one attempt of a write, the same at every repeat, and whose it is. */
+export type WriteAttempt = Readonly<{ key: string; userId: string | undefined }>;
+
+function attemptHeaders(attempt: WriteAttempt | undefined): Record<string, string> {
+  if (!attempt) return {};
+  return { "Idempotency-Key": attempt.key, ...(attempt.userId ? { [EXPECTED_USER_HEADER]: attempt.userId } : {}) };
 }
 
 export class EventDeliveryRequestError extends Error {
@@ -261,9 +273,17 @@ export function useApi() {
       return readWire(TaskSchema.array(), data.tasks, "GET /tasks");
     },
 
-    async createTask(task: TaskCreate): Promise<Task | null> {
+    /** One task as it is now, or null when it does not exist for this person. */
+    async getTask(id: string): Promise<Task | null> {
+      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/tasks/${encodeURIComponent(id)}`);
+      if (Number(error?.status) === 404) return null;
+      throwOnError(error);
+      return readWire(TaskSchema, data, "GET /tasks/:id", { requireValid: true });
+    },
+
+    async createTask(task: TaskCreate, attempt?: WriteAttempt): Promise<Task | null> {
       const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(TaskCreateSchema.parse(task)),
+        method: "POST", headers: { "Content-Type": "application/json", ...attemptHeaders(attempt) }, body: JSON.stringify(TaskCreateSchema.parse(task)),
       });
       throwOnError(error);
       const result = readWire(TaskMutationResponseSchema, data, "POST /task-mutations", { requireValid: true });
@@ -271,11 +291,11 @@ export function useApi() {
       return result.task;
     },
 
-    async updateTask(task: Task, update: TaskUpdate): Promise<Task | null> {
-      const patch = TaskCreateSchema.omit({ calendarID: true, id: true }).parse(update);
-      const body = TaskPatchRequestSchema.parse({ patch, expectedRevision: requireTaskRevision({ revision: update.expectedRevision ?? task.revision }), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0 });
+    /** Changes only the named fields. */
+    async patchTask(task: Task, patch: TaskContentPatch, attempt?: WriteAttempt): Promise<Task | null> {
+      const body = TaskPatchRequestSchema.parse({ patch, expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0 });
       const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        method: "PATCH", headers: { "Content-Type": "application/json", ...attemptHeaders(attempt) }, body: JSON.stringify(body),
       });
       throwOnError(error);
       const result = readWire(TaskMutationResponseSchema, data, "PATCH /task-mutations", { requireValid: true });
@@ -283,8 +303,8 @@ export function useApi() {
       return result.task;
     },
 
-    async removeTask(task: Task, unlinkCalendarID?: string): Promise<Task | null> {
-      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0, unlinkCalendarID }) });
+    async removeTask(task: Task, unlinkCalendarID?: string, attempt?: WriteAttempt): Promise<Task | null> {
+      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, { method: "DELETE", headers: { "Content-Type": "application/json", ...attemptHeaders(attempt) }, body: JSON.stringify({ expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0, unlinkCalendarID }) });
       throwOnError(error);
       const result = readWire(TaskDeleteResponseSchema, data, "DELETE /task-mutations", { requireValid: true });
       useTaskRefreshStore.getState().refresh();
@@ -317,22 +337,8 @@ export function useApi() {
       }
     },
 
-    async setTaskPriority(task: Task, priority: number): Promise<Task | null> {
-      const body = TaskPatchRequestSchema.parse({ patch: { priority }, expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0 });
-      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      throwOnError(error);
-      const result = readWire(TaskMutationResponseSchema, data, "PATCH /task-mutations priority", { requireValid: true });
-      useTaskRefreshStore.getState().refresh();
-      return result.task;
-    },
-
     async setTaskStatus(task: Task, status: TaskStatus): Promise<Task | null> {
-      const body = TaskPatchRequestSchema.parse({ patch: { status, percentComplete: status === "completed" ? 100 : task.status === "completed" ? 0 : task.percentComplete, completedAt: status === "completed" ? task.completedAt ?? new Date() : null }, expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0 });
-      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      throwOnError(error);
-      const result = readWire(TaskMutationResponseSchema, data, "PATCH /task-mutations status", { requireValid: true });
-      useTaskRefreshStore.getState().refresh();
-      return result.task;
+      return this.patchTask(task, taskProgress(task, status));
     },
 
     async getCalendars() {
@@ -375,7 +381,7 @@ export function useApi() {
       );
     },
 
-    async createEvent(event: EventWriteRequest) {
+    async createEvent(event: EventWriteRequest, attempt?: WriteAttempt) {
       const operation = eventCreateOperation(event);
       const remote = remoteOf(eventHome(event));
       if (remote) {
@@ -384,6 +390,7 @@ export function useApi() {
           `/api/${apiVersion}${operation.path}`,
           {
             method: "POST",
+            headers: attemptHeaders(attempt),
             body: JSON.stringify(operation.body),
           },
         );
@@ -395,6 +402,7 @@ export function useApi() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            ...attemptHeaders(attempt),
           },
           body: JSON.stringify(operation.body),
         },
@@ -533,7 +541,7 @@ export function useApi() {
       return readWire(EventScopeResponseSchema, data, "POST event scope");
     },
 
-    async updateEvent(event: Event) {
+    async updateEvent(event: Event, attempt?: WriteAttempt) {
       const operation = eventUpdateOperation(event);
       const remote = remoteOf(eventHome(event));
       if (remote) {
@@ -541,6 +549,7 @@ export function useApi() {
           EventSchema,
           await fedFetch<Event>(remote, `/api/${apiVersion}${operation.path}`, {
             method: operation.method,
+            headers: attemptHeaders(attempt),
             body: JSON.stringify(operation.body),
           }),
           `${operation.method} ${operation.path} (federated)`,
@@ -552,6 +561,7 @@ export function useApi() {
           method: operation.method,
           headers: {
             "content-type": "application/json",
+            ...attemptHeaders(attempt),
           },
           body: JSON.stringify(operation.body),
         },
@@ -561,7 +571,7 @@ export function useApi() {
       return readWire(EventSchema, data, `${operation.method} ${operation.path}`);
     },
 
-    async removeEvent(event: Event, unlinkCalendarID?: string) {
+    async removeEvent(event: Event, unlinkCalendarID?: string, attempt?: WriteAttempt) {
       const remote = remoteOf(eventHome(event));
       if (remote) {
         return fedFetch<{
@@ -572,6 +582,7 @@ export function useApi() {
           event?: Event;
         }>(remote, `/api/${apiVersion}/events`, {
           method: "DELETE",
+          headers: attemptHeaders(attempt),
           body: JSON.stringify({
             id: event.id,
             expectedRevision: requireEventRevision(event),
@@ -589,6 +600,7 @@ export function useApi() {
         method: "DELETE",
         headers: {
           "content-type": "application/json",
+          ...attemptHeaders(attempt),
         },
 
         body: JSON.stringify({

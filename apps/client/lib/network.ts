@@ -14,21 +14,23 @@ const messageOf = (error: unknown) => {
   return "";
 };
 
-const statusOf = (error: unknown) => {
-  if (!error || typeof error !== "object") return undefined;
-  const value = (error as ErrorLike).status ?? (error as ErrorLike).statusCode;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
+/** The HTTP status of a failure; some errors carry it only in "503: …". */
+export function statusOf(error: unknown) {
+  const { status, statusCode } = (error && typeof error === "object" ? error : {}) as ErrorLike;
+  const parsed = Number(status ?? statusCode ?? NaN);
+  if (Number.isFinite(parsed)) return parsed;
+  const [prefix] = messageOf(error).match(/^\d+/) ?? [];
+  return prefix === undefined ? undefined : Number(prefix);
+}
 
 export function isAuthorizationError(error: unknown) {
-  const status = statusOf(error) ?? Number(messageOf(error).match(/^\d+/)?.[0]);
+  const status = statusOf(error);
   return status === 401 || status === 403;
 }
 
 export function isNetworkError(error: unknown) {
   const message = messageOf(error).toLowerCase();
-  const status = statusOf(error) ?? Number(message.match(/^\d+/)?.[0]);
+  const status = statusOf(error) ?? NaN;
   if (status >= 400 && status <= 599) return false;
   return status === 0
     || message.includes("network request failed")
@@ -43,6 +45,18 @@ export function isNetworkError(error: unknown) {
     || message.includes("no address associated with hostname")
     || message.includes("socket hang up")
     || message.includes("connection refused");
+}
+
+const NOT_DECIDED = [401, 408, 425, 429];
+
+/** Nothing is known about what became of the request: it may have been done. */
+export function isUnanswered(error: unknown) {
+  const status = statusOf(error);
+  if (status) return status >= 500 || NOT_DECIDED.includes(status);
+  const { name } = (error ?? {}) as { name?: string };
+  return isNetworkError(error) || name === "AbortError" || name === "UnconfirmedError"
+    // `fetch` fails with a TypeError, in other words on every platform.
+    || name === "TypeError" || /abort|timed? ?out|connection/i.test(messageOf(error));
 }
 
 /** Fetch with a finite wait so weak connections end in actionable UI. */
@@ -65,7 +79,7 @@ export async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestI
 export function userFacingError(error: unknown, fallback = "Something went wrong. Please try again.") {
   const message = messageOf(error).replace(/^\d+:\s*/, "").trim();
   const lower = message.toLowerCase();
-  const status = statusOf(error) ?? Number(messageOf(error).match(/^\d+/)?.[0]);
+  const status = statusOf(error) ?? NaN;
 
   if (isNetworkError(error)) return "No internet connection. Check your connection and try again.";
   if (status === 408 || lower.includes("timeout") || lower.includes("timed out") || lower.includes("abort")) {

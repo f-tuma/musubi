@@ -17,6 +17,8 @@ import { cacheGetAllEvents, cacheGetCalendars, getLastSync } from '@/services/ev
 import { select } from '@/lib/haptics';
 import { onSessionExpired, signOutAndReset } from '@/lib/signOut';
 import { GlobalEventModals } from '@/components/calendar/GlobalEventModals';
+import { UnsavedChanges } from '@/components/UnsavedChanges';
+import { setChangeOwner } from '@/services/changes';
 import { startAgendaWidgetSync } from '@/services/agendaWidget';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi } from '@/services/api';
@@ -32,6 +34,7 @@ export default function TabLayout() {
   const api = useApi();
   const apiRef = useRef(api);
   useEffect(() => { apiRef.current = api; }, [api]);
+  useEffect(() => { setChangeOwner(actorId); }, [actorId]);
   const insets = useSafeAreaInsets();
   const tabBarLabels = useSettingsStore(s => s.tabBarLabels);
   const bottomInset = tabBarBottomInset(insets.bottom, tabBarLabels);
@@ -182,6 +185,7 @@ export default function TabLayout() {
       </Tabs>
 
       <GlobalEventModals />
+      <UnsavedChanges />
       <LoadingOverlay ready={dataReady} />
     </GestureHandlerRootView>
   );
