@@ -152,11 +152,13 @@ export default function CalendarsTab() {
       <View style={[styles.modalButtons, { backgroundColor: colors.bg }]}>
         <Btn
           label="Create Calendar"
+          style={{ flex: 1 }}
           icon={<Feather size={14} name="plus" color={colors.bg3} />}
           onPress={() => setCreateModalVisible(true)}
         />
         <Btn
           label="Sync Calendar"
+          style={{ flex: 1 }}
           variant="secondary"
           icon={<Feather size={14} name="refresh-cw" color={colors.fg2} />}
           onPress={() => setSyncModalVisible(true)}

@@ -212,6 +212,7 @@ export default function Invite() {
       <View style={styles.screenActions}>
         <Btn
           label="Decline"
+          style={{ flex: 1 }}
           variant="secondary"
           onPress={closeInvite}
         />

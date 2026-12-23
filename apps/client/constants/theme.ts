@@ -225,9 +225,8 @@ const makeStyles = () => StyleSheet.create({
     padding: spacing[4],
   },
   btnPrimary: {
-    flex: 1,
-    maxHeight: controlHeights.touch.control,
     minHeight: controlHeights.touch.control,
+    paddingVertical: spacing[2],
     gap: 6,
     backgroundColor: colors.fill,
     borderRadius: radii.control,
@@ -237,9 +236,8 @@ const makeStyles = () => StyleSheet.create({
     alignItems: "center",
   },
   btnSecondary: {
-    flex: 1,
-    maxHeight: controlHeights.touch.control,
     minHeight: controlHeights.touch.control,
+    paddingVertical: spacing[2],
     gap: 6,
     borderWidth: 1,
     borderColor: colors.line2,
@@ -250,9 +248,8 @@ const makeStyles = () => StyleSheet.create({
     alignItems: 'center',
   },
   btnRemove: {
-    flex: 1,
-    maxHeight: controlHeights.touch.control,
     minHeight: controlHeights.touch.control,
+    paddingVertical: spacing[2],
     gap: 6,
     backgroundColor: "#C8553D",
     borderRadius: radii.control,
@@ -262,9 +259,8 @@ const makeStyles = () => StyleSheet.create({
     alignItems: "center",
   },
   btnDisabled: {
-    flex: 1,
-    maxHeight: controlHeights.touch.control,
     minHeight: controlHeights.touch.control,
+    paddingVertical: spacing[2],
     gap: 6,
     backgroundColor: colors.fg3,
     borderRadius: radii.control,
@@ -275,13 +271,17 @@ const makeStyles = () => StyleSheet.create({
   },
   btnPrimaryText: {
     color: colors.onFill,
+    flexShrink: 1,
     fontFamily: fonts.sansMedium,
     fontSize: typeSizes[13],
+    textAlign: "center",
   },
   btnSecondaryText: {
     color: colors.fg2,
+    flexShrink: 1,
     fontFamily: fonts.sansMedium,
     fontSize: typeSizes[13],
+    textAlign: "center",
   },
   modalTitle: {
     fontFamily: fonts.serif,

@@ -1911,9 +1911,10 @@ export function AddEventModal({
         <View
           style={[styles.modalButtons, { paddingBottom: insets.bottom + 16 }]}
         >
-          <Btn label="Cancel" variant="secondary" onPress={handleClose} />
+          <Btn label="Cancel" style={{ flex: 1 }} variant="secondary" onPress={handleClose} />
           <Btn
             label={event ? "Save" : "Create"}
+            style={{ flex: 1 }}
             onPress={handleSave}
             loading={isLoading}
           />
