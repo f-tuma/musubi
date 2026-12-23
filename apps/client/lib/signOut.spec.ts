@@ -260,7 +260,7 @@ it.each([
   const asked = requestSignOut(authClient);
   press(await dialog(1), "Sign out and discard");
   await asked;
-  expect(h.toast).toHaveBeenCalledExactlyOnceWith({ message: "You are signed out on this phone. The server could not be told, so the session there ends later." });
+  expect(h.toast).toHaveBeenCalledExactlyOnceWith({ message: "Signed out on this phone only. The server could not be reached." });
   expect([h.replace.mock.calls, unsavedChanges().count]).toEqual([[["/(auth)/welcome"]], 0]);
 });
 

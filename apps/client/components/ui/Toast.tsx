@@ -121,7 +121,7 @@ export function ToastHost() {
 						paddingLeft: 24,
 						paddingVertical: 12,
 						backgroundColor: colors.fg,
-						borderRadius: 999,
+						borderRadius: 24, // round at one line, and clear of the words at five
 						borderCurve: "continuous",
 						shadowColor: "#000",
 						shadowOpacity: 0.25,
@@ -133,7 +133,6 @@ export function ToastHost() {
 				]}
 			>
 				<Text
-					numberOfLines={2}
 					style={{
 						flexShrink: 1,
 						fontFamily: fonts.sans,

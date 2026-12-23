@@ -116,7 +116,7 @@ export async function confirmLeaving(title: string, leave: string): Promise<bool
 export async function requestSignOut(authClient: AuthClient) {
   if (!await confirmLeaving("Sign out?", "Sign out and discard")) return;
   const ended = await signOutAndReset(authClient);
-  if (ended === "here") showToast({ message: "You are signed out on this phone. The server could not be told, so the session there ends later." });
+  if (ended === "here") showToast({ message: "Signed out on this phone only. The server could not be reached." });
   if (ended === "not") showToast({ message: "This phone could not sign you out. Restart the app and try again." });
 }
 
