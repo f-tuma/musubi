@@ -474,12 +474,12 @@ for (const removal of [
       expect(
         useEventsStore.getState().events.some((e) => e.id === apiEvent.id),
       ).toBe(!removedTarget);
+      // It belongs to what the server has: set once, and never for an event that is gone.
+      expect(mocks.reminder).toHaveBeenCalledTimes(removedTarget ? 0 : 1);
       if (removedTarget || outcome === "committed-error") {
-        expect(mocks.reminder).not.toHaveBeenCalled();
         expect(mocks.close).not.toHaveBeenCalled();
         expect(useEditComposerStore.getState().master?.revision).toBe(7);
       } else {
-        expect(mocks.reminder).toHaveBeenCalledOnce();
         expect(mocks.close).toHaveBeenCalledOnce();
       }
       if (removedTarget)
@@ -1008,8 +1008,7 @@ for (const outcome of ["success", "committed-error"] as const) {
         "Frozen calendar-loss draft",
       );
       expect(mocks.close).not.toHaveBeenCalled();
-      expect(mocks.reminder).not.toHaveBeenCalled();
-      expect(mocks.reconcile).not.toHaveBeenCalled();
+      expect(mocks.reminder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: receipt.id }), null);
       expect(mocks.alert).toHaveBeenLastCalledWith(
         "Failed to save",
         expect.stringContaining("Saved locally"),

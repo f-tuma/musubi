@@ -82,6 +82,7 @@ vi.mock("@/services/federation", () => ({
   fedFetch: vi.fn(),
 }));
 vi.mock("@/services/notifications", () => ({
+  reminderRules: () => null,
   setReminderWriter: vi.fn(),
   cancelEventNotification: vi.fn(async () => {}),
   syncScheduledReminders: mocks.reminders,

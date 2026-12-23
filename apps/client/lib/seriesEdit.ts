@@ -1,4 +1,4 @@
-import { hasKnownEventTime, type EventScopeRequest, EventMutationError, EventSchema, type Event, type EventWriteRequest } from "@musubi/types";
+import { hasKnownEventTime, type EventScopeRequest, EventMutationError, EventSchema, type Event, type EventWriteRequest, type ReminderRule } from "@musubi/types";
 import {
     eventScopeRequest,
     EditScope,
@@ -23,16 +23,19 @@ export async function applySeriesEdit({
     edited,
     master,
     occurrence,
+    remind,
     updateEvent,
 }: {
     provider?: string | null;
     applyEventScope?: (event: Event, request: EventScopeRequest) => Promise<Event | undefined>;
-    addEvent: (event: Event) => Promise<unknown>;
+    addEvent: (event: Event, options?: { reminder: ReminderRule }) => Promise<unknown>;
     edited: Event;
     /** The stored row, which carries the series' own anchor times. */
     master: Event | undefined;
     /** The occurrence as it was tapped, before the form touched it. */
     occurrence: Event;
+    /** Sets the reminder that was chosen in the form, on what a scoped edit saved. */
+    remind?: (saved: Event) => Promise<void>;
     updateEvent: (event: Event) => Promise<unknown>;
 }): Promise<boolean | Event> {
     if (!master?.recurrence) {
@@ -41,6 +44,7 @@ export async function applySeriesEdit({
             if (!applyEventScope) throw new Error("Scope editing is unavailable. Refresh before saving.");
             const saved = await applyEventScope(source, eventScopeRequest(source, source, "series", edited, uuidv7));
             if (!saved) throw new EventMutationError("Saved locally. Refresh to load the edited event.", true);
+            await remind?.(saved);
             return saved;
         }
         await updateEvent(edited);
@@ -75,6 +79,7 @@ export async function applySeriesEdit({
             const override = reminderRules()?.events[master.id];
             if (override) await setEventReminderRule(saved, override);
         }
+        await remind?.(saved);
         return saved;
     }
     const { creates, updates } = withSeriesEditIntent(
@@ -93,6 +98,11 @@ export async function applySeriesEdit({
         return EventSchema.parse(await updateEvent(updates[0]));
     }
 
+    // A split gives the occurrence a new id, so an OVERRIDE on the series does
+    // not follow by itself — the series keeps it and the detached event
+    // silently falls back to whatever its calendar says. Inherited rules need
+    // no copying: the new event is in the same calendars.
+    const override = reminderRules()?.events[master.id];
     // Sequential: the update carries the exclusion that keeps the created event
     // from briefly showing twice.
     for (const update of updates) {
@@ -100,17 +110,7 @@ export async function applySeriesEdit({
     }
     try {
         for (const create of creates) {
-            await addEvent(create);
-            // A split gives the occurrence a new id, so an OVERRIDE on the series does
-            // not follow by itself — the series keeps it and the detached event
-            // silently falls back to whatever its calendar says. Inherited rules need
-            // no copying: the new event is in the same calendars.
-            const override = reminderRules()?.events[master.id];
-            if (override) {
-                await setEventReminderRule(create, override).catch(
-                    () => undefined,
-                );
-            }
+            await addEvent(create, override && { reminder: override });
         }
     } catch (error) {
         throw new EventMutationError(

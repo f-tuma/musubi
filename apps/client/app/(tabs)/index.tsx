@@ -445,9 +445,9 @@ export default function MainTab() {
               setDraft(null);
               setDockHidden(true);
             }}
-            onSave={async (e) => await addEvent(e, api)}
-            onEdit={async (e) => {
-              await updateEvent(e, api);
+            onSave={(e, options) => addEvent(e, api, options)}
+            onEdit={async (e, options) => {
+              await updateEvent(e, api, options);
               return true;
             }}
             calendars={calendars}

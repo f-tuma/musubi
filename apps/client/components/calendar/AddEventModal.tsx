@@ -59,10 +59,8 @@ import { Feather } from "@expo/vector-icons";
 import { ProviderIcon } from "./ProviderIcon";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import {
-  effectiveReminderRule,
   inheritedReminderRule,
   requestEventNotificationPermission,
-  setEventReminderRule,
 } from "@/services/notifications";
 import dayjs from "dayjs";
 import { uuidv7 } from "uuidv7";
@@ -83,7 +81,7 @@ import { Tap } from "@/components/ui/Tap";
 import { Btn } from "@/components/ui/Btn";
 import * as haptics from "@/lib/haptics";
 import { userFacingError } from "@/lib/network";
-import { eventChanges } from "@/services/eventChanges";
+import { reminderChange, shownReminder, type WithReminder } from "@/services/eventChanges";
 import { showToast } from "@/components/ui/Toast";
 import { useTabBarInset } from "@/hooks/useTabBarInset";
 import { SettingRowAction } from "@/components/SettingRow";
@@ -109,9 +107,10 @@ type Props = {
    *  modal (no tab bar), e.g. the calendar detail view. */
   dockBottomInset?: number;
   onClose: () => void;
-  onSave: (event: Event) => Promise<void>;
+  /** `reminder`: what this form chose; the caller sets it once the event is saved. */
+  onSave: (event: Event, options: WithReminder) => Promise<void>;
   /** Resolving `false` means the save was called off — keep the composer open. */
-  onEdit: (event: Event) => Promise<boolean | void | Event>;
+  onEdit: (event: Event, options: WithReminder) => Promise<boolean | void | Event>;
   calendars: Calendar[];
   seriesMaster?: Event;
   event?: Event;
@@ -554,7 +553,7 @@ export function AddEventModal({
       // calendar reminds them ten minutes before.
       {
         const rule = event?.id
-          ? effectiveReminderRule(event)
+          ? shownReminder(event)
           : inheritedReminderRule({
               id: "",
               calendars: [...(event?.calendars ?? [])],
@@ -773,28 +772,6 @@ export function AddEventModal({
     };
 
     try {
-      if (event?.id) {
-        // A recurring edit asks which occurrences it belongs to; backing out of
-        // that question must leave the form as it was, not close it empty.
-        const request = timeDraft ? editEventTimeDraft(event, eventConstruct, timeDraft) : editedEvent(event, eventConstruct);
-        const saved = await onEdit(request);
-        if (saved === false) return;
-        eventConstruct = EventSchema.parse(typeof saved === "object" ? saved : request);
-      } else {
-        const request = timeDraft ? createEventTimeDraft(eventConstruct, timeDraft) : eventConstruct;
-        await onSave(request);
-        eventConstruct = EventSchema.parse(request);
-      }
-
-      // The server keeps the rule of an event that it knows. Nothing is said to
-      // be saved here: the change itself waits, and said so.
-      if ([eventConstruct.id, seriesMaster?.id].some((id) => id && eventChanges.isWaitingFor(id))) {
-        if (!sameRule(reminderRule, effectiveReminderRule(eventConstruct)))
-          showToast({ message: "This event is stored on this phone and is sent when the server can be reached. Set its reminder again after that." });
-        leave();
-        return;
-      }
-
       // Permission is requested here, in the context of saving a reminder —
       // never on app launch. A denial is a valid choice and must not block the
       // event itself from being created or edited.
@@ -806,27 +783,18 @@ export function AddEventModal({
           console.warn("Could not check notification permission:", error);
         }
       }
+      const reminder = !reminderEnabled || reminderAllowed
+        ? reminderChange(eventConstruct, reminderRule)
+        : undefined;
 
-      try {
-        if (reminderEnabled ? reminderAllowed : true) {
-          // Only store an override where the answer differs from what the
-          // event would inherit. Writing one every time would make every event
-          // an exception, and a later change to the calendar rule would then
-          // reach none of them.
-          const inherited = inheritedReminderRule(eventConstruct);
-          await setEventReminderRule(
-            eventConstruct,
-            sameRule(reminderRule, inherited) ? null : reminderRule,
-          );
-        }
-      } catch (error) {
-        console.warn(
-          "Event saved, but its reminder could not be updated:",
-          error,
-        );
-        showToast({
-          message: "Event saved, but the reminder could not be scheduled.",
-        });
+      if (event?.id) {
+        // A recurring edit asks which occurrences it belongs to; backing out of
+        // that question must leave the form as it was, not close it empty.
+        const request = timeDraft ? editEventTimeDraft(event, eventConstruct, timeDraft) : editedEvent(event, eventConstruct);
+        if (await onEdit(request, { reminder }) === false) return;
+      } else {
+        const request = timeDraft ? createEventTimeDraft(eventConstruct, timeDraft) : eventConstruct;
+        await onSave(request, { reminder });
       }
 
       if (reminderEnabled && !reminderAllowed) {
