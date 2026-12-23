@@ -7,6 +7,7 @@ export { getDeleteAccountHtml } from "./delete_account";
 export { getVerifyEmailHtml } from "./verify_email";
 export { getChangeEmailHtml } from "./change_email";
 export { getSignInCodeHtml } from "./sign_in_code";
+export { getUnconfirmedAccountHtml } from "./unconfirmed_account";
 export { brandUrl, LOGO_CID, logoAttachment } from "./brand";
 export { getEventChangesHtml, type EventChange } from "./event_changes";
 export { getCalendarInviteHtml } from "./calendar_invite";
