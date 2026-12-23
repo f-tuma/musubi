@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
-import { auth } from "@musubi/auth";
+import { fromNodeHeaders } from "better-auth/node";
+import { auth, finishLink } from "@musubi/auth";
 import {
   cleanOAuthAccountTokens,
   disableExternalCalendar,
@@ -28,6 +29,10 @@ export async function handlerSyncConnections(req: Request, res: Response) {
   const parsed = syncRequest.safeParse(req.body ?? {});
   if (!parsed.success)
     throw new BadRequestError("Invalid provider/account sync request");
+  // The phone app asks for this right after the provider's page, and only its
+  // own session may complete that connection.
+  const forgetClaim = await finishLink(fromNodeHeaders(req.headers), req.user!.id);
+  if (forgetClaim) res.append("set-cookie", forgetClaim);
   try {
     await syncUser(req.user!.id, { ...parsed.data, throwOnError: true });
   } catch {

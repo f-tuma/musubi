@@ -1,12 +1,11 @@
 # Releasing
 
-Current published release: **[0.2.16](https://github.com/f-tuma/musubi/releases/tag/v0.2.16)**
-(5 November 2026), source `c6c30006fcb1617cf1a459ff3f4318cceea56bb7`.
-[Publication](https://github.com/f-tuma/musubi/actions/runs/42025870754)
+Current published release: **[0.2.24](https://github.com/f-tuma/musubi/releases/tag/v0.2.24)**
+(23 December 2026), source `2aef64a05877ab20055c8abe376589d66933ca4c`.
+[Publication](https://github.com/f-tuma/musubi/actions/runs/51340472412)
 passed all nine jobs after the exact-main
-[Quality run](https://github.com/f-tuma/musubi/actions/runs/42022967938)
-passed all 21 jobs. Immutable images and actual healthy API/web deployments were
-verified separately. See the [acceptance record](releases/0.2.16-acceptance.md).
+[Quality run](https://github.com/f-tuma/musubi/actions/runs/51337301783)
+passed all 22 jobs.
 
 This document is the only current release pointer. README, docs/README and the
 Starlight [Releases & Upgrades](https://musubi.pro/docs/operations/releases/)
@@ -14,21 +13,14 @@ page link here instead of restating a version; dated release records under
 [`releases/`](releases/) keep their original scope. Which file owns the other
 project facts is mapped in [docs/project/brief.md](project/brief.md).
 
-This maintenance release lets event preflight and durable delivery progress
-alongside a parked background pull for the same connected account. Native
-account serialization, provider budgets and the global work bound remain.
-No migration or new mobile distribution is included; installed mobile apps
-remain compatible. Native timeout wording changes are source-only until the
-next store build. See the [release notes](releases/0.2.16-notes.md) and
-[preparation record](releases/0.2.16-readiness.md).
+This release changes the database. It withdraws provider access when an account
+is deleted and keeps the last occurrence of a repeating event that moves to a
+later time. Installed mobile apps remain compatible; no new mobile distribution
+is included. See the [release notes](releases/0.2.24-notes.md) and
+[preparation record](releases/0.2.24-readiness.md).
 
-The reproduced wait passed real authenticated HTTP/PostgreSQL regression checks
-using native provider fixtures. Owned production app reads/navigation passed;
-no production event was written by the agent. A subsequent Android retry was
-reported successful: its HTTP 201, two calendar links and completed Google
-CREATE receipt were independently verified. Known Microsoft mailbox failures
-remain.
-The earlier [0.2.15 acceptance](releases/0.2.15-acceptance.md) and
+The earlier [0.2.16 acceptance](releases/0.2.16-acceptance.md),
+[0.2.15 acceptance](releases/0.2.15-acceptance.md) and
 [0.2.14 acceptance](releases/0.2.14-acceptance.md) remain historical records.
 
 The [27 October readiness assessment](releases/0.2.12-readiness.md),
@@ -324,6 +316,12 @@ separate from merging this source and feed format.
 `migrateDatabase()` runs at API boot, so **rolling back the image does not roll
 back the schema**. A release that drops a column cannot be undone by redeploying
 the previous one.
+
+The migrations of one start wait for locks 5 seconds in total at most, so an open
+transaction cannot make every reader queue behind them. When the limit passes,
+nothing is changed, the API logs `database.migration.blocked` with the process
+id, application and age of what held the lock, and exits with code 1; the
+restart policy of the container starts the next attempt.
 
 Normally split a destructive change across two releases:
 

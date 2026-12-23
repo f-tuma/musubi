@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { migrateUpTo } from "./migration.fixture";
 
 const CONVERT_ONLY = "--convert-only";
 const shadow = () => `fed_${randomUUID()}`;
@@ -262,15 +258,8 @@ async function laterProof(pool: pg.Pool, { stranger, others, furnished }: Fixtur
 
 // Upgrades a populated 0087 database: shadow accounts leave the sign-in
 // namespace, and one a verified sign-in already reached becomes local.
-async function upgrade(pool: pg.Pool, start: () => Promise<void>, directory: string) {
-  const migrations = fileURLToPath(new URL("../../drizzle", import.meta.url));
-  const journal = JSON.parse(await readFile(resolve(migrations, "meta/_journal.json"), "utf8"));
-  const previous = journal.entries.filter((entry: { idx: number }) => entry.idx < 88);
-  assert.equal(previous.at(-1)?.tag, "0087_project_news");
-  await mkdir(resolve(directory, "meta"));
-  await writeFile(resolve(directory, "meta/_journal.json"), JSON.stringify({ ...journal, entries: previous }));
-  for (const entry of previous) await copyFile(resolve(migrations, `${entry.tag}.sql`), resolve(directory, `${entry.tag}.sql`));
-  await migrate(drizzle(pool), { migrationsFolder: directory });
+async function upgrade(pool: pg.Pool, start: () => Promise<void>) {
+  await migrateUpTo(pool, "0087_project_news");
 
   const addUser = userWriter(pool);
   const local = randomUUID(), clean = shadow(), generated = shadow();
@@ -340,7 +329,6 @@ async function main() {
   assert.ok(["127.0.0.1", "localhost"].includes(url.hostname), "The migration fixture must use local disposable PostgreSQL");
   const name = `musubi_shadow_email_${randomUUID().replace(/-/g, "")}`;
   const admin = new pg.Client({ connectionString: url.toString() });
-  const directory = await mkdtemp(resolve(tmpdir(), "musubi-shadow-email-"));
   try {
     await admin.connect();
     await admin.query(`CREATE DATABASE "${name}"`);
@@ -350,7 +338,7 @@ async function main() {
     process.env.DATABASE_URL = url.toString();
     const { db } = await import("../index");
     const { migrateDatabase } = await import("../migrate");
-    try { await upgrade(pool, migrateDatabase, directory); }
+    try { await upgrade(pool, migrateDatabase); }
     finally {
       // The drop may cut connections that are still closing; that must not hide a failed check.
       for (const closing of [db.$client, pool]) closing.on("error", () => {});
@@ -361,7 +349,6 @@ async function main() {
     console.log("shadow e-mail migration self-check: OK");
   } finally {
     await admin.end();
-    await rm(directory, { recursive: true, force: true });
   }
 }
 /** Only the conversions, on the database of the environment, for a process that can be killed. */

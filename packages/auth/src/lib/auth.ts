@@ -27,16 +27,19 @@ import {
 } from "@musubi/emails";
 import {
   EMAIL_LINK_SECONDS,
+  addressConfirmed,
   addressProved,
   finishRequest,
   guardAccounts,
   guardNewSession,
   guardRemoval,
   guardUserUpdate,
+  noteProviderAccount,
   noteRequestStart,
   noteSpent,
   validateProviderUser,
 } from "./account-ownership";
+import { guardLinkReturn } from "./link-return";
 import { refuseUnfinished } from "./unfinished-account";
 import { withVerifiedLanding } from "./verified_landing";
 import {
@@ -93,6 +96,9 @@ export const auth = betterAuth({
   baseURL: config.api.url,
   advanced: {
     cookiePrefix: config.security.devAuthCookiePrefix,
+    // As long as the state it belongs to. Better Auth ends the cookie after half
+    // of that, and whoever takes longer at the provider could not finish.
+    cookies: { state: { attributes: { maxAge: 10 * 60 } } },
   },
   trustedOrigins: [
     "musubi://",
@@ -138,11 +144,12 @@ export const auth = betterAuth({
     // turned on, whose `emailVerified` is false through no fault of its own.
     sendOnSignUp: config.security.requireEmailVerification,
     sendOnSignIn: config.security.requireEmailVerification,
-    // The click both verifies and signs in. Sending someone to a login form to
-    // retype what they just proved is a step that only loses people.
-    autoSignInAfterVerification: true,
+    // The click signs in too, but only where the person signed up. Better Auth
+    // does not tell the browsers apart: finishRequest does it.
+    autoSignInAfterVerification: false,
     expiresIn: EMAIL_LINK_SECONDS, // same as password reset and account deletion
     beforeEmailVerification: addressProved,
+    afterEmailVerification: addressConfirmed,
     sendVerificationEmail: async ({ user, url }) => {
       await sendEmail(
         user.email,
@@ -297,6 +304,7 @@ export const auth = betterAuth({
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
       await noteRequestStart(ctx);
+      await guardLinkReturn(ctx);
       // The update hook below refuses the stored change. Refusing the request too
       // tells the person now, instead of after they approved it by mail.
       if (ctx.path === "/change-email" && typeof ctx.body?.newEmail === "string")
@@ -311,9 +319,10 @@ export const auth = betterAuth({
       delete: guardAccounts.delete,
       update: {
         ...guardAccounts.update,
-        after: async (account) => {
+        after: async (account, ctx?) => {
           // Null when a proof of the address removed the row meanwhile.
           if (!account) return;
+          noteProviderAccount(account, ctx);
           // A successful OAuth relink writes a fresh refresh token to the
           // existing Better Auth account. Re-enable provider sync without
           // requiring the user to delete their mirrored calendars.
