@@ -103,6 +103,20 @@ async function main() {
     return answers;
   }
 
+  /** Runs `between` when the next request has looked for the key's receipt and
+   * found none, before it learns that and reads the task. */
+  function afterReceiptLookup(key: string, between: () => Promise<unknown>) {
+    const pool = db.$client, query = pool.query;
+    pool.query = (async (...args: unknown[]) => {
+      const result = await Reflect.apply(query, pool, args);
+      if (!JSON.stringify(args).includes(key)) return result;
+      pool.query = query;
+      await between();
+      return result;
+    }) as typeof query;
+    return () => assert.equal(pool.query, query, "the lookup was met");
+  }
+
   const cases: Record<string, () => Promise<void>> = {
     async "a new task sent twice exists once, by key and by its own ID"() {
       for (const key of [randomUUID(), undefined]) {
@@ -220,6 +234,22 @@ async function main() {
         assert.equal(one.status, status, JSON.stringify(one.body));
         assert.deepEqual(two, one);
         assert.equal(await revision(id), saved);
+        assert.equal((await receipts(key)).length, 1);
+      }
+    },
+    async "a repeat overtaken between its receipt lookup and its read is no conflict"() {
+      const edited = await task(), doomed = await task();
+      for (const [id, method, body] of [
+        [edited, "PATCH", rename("Overtaken")], [doomed, "DELETE", { expectedRevision: 1 }],
+      ] as const) {
+        const key = randomUUID();
+        let first: Awaited<ReturnType<typeof send>> | undefined;
+        const met = afterReceiptLookup(key, async () => { first = await send(method, id, body, { key }); });
+        const overtaken = await send(method, id, body, { key });
+        met();
+        assert.equal(first?.status, 200, JSON.stringify(first?.body));
+        assert.deepEqual(overtaken, first);
+        assert.equal(await revision(id), 2);
         assert.equal((await receipts(key)).length, 1);
       }
     },
