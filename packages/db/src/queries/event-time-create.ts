@@ -5,6 +5,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "..";
 import { calendarEvents, calendarMembers, events, externalCalendars, externalEvents, eventOutbox } from "../schema";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
+import { recordEventMutation, reserveKeyedEventMutation, type EventMutation } from "./event-mutations";
 import { createEventInTransaction } from "./events";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -49,7 +50,7 @@ export async function createLocalEventWithTime(input: unknown, actorID: string) 
 }
 
 /** A copy retains the exact stored instant, including a second DST fold. */
-export async function forkLocalEventWithTimeAtRevision(eventID: string, expectedRevision: number, calendarID: string, actorID: string) {
+export async function forkLocalEventWithTimeAtRevision(eventID: string, expectedRevision: number, calendarID: string, actorID: string, mutation?: EventMutation) {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new TypeError("A positive expected event revision is required");
   return db.transaction(async tx => {
     const [discovered] = await tx.select().from(events).where(eq(events.id, eventID));
@@ -57,6 +58,7 @@ export async function forkLocalEventWithTimeAtRevision(eventID: string, expected
     const initial = await tx.select({ id: calendarEvents.calendarID }).from(calendarEvents).where(eq(calendarEvents.eventID, eventID));
     const fenced = [...new Set([calendarID, ...initial.map(x => x.id), ...(discovered.originCalendarID ? [discovered.originCalendarID] : [])])];
     await lockCalendarLifecycle(tx, fenced, "shared");
+    await reserveKeyedEventMutation(tx, mutation);
     const [source] = await tx.select().from(events).where(eq(events.id, eventID)).for("update");
     if (!source) return { status: "not_found" as const };
     const links = await tx.select({ id: calendarEvents.calendarID }).from(calendarEvents).where(eq(calendarEvents.eventID, eventID));
@@ -77,7 +79,8 @@ export async function forkLocalEventWithTimeAtRevision(eventID: string, expected
     if (mapping || history) throw new BadRequestError("This copy requires a time-model-aware provider write. No changes were saved.");
     const event = { ...EventSchema.parse(current), id: randomUUID(), creatorID: actorID, organizer: actorID, originCalendarID: calendarID, calendars: [calendarID], isCanceled: false };
     validate(event);
-    const saved = await createEventInTransaction(tx, event, [calendarID]);
-    return { status: "saved" as const, event: { ...saved, calendars: [calendarID] } };
+    const saved = { ...await createEventInTransaction(tx, event, [calendarID]), calendars: [calendarID] };
+    await recordEventMutation(tx, mutation, saved, []);
+    return { status: "saved" as const, event: saved };
   });
 }

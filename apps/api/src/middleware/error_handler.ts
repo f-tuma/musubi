@@ -4,6 +4,7 @@ import { logger } from "@musubi/config";
 import { httpErrorFor } from "./http_error";
 import { ProviderEventWriteError } from "../sync/event_write";
 import { EventWritePending, eventWritePendingRetryAfterSeconds } from "../sync/event_write_pending";
+import { CalendarReadAccessLost } from "../sync/read_access_lost";
 import { EventWriteError } from "@musubi/types";
 
 export function middlewareErrorHandler(
@@ -25,6 +26,8 @@ export function middlewareErrorHandler(
       // temporary wait, not a permission answer or a failed event mutation.
       : err instanceof EventWritePending
       ? { statusCode: 503, errorMessage: err.message }
+      : err instanceof CalendarReadAccessLost
+      ? { statusCode: 400, errorMessage: err.notice }
       : httpErrorFor(err);
   const fields = {
     requestId: req.requestId,

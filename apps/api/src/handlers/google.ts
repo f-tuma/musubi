@@ -1,7 +1,7 @@
 import { cleanProviderOAuthTokens, oauthConnectionCheck } from "@musubi/db";
-import { BadRequestError } from "@musubi/types";
 import type { Request, Response } from "express";
 import { syncUser } from "../sync/engine";
+import { initialSyncError } from "../sync/read_access_lost";
 import { collectProviderGrants, withdrawProviderGrants } from "../provider_access";
 
 export async function handlerCheckGoogleStatus(req: Request, res: Response) {
@@ -22,8 +22,7 @@ export async function handlerGetGoogleCalendars(req: Request, res: Response) {
   try {
     await syncUser(req.user!.id, { provider: "google", throwOnError: true });
   } catch (error) {
-    const detail = error instanceof Error ? ` ${error.message}` : "";
-    throw new BadRequestError(`Google connected, but its initial sync failed.${detail}`);
+    throw initialSyncError("Google connected, but its initial sync failed.", error);
   }
 
   res.sendStatus(200);

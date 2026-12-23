@@ -637,7 +637,7 @@ describe("a delete that covered unsent edits", () => {
     calls[1]!.reject(new ApiError("Not found", 404));
     await settle();
     expect(seen()).toEqual([]);
-    expect(store.getSnapshot().news!.message).toBe("“Planning” was already deleted elsewhere. Your last changes to it were not saved.");
+    expect(store.getSnapshot().news!.message).toBe("“Planning” is no longer available. Your last changes to it were not saved.");
   });
 
   it("does not say so when the repeated delete only meets its own success", async () => {
@@ -654,7 +654,7 @@ describe("a delete that covered unsent edits", () => {
   it("says so too when the edit before it found the event deleted", async () => {
     calls[0]!.reject(new ApiError("Not found", 404));
     await settle();
-    expect(store.getSnapshot().news!.message).toMatch(/^“Standup” was already deleted elsewhere\./);
+    expect(store.getSnapshot().news!.message).toMatch(/^“Standup” is no longer available\./);
   });
 });
 
