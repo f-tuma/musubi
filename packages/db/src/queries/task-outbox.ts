@@ -45,7 +45,8 @@ export function staleNotWrittenTaskOutbox(capture: { providerAccessRevision: num
  * operations queued behind it that were never attempted. Each operation
  * carries the whole task, so a newer revision replaces them where nothing
  * the calendar holds must be compared with: a refused CREATE, a linked
- * calendar, which only copies the home, and every refused change at the home
+ * calendar, which only copies the home (a change found in conflict there
+ * too, against the copy as last read), and every refused change at the home
  * when the newer operation is a delete. An edit never replaces a refused
  * UPDATE at the home (`exceptUpdates`): the provider may have changed
  * meanwhile, so only a discard (which reads the provider) ends it.
@@ -107,7 +108,7 @@ export async function prepareTaskOutboxInTransaction(
     // Before the CREATE check below, so an edit or delete after a refused
     // CREATE replaces it instead of waiting behind it.
     await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
-      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" && home));
+      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" || !home));
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,

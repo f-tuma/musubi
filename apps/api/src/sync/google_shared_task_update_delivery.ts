@@ -70,9 +70,8 @@ export async function deliverSharedGoogleTaskUpdate(row: TaskOutboxRow & { recon
       return;
     }
     if (info.code === "task-not-needed") {
-      const observed = outcome.facts.remote.kind === "unobserved" ? null : native().normalizeObservation(outcome.facts.remote.read);
-      await finishTaskOutbox(row.id, token, "not-needed", null, { uncertain: false,
-        ...(observed ? { resultRef: observed.ref, remoteSnapshot: observed.projection } : {}) });
+      // As in task_delivery: a version read here is not this change's result.
+      await finishTaskOutbox(row.id, token, "not-needed", null, { uncertain: false, resultRef: row.resultRef, remoteSnapshot: null });
       return;
     }
     const code = info.code === "runtime-ack-authority-changed" || info.code === "runtime-attempt-aborted" ? "task-write-failed" :
@@ -87,7 +86,13 @@ export async function deliverSharedGoogleTaskUpdate(row: TaskOutboxRow & { recon
     const definite = !retryableStatus && !resourceAuthFailure && (info.providerStatus != null && info.providerStatus < 500 || blocked || code === "task-provider-conflict");
     const accepted = outcome.facts.provider.kind === "accepted";
     const definiteRejection = !accepted && info.outcome === "not-written" && info.providerStatus != null && info.providerStatus < 500;
-    const uncertain = row.reconciling || outcome.facts.possibleDispatch && !definiteRejection;
+    // As in task_delivery: a read after a lost response that found a version
+    // holding none of this change, with nothing written in this attempt, is a
+    // conflict the person can discard. A recovery carries the earlier
+    // attempt's possible dispatch, so the read itself is the sign.
+    const readConflict = row.reconciling && code === "task-provider-conflict" && info.outcome === "not-written"
+      && outcome.facts.remote.kind === "conflict" && outcome.facts.provider.kind !== "accepted";
+    const uncertain = !readConflict && (row.reconciling || outcome.facts.possibleDispatch && !definiteRejection);
     const status = uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry";
     await finishTaskOutbox(row.id, token, status, code, { uncertain, resultRef: resultRef ?? row.resultRef,
       ...(remoteSnapshot === undefined ? {} : { remoteSnapshot }), nextAttemptAt: deliveryNextAttemptAt(row.attempts, info.retryAfterMs) });
