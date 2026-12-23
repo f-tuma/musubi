@@ -10040,7 +10040,9 @@ test("CalDAV task editor retires coalesced baseline and preserves explicit clear
   await page.screenshot({ path: testInfo.outputPath("caldav-task-retirement.png") });
   await page.getByRole("button", { name: "Save task", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Edit task" })).toHaveCount(0);
-  expect(writes).toEqual([expect.objectContaining({ patch: expect.objectContaining({ title: "Second permitted task", description: null }), expectedRevision: 6, expectedProviderReadRetiredGeneration: 2 })]);
+  // Only what the person changed is sent: the cleared notes, not the title that
+  // the task itself brought.
+  await expect.poll(() => writes).toEqual([{ patch: { description: null }, expectedRevision: 6, expectedProviderReadRetiredGeneration: 2 }]);
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -10459,7 +10461,9 @@ for (const width of [1280, 390]) {
     let releaseResponse: (() => void) | undefined;
     const other = { ...task, id: "kanban-other", title: "Existing card", status: "in-process" };
     await page.route("**/api/v1/tasks", route => respond(route, { tasks: [task, other] }));
+    const moves: Array<{ body: unknown; key: string | undefined }> = [];
     await page.route("**/api/v1/task-mutations/kanban-task", async route => {
+      moves.push({ body: route.request().postDataJSON(), key: route.request().headers()["idempotency-key"] });
       if (failMove) { await route.fulfill({ status: 500, body: "Failed" }); return; }
       await responseGate;
       expect(route.request().method()).toBe("PATCH");
@@ -10508,24 +10512,28 @@ for (const width of [1280, 390]) {
       await page.mouse.up();
       await expect(page.locator("[data-drag-preview]")).toHaveCount(0);
       expect(task.status).toBe("needs-action");
-      await expect(page.getByText("This task could not be updated. It is still unchanged — try again.")).toBeVisible();
-      await page.getByRole("button", { name: "Close task editor" }).click();
+      // The move stays where it was dropped, marked, and says that it waits.
+      const card = board.getByRole("region", { name: "In progress", exact: true }).locator('[data-task-id="kanban-task"]');
+      await expect(unsavedNews(page)).toHaveText("Waiting for the server. 1 change not saved yet.");
+      await expect(card).toHaveAttribute("aria-busy", "true");
       failMove = false;
       responseGate = new Promise<void>(resolve => { releaseResponse = resolve; });
-      await beginDrag();
-      await page.mouse.up();
-      await expect(page.locator("[data-drag-preview]")).toHaveCount(0);
-      await expect(board.getByRole("region", { name: "In progress", exact: true }).getByRole("button", { name: "Kanban review", exact: true })).toBeVisible();
+      const failed = moves.length;
+      await page.getByRole("button", { name: "Try now", exact: true }).click();
+      await expect.poll(() => moves.length).toBe(failed + 1);
+      expect(moves[0]!.key).toBeTruthy();
+      for (const move of moves) expect(move).toEqual(moves[0]);
+      await expect(card).toBeVisible();
       expect(task.status).toBe("needs-action"); // Server has not responded yet.
-      await expect(handle).toBeDisabled();
-      await expect(handle).toHaveAttribute("aria-busy", "true");
-      await expect(handle).toHaveAttribute("data-loading", "");
+      // Nothing else on the board waits with it.
+      await expect(handle).toBeEnabled();
       for (const action of await board.getByRole("button", { name: "Add task", exact: true }).all()) {
-        await expect(action).toBeDisabled();
-        await expect(action).toHaveCSS("opacity", "1");
+        await expect(action).toBeEnabled();
       }
       releaseResponse?.();
       await expect.poll(() => task.status).toBe("in-process");
+      await expect(unsavedNews(page)).toHaveText("");
+      await expect(card).not.toHaveAttribute("aria-busy", "true");
     } else {
       await board.getByRole("button", { name: "Kanban review", exact: true }).click();
       await page.getByRole("combobox", { name: "Task status", exact: true }).click();
