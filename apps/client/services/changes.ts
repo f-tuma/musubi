@@ -593,7 +593,11 @@ export function reconnectChanges() {
 /** Closer than this, two times of the server are the same: the disk is not written at every refresh. */
 const SAME_TIME_MS = 3_600_000;
 
+/** The newest time that a server named, also when the disk did not take it. */
+let newestTime: Readonly<{ at: Date; owner: string }> | undefined;
+
 function serverTime() {
+  if (newestTime && newestTime.owner === account?.id) return newestTime.at;
   const at = account && readServerTime(account.id);
   return at ? new Date(at) : null;
 }
@@ -602,11 +606,13 @@ function serverTime() {
 export function noteServerTime(value: Date | string) {
   const at = new Date(value);
   if (!account || Number.isNaN(at.getTime())) return;
+  // A change is stored with the time that the disk knows, and that may only be
+  // too early: it then looks older than it is, and is looked up before it is made again.
+  newestTime = { at, owner: account.id };
   try {
-    const known = serverTime();
-    if (!known || Math.abs(at.getTime() - known.getTime()) > SAME_TIME_MS) writeServerTime(account.id, at.toISOString());
+    const known = readServerTime(account.id);
+    if (!known || Math.abs(at.getTime() - Date.parse(known)) > SAME_TIME_MS) writeServerTime(account.id, at.toISOString());
   } catch (error) {
-    // Then a change looks older than it is, and is looked up before it is repeated.
     console.warn("The time of the server could not be stored:", error);
   }
 }

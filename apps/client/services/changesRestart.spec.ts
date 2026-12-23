@@ -631,3 +631,30 @@ it("sends an old edit only against the revision it was made on", async () => {
   await app.idle();
   expect([server.rows.get(saved.id)!.title, server.writes, server.seen.at(-1)!.body.expectedRevision]).toEqual(["Mine", 1, 1]);
 });
+
+it("takes a new event for older, never for younger, when the time of the server could not be stored", async () => {
+  now = new Date(now.getTime() + 29.5 * DAY);
+  disk.beforeWrite((sql) => { if (sql.includes("server_time")) throw new Error("disk I/O error"); });
+  await app.refresh();
+  // Stored with the time that the disk knows: older than it is.
+  server.next = [(run) => { run(); return never(); }];
+  void outcome(app.add());
+  await vi.waitFor(() => expect(server.writes).toBe(1));
+  server.rows.delete(fresh.id);
+  server.seen = [];
+  app = await start();
+  await app.refresh();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  // Looked up, not made again.
+  expect([server.seen, app.failed()[0].op.state]).toEqual([[], "gone"]);
+});
+
+it("looks an old new event up also while the time of the server cannot be stored", async () => {
+  await oldCreate(31);
+  server.rows.delete(fresh.id);
+  app = await start();
+  disk.beforeWrite((sql) => { if (sql.includes("server_time")) throw new Error("disk I/O error"); });
+  await app.refresh();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  expect([server.seen, app.failed()[0].op.state]).toEqual([[], "gone"]);
+});
