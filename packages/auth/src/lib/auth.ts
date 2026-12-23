@@ -3,6 +3,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { refreshAccessToken } from "better-auth/oauth2";
 import { bearer, emailOTP } from "better-auth/plugins";
 import { expo } from "@better-auth/expo";
+import { accountDeletionObserver } from "./provider-access-observer";
 import { calendarAwareAdapter } from "./calendar-aware-adapter";
 import {
   createCalendar,
@@ -63,19 +64,7 @@ export function appleRevocationClient() {
     : null;
 }
 
-/**
- * Lets the API act around an account deletion without this package depending
- * on it: `before` runs while the account's rows still exist, `after` once
- * they are gone. Both must settle without throwing.
- */
-export type AccountDeletionObserver = {
-  before(userID: string): Promise<void>;
-  after(userID: string): Promise<void>;
-};
-let accountDeletionObserver: AccountDeletionObserver | undefined;
-export function observeAccountDeletion(observer: AccountDeletionObserver) {
-  accountDeletionObserver = observer;
-}
+export { observeAccountDeletion, type AccountDeletionObserver, type RemovedProviderAccount } from "./provider-access-observer";
 
 function refuseFederatedAddress(email: string) {
   if (!isFederatedAddress(email)) return;
@@ -289,10 +278,10 @@ export const auth = betterAuth({
       // Better Auth's own deletion route; the API's confirm handler calls the
       // same observer itself. Neither may stop a deletion.
       beforeDelete: async (user) => {
-        await accountDeletionObserver?.before(user.id);
+        await accountDeletionObserver()?.before(user.id);
       },
       afterDelete: async (user) => {
-        await accountDeletionObserver?.after(user.id);
+        await accountDeletionObserver()?.after(user.id);
       },
       sendDeleteAccountVerification: async ({ user, token }) => {
         // Served by this API on its own origin (apps/api handlers/pages.ts).

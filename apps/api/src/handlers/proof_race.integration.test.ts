@@ -126,6 +126,43 @@ async function main() {
         assert.equal(await sessions(account.id), 1);
       });
     }
+    await check("a Google account linked across a confirmation is deleted again and its grant given back", async () => {
+      const { logger } = await import("@musubi/config");
+      const { registerAccountDeletionWithdrawal } = await import("../provider_access");
+      registerAccountDeletionWithdrawal();
+      const account = await squat();
+      const subject = randomUUID();
+      // Google's revocation endpoint, in front of the fixture's providers.
+      const revoked: { token: string | null; rowsLeft: number }[] = [];
+      const fixtureFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input instanceof Request ? input.url : input) !== "https://oauth2.googleapis.com/revoke") return fixtureFetch(input, init);
+        const rowsLeft = (await db.select().from(t.account).where(eq(t.account.accountId, subject))).length;
+        revoked.push({ token: new URLSearchParams(String(init?.body)).get("token"), rowsLeft });
+        return new Response(null, { status: 200 });
+      }) as typeof fetch;
+      // The withdrawal runs behind the request; its log record says it is over.
+      const over = new Promise<string>((resolve) => {
+        logger.sink = (_level, message, fields) => {
+          // The proof's own removal of the Microsoft account reports too; this waits for Google's.
+          if (message === "provider_access.withdrawal" && fields.provider === "google") resolve(`${String(fields.outcome)}:${String(fields.reason)}`);
+        };
+      });
+      try {
+        const begun = await start("/link-social", "google", { errorCallbackURL: `${ORIGIN}/failed?error=oauth` }, account.token);
+        const landed = new URL(await overtake(account.id, await confirmation(account.email),
+          () => server.comeBack("google", idToken("google", { email: account.email, email_verified: true }, subject), begun)));
+        assert.deepEqual(landed.searchParams.getAll("error"), ["oauth", "SIGN_IN_AGAIN"]);
+        assert.deepEqual(await linked(account.id), ["credential"]);
+        // The grant Google had just issued, withdrawn after its row was deleted
+        // again. The Microsoft account the proof removed has nothing to withdraw.
+        assert.equal(await over, "withdrawn:accounts_removed");
+        assert.deepEqual(revoked, [{ token: "refresh", rowsLeft: 0 }]);
+      } finally {
+        logger.sink = undefined;
+        globalThis.fetch = fixtureFetch;
+      }
+    });
     await check("a proof on an instance whose clock is ahead does not refuse later sign-ins", async () => {
       const account = await squat();
       const prove = await confirmation(account.email);

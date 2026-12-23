@@ -1,7 +1,7 @@
-import { appleRevocationClient, observeAccountDeletion } from "@musubi/auth";
+import { appleRevocationClient, observeAccountDeletion, type RemovedProviderAccount } from "@musubi/auth";
 import { logger } from "@musubi/config";
 import type { ProviderAccessOutcome } from "@musubi/types";
-import { getCaldavAccountsByUser, getProviderGrantRows, providerAccountHasGrant } from "@musubi/db";
+import { getCaldavAccountsByUser, getProviderGrantRows, providerAccountHasGrant, providerAccountLinked } from "@musubi/db";
 import { withProviderRevokeBudgetScope } from "./sync/provider_budget";
 import { observedProviderFetch } from "./sync/provider_http_metrics";
 import { decryptToken } from "./tokenCrypto";
@@ -202,7 +202,10 @@ async function withdrawOne(grant: ProviderGrant, deadline: AbortSignal): Promise
  * limit every request still open is aborted and none is started afterwards;
  * such a grant counts as `failed`.
  */
-export async function withdrawProviderGrants(grants: ProviderGrant[], reason: "account_deleted" | "disconnected") {
+export async function withdrawProviderGrants(
+  grants: ProviderGrant[],
+  reason: "account_deleted" | "disconnected" | "accounts_removed",
+) {
   const deadline = AbortSignal.timeout(TOTAL_TIMEOUT_MS);
   // The wait for a place in the provider budget does not listen to the
   // deadline, so the answer is raced against it as well.
@@ -251,5 +254,40 @@ export function registerAccountDeletionWithdrawal() {
       held.delete(userID);
       await withdrawProviderGrants(entry.grants, "account_deleted");
     },
+    removed(accounts) {
+      // Not waited for: the request that removed the accounts goes on.
+      void withdrawRemovedAccounts(accounts);
+    },
   });
+}
+
+/**
+ * Provider accounts that were deleted while their user stays: the address
+ * proof removes every one, and a link made across a proof is refused. The
+ * rows are gone, so a grant is in use exactly when some row for the same
+ * provider account still exists, which is then another user's.
+ */
+async function withdrawRemovedAccounts(accounts: RemovedProviderAccount[]) {
+  try {
+    const grants = new Map<string, ProviderGrant>();
+    for (const row of accounts) {
+      if (!isWithdrawalProvider(row.providerId)) continue;
+      const key = `${row.providerId}\0${row.accountId}`;
+      const grant = grants.get(key) ?? {
+        provider: row.providerId,
+        accountID: row.accountId,
+        tokens: [],
+        shared: await providerAccountLinked(row.providerId, row.accountId),
+      };
+      // A refresh token first: it withdraws the whole grant.
+      const refreshToken = await decryptToken(row.refreshToken);
+      const accessToken = await decryptToken(row.accessToken);
+      if (refreshToken) grant.tokens.unshift(refreshToken);
+      if (accessToken) grant.tokens.push(accessToken);
+      grants.set(key, grant);
+    }
+    await withdrawProviderGrants([...grants.values()], "accounts_removed");
+  } catch {
+    logger.warn("provider_access.collect_failed", { reason: "accounts_removed" });
+  }
 }
