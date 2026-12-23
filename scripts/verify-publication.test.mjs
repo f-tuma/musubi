@@ -63,7 +63,7 @@ function fixture() {
   const jobs = { total_count: 9, jobs: PUBLICATION_JOB_NAMES.map((name, index) => ({ id: 1000 + index,
     name, run_id: runId, run_attempt: 1, head_sha: sourceSha, status: "completed", conclusion: "success",
     started_at: name === "release" ? iso("09:00") : iso("03:01"), completed_at: iso("10:00") })) };
-  const qualityJobs = { total_count: 21, jobs: proof.jobs.map((job) => ({ id: job.id, name: job.name,
+  const qualityJobs = { total_count: QUALITY_JOB_NAMES.length, jobs: proof.jobs.map((job) => ({ id: job.id, name: job.name,
     run_id: job.runId, run_attempt: job.runAttempt, head_sha: job.sourceSha, status: job.status,
     conclusion: job.conclusion, started_at: job.startedAt, completed_at: job.completedAt,
     steps: job.nativeSteps.map((step) => ({ name: step.name, number: step.number, status: step.status,
@@ -104,12 +104,12 @@ function fixture() {
     recheck, archives, tag, release, discoveryPath, values, calls, options, setEvidence };
 }
 
-test("publication proof authenticates both real ZIPs and separates nine own jobs from21 actual main jobs", async () => {
+test("publication proof authenticates both real ZIPs and separates nine own jobs from the actual main jobs", async () => {
   const f = fixture();
   const result = await collectPublicationProof(f.options);
   assert.equal(result.schemaVersion, 2);
   assert.equal(result.publication.ownJobCount, 9);
-  assert.equal(result.linkedQuality.actualMainJobCount, 21);
+  assert.equal(result.linkedQuality.actualMainJobCount, QUALITY_JOB_NAMES.length);
   assert.equal(result.linkedQuality.proofSha256, hashQualityProof(f.proof));
   assert.equal(result.preTagRevalidation.validated, true);
   assert.equal(result.evidenceArtifacts.length, 2);
@@ -201,7 +201,8 @@ test("pre-tag receipt requires the exact proof hash, run/attempt, bounded sample
 test("current linked Quality must still be the same full successful attempt and native evidence", async () => {
   for (const mutate of [
     (f) => { f.qualityRun.run_attempt = 2; }, (f) => { f.qualityRun.conclusion = "failure"; },
-    (f) => { f.qualityWorkflow.id++; }, (f) => { f.qualityJobs.total_count = 20; f.qualityJobs.jobs.pop(); },
+    (f) => { f.qualityWorkflow.id++; }, (f) => { f.qualityJobs.total_count--; f.qualityJobs.jobs.pop(); },
+    (f) => { f.qualityJobs.total_count++; f.qualityJobs.jobs.push({ ...f.qualityJobs.jobs[0], id: 3000, name: "Unexpected" }); },
     (f) => { f.qualityJobs.jobs[0].run_attempt = 2; },
     (f) => { f.qualityJobs.jobs[0].id++; },
     (f) => { f.qualityJobs.jobs.find((job) => job.name === "Android system bars").steps[1].conclusion = "skipped"; },

@@ -198,8 +198,8 @@ class AndroidCiToolchainWorkflowTests(unittest.TestCase):
     def test_actual_native_shell_binds_observer_and_preserves_failure_and_private_boundary(self):
         workflow = WORKFLOW.read_text()
         step = workflow.split("        id: android-build\n", 1)[1].split("      - name:", 1)[0]
-        shell = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
-        input_expression = step.split("MUSUBI_ANDROID_TOOLCHAIN_INPUT: ", 1)[1].splitlines()[0]
+        self.assertEqual(step.strip(), "run: scripts/ci.sh step android-build")
+        reader = workflow.split("            --private-input \"", 1)[1].split("\"", 1)[0]
         upload = workflow.split("          name: android-build-timings\n", 1)[1].split("          retention-days:", 1)[0]
         paths = [line.strip() for line in upload.split("          path: |\n", 1)[1].splitlines()]
         for exit_code in (0, 23):
@@ -222,16 +222,17 @@ class AndroidCiToolchainWorkflowTests(unittest.TestCase):
                     "printf 'private fixture handoff\\n' > \"$MUSUBI_ANDROID_TOOLCHAIN_INPUT\"\n"
                     "printf 'fixture native build\\n'\nexit \"$FIXTURE_EXIT\"\n")
                 gradlew.chmod(0o755)
-                private = input_expression.replace("${{ runner.temp }}", str(root))
-                self.assertNotIn("${{", private, "New workflow expression needs an explicit fixture binding")
+                # Where the workflow's report step looks for the handoff.
+                private = reader.replace("$RUNNER_TEMP", str(root))
+                self.assertNotIn("$", private, "New workflow expression needs an explicit fixture binding")
                 environment = {
                     "PATH": str(tools), "RUNNER_TEMP": str(root), "GITHUB_WORKSPACE": str(root),
-                    "JAVA_HOME_17_X64": str(root / "jdk17"), "MUSUBI_ANDROID_TOOLCHAIN_INPUT": private,
+                    "JAVA_HOME_17_X64": str(root / "jdk17"),
                     "FIXTURE_ARGS": str(root / "args"), "FIXTURE_JAVA": str(root / "java"), "FIXTURE_EXIT": str(exit_code),
                 }
                 result = subprocess.run(
-                    [shutil.which("bash"), "--noprofile", "--norc", "-eo", "pipefail", "-c", shell],
-                    cwd=android, env=environment, capture_output=True, text=True, timeout=10)
+                    [shutil.which("bash"), str(ROOT / "scripts/ci.sh"), "step", "android-build"],
+                    cwd=root, env=environment, capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, exit_code, result.stderr)
                 args = (root / "args").read_text().splitlines()
                 self.assertEqual(args[:2], [":app:assembleRelease", ":app:bundleRelease"])

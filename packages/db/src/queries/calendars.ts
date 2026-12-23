@@ -4,6 +4,7 @@ import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { randomUUID } from "node:crypto";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, taskOutboxSnapshot } from "./task-outbox";
 import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "..";
 import {
 	calendarEvents,
@@ -115,18 +116,22 @@ export async function getCalendar(id: string) {
 	return result;
 }
 
+/** Any number of ids as one parameter: a statement takes at most 65,535, and a calendar can hold more events. */
+export const isAnyOf = (column: PgColumn, ids: Iterable<string>) =>
+	sql`${column} = any(${sql.param([...ids])}::${sql.raw(column.getSQLType())}[])`;
+
 /** Lock the union once before removing multiple calendars; sequential subsets
  * could invert event-row order across different accounts sharing events. */
 export async function lockCalendarRemovalEvents(tx: DbTransaction, calendarIDs: string[]) {
   if (!calendarIDs.length) return;
   await tx.select({ id: events.id }).from(events).where(or(
-    inArray(events.originCalendarID, calendarIDs),
-    sql`${events.id} in (select ${calendarEvents.eventID} from ${calendarEvents} where ${inArray(calendarEvents.calendarID, calendarIDs)})`,
+    isAnyOf(events.originCalendarID, calendarIDs),
+    sql`${events.id} in (select ${calendarEvents.eventID} from ${calendarEvents} where ${isAnyOf(calendarEvents.calendarID, calendarIDs)})`,
   )).orderBy(events.id).for("update");
   // Complete union once, in the same global event -> task -> link/map order.
   await tx.select({ id: tasks.id }).from(tasks).where(or(
-    inArray(tasks.originCalendarID, calendarIDs),
-    sql`${tasks.id} in (select ${calendarTasks.taskID} from ${calendarTasks} where ${inArray(calendarTasks.calendarID, calendarIDs)})`,
+    isAnyOf(tasks.originCalendarID, calendarIDs),
+    sql`${tasks.id} in (select ${calendarTasks.taskID} from ${calendarTasks} where ${isAnyOf(calendarTasks.calendarID, calendarIDs)})`,
   )).orderBy(tasks.id).for("update");
 }
 
@@ -167,6 +172,14 @@ export async function removeCalendarTasksInTransaction(
 		sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`));
 }
 
+/** The events that no calendar holds. */
+async function withoutCalendar(tx: DbTransaction, eventIDs: string[]) {
+	const linked = await tx.select({ eventID: calendarEvents.eventID }).from(calendarEvents)
+		.where(isAnyOf(calendarEvents.eventID, eventIDs));
+	const linkedIDs = new Set(linked.map(({ eventID }) => eventID));
+	return new Set(eventIDs.filter((id) => !linkedIDs.has(id)));
+}
+
 // Internal transaction-aware form used when calendar removal is one step in a
 // larger local invariant (for example disabling an external mirror).
 export async function removeCalendarInTransaction(
@@ -199,7 +212,6 @@ export async function removeCalendarInTransaction(
 			.where(eq(events.id, event.id));
 	}
 	await removeCalendarTasksInTransaction(tx, calendarID);
-	const eIDs = affected.map(({ event }) => ({ eventID: event.id }));
 	await tx.update(eventOutbox).set({
 		status: "cancelled", errorCode: "destination-disconnected",
 		leaseToken: null, leaseUntil: null, updatedAt: new Date(),
@@ -211,31 +223,21 @@ export async function removeCalendarInTransaction(
 		.where(eq(calendars.id, calendarID))
 		.returning();
 
-	const stillLinked =
-		eIDs.length === 0
-			? []
-			: await tx
-					.select({ eventID: calendarEvents.eventID })
-					.from(calendarEvents)
-					.where(
-						inArray(
-							calendarEvents.eventID,
-							eIDs.map((e) => e.eventID),
-						),
-					);
-
-	const orphanedEvents = eIDs.filter(
-		(candidate) =>
-			!stillLinked.some((linked) => linked.eventID === candidate.eventID),
-	);
-
-	if (orphanedEvents.length > 0) {
-		await tx.delete(events).where(
-			inArray(
-				events.id,
-				orphanedEvents.map((e) => e.eventID),
-			),
-		);
+	const orphanedIDs = await withoutCalendar(tx, affected.map(({ event }) => event.id));
+	if (orphanedIDs.size > 0) {
+		// A changed occurrence that stays in another calendar still references its
+		// series. Keep that master as a tombstone, so the occurrence keeps its row;
+		// purgeDeletedEvents removes the master once nothing references it.
+		const occurrences = await tx
+			.select({ id: events.id, seriesID: events.seriesID })
+			.from(events)
+			.where(isAnyOf(events.seriesID, orphanedIDs));
+		const keptIDs = new Set(occurrences.flatMap(({ id, seriesID }) =>
+			seriesID && !orphanedIDs.has(id) ? [seriesID] : []));
+		await tx.update(events).set({ deletedAt: new Date() })
+			.where(and(isAnyOf(events.id, keptIDs), isNull(events.deletedAt)));
+		await tx.delete(events)
+			.where(isAnyOf(events.id, [...orphanedIDs].filter((id) => !keptIDs.has(id))));
 	}
 
 	return result;

@@ -77,3 +77,6 @@ BUGS.md
 
 # local self-host test dir (not part of the repo)
 /musubi/
+
+# Python bytecode
+__pycache__/

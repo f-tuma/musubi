@@ -467,7 +467,7 @@ test("R9: the workflow still runs the conformance step only after the four-shard
   const name = /\n {4}name: (Database integration \(\$\{\{ matrix\.shard \}\}\/4\))\n/.exec(integration)?.[1];
   assert.equal(name?.replace("${{ matrix.shard }}", "1"), RESERVATION_JOB);
   assert.match(integration, /\n {8}shard: \[1, 2, 3, 4\]\n/);
-  assert.ok(integration.includes("\n      - run: node scripts/ci-shards.mjs db ${{ matrix.shard }}/4\n"));
+  assert.ok(integration.includes("\n      - run: scripts/ci.sh step db-shard ${{ matrix.shard }}/4\n"));
   assert.ok(integration.includes(`\n      - name: ${RESERVATION_STEP}\n        if: matrix.shard == 1\n`));
 });
 

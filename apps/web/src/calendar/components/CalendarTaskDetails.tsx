@@ -87,7 +87,7 @@ export function TaskDetails({ taskId, open, onOpenChange, children, returnFocus:
     {!editing ? <Inspector position={position} presentation={presentation} onPresentationChange={onPresentationChange} open={open} onOpenChange={onOpenChange} onRequestClose={after => { if (!busy && !editing && !confirmDelete) { onOpenChange(false); after(); } }}>
       {children ? <InspectorTrigger asChild>{children}</InspectorTrigger> : null}
       <InspectorContent accessibleTitle={task?.title ?? "Task"}
-        onCloseAutoFocus={event => { const target = requestedReturnFocus?.current ?? returnFocus; if (!children && target?.isConnected) { event.preventDefault(); target.focus(); } }}
+        onCloseAutoFocus={event => { const target = requestedReturnFocus?.current ?? returnFocus; if (!event.defaultPrevented && !children && target?.isConnected) { event.preventDefault(); target.focus(); } }}
         onFocusOutside={event => event.preventDefault()}>
         <PanelHeader accent={calendar?.color}>
           <PanelTitle>{task?.status === "completed" ? <s>{task.title}</s> : task?.title ?? "Task"}</PanelTitle>

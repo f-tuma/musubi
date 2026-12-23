@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import { Dialog, DialogContent, DialogTitle } from "~/components/ui/dialog";
 import { Inspector, InspectorClose, InspectorContent, InspectorTrigger, requestInspectorTransition } from "~/components/ui/inspector";
 
 afterEach(cleanup);
@@ -100,5 +101,35 @@ describe("Inspector", () => {
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "Discard draft" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves focus in the dialog that replaced it", async () => {
+    const user = userEvent.setup();
+    let returned = 0;
+    const closed: boolean[] = [];
+    function Expandable() {
+      const [step, setStep] = useState<"none" | "details" | "editor">("none");
+      return <>
+        <Inspector open={step === "details"} onOpenChange={open => setStep(open ? "details" : "none")} onRequestClose={after => { setStep("none"); after(); }}>
+          <InspectorTrigger onFocus={() => returned++}>Inspect Event</InspectorTrigger>
+          <InspectorContent accessibleTitle="Event" onCloseAutoFocus={event => closed.push(event.defaultPrevented)}>
+            <button onClick={() => setStep("editor")}>Expand editor</button>
+          </InspectorContent>
+        </Inspector>
+        <Dialog open={step === "editor"} onOpenChange={() => setStep("none")}>
+          <DialogContent aria-describedby={undefined}><DialogTitle>Editor</DialogTitle></DialogContent>
+        </Dialog>
+      </>;
+    }
+    render(<Expandable />);
+    await user.click(screen.getByRole("button", { name: "Inspect Event" }));
+    returned = 0;
+    await user.click(screen.getByRole("button", { name: "Expand editor" }));
+    // Radix returns focus in a timer queued when the old surface unmounts.
+    await new Promise(resolve => setTimeout(resolve));
+    expect(returned).toBe(0);
+    // The caller still learns of the close, and that the focus is taken.
+    expect(closed).toEqual([true]);
+    expect(screen.getByRole("dialog", { name: "Editor" }).contains(document.activeElement)).toBe(true);
   });
 });
