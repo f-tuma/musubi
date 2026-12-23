@@ -31,6 +31,7 @@ const commonProps = {
     removed: true,
   })),
   onSignOut: vi.fn(),
+  onSplitSeries: vi.fn(),
   onUpdateEvent: vi.fn(async (event) => event),
   onViewChange: vi.fn(),
   onCreatePage: vi.fn(),
