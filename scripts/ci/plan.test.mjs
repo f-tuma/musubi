@@ -108,3 +108,12 @@ test("the plan is runnable and its fast part needs no database, image or other j
   assert.ok(fast.length > 0);
   assert.ok(fast.every(job => !job.postgres && !job.needs.length && job.steps.every(step => step.fast && !(`${job.id}/${step.id}` in NOT_RUN))));
 });
+
+test("the local run keeps every conformance file the workflow uploads", () => {
+  const upload = /name: standalone-sync-conformance\n\s+path: \|\n((?:\s+\$\{\{ runner\.temp \}\}\/\S+\n)+)/.exec(quality);
+  assert.ok(upload, "the conformance upload step is missing");
+  const uploaded = upload[1].trim().split(/\n\s*/).map(path => path.replace("${{ runner.temp }}/", "temp/").replace(/\/$/, ""));
+  const kept = jobs.find(job => job.id === "integration-1").evidence;
+  for (const path of uploaded) assert.ok(kept.includes(path), `Keep ${path} in the evidence of integration-1`);
+  for (const path of ["temp/sync-alpha-host-compat.json.output", "temp/sync-alpha-reference-db.json.conformance.json.output"]) assert.ok(kept.includes(path), path);
+});
