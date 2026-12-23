@@ -424,6 +424,9 @@ export const taskMutations = pgTable("task_mutations", {
   operation: text("operation").$type<"create" | "update" | "link" | "unlink" | "fork" | "delete" | "calendar-delete">().notNull(),
   forkRequest: jsonb("fork_request").$type<TaskForkMutationRequest>(),
   forkOutcome: text("fork_outcome").$type<"committed" | "not-committed">(),
+  /** Hash of the request that saved this change, so a repeat can be told from
+   * another request that reuses its key. Null when the change cannot be repeated. */
+  fingerprint: text("fingerprint"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [
   primaryKey({ columns: [t.actorID, t.mutationID] }),
