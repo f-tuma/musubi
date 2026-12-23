@@ -256,6 +256,7 @@ function WeekBlock({
                   : "relative min-w-0 not-first:border-l not-first:border-border-subtle"
               }
               data-today={dayKey === todayKey ? "" : undefined}
+              data-week-block-day={dayKey}
               key={dayKey}
             >
               {visibleLaneSpans.map((span) => (

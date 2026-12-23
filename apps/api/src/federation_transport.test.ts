@@ -27,7 +27,7 @@ const LOOPBACK = { address: "127.0.0.1", family: 4 as const };
 if (typeof tls.setDefaultCACertificates !== "function" || typeof tls.getCACertificates !== "function")
   throw new Error(`HOLD: Node >= 22.19 with tls.setDefaultCACertificates is required (running ${process.version}).`);
 const opensslVersion = execFileSync("openssl", ["version"], { encoding: "utf8" }).trim();
-if (!/^OpenSSL 3\./.test(opensslVersion)) throw new Error(`HOLD: OpenSSL >= 3.0 is required (found "${opensslVersion}").`);
+if (!/^OpenSSL ([3-9]|\d{2,})\./.test(opensslVersion)) throw new Error(`HOLD: OpenSSL >= 3.0 is required (found "${opensslVersion}").`);
 
 // ── Isolation: no system DNS, no unguarded ambient fetch ─────────────────────
 let systemLookups = 0;

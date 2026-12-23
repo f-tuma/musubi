@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 22
-      - name: Verify all 21 jobs from the exact trusted main push
+      - name: Verify every Quality job from the exact trusted main push
         id: proof
         env:
           GH_TOKEN: ${{ github.token }}

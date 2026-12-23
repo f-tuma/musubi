@@ -46,6 +46,9 @@ services:
       # Left alone, `/` opens the app.
       MARKETING_UPSTREAM: ${MARKETING_UPSTREAM:-web:3000}
     volumes:
+      # Mounted, not built into an image: a new MUSUBI_TAG does not load a
+      # changed Caddyfile. After updating the file, recreate this container
+      # (`docker compose up -d --force-recreate gateway`).
       - ./ops/gateway/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config

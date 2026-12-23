@@ -35,7 +35,7 @@ function fixture(t) {
     steps: name === "Android system bars" ? nativeNames.map((step, n) => ({ name: step, number: 7 + n,
       status: "completed", conclusion: "success", started_at: time, completed_at: completed })) : [] }));
   const data = { repository: clone(repo), main: { ref: "refs/heads/main", object: { type: "commit", sha: "b".repeat(40) } },
-    workflow: clone(workflow), run, listing: { total_count: 1, workflow_runs: [run] }, jobs: { total_count: 21, jobs } };
+    workflow: clone(workflow), run, listing: { total_count: 1, workflow_runs: [run] }, jobs: { total_count: QUALITY_JOB_NAMES.length, jobs } };
   const calls = [];
   const readCounts = {};
   const fetchImpl = async (url, options) => {
@@ -70,11 +70,11 @@ function fixture(t) {
   return f;
 }
 
-test("exact main proof contains 21 actual jobs, native build/DEX steps and bound publication context", async (t) => {
+test("exact main proof contains every Quality job, native build/DEX steps and bound publication context", async (t) => {
   const f = fixture(t);
   const proof = await f.collect();
   assert.equal(validateQualityProof(proof), proof);
-  assert.equal(proof.jobs.length, 21);
+  assert.equal(proof.jobs.length, QUALITY_JOB_NAMES.length);
   assert.deepEqual(proof.jobs.map((j) => j.name), QUALITY_JOB_NAMES);
   assert.deepEqual(proof.jobs.find((j) => j.name === "Android system bars").nativeSteps.map((s) => s.name), nativeNames);
   assert.equal(proof.publication.runId, Number(env.GITHUB_RUN_ID));
@@ -97,7 +97,7 @@ test("main advancement does not retarget the exact frozen candidate", async (t) 
   assert.ok(f.calls.every((path) => !path.includes("c".repeat(40))));
 });
 
-test("full rerun attempt can qualify, but all 21 jobs must belong to that current attempt", async (t) => {
+test("full rerun attempt can qualify, but every job must belong to that current attempt", async (t) => {
   const f = fixture(t);
   f.data.run.run_attempt = 2;
   for (const job of f.data.jobs.jobs) job.run_attempt = 2;
@@ -111,7 +111,7 @@ test("partial rerun does not reuse successful jobs from an earlier attempt", asy
   f.data.run.run_attempt = 2;
   f.data.jobs.jobs = [{ ...f.data.jobs.jobs[0], run_attempt: 2 }];
   f.data.jobs.total_count = 1;
-  await assert.rejects(f.collect(), /21 current-attempt/);
+  await assert.rejects(f.collect(), /expected all \d+ current-attempt jobs/);
 });
 
 const at = (hhmm) => `2026-10-22T${hhmm}:00Z`;
@@ -134,7 +134,7 @@ test("job carried over from before the accepted attempt start is rejected; a ful
   Object.assign(carried, { started_at: at("10:20"), completed_at: at("10:30") });
   const proof = await f.collect();
   assert.equal(proof.run.attempt, 2);
-  assert.equal(proof.jobs.length, 21);
+  assert.equal(proof.jobs.length, QUALITY_JOB_NAMES.length);
   assert.ok(proof.jobs.every((job) => job.runAttempt === 2 && Date.parse(job.startedAt) >= Date.parse(proof.run.startedAt)));
 });
 
@@ -216,7 +216,7 @@ test("rerun during enumeration, new run selection or workflow replacement blocks
   }
 });
 
-test("21 unique names and IDs are required, with exact current source and successful job status", async (t) => {
+test("exactly the known names and unique IDs are required, with exact current source and successful job status", async (t) => {
   const changes = [
     (d) => { d.jobs.jobs.pop(); d.jobs.total_count--; }, (d) => { d.jobs.jobs.push(d.jobs.jobs[0]); d.jobs.total_count++; },
     (d) => { d.jobs.jobs[0].name = "Unexpected"; }, (d) => { d.jobs.jobs[0].name = d.jobs.jobs[1].name; },
@@ -367,7 +367,7 @@ test("current job evidence changing after preparation fails even when statuses r
   await assert.rejects(f.recheck(), /evidence changed/);
 });
 
-test("the actual Quality workflow still expands to the guarded 21-job inventory", () => {
+test("the actual Quality workflow still expands to the guarded job inventory", () => {
   const sourceText = readFileSync(new URL("../.github/workflows/quality.yml", import.meta.url), "utf8");
   const jobsText = sourceText.slice(sourceText.indexOf("\njobs:\n") + 7);
   const blocks = jobsText.split(/(?=^  [a-z][a-z0-9-]+:\n)/m).filter((b) => /^  [a-z]/.test(b));
