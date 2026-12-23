@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { isCalendarTask } from "@musubi/calendar";
 import { CalendarTaskDetails } from "./CalendarTaskDetails";
 import { isGoogleEditorPrivacyRefresh, refreshPrivateEditorBaseline, refreshPrivateEditorValues, rememberPrivateEditorChanges, type PrivateEditorField } from "../event-editor-privacy";
@@ -1196,8 +1197,8 @@ function getDurationLabel(event: Event): string {
 	const minutes = totalMinutes % 60;
 
 	if (!hours) return `${minutes} min`;
-	if (!minutes) return `${hours} ${hours === 1 ? "hr" : "hrs"}`;
-	return `${hours} ${hours === 1 ? "hr" : "hrs"} ${minutes} min`;
+	if (!minutes) return counted(hours, "hr");
+	return `${counted(hours, "hr")} ${minutes} min`;
 }
 
 function targetCalendarDetail(calendar: Calendar) {

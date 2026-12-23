@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { CalendarCoverageNotice } from "@/components/calendar/CalendarCoverageNotice";
 import { expandCalendarView } from "@/lib/calendarExpansion";
 import { CalendarExpansionError } from "@/components/calendar/CalendarExpansionError";
@@ -308,8 +309,8 @@ export default function CalendarDetail({
               <View style={{ flex: 1 }}>
                 <Text style={styles.modalTitle}>{liveCalendar?.name}</Text>
                 <Text style={{ color: colors.fg3, fontSize: 12 }}>
-                  {liveCalendar?.members.length} members ·{" "}
-                  {visibleEvents.length} events
+                  {counted(liveCalendar?.members.length ?? 0, "member")} ·{" "}
+                  {counted(visibleEvents.length, "event")}
                 </Text>
               </View>
               <View style={{ flexDirection: "row", alignItems: "center" }}>

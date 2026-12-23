@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { colors, fonts, styles } from "@/constants/theme";
 import { CalendarInvitePreview } from "@musubi/types";
 import { expandCalendarView } from "@/lib/calendarExpansion";
@@ -151,7 +152,7 @@ export default function Invite() {
               <Btn label="Try again" variant="secondary" onPress={() => setLoadAttempt(v => v + 1)} />
             </View>
           ) : (
-            <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg3 }}>{calendarData?.members?.length} members</Text>
+            <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg3 }}>{calendarData?.members ? counted(calendarData.members.length, "member") : null}</Text>
           )}
         </View>
 

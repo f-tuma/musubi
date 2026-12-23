@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { TaskStatusIcon } from "@/components/tasks/TaskStatusIcon";
 import { isCalendarTask } from "@musubi/calendar";
 import { Event } from "@musubi/types";
@@ -94,7 +95,7 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                     key={c}
                     scaleTo={0.96}
                     onPress={() => onDayPress(day, { x: c * cellW, y: DOW_H + r * cellH, w: cellW, h: cellH })}
-                    accessibilityLabel={`${dateLabel}, ${dayEvents.length} ${dayEvents.length === 1 ? "event" : "events"}`}
+                    accessibilityLabel={`${dateLabel}, ${counted(dayEvents.length, "event")}`}
                     accessibilityHint="Opens the day view"
                     style={{
                       flex: 1, paddingTop: 3, paddingHorizontal: 2,

@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { isWaiting } from "../use-change-store";
 import { isCalendarTask } from "@musubi/calendar";
 import { buildDayAxis, singleDayAxis, sharedWeekAxis, coordinateToInstant, coordinateBoundaryInstant, instantToCoordinate, intervalAxisSegments, civilCandidates, utcOffsetLabel, type TimeAxis } from "../day-axis";
@@ -914,9 +915,7 @@ export function TimeGridView({
 							<Popover>
 								<PopoverTrigger asChild>
 									<button
-										aria-label={`${hiddenAllDayCount} more all-day ${
-											hiddenAllDayCount === 1 ? "item" : "items"
-										}`}
+										aria-label={counted(hiddenAllDayCount, "more all-day item")}
 										className="absolute top-(--event-top) right-1 rounded-sm bg-panel px-0.5 text-10 text-muted-foreground hover:text-foreground"
 										style={
 											{

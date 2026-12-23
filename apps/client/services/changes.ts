@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import {
   createQueue, isActive,
   type Answer, type Document, type Fields, type Op, type Request, type State,
@@ -56,7 +57,7 @@ export class ChangeError extends Error {
   }
 }
 
-export const changeCount = (count: number) => (count === 1 ? "1 change" : `${count} changes`);
+export const changeCount = (count: number) => counted(count, "change");
 
 /** What a refusal without words of its own means. */
 const refusalOf = (op: Op) => (op.patch ? "The server did not accept this change." : "The server did not accept the deletion.");

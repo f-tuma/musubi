@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import {
   parseInviteLink,
   providerAccessLeft,
@@ -495,7 +496,7 @@ function InvitePreview({
     <div aria-label="Invite preview" className="flex flex-col gap-3" role="region">
       <ItemGroup>
         <Row
-          detail={`${memberCount} member${memberCount === 1 ? "" : "s"} · ${eventCount} event${eventCount === 1 ? "" : "s"} this month`}
+          detail={`${counted(memberCount, "member")} · ${counted(eventCount, "event")} this month`}
           icon={<CalendarDot color={invite.preview.color} />}
           label={
             <>
