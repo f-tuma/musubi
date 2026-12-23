@@ -1,4 +1,4 @@
-import { getEventCalendars, getEventOrigin, getUserRoleForCalendar } from "@musubi/db";
+import { getEventCalendars, getEventCalendarsSeenBy, getEventOrigin, getUserRoleForCalendar } from "@musubi/db";
 import { CalendarAction, ForbiddenError, NotFoundError, can } from "@musubi/types";
 
 // Server-side authorization gate. Throws 403 if the user's role on the calendar
@@ -20,13 +20,22 @@ export async function canDo(userID: string, calendarID: string, action: Calendar
 
 // Event-scoped gate for VIEWING: the user must be a member of some calendar the
 // event is linked to. Returns those calendars (callers usually need them next).
+// An event the user cannot see and one that does not exist give the same answer.
 export async function assertCanViewEvent(userID: string, eventID: string): Promise<string[]> {
-  const eventCalendars = await getEventCalendars(eventID);
-  if (eventCalendars.length === 0) throw new NotFoundError("Event not found...");
-  for (const cal of eventCalendars) {
-    if (await getUserRoleForCalendar(userID, cal)) return eventCalendars;
+  const eventCalendars = await getEventCalendarsSeenBy(userID, eventID);
+  if (!eventCalendars) throw new NotFoundError("Event not found...");
+  return eventCalendars;
+}
+
+/** Runs work that checks its own permission. Its refusal reaches only a person
+ * who can see the event; for anyone else the event is not found. */
+export async function refuseOnlyViewers<T>(userID: string, eventID: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof ForbiddenError) await assertCanViewEvent(userID, eventID);
+    throw error;
   }
-  throw new ForbiddenError("You can't access this event.");
 }
 
 // Event-scoped gate for editing an event's SHARED content. A shared event lives

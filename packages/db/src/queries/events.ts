@@ -113,6 +113,17 @@ export async function getEventCalendars(eventID: string): Promise<string[]> {
 	return rows.map((r) => r.calendarID);
 }
 
+/** The event's calendars when the person is a member of one of them. One query,
+ * so an event they cannot see takes the same work as one that does not exist. */
+export async function getEventCalendarsSeenBy(userID: string, eventID: string): Promise<string[] | undefined> {
+	const rows = await db
+		.select({ calendarID: calendarEvents.calendarID, member: calendarMembers.userID })
+		.from(calendarEvents)
+		.leftJoin(calendarMembers, and(eq(calendarMembers.calendarID, calendarEvents.calendarID), eq(calendarMembers.userID, userID)))
+		.where(eq(calendarEvents.eventID, eventID));
+	return rows.some((row) => row.member) ? rows.map((row) => row.calendarID) : undefined;
+}
+
 /** Content and links from one PostgreSQL statement snapshot. */
 export async function getEventSnapshot(id: string) {
   const row = await db.query.events.findFirst({

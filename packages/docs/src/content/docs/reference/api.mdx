@@ -197,6 +197,9 @@ Event/calendar identifiers on this surface must use canonical hyphenated UUID
 form. Invalid body references, route parameters, `unlinkCalendarID`, and
 `since` cursors return `400` before authorization or database access.
 
+An event you cannot see answers `404`, exactly like one that does not exist;
+`403` means that you can see the event but may not make this change.
+
 Update, time edit, delete, unlink, link and fork accept an optional
 `Idempotency-Key`: a UUID, scoped to the actor, that makes the request safe to
 repeat when its answer was lost.
