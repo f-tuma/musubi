@@ -12,11 +12,17 @@ import { useServer } from "@/contexts/ServerContext";
 import { useRefreshData } from "@/hooks/useRefreshData";
 import { serializeEventRefresh } from "@/lib/eventSync";
 
+/** How long after a lost stream it is opened again. */
+const REOPEN_MS = 5000;
+
 export function useConnectToEventStream() {
   // apiUrl comes from ServerContext (SecureStore-backed, self-host aware) — the
   // same origin every other request uses, so the SSE stream tracks a custom
   // server URL too.
   const { authClient, apiUrl } = useServer();
+  // The stored session names it without the network, so an app opened offline
+  // still starts the stream, and its first opening brings the missed changes.
+  const token = authClient.useSession().data?.session.token;
   const {
     localAddEvent,
     localUpdateEvent,
@@ -63,8 +69,8 @@ export function useConnectToEventStream() {
   }, [apiUrl, authClient]);
 
   useEffect(() => {
-    if (!apiUrl) return;
-    const sources: EventSource[] = [];
+    if (!apiUrl || !token) return;
+    let reopening: ReturnType<typeof setTimeout> | undefined;
     const lifecycle = getEventLifecycle();
     let cancelled = false;
     const isCurrent = () => !cancelled && lifecycle === getEventLifecycle();
@@ -160,53 +166,49 @@ export function useConnectToEventStream() {
       }
     };
 
-    const subscribe = (url: string, token: string) => {
-      const sse = new EventSource(`${url}/api/stream`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
-        },
-      });
-      // The library auto-reconnects every pollingInterval (5s) after an error or
-      // clean stream end. Every open after the first catches up lost frames.
-      // ponytail: full home snapshot; add link tombstones if this becomes costly.
-      let opened = false;
-      let disconnected = false;
-      // Written into the same ring buffer the request log reads. A stream that
-      // opens and never delivers looks exactly like a quiet calendar, and the
-      // diagnostics screen had no way to tell those apart.
-      sse.addEventListener("error", () => {
-        if (!isCurrent()) return;
-        if (!disconnected) recordServerDiagnostic("× SSE /api/stream");
-        disconnected = true;
-      });
-      sse.addEventListener("open", () => {
-        if (!isCurrent()) return;
-        recordServerDiagnostic("← SSE /api/stream");
-        if (opened || disconnected) silentRefresh(true);
-        opened = true;
-        disconnected = false;
-      });
-      sse.addEventListener("message", handleMessage);
-      sources.push(sse);
-    };
-
     // One stream, to the home server. Federated servers used to get a stream
     // each (member token as bearer); since ADR-005 the home server subscribes to
     // them on our behalf and relays their events as `federated_sync`, so remote
     // calendars stay live without this device holding a credential — and a
     // freshly accepted server starts streaming immediately instead of on the
     // next app start.
-    const connect = async () => {
-      const { data } = await authClient.getSession();
-      const token = data?.session?.token;
-      if (!isCurrent() || !token) return;
-      subscribe(apiUrl, token);
-    };
-    connect();
+    const sse = new EventSource(`${apiUrl}/api/stream`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
+      },
+      pollingInterval: REOPEN_MS,
+    });
+    // Every open after the first, or after a failed one, catches up lost frames.
+    // ponytail: full home snapshot; add link tombstones if this becomes costly.
+    let opened = false;
+    let disconnected = false;
+    // Written into the same ring buffer the request log reads. A stream that
+    // opens and never delivers looks exactly like a quiet calendar, and the
+    // diagnostics screen had no way to tell those apart.
+    sse.addEventListener("error", (event) => {
+      if (!isCurrent()) return;
+      if (!disconnected) recordServerDiagnostic("× SSE /api/stream");
+      disconnected = true;
+      // The library opens again after an answer, never after a request that got
+      // none: the network or the server is gone.
+      if (event.type === "error" && event.xhrStatus === 0) {
+        clearTimeout(reopening);
+        reopening = setTimeout(() => { if (isCurrent()) sse.open(); }, REOPEN_MS);
+      }
+    });
+    sse.addEventListener("open", () => {
+      if (!isCurrent()) return;
+      recordServerDiagnostic("← SSE /api/stream");
+      if (opened || disconnected) silentRefresh(true);
+      opened = true;
+      disconnected = false;
+    });
+    sse.addEventListener("message", handleMessage);
     return () => {
       cancelled = true;
-      sources.forEach((s) => s.close());
+      clearTimeout(reopening);
+      sse.close();
     };
-  }, [apiUrl, authClient]);
+  }, [apiUrl, authClient, token]);
 }

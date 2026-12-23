@@ -9,8 +9,8 @@ import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
 const h = vi.hoisted(() => ({
   effects: [] as { run: () => undefined | (() => void); deps?: readonly unknown[] }[],
   refs: [] as { current: unknown }[], refIndex: 0,
-  apiUrl: "https://old.example.test", authClient: undefined as undefined | { getSession: ReturnType<typeof vi.fn> },
-  streams: [] as { url: string; options: { headers: Record<string, string> }; close: ReturnType<typeof vi.fn>; emit: (type: string, event: unknown) => void }[],
+  apiUrl: "https://old.example.test", authClient: undefined as undefined | { useSession: ReturnType<typeof vi.fn> },
+  streams: [] as { url: string; options: { headers: Record<string, string> }; close: ReturnType<typeof vi.fn>; open: ReturnType<typeof vi.fn>; emit: (type: string, event: unknown) => void }[],
   session: vi.fn(), refresh: vi.fn(), network: undefined as undefined | ((value: { isConnected: boolean }) => void),
 }));
 vi.mock("react", async original => ({
@@ -24,6 +24,7 @@ vi.mock("react", async original => ({
 vi.mock("react-native-sse", () => ({ default: class {
   listeners = new Map<string, (event: unknown) => void>();
   close = vi.fn();
+  open = vi.fn();
   constructor(public url: string, public options: { headers: Record<string, string> }) { h.streams.push(this); }
   addEventListener(type: string, listener: (event: unknown) => void) { this.listeners.set(type, listener); }
   emit(type: string, event: unknown) { this.listeners.get(type)?.(event); }
@@ -72,9 +73,9 @@ function frame() { h.streams[0].emit("message", { data: JSON.stringify({ type: "
 beforeEach(async () => {
   await serializeEventRefresh(async () => undefined);
   h.effects = []; h.refs = []; h.refIndex = 0; h.streams = []; h.network = undefined;
-  h.apiUrl = "https://old.example.test"; h.authClient = { getSession: h.session };
+  h.apiUrl = "https://old.example.test"; h.authClient = { useSession: h.session };
   vi.clearAllMocks();
-  h.session.mockResolvedValue({ data: { session: { token: "synthetic-session" } } });
+  h.session.mockReturnValue({ data: { session: { token: "synthetic-session" } } });
   h.refresh.mockResolvedValue(undefined);
   useEventsStore.getState().resetEvents();
   useCalendarsStore.getState().loadCalendars([]);
@@ -102,13 +103,43 @@ it.each(["account-reset", "unmount"])("drops a queued old-session frame after %s
   if (boundary === "account-reset") unmount();
 });
 
-it("does not reconnect with an old session that resolves after account reset", async () => {
-  const session = deferred<{ data: { session: { token: string } } }>(); h.session.mockReturnValue(session.promise);
-  const unmount = mount();
-  useEventsStore.getState().resetEvents();
-  session.resolve({ data: { session: { token: "old-synthetic-session" } } }); await settle();
+it("opens the stream of the stored session, and none without a session", () => {
+  h.session.mockReturnValue({ data: null });
+  const hook = mountedHook();
   expect(h.streams).toEqual([]);
-  unmount();
+  h.session.mockReturnValue({ data: { session: { token: "synthetic-session" } } });
+  hook.rerender();
+  expect(h.streams.map(stream => stream.options.headers.Authorization)).toEqual(["Bearer synthetic-session"]);
+  hook.rerender();
+  expect(h.streams).toHaveLength(1);
+  hook.unmount();
+  expect(h.streams[0].close).toHaveBeenCalledOnce();
+});
+
+it("opened without a network, keeps trying and reads everything once the server answers", async () => {
+  vi.useFakeTimers();
+  try {
+    const unmount = mount();
+    const [stream] = h.streams;
+    const lost = { type: "error", xhrStatus: 0 };
+    stream.emit("error", lost);
+    vi.advanceTimersByTime(5000);
+    expect(stream.open).toHaveBeenCalledTimes(1);
+    stream.emit("error", lost);
+    vi.advanceTimersByTime(5000);
+    expect(stream.open).toHaveBeenCalledTimes(2);
+    expect(h.refresh).not.toHaveBeenCalled();
+    stream.emit("open", {});
+    expect(h.refresh).toHaveBeenCalledExactlyOnceWith({ providerSync: false, full: true });
+    // The library itself opens again after an answer.
+    stream.emit("error", { type: "error", xhrStatus: 503 });
+    vi.advanceTimersByTime(60_000);
+    expect(stream.open).toHaveBeenCalledTimes(2);
+    stream.emit("error", lost);
+    unmount();
+    vi.advanceTimersByTime(60_000);
+    expect(stream.open).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
 });
 
 it("ignores old network and SSE callbacks after reset", async () => {
@@ -129,7 +160,7 @@ it.each(["server", "auth-client"])("replaces the network listener for a new %s s
   const oldStream = h.streams[0];
   useEventsStore.getState().resetEvents();
   if (boundary === "server") h.apiUrl = "https://new.example.test";
-  h.authClient = { getSession: h.session };
+  h.authClient = { useSession: h.session };
   hook.rerender(); await settle();
 
   oldNetwork({ isConnected: false }); oldNetwork({ isConnected: true });
