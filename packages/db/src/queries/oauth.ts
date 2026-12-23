@@ -361,3 +361,12 @@ export async function storeOAuthRefreshToken(rowID: string, encryptedRefreshToke
     .set({ refreshToken: encryptedRefreshToken, refreshTokenIssuedTo: issuedTo })
     .where(eq(account.id, rowID));
 }
+
+/** Whether any row on this server, with or without tokens, is linked to this provider account. */
+export async function providerAccountLinked(provider: string, accountID: string) {
+  const [row] = await db.select({ id: account.id })
+    .from(account)
+    .where(and(eq(account.providerId, provider), eq(account.accountId, accountID)))
+    .limit(1);
+  return Boolean(row);
+}

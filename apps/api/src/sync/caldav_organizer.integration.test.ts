@@ -118,7 +118,7 @@ async function main() {
       await db.insert(user).values({
         id: actor,
         name: "Fixture",
-        email: `${actor}@example.test`,
+        email: `${actor}@federated.invalid`,
         isExternal: true,
       });
       await replaceMemberToken(actor, credential.tokenHash);
@@ -305,7 +305,7 @@ async function main() {
           await db.insert(user).values({
             id: "fixture-other-editor",
             name: "Other editor",
-            email: "fixture-other-editor@example.test",
+            email: "fixture-other-editor@federated.invalid",
             isExternal: true,
           });
           await db

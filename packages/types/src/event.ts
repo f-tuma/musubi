@@ -247,17 +247,23 @@ export class EventMutationError extends Error {
     readonly localCommitted: boolean,
     readonly current?: Event & { deletedAt?: Date | null },
     readonly code?: string,
+    /** The HTTP status, when the failure is a server's answer. */
+    readonly status?: number,
+    /** When the server asked to be tried again, in epoch milliseconds. */
+    readonly retryAt?: number,
   ) {
     super(message);
     this.name = "EventMutationError";
   }
-  static from(payload: unknown) {
+  static from(payload: unknown, status?: number, retryAt?: number) {
     const parsed = EventMutationFailureSchema.parse(payload);
     return new EventMutationError(
       parsed.error,
       parsed.localCommitted,
       parsed.current,
       parsed.code,
+      status,
+      retryAt,
     );
   }
 }

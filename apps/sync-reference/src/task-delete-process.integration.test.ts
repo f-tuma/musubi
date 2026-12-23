@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -107,6 +108,6 @@ async function main() {
       let stdout = "", stderr = ""; proc.stdout.on("data", value => stdout += value); proc.stderr.on("data", value => stderr += value); proc.stdin.end(JSON.stringify({ operationId })); assert.equal((await once(proc, "exit"))[0], 0, stderr); assert.equal(JSON.parse(stdout).status, "acked"); metrics += stderr.split("\n").filter(line => line.includes('"type":"provider-http"')).length; assert.equal(stdout.includes(token), false); await ack("accepted", 204);
     });
     console.log(`Reference Task DELETE process: ${passed} cases passed`);
-  } finally { for (const child of children) child.kill("SIGKILL"); await Promise.all([...children].map(child => once(child, "exit").catch(() => {}))); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } }
+  } finally { for (const child of children) child.kill("SIGKILL"); await Promise.all([...children].map(child => once(child, "exit").catch(() => {}))); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } }
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

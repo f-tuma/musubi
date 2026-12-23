@@ -58,7 +58,7 @@ async function main() {
         return Promise.resolve(result).then(value => { requestAtScheduler(); return value; });
       return result;
     }) as typeof db.$client.query;
-    for (const id of [owner, member]) await db.insert(user).values({ id, name: "Fixture", email: `${id}@example.test`, isExternal: true });
+    for (const id of [owner, member]) await db.insert(user).values({ id, name: "Fixture", email: `${id}@federated.invalid`, isExternal: true });
     await replaceMemberToken(owner, token.tokenHash);
     await db.insert(account).values({ id: owner, userId: owner, accountId: owner, providerId: "google", scope: originalScope,
       refreshToken: "fixture.refresh-token", accessToken: "fixture.expired-token", accessTokenExpiresAt: new Date(0) });
@@ -211,7 +211,7 @@ async function main() {
     // most three background pulls, so the fourth stays pending and this
     // account's preflight and durable delivery are admitted without any release.
     for (const other of others) {
-      await db.insert(user).values({ id: other.id, name: "Fixture", email: `${other.id}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: other.id, name: "Fixture", email: `${other.id}@federated.invalid`, isExternal: true });
       await db.insert(account).values({ id: other.id, userId: other.id, accountId: other.id, providerId: "google", scope: originalScope,
         refreshToken: "fixture.other-refresh", accessToken: "fixture.other-token", accessTokenExpiresAt: new Date(Date.now() + 3_600_000) });
       const calendar = await createCalendar({ creatorID: other.id, name: "Other Google fixture", color: "red" });

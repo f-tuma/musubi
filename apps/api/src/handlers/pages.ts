@@ -1,3 +1,4 @@
+import { ACCOUNT_NOT_READY } from "@musubi/auth";
 import { Request, Response } from "express";
 
 // Self-hosted auth pages, served by the API from its own origin (like the
@@ -168,8 +169,8 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
  * Where the verification link lands when nobody asked for anywhere else.
  *
  * Better Auth has already done the work by the time this renders — the address
- * is confirmed and, with `autoSignInAfterVerification`, the session cookie is
- * set. So this page has one job: tell the person it worked and get them into
+ * is confirmed and the browser that signed up is signed in; any other has to
+ * sign in. This page has one job: tell the person it worked and get them into
  * whichever Musubi they came from. On a full-stack deployment "Open Musubi" is
  * the calendar on this same origin; on an API-only server it is the app.
  *
@@ -177,6 +178,14 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
  * that ended the account's password with `password=ended`.
  */
 export function handlerEmailVerifiedPage(req: Request, res: Response) {
+  if (req.query.error === ACCOUNT_NOT_READY.code) {
+    const body = `
+    <div class="eyebrow">準備中 · Account</div>
+    <h1>Your account is not ready yet</h1>
+    <p class="lead">${ACCOUNT_NOT_READY.message} Until it expires, the link in your email still works.</p>`;
+    res.status(423).type("html").send(SHELL("Account not ready — Musubi", body, ""));
+    return;
+  }
   if (req.query.error !== undefined) {
     const body = `
     <div class="eyebrow">無効 · Account</div>
@@ -189,11 +198,11 @@ export function handlerEmailVerifiedPage(req: Request, res: Response) {
   }
   const next = req.query.password === "ended"
     ? "This address was used to sign up more than once, so neither password works now. Set a new one with “Forgot password”."
-    : "Nothing else to do here.";
+    : "Open Musubi to continue.";
   const body = `
     <div class="eyebrow">確認済み · Account</div>
     <h1>Email confirmed</h1>
-    <p class="lead">Your address is verified and you are signed in. ${next}</p>
+    <p class="lead">Your address is verified. ${next}</p>
     <a class="btn" href="/">Open Musubi</a>
     <footer>Using the phone app? <a href="musubi://">Open it here</a>.</footer>`;
   // No script: everything already happened server-side, and a page that does

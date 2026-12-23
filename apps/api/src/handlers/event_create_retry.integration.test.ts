@@ -15,7 +15,7 @@ async function main() {
   const owner = `create-retry-${randomUUID()}`, other = `other-${randomUUID()}`, token = issueMemberToken(), otherToken = issueMemberToken();
   const flag = config.api.eventTimeEditsEnabled; config.api.eventTimeEditsEnabled = true;
   for (const [id, credential] of [[owner, token], [other, otherToken]] as const) {
-    await db.insert(user).values({ id, name: "Fixture", email: `${id}@example.test`, isExternal: true }); await replaceMemberToken(id, credential.tokenHash);
+    await db.insert(user).values({ id, name: "Fixture", email: `${id}@federated.invalid`, isExternal: true }); await replaceMemberToken(id, credential.tokenHash);
   }
   const calendar = await createCalendar({ creatorID: owner, name: "Fixture", color: "red" });
   const app = express(); app.use(express.json()); app.post("/events", requireAuth, handlerCreateEvent); app.post("/events/time", requireAuth, handlerCreateEventTime); app.use(middlewareErrorHandler);

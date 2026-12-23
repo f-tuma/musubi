@@ -1,5 +1,5 @@
 {
-  "id": "e3e308de-6320-4fd3-a75d-6e880c5a948c",
+  "id": "e43c24da-5de5-4c34-b42d-287cb2a7a5cd",
   "prevId": "0a385b4b-2330-454b-8635-ad99b6533317",
   "version": "7",
   "dialect": "postgresql",
@@ -64,12 +64,6 @@
         },
         "scope": {
           "name": "scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refresh_token_issued_to": {
-          "name": "refresh_token_issued_to",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -530,6 +524,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -545,6 +545,19 @@
             "id"
           ],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "calendar_invites_created_by_user_id_fk": {
+          "name": "calendar_invites_created_by_user_id_fk",
+          "tableFrom": "calendar_invites",
+          "tableTo": "user",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2135,6 +2148,21 @@
         }
       },
       "indexes": {
+        "external_events_event_idx": {
+          "name": "external_events_event_idx",
+          "columns": [
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "external_events_series_idx": {
           "name": "external_events_series_idx",
           "columns": [
@@ -4780,6 +4808,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "contact_email": {
+          "name": "contact_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -4808,7 +4842,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "user_external_email_check": {
+          "name": "user_external_email_check",
+          "value": "not \"user\".\"is_external\" or (starts_with(\"user\".\"email\", \"user\".\"id\") and \"user\".\"email\" like '%@federated.invalid')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.user_avatars": {

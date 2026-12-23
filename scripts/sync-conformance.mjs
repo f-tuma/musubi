@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { readFile, writeFile, mkdtemp, rm, realpath } from "node:fs/promises";
+import { readFile, writeFile, mkdir, mkdtemp, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, relative, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { executeOwned, installOwnedShutdown } from "../apps/sync-reference/conformance/process-group.mjs";
 import { referenceFixture, ReferenceBootstrapError } from "../apps/sync-reference/conformance/database-fixture.mjs";
+import { redactChildOutput } from "../apps/sync-reference/conformance/redact.mjs";
 const SOURCE_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const MANIFEST = "apps/sync-reference/conformance/manifest.v1.json";
 const MODES = ["deterministic", "reference-db", "host-compat"];
@@ -82,9 +83,23 @@ export function decodeModuleReport(output, entry) {
   }
   return value;
 }
+/** The child's output of a failed entry, redacted, in `<report>.output/`; the receipt names only the file. */
+async function retainChildOutput(reportPath, entry, child, environments) {
+  const directory = `${resolve(reportPath)}.output`, file = `${entry.id.replace(/[^a-z0-9._-]/g, "_")}.log`;
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  // A child that was stopped, by the runner or from outside (a signal leaves
+  // no exit code), may have been cut off in the middle of a secret.
+  const complete = !child.terminationReason && child.exitCode !== null;
+  const redacted = stream => redactChildOutput(stream ?? "", environments, { complete });
+  const text = [`entry: ${entry.id}`, `exitCode: ${child.exitCode}`, `terminationReason: ${child.terminationReason ?? "none"}`, `groupReaped: ${child.groupReaped}`,
+    "--- stdout ---", redacted(child.stdout), "--- stderr ---", redacted(child.stderr)].join("\n");
+  await writeFile(join(directory, file), `${text}\n`, { flag: "wx", mode: 0o600 });
+  return file;
+}
 export function failedEntryResults(entry, error, durationMs) {
   const bootstrap = error instanceof ReferenceBootstrapError;
-  return caseIDs([entry]).map(id => ({ id, status: "failed", durationMs, exitCode: null, skipped: 0, todo: 0,
+  const exitCode = error instanceof ConformanceError && Number.isSafeInteger(error.exitCode) && error.exitCode >= 0 && error.exitCode <= 255 ? error.exitCode : null;
+  return caseIDs([entry]).map(id => ({ id, status: "failed", durationMs, exitCode, skipped: 0, todo: 0,
     cleanup: bootstrap ? error.cleanup : null,
     ...(bootstrap ? { cleanupEvidence: error.cleanupEvidence } : {}),
     errorCode: error instanceof ConformanceError || bootstrap ? error.code : "entry-unavailable",
@@ -118,9 +133,9 @@ async function runCorpus(options, { root = SOURCE_ROOT, run = execute, env = pro
   if (options.list) return report;
   for (const entry of selection.selected) {
     if (shutdown.interrupted) { for (const id of caseIDs([entry])) report.results.push({ id, status: "failed", durationMs: 0, exitCode: null, skipped: 0, todo: 0, cleanup: null, errorCode: "runner-interrupted" }); continue; }
-    const started = performance.now(), directory = await mkdtemp(join(tmpdir(), "sync-conformance-")); let fixture, results, cleanup = null;
+    const started = performance.now(), directory = await mkdtemp(join(tmpdir(), "sync-conformance-")); let fixture, results, cleanup = null, child, childEnv;
     try {
-      const childEnv = { PATH: env.PATH, ...(env.HOME ? { HOME: env.HOME } : {}), SYNC_CONFORMANCE_SOURCE_ROOT: root, SYNC_CONFORMANCE_MODULE: entry.file, SYNC_CONFORMANCE_CASE_ID: entry.id };
+      childEnv = { PATH: env.PATH, ...(env.HOME ? { HOME: env.HOME } : {}), SYNC_CONFORMANCE_SOURCE_ROOT: root, SYNC_CONFORMANCE_MODULE: entry.file, SYNC_CONFORMANCE_CASE_ID: entry.id };
       if (entry.mode === "reference-db") { fixture = await referenceFixture(env, directory); Object.assign(childEnv, fixture.env); }
       if (entry.mode === "host-compat") for (const key of ["ENVIRONMENT", "DATABASE_URL", "REFERENCE_DATABASE_URL"]) if (env[key] !== undefined) childEnv[key] = env[key];
       if (shutdown.interrupted) fail("runner-interrupted");
@@ -129,15 +144,21 @@ async function runCorpus(options, { root = SOURCE_ROOT, run = execute, env = pro
       const launch = [...flags, "--import", "tsx", ...(entry.mode === "host-compat" ? ["--import", pathToFileURL(await resolveFile(root, "apps/api/src/sync/behavior/host-fixture-preload.mjs")).href] : [])];
       const args = entry.kind === "json" ? [...launch, resolve(root, entry.file), "--json", ...(options.scenario ? ["--scenario", entry.scenarios[0]] : [])] :
         [...launch, "--test", `--test-reporter=${pathToFileURL(resolve(root, "apps/sync-reference/conformance/node-reporter.mjs")).href}`, resolve(root, "apps/sync-reference/conformance/module.mjs")];
-      const child = await run(process.execPath, args, { cwd: root, env: childEnv, timeoutMs: entry.timeoutMs });
+      child = await run(process.execPath, args, { cwd: root, env: childEnv, timeoutMs: entry.timeoutMs });
       if (child.exitCode !== 0 || child.groupReaped !== true) {
-        const error = new ConformanceError("child-exit-failed");
+        const error = new ConformanceError("child-exit-failed"); error.exitCode = child.exitCode;
         if (TERMINATION_REASONS.includes(child.terminationReason)) error.terminationReason = child.terminationReason;
         throw error;
       }
       if (entry.kind === "json") results = decodeJsonReport(child.stdout, entry);
       else { decodeModuleReport(child.stdout, entry); results = [{ id: entry.id, status: "passed", durationMs: Math.round(performance.now() - started), exitCode: child.exitCode, skipped: 0, todo: 0, cleanup: null }]; }
-    } catch (error) { results = failedEntryResults(entry, error, Math.round(performance.now() - started)); if (error instanceof ReferenceBootstrapError) cleanup = error.cleanup; }
+    } catch (error) {
+      results = failedEntryResults(entry, error, Math.round(performance.now() - started)); if (error instanceof ReferenceBootstrapError) cleanup = error.cleanup;
+      if (child && options.report) {
+        try { const output = await retainChildOutput(options.report, entry, child, [env, childEnv]); for (const result of results) result.output = output; }
+        catch { /* The receipt still records the failure; its output is optional evidence. */ }
+      }
+    }
     finally {
       try { if (fixture) cleanup = await fixture.cleanup(); } catch { cleanup = { required: true, completed: false }; }
       try { const facts = JSON.parse(await readFile(join(directory, "cleanup-facts.json"), "utf8")); for (const result of results ?? []) result.cleanupEvidence = facts; } catch { /* Missing evidence never turns a failed cleanup into PASS. */ }

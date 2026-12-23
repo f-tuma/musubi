@@ -36,10 +36,10 @@ class AndroidCiReportTests(unittest.TestCase):
         self.directory = Path(self.temporary.name)
 
     def test_real_workflow_pipeline_preserves_gradle_failure_and_exit_timing(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/quality.yml").read_text()
+        ci = Path(__file__).resolve().parent / "ci.sh"
+        workflow = (ci.parents[1] / ".github/workflows/quality.yml").read_text()
         step = workflow.split("        id: android-build\n", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("        shell: bash\n", step)
-        script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
+        self.assertEqual(step.strip(), "run: scripts/ci.sh step android-build")
         for exit_code in (0, 23):
             with self.subTest(exit_code=exit_code):
                 case = self.directory / f"exit-{exit_code}"
@@ -50,7 +50,7 @@ class AndroidCiReportTests(unittest.TestCase):
                 tools.mkdir()
                 clock_log = case / "clock-calls"
                 clock = tools / "date"
-                # Exercise the actual workflow shell, pipefail and EXIT trap
+                # Exercise the actual step, pipefail and EXIT trap
                 # without relying on the runner wall clock during a tiny build.
                 clock.write_text(
                     "#!/bin/sh\n"
@@ -63,15 +63,17 @@ class AndroidCiReportTests(unittest.TestCase):
                     "  printf '1000\\n'\n"
                     "fi\n")
                 clock.chmod(0o755)
-                gradlew = case / "gradlew"
+                android = case / "apps/client/android"
+                android.mkdir(parents=True)
+                gradlew = android / "gradlew"
                 gradlew.write_text(f"#!/bin/sh\nprintf 'fixture Gradle output\\n'\ntouch app-release.apk app-release.aab\nexit {exit_code}\n")
                 gradlew.chmod(0o755)
-                environment = {**os.environ, "RUNNER_TEMP": str(case), "JAVA_HOME_17_X64": str(case),
+                environment = {**os.environ, "RUNNER_TEMP": str(case), "GITHUB_WORKSPACE": str(case), "JAVA_HOME_17_X64": str(case),
                                "PATH": str(tools) + os.pathsep + os.environ["PATH"],
                                "MUSUBI_FIXTURE_CLOCK_LOG": str(clock_log)}
                 self.assertFalse((evidence / "build.start").exists())
                 self.assertFalse((evidence / "build.end").exists())
-                result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                result = subprocess.run([str(ci), "step", "android-build"],
                                         cwd=case, env=environment, capture_output=True, text=True)
                 self.assertEqual(result.returncode, exit_code, result.stderr)
                 self.assertIn("fixture Gradle output", (evidence / "gradle.log").read_text())
@@ -79,8 +81,8 @@ class AndroidCiReportTests(unittest.TestCase):
                 self.assertEqual((evidence / "build.start").read_text().strip(), "1000")
                 self.assertEqual((evidence / "build.end").read_text().strip(), "1250")
                 self.assertEqual(elapsed_seconds(evidence, "build"), 0.25)
-                self.assertTrue((case / "app-release.apk").exists())
-                self.assertTrue((case / "app-release.aab").exists())
+                self.assertTrue((android / "app-release.apk").exists())
+                self.assertTrue((android / "app-release.aab").exists())
 
     def test_partial_failed_build_does_not_invent_zero_task_totals(self):
         (self.directory / "gradle.log").write_text("> Task :app:compileReleaseKotlin FROM-CACHE\nFAILURE: Build failed\n")

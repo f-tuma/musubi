@@ -65,7 +65,7 @@ export default function SignIn() {
           Alert.alert("Sign In Failed", userFacingError(result.error, "Check your email and passphrase."));
         } else {
           success();
-          router.replace((await takePendingInviteHref() ?? "/(tabs)") as any);
+          router.replace(await takePendingInviteHref() ?? "/(tabs)");
         }
       } catch (e: any) {
         setIsLoading(false);

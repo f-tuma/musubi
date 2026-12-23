@@ -28,7 +28,7 @@ async function main() {
   try {
     for (const mode of ["public", "count", "until", "all-day", "flag", "absent", "duplicate", "meeting", "child-meeting", "no-end", "exception", "partial", "denied", "stale-native", "role-after", "revision-after", "source-after", "account-after", "history-after", "lease-after", "flag-after", "tombstone", "concurrent"]) {
       const actor = `graph-adoption-${randomUUID()}`;
-      await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@federated.invalid`, isExternal: true });
       const credential = issueMemberToken(); await replaceMemberToken(actor, credential.tokenHash);
       const headers = { authorization: `Bearer ${credential.raw}`, "content-type": "application/json", [CLIENT_VERSION_HEADER]: PRODUCT_VERSION };
       const fixture = await graphAdoptionFixture(EventSchema.parse({ id: randomUUID(), creatorID: actor, organizer: "", isCanceled: false, calendars: [], title: "Provider title", color: "red", recurrence: "RRULE:FREQ=DAILY;COUNT=3", ...resolveEventTimeEdit({ kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-03-28T11:00:00", endLocal: "2026-03-28T12:00:00" }) }));

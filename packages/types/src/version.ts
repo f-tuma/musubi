@@ -7,7 +7,7 @@
  * it now prevents is real, this file's predecessor sat two releases behind the
  * product it claimed to be.
  */
-export const PRODUCT_VERSION = "0.2.23";
+export const PRODUCT_VERSION = "0.2.24";
 
 /**
  * The oldest web/native requester this server will serve.
@@ -18,6 +18,14 @@ export const PRODUCT_VERSION = "0.2.23";
  */
 export const MIN_CLIENT_VERSION = "0.2.0";
 export const CLIENT_VERSION_HEADER = "x-musubi-client-version";
+
+/** Optional: the ID of the user a request was made for. The server refuses the
+ * request with 412 and this code when the session belongs to somebody else. */
+export const EXPECTED_USER_HEADER = "x-musubi-expected-user";
+export const SESSION_USER_CHANGED_CODE = "session-user-changed" as const;
+/** Sent with every authenticated answer by a server that makes this check. Its
+ * value is the ID of the request, so a cached answer cannot pass for a new one. */
+export const USER_CHECKED_HEADER = "x-musubi-user-checked";
 
 export function isCompatibleVersion(value: unknown, minimum: string): value is string {
  return typeof value === "string" && /^\d+\.\d+\.\d+$/.test(value) &&

@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, finishTaskOutboxInTransaction, assertTaskOutboxSourceInTransaction, taskOutboxLeaseGuard, getTaskOutboxPredecessorEvidenceInTransaction, assertTaskOutboxPredecessorResolutionInTransaction, TaskOutboxPredecessorError, type TaskOutboxRow, type TaskOutboxPredecessorResolution } from "./task-outbox";
 import { assertLegacyEventTimePatch } from "./event-time-write";
+import { recordEventMutation, reserveKeyedEventMutation, type EventMutation } from "./event-mutations";
 import { appendEventOutbox, reserveEventMutation, type EventOutboxIntent } from "./event-outbox";
 import { retainPendingEventPull, retainUnmappedCreatePull, retainUnsupportedEventPull } from "./event-outbox-pull";
 import { appendInboundEventFanout } from "./event-outbox-fanout";
@@ -42,8 +43,10 @@ import {
   taskOutbox,
   type NewEvent,
   type NewTask,
+  user,
 } from "..";
 import { hasProviderSyncScopes } from "./oauth";
+import { awaitsConversion } from "./federation";
 import { type DbTransaction, removeCalendarInTransaction, lockCalendarRemovalEvents } from "./calendars";
 import {
   createEventInTransaction,
@@ -113,6 +116,7 @@ export async function getUserExternalCalendars(
       supportsTasks: externalCalendars.supportsTasks,
       providerDefaultCalendar: externalCalendars.providerDefaultCalendar,
       calColor: calendars.color,
+      name: calendars.name,
     })
     .from(externalCalendars)
     .innerJoin(calendars, eq(externalCalendars.calendarID, calendars.id))
@@ -525,12 +529,14 @@ export async function patchEventAndCalendarLinks(
   input: EventContentPatch & { calendars?: string[] },
   tombstoneIfOrphaned = false,
   outbox: readonly EventOutboxIntent[] = [],
+  mutation?: EventMutation,
 ): Promise<EventRevisionMutationResult> {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
     throw new TypeError("A positive expected event revision is required");
   }
   return db.transaction(async (tx) => {
     await lockCalendarLifecycle(tx, input.calendars ?? [], "shared");
+    await reserveKeyedEventMutation(tx, mutation);
     await reserveEventMutation(tx, eventID, outbox);
     const result = await patchEventAndCalendarLinksInTransaction(
       tx,
@@ -541,6 +547,8 @@ export async function patchEventAndCalendarLinks(
     );
     if (result.status === "saved" && result.changed)
       await appendEventOutbox(tx, result.event, outbox);
+    if (result.status === "saved")
+      await recordEventMutation(tx, mutation, result.event, result.previous.calendars);
     return result;
   });
 }
@@ -645,11 +653,13 @@ export async function forkEventAtRevision(
   event: NewEvent,
   calendarIDs: string[],
   outbox: readonly EventOutboxIntent[] = [],
+  mutation?: EventMutation,
 ) {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1)
     throw new TypeError("A positive expected event revision is required");
   return db.transaction(async (tx) => {
     await lockCalendarLifecycle(tx, [...calendarIDs, ...(event.originCalendarID ? [event.originCalendarID] : [])], "shared");
+    await reserveKeyedEventMutation(tx, mutation);
     await reserveEventMutation(tx, event.id!, outbox);
     const checked = await patchEventAndCalendarLinksInTransaction(
       tx,
@@ -661,11 +671,10 @@ export async function forkEventAtRevision(
     if (hasKnownEventTime(checked.event))
       throw new BadRequestError("This event requires a time-model-aware copy. No changes were saved.");
     const created = await createEventInTransaction(tx, event, calendarIDs);
-    await appendEventOutbox(tx, { ...created, calendars: calendarIDs }, outbox);
-    return {
-      status: "saved" as const,
-      event: { ...created, calendars: calendarIDs },
-    };
+    const saved = { ...created, calendars: calendarIDs };
+    await appendEventOutbox(tx, saved, outbox);
+    await recordEventMutation(tx, mutation, saved, []);
+    return { status: "saved" as const, event: saved };
   });
 }
 
@@ -1378,7 +1387,8 @@ export async function sweepExternalEvents(
   return changed;
 }
 
-/** Include connected accounts before their first mirror exists. */
+/** Include connected accounts before their first mirror exists. An account that
+ * waits for its conversion is about to lose its connections and is left out. */
 export async function getExternalSyncUserIDs(): Promise<string[]> {
   const rows = await db
     .selectDistinct({ userID: externalCalendars.userID })
@@ -1405,9 +1415,10 @@ export async function getExternalSyncUserIDs(): Promise<string[]> {
         (row.syncStatus === "reconnect_required" &&
           row.syncErrorCode === "insufficient_scope")),
   );
-  return [
-    ...new Set([...rows, ...caldav, ...eligible].map((row) => row.userID)),
-  ];
+  const waiting = await db.select({ id: user.id }).from(user).where(awaitsConversion());
+  const syncing = new Set([...rows, ...caldav, ...eligible].map((row) => row.userID));
+  for (const { id } of waiting) syncing.delete(id);
+  return [...syncing];
 }
 
 // For push update/delete: find the external id of an already-synced Musubi event.

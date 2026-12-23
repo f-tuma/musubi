@@ -32,7 +32,8 @@ import {
   unlinkEventAndTombstoneIfOrphaned,
   user,
 } from "@musubi/db";
-import { assertCanEditEvent, assertCanViewEvent } from "../permissions";
+import { assertEventContentAccess } from "../event_permissions";
+import { assertCanViewEvent } from "../permissions";
 import { handlerStream } from "../handlers/stream";
 import { getAdapter, syncProvider } from "./engine";
 import type { CalendarAdapter, NormalizedChange } from "./adapter";
@@ -168,7 +169,7 @@ async function linkedEvent(f: Fixture) {
   const id = randomUUID();
   await createEvent({ id, creatorID: f.alice, ...eventValues() }, [f.home]);
   await assertCanViewEvent(f.bob, id);
-  await assert.rejects(assertCanEditEvent(f.bob, id), /permission/);
+  await assert.rejects(assertEventContentAccess(f.bob, id), /denied/);
   // Same local path used after handlerLinkEvent authorizes the target calendar.
   await linkEventToCalendars(id, [f.copy, f.sibling]);
   for (const calendarID of [f.home, f.copy, f.sibling]) {

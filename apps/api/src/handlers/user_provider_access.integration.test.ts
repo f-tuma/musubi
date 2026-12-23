@@ -597,6 +597,29 @@ async function main() {
       calls.length = 0;
       await confirm(await deletionToken(stale));
       assert.deepEqual(calls.map((call) => call.body.get("client_id")), [SERVICES_ID, BUNDLE_ID]);
+
+      // The proof of an address deletes the rows while the user stays. The note
+      // goes with the token, so only the client that issued it is asked.
+      const { proveUserAddress } = await import("@musubi/db");
+      const { withdrawRemovedProviderAccounts } = await import("../provider_access");
+      const proving = await makeUser();
+      await link(proving, "apple", "apple-proving", { refresh: "apple-refresh-proving" });
+      await db.update(account)
+        .set({ refreshTokenIssuedTo: tokenIssuerNote(BUNDLE_ID, "apple-refresh-proving") })
+        .where(eq(account.accountId, "apple-proving"));
+      calls.length = 0;
+      const { removedAccounts } = await proveUserAddress(proving, 60);
+      const sink = logger.sink;
+      const outcome = new Promise<unknown>((resolve) => {
+        logger.sink = (level, message, fields) => {
+          sink?.(level, message, fields);
+          if (message === "provider_access.withdrawal" || message === "provider_access.collect_failed") resolve(fields?.outcome);
+        };
+      });
+      withdrawRemovedProviderAccounts(removedAccounts);
+      assert.equal(await outcome, "withdrawn");
+      logger.sink = sink;
+      assert.deepEqual(calls.map((call) => call.body.get("client_id")), [BUNDLE_ID]);
     }
   } finally {
     globalThis.fetch = realFetch;

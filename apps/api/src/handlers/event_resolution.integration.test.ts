@@ -190,7 +190,7 @@ async function main() {
     [owner, stranger].map((id) => ({
       id,
       name: id,
-      email: `${id}@example.test`,
+      email: `${id}@federated.invalid`,
       isExternal: true,
     })),
   );

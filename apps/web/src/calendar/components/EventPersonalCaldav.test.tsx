@@ -10,7 +10,7 @@ vi.mock("~/calendar/workspace-queries", () => ({ useWorkspaceQueries: () => mock
 vi.mock("~/calendar/event-mutations", () => ({ useEventMutations: () => ({ updateEvent: mocks.update, applyEventScope: mocks.apply }) }));
 vi.mock("~/auth/use-session-user", () => ({ useSessionUser: () => ({ user: { id: "owner" } }) }));
 vi.mock("@tanstack/react-router", async original => ({ ...await original<object>(), createFileRoute: () => (options: { component: unknown }) => ({ options, useParams: () => ({ eventId: "00000000-0000-4000-8000-000000000992", pageId: "page", view: "month" }), useSearch: () => ({}), useNavigate: () => mocks.navigate }) }));
-vi.mock("./ProviderEventDetails", () => ({ ProviderEventDetails: () => null }));
+vi.mock("./ProviderEventDetails", () => ({ ProviderEventDetails: () => "Provider details" }));
 vi.mock("./EventDeliveryDialog", () => ({ EventDeliveryDialog: () => null }));
 import { Route } from "~/routes/app/p.$pageId.$view.event.$eventId";
 const EditRoute = Route.options.component!;
@@ -22,7 +22,7 @@ for (const full of [false, true]) it(`routes ${full ? "full" : "compact"} person
   const user = userEvent.setup();
   if (full) render(<EditRoute />);
   else {
-    render(<EventDetailsPopover calendar={calendar} calendars={[calendar]} event={event} getEventMaster={() => event} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={mocks.update} onRemoveEvent={vi.fn()} onRestoreEvent={vi.fn()} onSetAttendance={vi.fn()} onApplyEventScope={mocks.apply} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>);
+    render(<EventDetailsPopover calendar={calendar} calendars={[calendar]} event={event} getEventMaster={() => event} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={mocks.update} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} onApplyEventScope={mocks.apply} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>);
     await user.click(screen.getByRole("button", { name: "Open event" }));
     await user.click(screen.getByRole("button", { name: /^Edit$/ }));
   }
@@ -32,4 +32,11 @@ for (const full of [false, true]) it(`routes ${full ? "full" : "compact"} person
   expect(mocks.apply).toHaveBeenCalledWith(event, expect.objectContaining({ action: "update", scope: "series", patch: { title: "Renamed" }, expectedRevision: 1 }));
   expect(mocks.apply.mock.calls[0]![1].time).toBeUndefined();
   expect(mocks.update).not.toHaveBeenCalled();
+});
+
+for (const revision of [0, 1]) it(`${revision ? "asks" : "does not ask"} the provider about an event ${revision ? "the server has" : "that is not saved yet"}`, async () => {
+  const shown = { ...event, revision };
+  render(<EventDetailsPopover calendar={calendar} calendars={[calendar]} event={shown} getEventMaster={() => shown} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={mocks.update} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} onApplyEventScope={mocks.apply} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Open event" }));
+  expect(screen.queryAllByText("Provider details")).toHaveLength(revision);
 });

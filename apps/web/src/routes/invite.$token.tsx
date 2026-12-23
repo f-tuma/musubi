@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { isInviteToken } from "@musubi/types";
 import type { CSSProperties } from "react";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { getInvitePreview, joinCalendar } from "~/api/resources";
@@ -13,10 +14,6 @@ import { Avatar } from "~/components/ui/avatar";
 import { HelpTooltip } from "~/components/ui/help-tooltip";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "~/components/ui/item";
 import { SectionLabel } from "~/components/ui/section-label";
-
-// Same shape the API's own invite page accepts, so a link that opens here is a
-// link that would have opened there.
-const TOKEN_PATTERN = /^[0-9a-f-]{16,64}$/i;
 
 /** How far ahead the "what's on it" glance looks, matching the phone app. */
 const PREVIEW_WINDOW_DAYS = 30;
@@ -32,7 +29,9 @@ function InviteRoute() {
   const queryClient = useQueryClient();
   const session = authClient.useSession();
   const { user } = useSessionUser();
-  const valid = TOKEN_PATTERN.test(token);
+  // The API's invite page applies the same check, so a link that opens here is
+  // a link that would have opened there.
+  const valid = isInviteToken(token);
 
   const preview = useQuery({
     enabled: valid,

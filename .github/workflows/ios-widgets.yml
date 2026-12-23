@@ -5,12 +5,16 @@ on:
       - 'apps/client/**'
       - 'packages/design-system/**'
       - 'pnpm-lock.yaml'
+      - 'scripts/ci.sh'
+      - 'scripts/ci/**'
       - '.github/workflows/ios-widgets.yml'
   push:
     branches: [main]
     paths:
       - 'apps/client/**'
       - 'packages/design-system/**'
+      - 'scripts/ci.sh'
+      - 'scripts/ci/**'
       - '.github/workflows/ios-widgets.yml'
 permissions:
   contents: read
@@ -23,7 +27,6 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     env:
-      EXPO_NO_DOTENV: '1'
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -33,34 +36,17 @@ jobs:
           node-version: 22
           cache: pnpm
       - name: Verify Apple toolchain
-        run: |
-          xcodebuild -version
-          swift --version
-      - run: pnpm install --frozen-lockfile
+        run: scripts/ci.sh step apple-toolchain
+      - run: scripts/ci.sh step install
       - name: Native storage and action invariants
-        run: |
-          swiftc apps/client/modules/musubi-agenda-widget/ios/WidgetSnapshot.swift \
-            apps/client/modules/musubi-agenda-widget/ios/WidgetStore.swift \
-            apps/client/widgets/tests/main.swift -o /tmp/widget-tests
-          /tmp/widget-tests
+        run: scripts/ci.sh step ios-storage
       - name: Generate native project
-        working-directory: apps/client
-        run: pnpm exec expo prebuild --platform ios --no-install
+        run: scripts/ci.sh step ios-prebuild
       - name: Verify target, embedding and idempotency
-        run: node apps/client/widgets/tests/plugin.test.cjs
+        run: scripts/ci.sh step ios-plugin
       - name: Compile release extension
-        working-directory: apps/client
-        run: >-
-          xcodebuild -project ios/Musubi.xcodeproj -target MusubiWidgets
-          -configuration Release -sdk iphonesimulator
-          CODE_SIGNING_ALLOWED=NO build
+        run: scripts/ci.sh step ios-extension
       - name: Install native pods
-        working-directory: apps/client/ios
-        run: pod install
+        run: scripts/ci.sh step ios-pods
       - name: Compile app and Expo module with embedded extension
-        working-directory: apps/client
-        run: >-
-          xcodebuild -workspace ios/Musubi.xcworkspace -scheme Musubi
-          -configuration Debug -sdk iphonesimulator
-          -destination 'generic/platform=iOS Simulator'
-          CODE_SIGNING_ALLOWED=NO build
+        run: scripts/ci.sh step ios-app

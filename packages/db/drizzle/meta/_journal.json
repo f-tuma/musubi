@@ -621,8 +621,29 @@
     {
       "idx": 88,
       "version": "7",
-      "when": 1797981965070,
-      "tag": "0088_refresh_token_issuer",
+      "when": 1797975096635,
+      "tag": "0088_shadow_contact_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1798020858299,
+      "tag": "0089_event_mutations",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1798021611789,
+      "tag": "0090_task_mutation_fingerprint",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1798064473142,
+      "tag": "0091_refresh_token_issuer",
       "breakpoints": true
     }
   ]

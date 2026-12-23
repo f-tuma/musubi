@@ -20,7 +20,7 @@ async function main() {
   const token = issueMemberToken();
   const viewerToken = issueMemberToken();
   for (const [id, credential] of [[owner, token], [viewer, viewerToken]] as const) {
-    await db.insert(user).values({ id, name: id, email: `${id}@example.test`, isExternal: true });
+    await db.insert(user).values({ id, name: id, email: `${id}@federated.invalid`, isExternal: true });
     await replaceMemberToken(id, credential.tokenHash);
   }
   const calendar = await createCalendar({ creatorID: owner, name: "Provider", color: "red" });
@@ -102,7 +102,7 @@ async function main() {
     await db.update(events).set({ deletedAt: null }).where(eq(events.id, initial.id));
     await db.delete(calendarMembers).where(and(eq(calendarMembers.calendarID, calendar.id), eq(calendarMembers.userID, owner)));
     assert.equal(await getOwnProviderEventState(owner, initial.id), null);
-    assert.equal((await read()).status, 403);
+    assert.equal((await read()).status, 404);
   } finally {
     config.api.providerReminderEditsEnabled = previousReminderFlag;
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

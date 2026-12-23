@@ -137,7 +137,7 @@ export async function applyLocalEventScope(eventID: string, actorID: string, inp
         if (request.patch.recurrence !== recurrence && !sameCaldavRecurrence(request.patch.recurrence, recurrence)) throw new EventWriteError("event-write", "unsupported");
         plannedRequest = { ...request, patch: { ...request.patch, recurrence } };
       }
-      plan = options.caldavSplit ? caldavSplitPlan(options.caldavSplit) : planEventScope(EventSchema.parse(master), liveChildren, plannedRequest, () => revival?.id ?? options.caldav?.write.newDefinition?.id ?? randomUUID());
+      plan = options.caldavSplit ? caldavSplitPlan(options.caldavSplit) : planEventScope(EventSchema.parse(master), liveChildren, plannedRequest, () => revival?.id ?? options.caldav?.write.newDefinition?.id ?? randomUUID(), { untilFollowsDates: !options.caldav || options.caldav.write.untilFollowsDates === true });
     } catch (error) {
       throw new BadRequestError(error instanceof Error ? error.message : "Invalid scope operation.");
     }

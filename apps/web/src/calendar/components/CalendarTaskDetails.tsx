@@ -1,4 +1,4 @@
-import { taskCapabilities, taskCalendarIDs, taskDisplayCalendar, taskHomeCalendarID, taskSharingTargets } from "@musubi/calendar";
+import { taskCalendarIDs, taskDisplayCalendar, taskHomeCalendarID, taskSharingTargets } from "@musubi/calendar";
 import { AccountMark } from "./ProviderIcon";
 import { TaskStatusIcon } from "./TaskStatusIcon";
 import { createContext, useContext, useState, type ReactElement, type RefObject } from "react";
@@ -17,10 +17,11 @@ import { RowAction } from "~/components/ui/row";
 import { Badge } from "~/components/ui/badge";
 import { HelpTooltip } from "~/components/ui/help-tooltip";
 import { formatTaskDate } from "../task-format";
+import { capabilitiesOf } from "../task-permissions";
 
 export const CalendarTaskContext = createContext<{
   tasks: Task[]; calendars: Calendar[]; settings: Settings; offline: boolean;
-  update?: (id: string, task: TaskUpdate) => Promise<Task | null>;
+  update?: (seen: Task, task: TaskUpdate) => Promise<Task | null>;
   remove?: (task: Task, unlinkCalendarID?: string) => Promise<void>;
   link?: (task: Task, calendarID: string) => Promise<Task | null>;
   fork?: (task: Task, calendarID: string) => Promise<Task | null>;
@@ -47,7 +48,7 @@ export function TaskDetails({ taskId, open, onOpenChange, children, returnFocus:
   const [error, setError] = useState("");
   const task = context?.tasks.find(task => task.id === (relatedId ?? taskId));
   const calendar = task ? taskDisplayCalendar(task, context?.calendars ?? []) : undefined;
-  const capabilities = task ? taskCapabilities(task, context?.calendars ?? []) : undefined;
+  const capabilities = task ? capabilitiesOf(task, context?.calendars ?? []) : undefined;
   const memberships = task ? context?.calendars.filter(calendar => taskCalendarIDs(task).includes(calendar.id)) ?? [] : [];
   const targets = task ? taskSharingTargets(task, context?.calendars ?? [], targetAction ?? "link") : [];
   const related = context?.tasks.find(item => item.id === task?.relatedTo);
@@ -57,15 +58,14 @@ export function TaskDetails({ taskId, open, onOpenChange, children, returnFocus:
   const format = (date: Date, allDay = task?.isAllDay ?? false) => formatTaskDate(date, allDay, context!.settings);
   async function update(patch: Partial<Pick<TaskUpdate, "status" | "priority">>) {
     if (!task || !editable || busy) return;
-    setBusy(true); setError("");
+    setError("");
     try {
-      await context!.update!(task.id, { ...taskUpdate(task), ...patch,
+      await context!.update!(task, { ...taskUpdate(task), ...patch,
         ...(patch.status ? {
           percentComplete: patch.status === "completed" ? 100 : task.status === "completed" ? 0 : task.percentComplete,
           completedAt: patch.status === "completed" ? task.completedAt ?? new Date() : null,
         } : {}) });
     } catch (error) { setError(error instanceof Error ? error.message : "Could not update task."); }
-    finally { setBusy(false); }
   }
   async function remove() {
     if (!task || !context?.remove || context.offline || busy || !(unlinkCalendarID ? capabilities?.unlinkCalendarIDs.includes(unlinkCalendarID) : capabilities?.delete)) return;
@@ -87,7 +87,7 @@ export function TaskDetails({ taskId, open, onOpenChange, children, returnFocus:
     {!editing ? <Inspector position={position} presentation={presentation} onPresentationChange={onPresentationChange} open={open} onOpenChange={onOpenChange} onRequestClose={after => { if (!busy && !editing && !confirmDelete) { onOpenChange(false); after(); } }}>
       {children ? <InspectorTrigger asChild>{children}</InspectorTrigger> : null}
       <InspectorContent accessibleTitle={task?.title ?? "Task"}
-        onCloseAutoFocus={event => { const target = requestedReturnFocus?.current ?? returnFocus; if (!children && target?.isConnected) { event.preventDefault(); target.focus(); } }}
+        onCloseAutoFocus={event => { const target = requestedReturnFocus?.current ?? returnFocus; if (!event.defaultPrevented && !children && target?.isConnected) { event.preventDefault(); target.focus(); } }}
         onFocusOutside={event => event.preventDefault()}>
         <PanelHeader accent={calendar?.color}>
           <PanelTitle>{task?.status === "completed" ? <s>{task.title}</s> : task?.title ?? "Task"}</PanelTitle>

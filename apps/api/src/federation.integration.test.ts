@@ -81,7 +81,7 @@ async function main() {
     {
       id: externalID,
       name: "Federation test shadow",
-      email: `${externalID}@example.test`,
+      email: `${externalID}@federated.invalid`,
       isExternal: true,
       homeServer: "https://home.example.test",
     },
@@ -126,11 +126,10 @@ async function main() {
       null,
     );
 
-    // A junk token mints no shadow row: one would hold that email for good and
-    // lock the address out of this server.
+    // A junk token mints no shadow row.
     const squatEmail = `squat-${suffix}@example.test`;
     await assert.rejects((await acceptInvite(randomUUID())).run(squatEmail), /Invite not found/);
-    assert.deepEqual(await db.select({ id: user.id }).from(user).where(eq(user.email, squatEmail)), []);
+    assert.deepEqual(await db.select({ id: user.id }).from(user).where(eq(user.contactEmail, squatEmail)), []);
 
     // Claiming the existing shadow's unverified profile without its member
     // token creates an isolated identity; it cannot inherit calendar A.

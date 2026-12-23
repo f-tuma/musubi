@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
-import { auth } from "@musubi/auth";
+import { fromNodeHeaders } from "better-auth/node";
+import { auth, finishLink } from "@musubi/auth";
 import {
   cleanOAuthAccountTokens,
   disableExternalCalendar,
@@ -11,6 +12,7 @@ import { logger } from "@musubi/config";
 import { collectProviderGrants, withdrawProviderGrants, type ProviderGrant } from "../provider_access";
 import { notifyCalendarMembers } from "./stream";
 import { syncUser } from "../sync/engine";
+import { CalendarReadAccessLost } from "../sync/read_access_lost";
 import { z } from "zod";
 
 const syncRequest = z
@@ -28,9 +30,14 @@ export async function handlerSyncConnections(req: Request, res: Response) {
   const parsed = syncRequest.safeParse(req.body ?? {});
   if (!parsed.success)
     throw new BadRequestError("Invalid provider/account sync request");
+  // The phone app asks for this right after the provider's page, and only its
+  // own session may complete that connection.
+  const forgetClaim = await finishLink(fromNodeHeaders(req.headers), req.user!.id, { connecting: parsed.data.provider !== undefined });
+  if (forgetClaim) res.append("set-cookie", forgetClaim);
   try {
     await syncUser(req.user!.id, { ...parsed.data, throwOnError: true });
-  } catch {
+  } catch (error) {
+    if (error instanceof CalendarReadAccessLost) throw error;
     throw new BadRequestError(
       "Connected, but the calendar sync failed. Please retry.",
     );

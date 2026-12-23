@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { appleRevocationClients, observeAccountDeletion, type AppleClient } from "@musubi/auth";
+import { appleRevocationClients, observeAccountDeletion, type AppleClient, type RemovedProviderAccount } from "@musubi/auth";
 import { logger } from "@musubi/config";
 import type { ProviderAccessOutcome } from "@musubi/types";
-import { getCaldavAccountsByUser, getProviderGrantRows, providerAccountHasGrant } from "@musubi/db";
+import { getCaldavAccountsByUser, getProviderGrantRows, providerAccountHasGrant, providerAccountLinked } from "@musubi/db";
 import { withProviderRevokeBudgetScope } from "./sync/provider_budget";
 import { observedProviderFetch } from "./sync/provider_http_metrics";
 import { decryptToken } from "./tokenCrypto";
@@ -248,7 +248,10 @@ async function withdrawOne(grant: ProviderGrant, deadline: AbortSignal): Promise
  * limit every request still open is aborted and none is started afterwards;
  * such a grant counts as `failed`.
  */
-export async function withdrawProviderGrants(grants: ProviderGrant[], reason: "account_deleted" | "disconnected") {
+export async function withdrawProviderGrants(
+  grants: ProviderGrant[],
+  reason: "account_deleted" | "disconnected" | "accounts_removed",
+) {
   const deadline = AbortSignal.timeout(TOTAL_TIMEOUT_MS);
   // The wait for a place in the provider budget does not listen to the
   // deadline, so the answer is raced against it as well.
@@ -286,8 +289,8 @@ export function registerAccountDeletionWithdrawal() {
         const drop = setTimeout(() => held.delete(userID), HELD_FOR_MS);
         drop.unref();
         held.set(userID, { grants, drop });
-      } catch {
-        logger.warn("provider_access.collect_failed", { reason: "account_deleted" });
+      } catch (error) {
+        logger.warn("provider_access.collect_failed", { reason: "account_deleted", error: errorName(error) });
       }
     },
     async after(userID) {
@@ -297,5 +300,67 @@ export function registerAccountDeletionWithdrawal() {
       held.delete(userID);
       await withdrawProviderGrants(entry.grants, "account_deleted");
     },
+    removed: withdrawRemovedProviderAccounts,
   });
 }
+
+/**
+ * Starts the withdrawal for provider accounts that were deleted while their
+ * user stays, and returns at once: the request that removed them goes on.
+ */
+export function withdrawRemovedProviderAccounts(accounts: RemovedProviderAccount[]) {
+  const rows = accounts.filter(holdsGrant);
+  if (!rows.length) return;
+  // Nothing waits for this work and nothing stops the process for it, so a
+  // restart can end it unseen. This record, written before the first step,
+  // is then the one left without an outcome for each grant it counts.
+  logger.info("provider_access.withdrawal_started", {
+    reason: "accounts_removed",
+    grants: new Set(rows.map(grantKey)).size,
+    providers: [...new Set(rows.map((row) => row.providerId))].sort(),
+  });
+  // Not waited for: the request that removed the accounts goes on.
+  void withdrawRemovedAccounts(rows);
+}
+
+/**
+ * Provider accounts that were deleted while their user stays: the address
+ * proof removes every one, and a link made across a proof is refused. The
+ * rows are gone, so a grant is in use exactly when some row for the same
+ * provider account still exists, which is then another user's.
+ */
+async function withdrawRemovedAccounts(accounts: RemovedGrantRow[]) {
+  try {
+    const grants = new Map<string, ProviderGrant>();
+    for (const row of accounts) {
+      const key = grantKey(row);
+      const grant = grants.get(key) ?? {
+        provider: row.providerId,
+        accountID: row.accountId,
+        tokens: [],
+        shared: await providerAccountLinked(row.providerId, row.accountId),
+      };
+      // A refresh token first: it withdraws the whole grant.
+      const refreshToken = await decryptToken(row.refreshToken);
+      const accessToken = await decryptToken(row.accessToken);
+      if (refreshToken) {
+        grant.tokens.unshift(refreshToken);
+        // The note speaks for `tokens[0]`, which is this token now.
+        grant.issuedTo = tokenIssuer(row.refreshTokenIssuedTo ?? null, refreshToken);
+      }
+      if (accessToken) grant.tokens.push(accessToken);
+      grants.set(key, grant);
+    }
+    await withdrawProviderGrants([...grants.values()], "accounts_removed");
+  } catch (error) {
+    logger.warn("provider_access.collect_failed", { reason: "accounts_removed", error: errorName(error) });
+  }
+}
+
+const grantKey = (row: RemovedProviderAccount) => `${row.providerId}\0${row.accountId}`;
+
+/** The kind of a failure only: a message could carry what was being read. */
+const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
+
+type RemovedGrantRow = RemovedProviderAccount & { providerId: "google" | "apple" | "microsoft" };
+const holdsGrant = (row: RemovedProviderAccount): row is RemovedGrantRow => isWithdrawalProvider(row.providerId);

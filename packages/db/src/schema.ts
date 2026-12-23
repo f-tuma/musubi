@@ -56,15 +56,25 @@ export const user = pgTable("user", {
   // Federation: a "shadow account" for a member whose real account lives on
   // another Musubi server. isExternal users have no password/session — they
   // authenticate with a member token (member_tokens) issued on invite accept.
-  // homeServer is their origin server's URL (null for local users).
+  // homeServer is their origin server's URL. It is null for local users, except
+  // one that migration 0088 made local and finishMemberConversions has yet to finish.
   isExternal: boolean("is_external").default(false).notNull(),
   homeServer: text("home_server"),
+  // The address a shadow account claimed when it accepted its invite. Nobody
+  // verified it, so it only labels the member and receives event mail; `email`
+  // is the sign-in identity and never holds it. Null for local users and when
+  // the claim is the address of a local account.
+  contactEmail: text("contact_email"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at")
     .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
-});
+}, (t) => [
+  // A shadow account can only hold a generated address in the sign-in column,
+  // whichever version of the API writes the row.
+  check("user_external_email_check", sql`not ${t.isExternal} or (starts_with(${t.email}, ${t.id}) and ${t.email} like '%@federated.invalid')`),
+]);
 
 export const session = pgTable(
   "session",
@@ -421,6 +431,9 @@ export const taskMutations = pgTable("task_mutations", {
   operation: text("operation").$type<"create" | "update" | "link" | "unlink" | "fork" | "delete" | "calendar-delete">().notNull(),
   forkRequest: jsonb("fork_request").$type<TaskForkMutationRequest>(),
   forkOutcome: text("fork_outcome").$type<"committed" | "not-committed">(),
+  /** Hash of the request that saved this change, so a repeat can be told from
+   * another request that reuses its key. Null when the change cannot be repeated. */
+  fingerprint: text("fingerprint"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [
   primaryKey({ columns: [t.actorID, t.mutationID] }),
@@ -590,6 +603,8 @@ export const calendarInvites = pgTable("calendar_invites", {
   expiresAt: timestamp("expires_at"), // null = never expires
   maxUses: integer("max_uses"), // null = unlimited
   uses: integer("uses").notNull().default(0), // bumped on join/accept, checked against maxUses
+  // Null for invites made before the column existed, or once that person is gone.
+  createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
 });
 
 export type NewCalendarInvite = typeof calendarInvites.$inferInsert;
@@ -924,6 +939,7 @@ export const externalEvents = pgTable(
   (t) => [
     unique().on(t.provider, t.calendarID, t.externalEventID),
     check("external_events_occurrence_series_check", sql`${t.originalStart} is null or ${t.externalSeriesID} is not null`),
+    index("external_events_event_idx").on(t.eventID),
     index("external_events_series_idx").on(t.provider, t.calendarID, t.externalSeriesID).where(sql`${t.externalSeriesID} is not null`),
   ],
 );
@@ -1279,6 +1295,27 @@ export const eventScopeOperations = pgTable("event_scope_operations", {
   result: jsonb("result").$type<EventScopeOutcome>().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, table => [primaryKey({ columns: [table.actorID, table.operationID] })]);
+
+export type EventMutationResult = {
+  id: string;
+  revision: number;
+  calendars: string[];
+  previousCalendars: string[];
+  removed: boolean;
+};
+
+// One saved event write that carried an Idempotency-Key. IDs and revisions only:
+// the answer to a repeat reads the event itself, under the reader's access.
+export const eventMutations = pgTable("event_mutations", {
+  actorID: text("actor_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  mutationID: uuid("mutation_id").notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  result: jsonb("result").$type<EventMutationResult>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, table => [
+  primaryKey({ columns: [table.actorID, table.mutationID] }),
+  index("event_mutations_created_at_idx").on(table.createdAt),
+]);
 
 // Private, bounded bulk intent. Each provider write still has its own existing
 // outbox journal; this row records the preview and partial outcome across them.

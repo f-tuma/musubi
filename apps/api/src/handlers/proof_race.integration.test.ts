@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { Pool } from "pg";
+import { databaseLocks } from "./database_locks.fixture";
 import { ORIGIN, checks, setUp } from "./social_account.fixture";
+import { watchWithdrawals } from "./provider_withdrawal.fixture";
 
 // What the previous user of an unconfirmed account does while its address is
 // being proved. The database's own locks put the requests in order, so every
@@ -12,45 +13,13 @@ const OLD_PASSWORD = "password-before-proof";
 const NEW_PASSWORD = "password-after-proof";
 const REFUSED = [401, "SIGN_IN_AGAIN"];
 const hidesAccounts = process.env.REQUIRE_EMAIL_VERIFICATION === "true";
-const LOCK_DEADLINE_MS = 10_000;
 
 async function main() {
   const server = await setUp();
   const { newAddress, findUser, idToken, send, post, start, linked, sessions, newSession, cleanUp, mailTo, linkIn, db, tables: t } = server;
   const { check, finish } = checks();
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
+  const { holding, waiting, failing, close } = databaseLocks();
 
-  /** Holds a lock while `run` puts requests in line behind it. */
-  async function holding<T>(sql: string, values: string[], run: () => Promise<T>) {
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(sql, values);
-      return await run();
-    } finally {
-      await client.query("ROLLBACK");
-      client.release();
-    }
-  }
-  /** Resolves once this many statements wait for a lock in this database. */
-  async function waiting(count: number) {
-    const deadline = Date.now() + LOCK_DEADLINE_MS;
-    for (;;) {
-      const { rows } = await pool.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
-      if (rows[0].n >= count) return;
-      assert.ok(Date.now() < deadline, `only ${rows[0].n} of ${count} requests wait for a lock`);
-    }
-  }
-  /** Makes one statement of this account's fail, as a lost connection would. */
-  async function failing(table: string, condition: string, run: () => Promise<void>) {
-    await pool.query(`CREATE FUNCTION proof_race_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$`);
-    try {
-      await pool.query(`CREATE TRIGGER proof_race_fail BEFORE INSERT OR UPDATE ON "${table}" FOR EACH ROW WHEN (${condition}) EXECUTE FUNCTION proof_race_fail()`);
-      await run();
-    } finally {
-      await pool.query("DROP FUNCTION proof_race_fail() CASCADE");
-    }
-  }
   /** Runs with this process's clock moved, as on another machine; the database keeps its own. */
   async function withClock(offsetMs: number, run: () => Promise<unknown>) {
     const RealDate = Date;
@@ -115,8 +84,7 @@ async function main() {
         const refused = await overtake(account.id, await confirmation(account.email), () => begin(account));
         assert.deepEqual(await answer(refused), refusal);
         assert.deepEqual(await linked(account.id), ["credential"]);
-        // The one session is the owner's, from the confirmation itself.
-        assert.equal(await sessions(account.id), 1);
+        assert.equal(await sessions(account.id), 0);
       });
     }
     await check("a password sign-in overtaken by a reset leaves no session", async () => {
@@ -134,7 +102,7 @@ async function main() {
         const late = await behind("LOCK TABLE verification IN SHARE MODE", [], prove, () => begin(account));
         assert.deepEqual(await answer(late), refusal);
         assert.deepEqual(await linked(account.id), ["credential"]);
-        assert.equal(await sessions(account.id), 1);
+        assert.equal(await sessions(account.id), 0);
       });
     }
     await check("a link through the provider's page begun before the proof attaches nothing", async () => {
@@ -155,9 +123,30 @@ async function main() {
         assert.equal(landed.pathname, "/failed");
         assert.deepEqual(landed.searchParams.getAll("error"), ["oauth", "SIGN_IN_AGAIN"]);
         assert.deepEqual(await linked(account.id), ["credential"]);
-        assert.equal(await sessions(account.id), 1);
+        assert.equal(await sessions(account.id), 0);
       });
     }
+    await check("a Google account linked across a confirmation is deleted again and its grant given back", async () => {
+      const seen = await watchWithdrawals(server);
+      try {
+        const account = await squat();
+        const subject = randomUUID();
+        seen.begin(subject);
+        const begun = await start("/link-social", "google", { errorCallbackURL: `${ORIGIN}/failed?error=oauth` }, account.token);
+        const landed = new URL(await overtake(account.id, await confirmation(account.email),
+          () => server.comeBack("google", idToken("google", { email: account.email, email_verified: true }, subject), begun)));
+        assert.deepEqual(landed.searchParams.getAll("error"), ["oauth", "SIGN_IN_AGAIN"]);
+        assert.deepEqual(await linked(account.id), ["credential"]);
+        // The grant Google had just issued, withdrawn after its row was deleted
+        // again. The Microsoft account the proof removed reports too, and has
+        // nothing to withdraw.
+        const { outcome, reason } = await seen.next("provider_access.withdrawal", ({ provider }) => provider === "google");
+        assert.deepEqual([outcome, reason], ["withdrawn", "accounts_removed"]);
+        assert.deepEqual(seen.revoked, [{ token: "refresh", rowsLeft: 0 }]);
+      } finally {
+        seen.stop();
+      }
+    });
     await check("a proof on an instance whose clock is ahead does not refuse later sign-ins", async () => {
       const account = await squat();
       const prove = await confirmation(account.email);
@@ -226,7 +215,7 @@ async function main() {
     });
   } finally {
     await cleanUp();
-    await pool.end();
+    await close();
   }
   finish("proof race");
 }

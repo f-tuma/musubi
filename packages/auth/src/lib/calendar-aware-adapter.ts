@@ -1,4 +1,5 @@
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { refuseUnfinished } from "./unfinished-account";
 import { db, schema, deleteUserWithCalendarRevisions } from "@musubi/db";
 
 /** Intercept SQL deletion, not Better Auth's internal adapter: its before/after
@@ -9,6 +10,15 @@ export const calendarAwareAdapter: ReturnType<typeof drizzleAdapter> = (options)
   const adapter = drizzleAdapter(db, { provider: "pg", schema })(options);
   return {
     ...adapter,
+    // Every way to use a session reads it here, together with its user.
+    async findOne<T>(input: Parameters<typeof adapter.findOne>[0]) {
+      const row = await adapter.findOne<T>(input);
+      if (input.model === "session") {
+        const owner = (row as { user?: { homeServer?: string | null } } | null)?.user;
+        refuseUnfinished(owner?.homeServer != null);
+      }
+      return row;
+    },
     async delete(input) {
       if (input.model !== "user") return adapter.delete(input);
       const [predicate] = input.where;

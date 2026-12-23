@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import type { Request, Response as PageResponse } from "express";
 import { eq, inArray } from "drizzle-orm";
-import { handlerEmailVerifiedPage } from "./pages";
 import { ORIGIN, checks, setUp } from "./social_account.fixture";
 
 // Two sign-ups with one address before anybody proved it: either may be the
@@ -18,7 +17,8 @@ const LANDING_ENDED = "/email-verified?password=ended";
 async function main() {
   const server = await setUp();
   const { newAddress, findUser, send, post, sessions, cleanUp, mails, mailTo, linkIn, db, tables: t } = server;
-  const { deleteUserWithCalendarRevisions } = await import("@musubi/db");
+  const { deleteUserWithCalendarRevisions, noteSecondSignUp } = await import("@musubi/db");
+  const { handlerEmailVerifiedPage } = await import("./pages");
   const { check, finish } = checks();
 
   const signIn = async (email: string, password: string) => (await post("/sign-in/email", { email, password })).status;
@@ -37,11 +37,8 @@ async function main() {
   async function confirm(email: string, callbackURL?: string) {
     await post("/send-verification-email", { email, callbackURL });
     const link = linkIn(mailTo(email, /Confirm your email/).html, "/verify-email");
-    const cookies = new Map<string, string>();
-    const response = await send(link.pathname + link.search, { cookies });
+    const response = await send(link.pathname + link.search);
     assert.equal(response.status, 302);
-    const session = await (await send("/api/auth/get-session", { cookies })).json() as { user: { email: string } } | null;
-    assert.equal(session?.user.email, email, "the confirmation did not sign the person in");
     return response.headers.get("location");
   }
   async function confirmByCode(email: string) {
@@ -68,7 +65,7 @@ async function main() {
       const { email, id } = await first();
       await again(email);
       assert.equal(await confirm(email), LANDING_ENDED);
-      assert.equal(await sessions(id), 1);
+      assert.equal(await sessions(id), 0);
       assert.deepEqual([await signIn(email, FIRST_PASSWORD), await signIn(email, SECOND_PASSWORD)], [401, 401]);
       await reset(email);
       assert.deepEqual([await signIn(email, FIRST_PASSWORD), await signIn(email, RESET_PASSWORD)], [401, 200]);
@@ -119,8 +116,10 @@ async function main() {
       const account = await first();
       await change(account.id, { emailVerified: true });
       assert.deepEqual(await again(account.email), []);
-      await change(account.id, { emailVerified: false, isExternal: true });
-      assert.deepEqual(await again(account.email), []);
+      // A sign-up cannot reach a member's generated address, so the note is asked for directly.
+      await change(account.id, { emailVerified: false, isExternal: true, email: `${account.id}@federated.invalid` });
+      assert.equal(await noteSecondSignUp(account.id, { otherPassword: true, mail: true }), null);
+      assert.deepEqual(await notes({ id: account.id, email: `${account.id}@federated.invalid` }), []);
       assert.deepEqual(await notes(account), []);
     });
     await check("the mailbox is told at most once an hour", async () => {
@@ -168,8 +167,8 @@ async function main() {
       };
       const [worked, ended, failed] = [open({}), open({ password: "ended" }), open({ error: "INVALID_TOKEN" })];
       assert.equal(worked.status, 200);
-      assert.match(worked.html, /<h1>Email confirmed<\/h1>/);
-      assert.doesNotMatch(worked.html, /password/i);
+      assert.match(worked.html, /<h1>Email confirmed<\/h1>[^]*Open Musubi to continue/);
+      assert.doesNotMatch(worked.html, /password|signed in/i);
       assert.equal(ended.status, 200);
       assert.match(ended.html, /<h1>Email confirmed<\/h1>[^]*neither password works now[^]*Forgot password/);
       assert.equal(failed.status, 400);

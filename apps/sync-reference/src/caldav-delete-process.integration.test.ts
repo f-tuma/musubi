@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -125,6 +126,6 @@ async function main() {
       const op = await cli("admit-caldav-delete", { bindingId, expectedRevision: 1, commandId: randomUUID(), operationId }); assert.equal(op.provider, "caldav"); assert.equal((await cli("show", { operationId })).acceptedUid, uid);
     });
     console.log("Reference CalDAV independent process/HTTP/PostgreSQL proof: PASS");
-  } finally { for (const child of children) child.kill("SIGKILL"); await Promise.all([...children].map(child => once(child, "exit").catch(() => {}))); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } }
+  } finally { for (const child of children) child.kill("SIGKILL"); await Promise.all([...children].map(child => once(child, "exit").catch(() => {}))); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } }
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

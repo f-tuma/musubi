@@ -14,8 +14,10 @@ import {
   deleteExpiredSessions,
   deleteExpiredProviderCooldowns,
   purgeDeletedEvents,
+  purgeEventMutations,
 } from "@musubi/db";
 import { migrateDatabase } from "@musubi/db/migrate";
+import { runMemberConversions } from "./member_conversions";
 import { toNodeHandler } from "better-auth/node";
 import express from "express";
 import { createJsonBodyParser } from "./middleware/json_body";
@@ -153,6 +155,7 @@ import { monitored, nonOverlapping } from "./scheduling";
 import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground } from "./sync/background";
 import { acquireApiSingletonLock } from "./singleton";
 import { trustPrivateProxies } from "./middleware/proxy";
+import { middlewareResponseHeaders } from "./middleware/response_headers";
 import { registerAccountDeletionWithdrawal } from "./provider_access";
 import { handlerStoreAppleAuthorization } from "./handlers/apple";
 
@@ -192,17 +195,7 @@ registerAccountDeletionWithdrawal();
 
 // ── Middleware ────────────────────────────────────────────────────────────────
 
-// Baseline browser hardening belongs at the HTTP boundary. This deliberately
-// limits CSP to framing so existing inline boot scripts continue to work.
-app.use((_req, res, next) => {
-  res.set({
-    "Content-Security-Policy": "frame-ancestors 'none'",
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-  });
-  next();
-});
+app.use(middlewareResponseHeaders);
 
 // First so even parser/CORS failures are measured and receive a correlation id.
 app.use(middlewareMetrics);
@@ -594,7 +587,9 @@ async function cleanupExpired() {
     await deleteExpiredMemberTokens();
     await deleteExpiredSessions();
     await deleteExpiredProviderCooldowns();
-    await purgeDeletedEvents(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)); // tombstones > 30d
+    const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    await purgeDeletedEvents(monthAgo);
+    await purgeEventMutations(monthAgo);
     logger.debug("cleanup.completed", {
       durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
     });
@@ -732,6 +727,8 @@ async function start() {
       syncOperationProfileVersion: "sync-profile-v1",
     });
   });
+
+  void runMemberConversions();
 
   if (config.api.metricsPort > 0) {
     startMetricsServer(config.api.metricsPort);

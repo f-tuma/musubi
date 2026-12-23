@@ -6,6 +6,7 @@ import type { Event } from "@musubi/types";
 import { db } from "..";
 import { eventOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
+import { ownerIsConverted } from "./federation";
 
 export type EventOutboxIntent = Pick<
   typeof eventOutbox.$inferInsert,
@@ -38,6 +39,14 @@ export class DuplicateEventMutationError extends Error {
   }
 }
 
+export async function lockEventMutation(
+  tx: DbTransaction,
+  { actorID, mutationID }: { actorID: string; mutationID: string },
+) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(
+    ${JSON.stringify(["musubi:event-mutation", actorID, mutationID.toLowerCase()])}, 0))`);
+}
+
 /** Serializes explicitly keyed attempts before event locks, including creates
  * whose primary key would otherwise hide a duplicate behind a generic DB error. */
 export async function reserveEventMutation(
@@ -58,8 +67,7 @@ export async function reserveEventMutation(
     )
   )
     throw new Error("An event mutation must have one actor and identity.");
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(
-    ${JSON.stringify(["musubi:event-mutation", first.actorID, first.mutationID.toLowerCase()])}, 0))`);
+  await lockEventMutation(tx, first);
   for (const intent of selected) {
     const [existing] = await tx
       .select({ id: eventOutbox.id })
@@ -175,7 +183,7 @@ export function schedulableEventOutbox() {
   and (${eventOutbox.predecessorID} is null or exists (
     select 1 from event_outbox predecessor where predecessor.id = ${eventOutbox.predecessorID}
     and predecessor.status in ('completed', 'not-needed')
-  ))`;
+  )) and ${ownerIsConverted(eventOutbox.userID)}`;
 }
 /** Shared by claims and monitoring: waiting predecessors/active leases are not due. */
 export function eligibleEventOutbox() {

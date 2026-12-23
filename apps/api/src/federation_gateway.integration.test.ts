@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
+import { CLIENT_VERSION_HEADER, EXPECTED_USER_HEADER, PRODUCT_VERSION } from "@musubi/types";
 import { createServer, type IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -17,6 +17,7 @@ type Recorded = {
   body: string;
   cookie?: string;
   clientVersion?: string;
+  expectedUser?: string;
   mutationID?: string;
   method?: string;
   url?: string;
@@ -61,8 +62,8 @@ function proxyRequest(input: {
   return {
     body: input.body,
     get: (name: string) =>
-      name.toLowerCase() === "accept" ? "application/json" : name === CLIENT_VERSION_HEADER ? input.clientVersion ?? PRODUCT_VERSION : name.toLowerCase() === "idempotency-key" ? input.mutationID : undefined,
-    headers: { cookie: "musubi_session=home-secret" },
+      name.toLowerCase() === "accept" ? "application/json" : name === CLIENT_VERSION_HEADER ? input.clientVersion ?? PRODUCT_VERSION : name.toLowerCase() === "idempotency-key" ? input.mutationID : name.toLowerCase() === EXPECTED_USER_HEADER ? input.userId : undefined,
+    headers: { cookie: "musubi_session=home-secret", [EXPECTED_USER_HEADER]: input.userId },
     method: input.method ?? "GET",
     originalUrl: input.url,
     params: { connectionId: input.connectionId, rest: input.rest },
@@ -97,6 +98,7 @@ async function main() {
         body: Buffer.concat(chunks).toString(),
         cookie: req.headers.cookie,
         clientVersion: req.headers[CLIENT_VERSION_HEADER] as string | undefined,
+        expectedUser: req.headers[EXPECTED_USER_HEADER] as string | undefined,
         method: req.method,
         url: req.url,
       };
@@ -170,6 +172,7 @@ async function main() {
       assert.equal(recorded.method, "PUT");
       assert.equal(recorded.mutationID, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
       assert.equal(recorded.clientVersion, "0.1.10", "gateway forwards the caller's version, never substitutes its own");
+      assert.equal(recorded.expectedUser, undefined, "the home user means nothing to the peer");
       assert.equal(recorded.url, "/api/v1/events/e1/attendance");
       assert.equal(recorded.body, JSON.stringify({ attending: true }));
       assert.equal(result().statusCode, 200);

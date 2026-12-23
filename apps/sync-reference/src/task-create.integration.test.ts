@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -67,7 +68,7 @@ before(async () => {
   }
   oldRows = await rows(); oldOids = await oids(); await events.migrate();
 });
-after(async () => { await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } });
+after(async () => { await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } });
 
 test("CREATE migration retains all nine populated profiles, history/sidecars/epochs and28OIDs", async () => {
   assert.equal((oldOids as unknown[]).length, 28); await events.migrate(); await events.migrate(); assert.deepEqual(await rows(true), oldRows); assert.deepEqual(await oids(), oldOids);
