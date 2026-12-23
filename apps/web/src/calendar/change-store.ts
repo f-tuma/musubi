@@ -20,6 +20,14 @@ import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
 import { onSessionConfirmed } from "~/auth/session-signal";
 import { unsavedNews } from "./unsaved-news";
 
+/** Did a request fail without a word on whether its change was saved? */
+export function isUnanswered(error: unknown) {
+  if (error instanceof EventMutationError && error.code === SESSION_USER_CHANGED_CODE) return true;
+  if (error instanceof ApiResponseError || error instanceof TypeError || error instanceof DOMException) return true;
+  if (!(error instanceof ApiError || error instanceof EventMutationError) || error.status === undefined) return false;
+  return error.status >= 500 || [401, 408, 425, 429].includes(error.status);
+}
+
 /** Everything a render needs; replaced as a whole on every change. */
 export type ChangeSnapshot = Readonly<{
   /** Something the person must be told that is not about a change in `state`. */
@@ -60,6 +68,8 @@ export type Kind<K extends string, T extends Item> = Readonly<{
   name: K;
   prefix: readonly unknown[];
   reason: (error: unknown, op: Op) => string;
+  /** Puts back what was changed for a refused item, and says so in the reason. */
+  refused?: (op: Op, reason: string) => Promise<string>;
   /** Read again what a saved change may have altered. */
   refresh: () => void;
   withFields: (item: T, fields: Fields) => T;
@@ -203,6 +213,10 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       const duplicate = error instanceof EventMutationError && error.code === kind.duplicate;
       let answer = await failure(error, op, attempt);
       if (answer.type === "refused" && (op.attempts > 1 || duplicate)) answer = await readAgain(item, request, answer);
+      if (answer.type === "refused" && kind.refused) answer = await kind.refused(op, answer.reason).then(
+        (reason): Answer => ({ reason, type: "refused" }),
+        (): Answer => ({ type: "lost" }),
+      );
       if (answer.type === "conflicted" && !answer.current.fields) tellEditsWentToo(request);
       // A read that works would only restart a write that does not.
       if (answer.type !== "lost") kind.refresh();
@@ -245,10 +259,9 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     if (error instanceof ApiError && error.status === 404 && !op.creates) {
       return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
     }
-    if (error instanceof ApiResponseError || error instanceof TypeError || error instanceof DOMException) return { type: "lost" };
-    if (error instanceof ApiError || error instanceof EventMutationError) {
-      const { retryAt, status } = error;
-      if (status !== undefined && (status >= 500 || [401, 408, 425, 429].includes(status))) return { retryAt, type: "lost" };
+    if (isUnanswered(error)) {
+      const retryAt = error instanceof ApiError || error instanceof EventMutationError ? error.retryAt : undefined;
+      return { retryAt, type: "lost" };
     }
     return { reason: kind.reason(error, op), type: "refused" };
   }
@@ -350,6 +363,21 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     return latestRevision(id, revision);
   }
 
+  /** Resolves with a new item once the server has it, or with nothing when it was refused. */
+  function saved(id: string): Promise<T | undefined> {
+    return new Promise((resolve) => {
+      const check = () => {
+        const op = queue.getState().ops.find((item) => item.entity === id && item.creates);
+        if (!stopped && op && isActive(op) && op.state !== "accepted") return;
+        listeners.delete(check);
+        const item = stopped || (op && !isActive(op)) ? undefined : savedItem(id);
+        resolve(item?.revision === undefined ? undefined : item);
+      };
+      listeners.add(check);
+      check();
+    });
+  }
+
   /** For a write that only needs the item to exist on the server. */
   const created = (id: string) => sent(() => unsavedOf(id).filter((op) => op.creates));
 
@@ -414,6 +442,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       /** Send a refused change again, as a new one. */
       retry: ({ op }: Readonly<{ op: Op }>) => queue.dispatch({ id: op.id, type: "retry" }),
       created,
+      saved,
       settled,
       stop,
       subscribe(listener: () => void) {

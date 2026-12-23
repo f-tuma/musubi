@@ -2,10 +2,11 @@ import type { ReactNode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EventMutationError, type Event } from "@musubi/types";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { createEvent, linkEvent, updateEvent } from "~/api/resources";
-import { useEventMutations } from "./event-mutations";
+import { ApiError } from "~/api/http";
+import { SplitUnconfirmedError, useEventMutations } from "./event-mutations";
 import { getEventStore } from "./event-store";
 
 const federated = vi.hoisted((): unknown[] => []);
@@ -254,5 +255,57 @@ describe("a new event", () => {
     } finally {
       federated.length = 0;
     }
+  });
+});
+
+describe("a part taken out of a series on another server", () => {
+  const whole = "RRULE:FREQ=DAILY;COUNT=2";
+  const rule = `${whole}\nEXDATE:20260706T090000Z`;
+  const master = { ...event, end: new Date("2026-07-06T10:00:00Z"), recurrence: whole, start: new Date("2026-07-06T09:00:00Z") } as Event;
+  const part = { ...master, id: "part", recurrence: null, revision: undefined } as Event;
+  let held: Event;
+  let split: () => Promise<{ saved: Promise<unknown> }>;
+
+  beforeEach(() => {
+    federated.push({ accountId: "connection", id: "home", provider: "musubi" });
+    held = master;
+    vi.mocked(updateEvent).mockReset().mockImplementation(async (write) => {
+      held = { ...held, recurrence: (write as Event).recurrence, revision: held.revision! + 1 };
+      return held;
+    });
+    vi.mocked(createEvent).mockReset();
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
+    const { result } = renderHook(() => useEventMutations("user"), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    split = () => result.current.splitSeries({ master, part, rule });
+  });
+  afterEach(() => { federated.length = 0; });
+
+  it("is saved when both are", async () => {
+    vi.mocked(createEvent).mockResolvedValueOnce({ ...part, revision: 1 });
+    await act(async () => {
+      const { saved } = await split();
+      await expect(saved).resolves.toMatchObject({ master: { recurrence: rule, revision: 2 }, part: { id: "part", revision: 1 } });
+    });
+  });
+
+  it("goes back into the series when it is refused", async () => {
+    vi.mocked(createEvent).mockRejectedValueOnce(new ApiError("You can no longer edit this calendar.", 403));
+    await act(async () => expect(split()).rejects.toThrow(/The series is as it was\.$/));
+    expect(held).toMatchObject({ recurrence: whole, revision: 3 });
+  });
+
+  it("can be finished with the same event after a lost answer", async () => {
+    vi.mocked(createEvent).mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({ ...part, revision: 1 });
+    await act(async () => {
+      const { saved } = await split();
+      const error = await saved.catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(SplitUnconfirmedError);
+      expect(held.recurrence).toBe(rule);
+      await expect((error as SplitUnconfirmedError).again()).resolves.toMatchObject({ part: { id: "part" } });
+    });
+    expect(updateEvent).toHaveBeenCalledOnce();
+    expect(vi.mocked(createEvent).mock.calls.map(([sent]) => sent)).toEqual([part, part]);
   });
 });

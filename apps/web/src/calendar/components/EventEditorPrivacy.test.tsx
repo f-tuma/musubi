@@ -29,7 +29,7 @@ function workspace(current: Event | undefined, calendars = [calendar], pending =
 afterEach(() => { cleanup(); clearEventEditorBaseline(event.id); vi.clearAllMocks(); });
 
 function popover(current: Event, master: Event, calendars: Calendar[]) {
-  return <EventDetailsPopover calendar={calendars[0]} calendars={calendars} event={current} getEventMaster={() => master} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={vi.fn()} onRemoveEvent={vi.fn()} onRestoreEvent={vi.fn()} onSetAttendance={vi.fn()} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>;
+  return <EventDetailsPopover calendar={calendars[0]} calendars={calendars} event={current} getEventMaster={() => master} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={vi.fn()} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>;
 }
 
 describe("Google private editor refresh", () => {
