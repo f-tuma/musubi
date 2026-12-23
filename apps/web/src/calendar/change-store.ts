@@ -17,6 +17,7 @@ import { getServerOrigin } from "~/api/query-keys";
 import type { WriteAttempt } from "~/api/resources";
 import { serverChecksUser } from "~/api/user-check";
 import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
+import { onSessionConfirmed } from "~/auth/session-signal";
 import { unsavedNews } from "./unsaved-news";
 
 /** Everything a render needs; replaced as a whole on every change. */
@@ -297,11 +298,27 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
 
   // Coming back to the tab says nothing about a server that asked for time.
   const resume = () => {
-    if (queue.getState().paused) return;
-    if (document.visibilityState === "visible" && navigator.onLine) queue.dispatch({ type: "resume" });
+    if (!queue.getState().paused && navigator.onLine) queue.dispatch({ type: "resume" });
+  };
+  const resumeSeen = () => {
+    if (document.visibilityState === "visible") resume();
   };
   window.addEventListener("online", resume);
-  document.addEventListener("visibilitychange", resume);
+  document.addEventListener("visibilitychange", resumeSeen);
+
+  /** Sent once more because the session was confirmed right after a refusal. */
+  const askedAgain = new Set<string>();
+  // The person is signed in again. A server that says so and refuses the
+  // change all the same is not asked in a circle: once for each change, until
+  // a check got no answer in between.
+  const unsubscribeSession = onSessionConfirmed((owner, wasUnknown) => {
+    if (owner !== userId) return;
+    if (wasUnknown) askedAgain.clear();
+    const waiting = queue.getState().ops.filter((op) => op.state === "unanswered" && !askedAgain.has(op.key));
+    if (waiting.length === 0) return;
+    for (const { key } of waiting) askedAgain.add(key);
+    resume();
+  });
 
   /** Resolves when the server has these changes, rejects when it does not answer. */
   function sent(changes: () => Op[]): Promise<void> {
@@ -349,7 +366,8 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     unsubscribeQueue();
     unsubscribeCache();
     window.removeEventListener("online", resume);
-    document.removeEventListener("visibilitychange", resume);
+    document.removeEventListener("visibilitychange", resumeSeen);
+    unsubscribeSession();
     snapshot = idleSnapshot;
     queueMicrotask(() => {
       notifyListeners();

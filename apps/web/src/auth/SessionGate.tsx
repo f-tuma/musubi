@@ -11,6 +11,7 @@ import { stopChangeStores } from "~/calendar/change-stores";
 import { signOutAndReset } from "~/offline/sign-out";
 import { RouteState } from "~/components/route-state";
 import { AUTH_EXPIRED_EVENT, authClient } from "./auth-client";
+import { sessionConfirmed, sessionUnknown } from "./session-signal";
 import { useSessionUser } from "./use-session-user";
 
 export function SessionGate() {
@@ -42,18 +43,27 @@ export function SessionGate() {
           // Better Auth resolves HTTP failures with { data: null, error }.
           // Only an explicit 401 or a successful empty response confirms that
           // the session is gone; a failed check must not erase local state.
-          if (result.error && result.error.status !== 401) return;
+          if (result.error && result.error.status !== 401) return sessionUnknown();
           if (result.data) return session.refetch();
           unsaved.current += stopChangeStores(queryClient);
           return signOutAndReset({ queryClient });
         })
-        .catch(() => undefined)
+        .catch(sessionUnknown)
         .finally(() => router.invalidate());
     }
 
     window.addEventListener(AUTH_EXPIRED_EVENT, refreshSession);
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, refreshSession);
   }, [queryClient, router, session]);
+
+  // Every read of the session ends here, whether this tab, its focus, the
+  // network or a sign-in in another tab asked for it.
+  const confirmedUser = session.isRefetching || session.error ? undefined : session.data?.user.id;
+  const unanswered = !session.isRefetching && session.error && session.error.status !== 401;
+  useEffect(() => {
+    if (confirmedUser) sessionConfirmed(confirmedUser);
+    else if (unanswered) sessionUnknown();
+  }, [confirmedUser, unanswered]);
 
   useEffect(() => {
     if (

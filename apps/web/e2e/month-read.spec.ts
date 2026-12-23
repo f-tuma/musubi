@@ -356,6 +356,9 @@ async function expectNoAccessibilityViolations(page: Page) {
 	expect(results.violations).toEqual([]);
 }
 
+/** The one place that says which changes the server does not have yet. */
+const unsavedNews = (page: Page) => page.locator("[data-unsaved-changes]");
+
 function pragueTime(value: string) {
 	return new Intl.DateTimeFormat("en-GB", {
 		hour: "2-digit",
@@ -2474,9 +2477,15 @@ test("moves an event with the keyboard", async ({ page }) => {
 	const block = page.getByRole("button", { name: /Project check-in/ }).first();
 	await block.focus();
 
+	// The move is announced before it is sent, so the requests are waited for.
+	const sent = () => page.waitForRequest((request) =>
+		request.method() === "PATCH" && request.url().endsWith("/api/v1/events"));
+
 	// Alt+Down moves by one snap interval; the change is announced.
+	const move = sent();
 	await page.keyboard.press("Alt+ArrowDown");
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText("now ");
+	await move;
 	expect(writes).toHaveLength(1);
 	expect(
 		new Date(writes[0]!.end).getTime() - new Date(writes[0]!.start).getTime(),
@@ -2484,7 +2493,9 @@ test("moves an event with the keyboard", async ({ page }) => {
 
 	// Alt+Shift+Down lengthens it instead of moving it.
 	await block.focus();
+	const resize = sent();
 	await page.keyboard.press("Alt+Shift+ArrowDown");
+	await resize;
 	expect(writes).toHaveLength(2);
 	expect(writes[1]!.start).toBeUndefined(); // Resizing only patches the end.
 	expect(new Date(writes[1]!.end).getTime()).toBeGreaterThan(
@@ -6087,11 +6098,12 @@ for (const [scopeLabel, width] of [
 		await scope.getByRole("button", { name: scopeLabel, exact: true }).focus();
 		await page.keyboard.press("Enter");
 		await expect(scope).toHaveCount(0);
-		expect(writes.map((write) => write.method)).toEqual(
+		await expect.poll(() => writes.map((write) => write.method)).toEqual(
 			scopeLabel === "All events" ? ["PATCH"] : ["PATCH", "POST"],
 		);
 		const { scopeEdit, ...update } = writes[0]!.body;
-		expect(scopeEdit).toEqual({
+		// One request cannot stop halfway, so only a split names its other half.
+		expect(scopeEdit).toEqual(scopeLabel === "All events" ? undefined : {
 			updates: [update],
 			creates: writes.slice(1).map((write) => write.body),
 		});
@@ -6286,16 +6298,13 @@ test("edits a whole series without moving it onto one date", async ({
 	await expect(page.getByRole("status")).toContainText(
 		"Recurring series updated.",
 	);
+	const saved = await (await savedResponse).json();
 	expect(writes).toHaveLength(1);
 	expect(writes[0]!.patch).toEqual({ title: "Weekly retro" });
 	expect(writes[0]!.expectedRevision).toBe(1);
-	const { scopeEdit, ...update } = writes[0]!;
-	expect(scopeEdit).toEqual({ updates: [update], creates: [] });
 	// The master keeps its own first occurrence rather than jumping to the one
-	// that was edited.
-	expect(update.patch).not.toHaveProperty("start");
-	expect(update.patch).not.toHaveProperty("recurrence");
-	const saved = await (await savedResponse).json();
+	// that was edited: only the title is sent.
+	expect(Object.keys(writes[0]!).sort()).toEqual(["expectedRevision", "id", "patch"]);
 	expect(saved.recurrence).toBe(recurrence);
 	expect(saved.start).toContain("2026-07-06");
 	expect(saved.revision).toBe(2);
@@ -7915,10 +7924,14 @@ for (const code of ["provider-conflict", "committed-fallback", "401", "426", "ne
 			"2026-07-10T02:00:00+02:00",
 		);
 		await mockAuthenticatedReads(page, { ...events, events: [item] });
-		const requests: unknown[] = [];
+		const requests: Array<{ body: unknown; key: string | undefined }> = [];
+		let recovered = false;
 		await page.route("**/api/v1/events", async (route) => {
 			if (route.request().method() !== "PATCH") return route.fallback();
-			requests.push(route.request().postDataJSON());
+			requests.push({ body: route.request().postDataJSON(), key: route.request().headers()["idempotency-key"] });
+			// This server confirms the session after each 401, so the third request
+			// is the one that a confirmed session sends by itself.
+			if (recovered || (code === "401" && requests.length === 3)) return route.fallback();
 			if (code === "network") return route.abort("failed");
 			return respond(
 				route,
@@ -7945,20 +7958,46 @@ for (const code of ["provider-conflict", "committed-fallback", "401", "426", "ne
 		const title = page.getByRole("textbox", { name: "Event title" });
 		await title.fill("Keep delivery draft");
 		await title.press("Control+Enter");
-		await expect(page.getByRole("alert")).toBeVisible();
-		await expect(title).toHaveValue("Keep delivery draft");
-		expect(requests).toEqual([
-			{
-				id: item.id,
-				expectedRevision: 1,
-				patch: { title: "Keep delivery draft" },
-			},
-		]);
-		if (code === "provider-conflict" || code === "committed-fallback") {
-			await expect(page.getByRole("alert")).toContainText("Saved locally");
-			await title.press("Control+Enter");
+		// The editor closes at once. What was entered is on the calendar from now
+		// on, or in the review of what the server refused.
+		await expect(title).toHaveCount(0);
+		const entered = page.getByRole("button", { name: /Keep delivery draft/ });
+		const body = {
+			id: item.id,
+			expectedRevision: 1,
+			patch: { title: "Keep delivery draft" },
+		};
+		if (code === "426") {
+			await expect(unsavedNews(page)).toContainText("“Delivery draft” was not saved.");
+			await expect(entered).toHaveCount(0);
+			await page.getByRole("button", { exact: true, name: "Review" }).click();
+			const review = page.getByRole("dialog", { name: "Unsaved changes" });
+			await expect(review).toContainText("Keep delivery draft");
+			expect(requests.map((request) => request.body)).toEqual([body]);
+			recovered = true;
+			await review.getByRole("button", { name: "Try again: Delivery draft" }).click();
+			await expect(review).toHaveCount(0);
+			await expect(entered.first()).toBeVisible();
 			await expect.poll(() => requests.length).toBe(2);
-			expect(requests[1]).toEqual(requests[0]);
+			expect(requests[1]!.body).toEqual(body);
+		} else if (code === "provider-conflict") {
+			// The server has it and says what it holds, so nothing is sent again.
+			await expect(page.locator('[data-slot="toast-region"]')).toContainText("Saved locally");
+			await expect(entered.first()).toBeVisible();
+			await expect(unsavedNews(page)).toHaveText("");
+			expect(requests.map((request) => request.body)).toEqual([body]);
+		} else {
+			if (code !== "401") {
+				await expect(unsavedNews(page)).toHaveText("Waiting for the server. 1 change not saved yet.");
+				await expect(entered.first()).toBeVisible();
+				recovered = true;
+				await page.getByRole("button", { exact: true, name: "Try now" }).click();
+			}
+			await expect.poll(() => requests.length).toBe(3);
+			await expect(unsavedNews(page)).toHaveText("");
+			await expect(entered.first()).toBeVisible();
+			for (const request of requests) expect(request).toEqual({ body, key: requests[0]!.key });
+			expect(requests[0]!.key).toBeTruthy();
 		}
 	});
 }
@@ -8159,13 +8198,21 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
   await expectNoAccessibilityViolations(page);
   await page.screenshot({ path: testInfo.outputPath("known-time-editor.png"), fullPage: true });
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("alert")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Event title" })).toHaveValue("Saved civil draft");
-  await expect(page.getByLabel("Start time", { exact: true })).toHaveValue("03:00");
+  // The refused draft leaves the calendar whole: the title and the time.
+  await expect(unsavedNews(page)).toContainText("“Gap appointment” was not saved. Your calendar access changed.");
+  await expect(page.getByRole("button", { name: /Saved civil draft/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Unsaved changes" });
+  await expect(review).toContainText("Saved civil draft");
+  await expect(review).toContainText("03:00");
+  await expectNoAccessibilityViolations(page);
+  expect(writes).toHaveLength(1);
   enabled = true;
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Event updated.");
-  expect(writes).toHaveLength(2);
+  await review.getByRole("button", { name: "Try again: Gap appointment" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Saved civil draft/ })).toBeVisible();
+  await expect.poll(() => writes.length).toBe(2);
+  await expect(unsavedNews(page)).toHaveText("");
   expect(writes[1]).toEqual(writes[0]);
   expect(writes[0]).toMatchObject({ method: "PUT", body: { expectedRevision: 1, patch: { title: "Saved civil draft" }, time: { kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-03-29T03:00:00.000" } } });
 });
@@ -9993,7 +10040,9 @@ test("CalDAV task editor retires coalesced baseline and preserves explicit clear
   await page.screenshot({ path: testInfo.outputPath("caldav-task-retirement.png") });
   await page.getByRole("button", { name: "Save task", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Edit task" })).toHaveCount(0);
-  expect(writes).toEqual([expect.objectContaining({ patch: expect.objectContaining({ title: "Second permitted task", description: null }), expectedRevision: 6, expectedProviderReadRetiredGeneration: 2 })]);
+  // Only what the person changed is sent: the cleared notes, not the title that
+  // the task itself brought.
+  await expect.poll(() => writes).toEqual([{ patch: { description: null }, expectedRevision: 6, expectedProviderReadRetiredGeneration: 2 }]);
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -10110,8 +10159,11 @@ for (const confirmation of ["unavailable", "missing"] as const) {
       signOuts++;
       return respond(route, { success: true });
     });
+    const writes: Array<{ body: unknown; key: string | undefined }> = [];
     await page.route("**/api/v1/events", route => {
-      if (route.request().method() !== "PATCH" || recovered) return route.fallback();
+      if (route.request().method() !== "PATCH") return route.fallback();
+      writes.push({ body: route.request().postDataJSON(), key: route.request().headers()["idempotency-key"] });
+      if (recovered) return route.fallback();
       checking = true;
       return respond(route, { error: "Unauthorized", message: "Sign in required" }, 401);
     });
@@ -10125,12 +10177,23 @@ for (const confirmation of ["unavailable", "missing"] as const) {
     await checked;
     await expect.poll(() => checks).toBeGreaterThan(0);
     if (confirmation === "unavailable") {
-      await expect(page.getByRole("alert")).toContainText("Sign in required");
-      await expect(title).toHaveValue("Keep my draft");
-      // A subsequent real editor interaction must still work after the failed
-      // check settles, rather than merely catching the frame before sign-out.
+      const draft = page.getByRole("button", { name: /Keep my draft/ });
+      await expect(unsavedNews(page)).toHaveText("Waiting for the server. 1 change not saved yet.");
+      await expect(draft).toBeVisible();
+      // The person signs in in another tab, which tells this one to read the
+      // session. That is enough: nobody presses "Try now", and nothing asks on
+      // a timer.
       recovered = true;
-      await title.press("Control+Enter");
+      const before = writes.length;
+      const other = await page.context().newPage();
+      await other.route("**/*", route => route.fulfill({ body: "<title>Other tab</title>", contentType: "text/html" }));
+      await other.goto("/app/login");
+      await other.evaluate(() => localStorage.setItem("better-auth.message",
+        JSON.stringify({ event: "session", data: { trigger: "signin" }, clientId: "other", timestamp: 1 })));
+      await expect.poll(() => writes.length).toBe(before + 1);
+      await expect(unsavedNews(page)).toHaveText("");
+      for (const write of writes) expect(write).toEqual(writes[0]);
+      await expect(draft).toBeVisible();
       await expect(title).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "My calendar" })).toBeVisible();
       expect(signOuts).toBe(0);
@@ -10398,7 +10461,9 @@ for (const width of [1280, 390]) {
     let releaseResponse: (() => void) | undefined;
     const other = { ...task, id: "kanban-other", title: "Existing card", status: "in-process" };
     await page.route("**/api/v1/tasks", route => respond(route, { tasks: [task, other] }));
+    const moves: Array<{ body: unknown; key: string | undefined }> = [];
     await page.route("**/api/v1/task-mutations/kanban-task", async route => {
+      moves.push({ body: route.request().postDataJSON(), key: route.request().headers()["idempotency-key"] });
       if (failMove) { await route.fulfill({ status: 500, body: "Failed" }); return; }
       await responseGate;
       expect(route.request().method()).toBe("PATCH");
@@ -10447,24 +10512,28 @@ for (const width of [1280, 390]) {
       await page.mouse.up();
       await expect(page.locator("[data-drag-preview]")).toHaveCount(0);
       expect(task.status).toBe("needs-action");
-      await expect(page.getByText("This task could not be updated. It is still unchanged — try again.")).toBeVisible();
-      await page.getByRole("button", { name: "Close task editor" }).click();
+      // The move stays where it was dropped, marked, and says that it waits.
+      const card = board.getByRole("region", { name: "In progress", exact: true }).locator('[data-task-id="kanban-task"]');
+      await expect(unsavedNews(page)).toHaveText("Waiting for the server. 1 change not saved yet.");
+      await expect(card).toHaveAttribute("aria-busy", "true");
       failMove = false;
       responseGate = new Promise<void>(resolve => { releaseResponse = resolve; });
-      await beginDrag();
-      await page.mouse.up();
-      await expect(page.locator("[data-drag-preview]")).toHaveCount(0);
-      await expect(board.getByRole("region", { name: "In progress", exact: true }).getByRole("button", { name: "Kanban review", exact: true })).toBeVisible();
+      const failed = moves.length;
+      await page.getByRole("button", { name: "Try now", exact: true }).click();
+      await expect.poll(() => moves.length).toBe(failed + 1);
+      expect(moves[0]!.key).toBeTruthy();
+      for (const move of moves) expect(move).toEqual(moves[0]);
+      await expect(card).toBeVisible();
       expect(task.status).toBe("needs-action"); // Server has not responded yet.
-      await expect(handle).toBeDisabled();
-      await expect(handle).toHaveAttribute("aria-busy", "true");
-      await expect(handle).toHaveAttribute("data-loading", "");
+      // Nothing else on the board waits with it.
+      await expect(handle).toBeEnabled();
       for (const action of await board.getByRole("button", { name: "Add task", exact: true }).all()) {
-        await expect(action).toBeDisabled();
-        await expect(action).toHaveCSS("opacity", "1");
+        await expect(action).toBeEnabled();
       }
       releaseResponse?.();
       await expect.poll(() => task.status).toBe("in-process");
+      await expect(unsavedNews(page)).toHaveText("");
+      await expect(card).not.toHaveAttribute("aria-busy", "true");
     } else {
       await board.getByRole("button", { name: "Kanban review", exact: true }).click();
       await page.getByRole("combobox", { name: "Task status", exact: true }).click();
