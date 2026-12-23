@@ -155,6 +155,28 @@ test("a failed child keeps its real exit code in the receipt and its redacted ou
   const fail = new ConformanceError("child-exit-failed"); fail.exitCode = 1; assert.equal(failedEntryResults(entry, fail, 1)[0].exitCode, 1);
   const forged = new ConformanceError("child-exit-failed"); forged.exitCode = "1; drop"; assert.equal(failedEntryResults(entry, forged, 1)[0].exitCode, null);
 });
+test("child output loses every printed form of a secret", async () => {
+  const { redactChildOutput } = await import("../../../scripts/sync-conformance.mjs");
+  const { inspect } = await import("node:util");
+  // The gate's own password is "postgres": another URL's secret must still go.
+  const gate = { DATABASE_URL: "postgres://postgres:postgres@127.0.0.1:5432/musubi" };
+  for (const other of ["postgresql://admin:other-secret@h/d", "postgres://other:secret-pass@db/x"])
+    assert.doesNotMatch(redactChildOutput(`connect ${other} failed`, [gate]), /other-secret|secret-pass|:\/\//, other);
+  // A password with a quote or backslash, printed inside JSON, once and twice.
+  const quoted = 'pa"ss\\wd', env = { REFERENCE_DATABASE_URL: `postgres://u:${encodeURIComponent(quoted)}@h/d` };
+  for (const printed of [quoted, JSON.stringify({ quoted }), JSON.stringify(JSON.stringify({ quoted }))])
+    assert.doesNotMatch(redactChildOutput(`x ${printed} y`, [env]), /pa\\*"ss|ss\\+wd/, printed);
+  // A password given as ?password=, printed on its own.
+  assert.equal(redactChildOutput("auth with q-secret-1 failed", [{ DATABASE_URL: "postgres://u@h/d?password=q-secret-1" }]), "auth with [password] failed");
+  // A malformed % in a password still redacts the raw value.
+  assert.equal(redactChildOutput("bad %zz-pass", [{ DATABASE_URL: "postgres://u:%zz-pass@h/d" }]), "bad [password]");
+  // The credential key as lower and upper case hex, base64, base64url and an inspected Buffer.
+  const key = "0123456789abcdef".repeat(4), bytes = Buffer.from(key, "hex"), keyEnv = { REFERENCE_CREDENTIAL_KEY: key };
+  for (const printed of [key, key.toUpperCase(), bytes.toString("base64"), bytes.toString("base64url"), inspect(bytes), inspect(Buffer.concat([bytes, bytes, bytes]))]) {
+    const output = redactChildOutput(`key=${printed};`, [keyEnv]);
+    assert.doesNotMatch(output, /0123|89ab|cdef|01 23|ASNF/i, printed); assert.match(output, /^key=\[(REFERENCE_CREDENTIAL_KEY|buffer)\];$/, output);
+  }
+});
 test("the node reporter keeps why a case failed, bounded, for the output file", async () => {
   const { default: report } = await import("./node-reporter.mjs");
   async function* events() {
@@ -165,4 +187,10 @@ test("the node reporter keeps why a case failed, bounded, for the output file", 
   const value = JSON.parse(line);
   assert.equal(value.failures, 1); assert.match(value.cases[0].error, /expected 0 sessions, got 1/);
   assert.equal(value.stderr, "warning: slow\n"); assert.ok(value.stdout.length + value.stderr.length <= 64_000);
+  // Errors share the bound with the output: 201 long failures stay within it.
+  async function* many() { for (let i = 0; i < 201; i++) yield { type: "test:fail", data: { name: `case ${i}`, details: { error: new Error("e".repeat(9_000)) } } }; yield { type: "test:stdout", data: { message: "x".repeat(70_000) } }; }
+  let big = ""; for await (const chunk of report(many())) big += chunk;
+  const bounded = JSON.parse(big), errors = bounded.cases.map(c => c.error);
+  assert.equal(bounded.failures, 201); assert.ok(errors.every(Boolean)); assert.match(errors.at(-1), /diagnostic limit reached/);
+  assert.ok(errors.filter(e => !/limit reached/.test(e)).join("").length + bounded.stdout.length + bounded.stderr.length <= 64_000);
 });

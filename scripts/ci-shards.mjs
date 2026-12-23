@@ -141,11 +141,14 @@ export function databaseTests(loadPackage = directory => readJson(join(root, dir
         const nested = /^run (test:[\w:-]+)$/.exec(leaf);
         if (nested) return expand(target, nested[1], [...ancestors, identity]);
       }
-      const source = /^(?:exec )?tsx (src\/[\w./-]+\.test\.ts)$/.exec(leaf)?.[1];
+      // Two runners only: tsx for TypeScript sources, node for plain ES modules.
+      const typescript = /^(?:exec )?tsx (src\/[\w./-]+\.test\.ts)$/.exec(leaf)?.[1];
+      const module = /^(?:exec )?node ((?:src|conformance)\/[\w./-]+\.test\.mjs)$/.exec(leaf)?.[1];
+      const source = typescript ?? module;
       if (!source || !Object.values(packages).includes(target)) {
         throw new Error(`Unsupported database test command: ${part}`);
       }
-      return [{ id: `${target}/${source}`, directory: target, source }];
+      return [{ id: `${target}/${source}`, directory: target, source, runner: typescript ? "tsx" : "node" }];
     });
   }
   return expand("", "test:db");
@@ -289,7 +292,7 @@ function main() {
   for (const item of selected) {
     console.log(`::group::${item.id}`);
     const start = performance.now();
-    const result = run(join(root, "node_modules/.bin/tsx"), [item.source], {
+    const result = run(item.runner === "node" ? process.execPath : join(root, "node_modules/.bin/tsx"), [item.source], {
       cwd: join(root, item.directory),
     });
     results.push({ id: item.id, durationMs: Math.round(performance.now() - start), exitCode: result.status ?? 1 });

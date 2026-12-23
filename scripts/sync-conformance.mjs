@@ -85,15 +85,30 @@ export function decodeModuleReport(output, entry) {
 // Keys whose values never leave the run: database URLs and the credential key.
 const SECRET_KEYS = ["REFERENCE_DATABASE_URL", "DATABASE_URL", "REFERENCE_CREDENTIAL_KEY"];
 /** Child output with every database URL, its password and the credential key removed. */
+// Every printed form of a secret: as is, JSON-escaped (once and inside a JSON
+// string printed again) and URL-encoded; a hex key also as upper and lower
+// case hex, base64 and base64url of its bytes.
+function secretForms(secret) {
+  const json = JSON.stringify(secret).slice(1, -1), forms = [secret, json, JSON.stringify(json).slice(1, -1), encodeURIComponent(secret)];
+  if (/^(?:[0-9a-f]{2})+$/i.test(secret)) { const bytes = Buffer.from(secret, "hex"); forms.push(secret.toLowerCase(), secret.toUpperCase(), bytes.toString("base64"), bytes.toString("base64url")); }
+  return forms;
+}
+function urlPasswords(value) {
+  let url; try { url = new URL(value); } catch { return []; /* A key, not a URL. */ }
+  const raw = [url.password, ...url.searchParams.getAll("password")], decoded = raw.map(secret => { try { return decodeURIComponent(secret); } catch { return secret; } });
+  return [...raw, ...decoded];
+}
+// Order matters: whole values first, then any database URL (before a short
+// password such as "postgres" can break its scheme), then bare passwords.
 export function redactChildOutput(text, environments) {
+  const replaceAll = (output, secrets, label) => { for (const secret of new Set(secrets)) if (secret && secret.length >= 4) output = output.split(secret).join(label); return output; };
   let output = String(text);
-  for (const env of environments) for (const key of SECRET_KEYS) {
-    const value = env?.[key]; if (typeof value !== "string" || value.length < 4) continue;
-    output = output.split(value).join(`[${key}]`);
-    let password = ""; try { password = new URL(value).password; } catch { /* A key, not a URL. */ }
-    for (const secret of new Set([password, password && decodeURIComponent(password)])) if (secret && secret.length >= 4) output = output.split(secret).join("[password]");
-  }
-  return output.replace(/\bpostgres(?:ql)?:\/\/[^\s"'<>]+/gi, "[database-url]");
+  const values = environments.flatMap(env => SECRET_KEYS.map(key => [key, env?.[key]])).filter(([, value]) => typeof value === "string" && value.length >= 4);
+  for (const [key, value] of values) output = replaceAll(output, secretForms(value), `[${key}]`);
+  output = output.replace(/<Buffer(?: [0-9a-f]{2})+(?: \.\.\. \d+ more bytes?)?>/gi, "[buffer]");
+  output = output.replace(/\bpostgres(?:ql)?:\/\/[^\s"'<>]+/gi, "[database-url]");
+  for (const [, value] of values) output = replaceAll(output, urlPasswords(value).flatMap(secretForms), "[password]");
+  return output;
 }
 /** The child's output of a failed entry, redacted, in `<report>.output/`; the receipt names only the file. */
 async function retainChildOutput(reportPath, entry, child, environments) {

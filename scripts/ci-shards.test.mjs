@@ -149,13 +149,16 @@ test("expands nested root and workspace scripts without omitting a suite", () =>
       "test:db:one": "pnpm --filter @musubi/api exec tsx src/one.test.ts && pnpm --filter @musubi/db exec tsx src/two.test.ts",
     } },
     "apps/api": { scripts: { "test:extra": "tsx src/three.test.ts" } },
-    "apps/sync-reference": { scripts: { "test:db": "tsx src/store.integration.test.ts && tsx src/process.integration.test.ts" } },
+    "apps/sync-reference": { scripts: { "test:db": "node conformance/sessions.integration.test.mjs && tsx src/store.integration.test.ts && tsx src/process.integration.test.ts" } },
   };
-  assert.deepEqual(databaseTests(directory => manifests[directory]).map(item => item.id), [
+  const inventory = databaseTests(directory => manifests[directory]);
+  assert.deepEqual(inventory.map(item => item.id), [
     "apps/api/src/one.test.ts", "packages/db/src/two.test.ts", "apps/api/src/three.test.ts",
+    "apps/sync-reference/conformance/sessions.integration.test.mjs",
     "apps/sync-reference/src/store.integration.test.ts", "apps/sync-reference/src/process.integration.test.ts",
   ]);
-  for (const command of ["echo ignored", "pnpm test:missing", "pnpm test:db"]) {
+  assert.deepEqual(inventory.map(item => item.runner), ["tsx", "tsx", "tsx", "node", "tsx", "tsx"]);
+  for (const command of ["echo ignored", "pnpm test:missing", "pnpm test:db", "node src/one.test.ts", "node --import x conformance/a.test.mjs", "node ../a.test.mjs"]) {
     assert.throws(() => databaseTests(() => ({ scripts: { "test:db": command } })));
   }
 });
