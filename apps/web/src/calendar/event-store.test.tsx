@@ -443,6 +443,40 @@ describe("asking again", () => {
     expect(new Set(calls.map(({ args }) => (args[2] as { key: string }).key)).size).toBe(1);
   });
 
+  it.each([
+    ["was lost and is back", true, 5],
+    ["only says that it is there", false, 4],
+  ])("ends a long pause within 2 s only when the network %s", async (_name, wasLost, sent) => {
+    vi.useFakeTimers();
+    await losing();
+    for (let turn = 2; turn < 4; turn += 1) {
+      await read([saved]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      calls[turn]!.reject(lost);
+      await settle();
+    }
+    // The third pause is 8 s at least.
+    if (wasLost) window.dispatchEvent(new window.Event("offline"));
+    window.dispatchEvent(new window.Event("online"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toHaveLength(sent);
+  });
+
+  it("waits for as long as the server asks when it does not say whose session it is", async () => {
+    vi.useFakeTimers();
+    vi.mocked(serverChecksUser).mockReturnValue(false);
+    vi.mocked(checkSessionOwner).mockRejectedValue(new ApiError("Try later.", 429, undefined, undefined, undefined, Date.now() + 60_000));
+    store.update(rename("Planning"));
+    await settle();
+    expect(checkSessionOwner).toHaveBeenCalledOnce();
+    vi.mocked(checkSessionOwner).mockResolvedValue(true);
+    await read([saved]);
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect([vi.mocked(checkSessionOwner).mock.calls.length, calls.length]).toEqual([1, 0]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(1);
+  });
+
   it("starts the pauses anew when the person asks", async () => {
     vi.useFakeTimers();
     await losing();

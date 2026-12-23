@@ -1,4 +1,4 @@
-import { retryDelay } from "./retry";
+import { RECONNECT_INTERVAL_MS, reconnectDelay, retryDelay } from "./retry";
 
 /**
  * What the person sees = the newest server document + their unconfirmed
@@ -52,6 +52,8 @@ export type Op = Readonly<{
   rebases: number;
   /** Edits that never were saved and that this delete took off the list. */
   replaced: readonly Op[];
+  /** The time the server named to come back; only the person may ask before it. */
+  retryAt: number;
   /** The server gave a sign of life before `notBefore`: send it then. */
   signalled: boolean;
   since: number;
@@ -66,6 +68,8 @@ export type State = Readonly<{
   ops: readonly Op[];
   /** The server asked for a pause; nothing is sent until `resume`. */
   paused: boolean;
+  /** When a network that came back last started the pauses anew. */
+  reconnectedAt: number | null;
 }>;
 
 export type Event =
@@ -79,9 +83,13 @@ export type Event =
   | Readonly<{ key: string; reason: string; type: "refused" }>
   /** No answer. `retryAt` is set when the server named a time to come back. */
   | Readonly<{ key: string; retryAt?: number; type: "lost" }>
-  /** The person asked, or signed in again: send now and start the pauses anew. */
+  /** The person asked: send now, whatever time the server named, and start the pauses anew. */
   | Readonly<{ type: "resume" }>
-  /** The network, the app or the server came back: send what has rested long enough. */
+  /** The session was confirmed: start the pauses anew, but keep to the time the server named. */
+  | Readonly<{ type: "confirmed" }>
+  /** The network was really lost and is back: the same after a short rest. */
+  | Readonly<{ type: "reconnected" }>
+  /** The app or the server came back: send what has rested long enough. */
   | Readonly<{ type: "signal" }>
   /** The time of a `wake` effect has come. */
   | Readonly<{ type: "wake" }>
@@ -105,7 +113,7 @@ export type Ports = Readonly<{ key: () => string; now: () => number; random: () 
 /** `rejected` names why an event does not apply; the state is then unchanged. */
 export type Step = Readonly<{ effects: readonly Effect[]; rejected: string | null; state: State }>;
 
-export const emptyState: State = { documents: {}, ops: [], paused: false };
+export const emptyState: State = { documents: {}, ops: [], paused: false, reconnectedAt: null };
 
 const MAX_REBASES = 3;
 /** One repeat covers a dropped connection; more must wait for `resume`. */
@@ -163,7 +171,7 @@ export function reduce(state: State, event: Event, ports: Ports): Step {
   if (typeof next === "string") return { effects: [], rejected: next, state };
   const effects: Effect[] = [];
   if (event.type === "lost" && event.retryAt !== undefined) effects.push({ at: event.retryAt, type: "wake" });
-  if (event.type === "signal" || event.type === "wake") {
+  if (event.type !== "lost") {
     const times = next.paused ? [] : next.ops.filter(op => op.state === "unanswered" && op.signalled).map(op => op.notBefore);
     if (times.length) effects.push({ at: Math.min(...times), type: "wake" });
   }
@@ -191,6 +199,10 @@ function apply(state: State, event: Event, ports: Ports): State | string {
         ops: state.ops.map(op => op.state === "unanswered" ? { ...op, failures: 0, state: "queued" } : op),
         paused: false,
       };
+    case "confirmed":
+      return state.paused ? state : { ...state, ops: anew(state.ops, ports.now(), 0) };
+    case "reconnected":
+      return reconnected(state, ports);
     case "signal":
       return state.paused ? state : { ...state, ops: signalled(state.ops, true, ports.now()) };
     case "wake":
@@ -202,7 +214,7 @@ function apply(state: State, event: Event, ports: Ports): State | string {
   if (!(APPLIES[event.type] as readonly OpState[]).includes(op.state)) return `${event.type}: change is ${op.state}`;
   switch (event.type) {
     case "accepted":
-      return put({ ...state, ops: state.ops.map(rested) }, { ...op, acceptedRev: event.rev, state: "accepted" });
+      return put({ ...state, ops: rested(state.ops, ports.now()) }, { ...op, acceptedRev: event.rev, state: "accepted" });
     case "refused":
       return fail(state, op, "refused", event.reason);
     case "conflicted":
@@ -232,7 +244,8 @@ function lose(state: State, op: Op, retryAt: number | undefined, ports: Ports): 
   if (repeatsAtOnce && retryAt === undefined) return put(state, { ...op, state: "queued" });
   const failures = repeatsAtOnce ? op.failures : op.failures + 1;
   const earliest = repeatsAtOnce ? 0 : ports.now() + Math.ceil(retryDelay(failures, ports.random()));
-  const next = put(state, { ...op, failures, notBefore: Math.max(earliest, retryAt ?? 0), signalled: false, state: "unanswered" });
+  const named = retryAt ?? op.retryAt;
+  const next = put(state, { ...op, failures, notBefore: Math.max(earliest, named), retryAt: named, signalled: false, state: "unanswered" });
   return retryAt === undefined ? next : { ...next, paused: true };
 }
 
@@ -244,10 +257,28 @@ function signalled(ops: readonly Op[], all: boolean, now: number): readonly Op[]
   });
 }
 
-/** The server saves again, so no change has to rest any longer. */
-function rested(op: Op): Op {
-  if (op.state !== "unanswered") return op;
-  return { ...op, failures: 0, notBefore: 0, state: op.signalled ? "queued" : "unanswered" };
+/** The server saves again, so no change has to rest longer than the server asked. */
+function rested(ops: readonly Op[], now: number) {
+  return signalled(ops.map(op => op.state === "unanswered" ? { ...op, failures: 0, notBefore: op.retryAt } : op), false, now);
+}
+
+/** Start the pauses anew and send after `delay`, but not before the time the server named. */
+function anew(ops: readonly Op[], now: number, delay: number) {
+  const reset = ops.map(op => {
+    if (op.state === "unanswered") return { ...op, failures: 0, notBefore: Math.max(now + delay, op.retryAt) };
+    // It left before the network was lost, so its answer may be lost as well.
+    return op.state === "sending" ? { ...op, failures: 0 } : op;
+  });
+  return signalled(reset, true, now);
+}
+
+function reconnected(state: State, ports: Ports): State {
+  if (state.paused) return state;
+  const now = ports.now();
+  const again = state.reconnectedAt === null || now - state.reconnectedAt >= RECONNECT_INTERVAL_MS;
+  if (!again) return { ...state, ops: signalled(state.ops, true, now) };
+  if (!state.ops.some(op => op.state === "unanswered" || op.state === "sending")) return state;
+  return { ...state, ops: anew(state.ops, now, Math.ceil(reconnectDelay(ports.random()))), reconnectedAt: now };
 }
 
 function again(state: State, { entity, patch }: Op, ports: Ports) {
@@ -415,6 +446,7 @@ function created(state: State, entity: string, patch: Fields | null, was: Fields
     reason: null,
     rebases: 0,
     replaced: [],
+    retryAt: 0,
     signalled: false,
     since: ports.now(),
     state: "queued",

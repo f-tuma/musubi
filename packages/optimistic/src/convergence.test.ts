@@ -261,6 +261,8 @@ test(`${RUNS} generated orders end in the server's state and lose no edit`, () =
           () => world.choose(),
           () => world.dispatch({ type: "resume" }),
           () => world.dispatch({ type: "signal" }),
+          () => world.dispatch({ type: "confirmed" }),
+          () => world.dispatch({ type: "reconnected" }),
           () => world.dispatch({ type: "wake" }),
         ])();
         for (const op of world.state.ops) reached.add(op.state);
