@@ -4,6 +4,7 @@ import { getEventLifecycle, useEventsStore } from "@/store/useEventsStore";
 import { confirmedEvents } from "@/store/unconfirmedEvents";
 import {
   adoptLegacyReminderRules,
+  beforeReadingRules,
   storeReminderRules,
   syncScheduledReminders,
 } from "@/services/notifications";
@@ -181,10 +182,11 @@ export function refreshEventData(
     // ring at all, and a stale document would schedule the previous answer.
     // Best-effort — the cached rules stand in when the request fails.
     try {
+      const readAfter = beforeReadingRules();
       const reminders = await api.getReminders();
       if (!isCurrent()) return;
       if (reminders) {
-        await storeReminderRules(reminders);
+        await storeReminderRules(reminders, readAfter);
       } else {
         // null, not a throw: this server predates reminder rules. Fall back to
         // the one thing it does say, or the phone schedules nothing at all and

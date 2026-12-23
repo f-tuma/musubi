@@ -52,12 +52,13 @@ vi.mock("expo-notifications", () => ({
 }));
 const { db, sqlite } = await import("./db");
 const { notificationsTable } = await import("@/db/schema");
-const { cacheReplaceAllEvents, cacheUpsertEvents } =
+const { cacheGetReminders, cacheReplaceAllEvents, cacheUpsertEvents } =
   await import("./eventsCache");
 const {
   syncScheduledReminders,
   clearAllEventNotifications,
   cancelEventNotification,
+  beforeReadingRules,
   storeReminderRules,
   setReminderWriter,
   setEventReminderRule,
@@ -111,7 +112,7 @@ beforeEach(async () => {
   vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
   await cacheReplaceAllEvents([]);
   useEventsStore.getState().resetEvents();
-  await storeReminderRules(rules);
+  await storeReminderRules(rules, beforeReadingRules());
 });
 afterEach(async () => {
   await clearAllEventNotifications();
@@ -240,7 +241,7 @@ it("sign-out invalidates pending snapshots and cancels an in-flight OS write", a
   await Promise.all([sync, queued, cleared]);
   expect(await db.select().from(notificationsTable)).toEqual([]);
   expect(os.pending.size).toBe(0);
-  await storeReminderRules(rules);
+  await storeReminderRules(rules, beforeReadingRules());
   await syncScheduledReminders([{ ...series, recurrence: null }]);
   expect(os.pending.size).toBe(1);
 });
@@ -348,6 +349,55 @@ it("rings by the new rule for an event that is still there", async () => {
   ).toEqual(["2026-01-02T08:30:00.000Z", "2026-01-03T08:30:00.000Z"]);
 });
 
+it("keeps a rule set since the server was asked for its rules, and takes the rest of the answer", async () => {
+  const [old, own, elsewhere] = [20, 30, 60].map((minutesBefore) => ({ minutesBefore, allDay: null }));
+  await cacheReplaceAllEvents([series]);
+  useEventsStore.getState().loadEvents([series]);
+  setReminderWriter(async () => {});
+  const readAfter = beforeReadingRules();
+  await setEventReminderRule(series, own);
+  await setCalendarReminderRule("calendar", null);
+  await storeReminderRules({
+    ...rules,
+    calendars: { calendar: old, other: elsewhere },
+    events: { [series.id]: old, [other.id]: elsewhere },
+  }, readAfter);
+  const kept = {
+    ...rules,
+    calendars: { other: elsewhere },
+    events: { [series.id]: own, [other.id]: elsewhere },
+  };
+  expect(reminderRules()).toEqual(kept);
+  expect(await cacheGetReminders()).toEqual(kept);
+  await syncScheduledReminders([series]);
+  expect(
+    (await db.select().from(notificationsTable)).map((row) => row.triggerDate),
+  ).toEqual(["2026-01-02T08:30:00.000Z", "2026-01-03T08:30:00.000Z"]);
+  // An answer to a later question knows the rule, also when another device changed it.
+  const later = { ...rules, events: { [series.id]: elsewhere } };
+  await storeReminderRules(later, beforeReadingRules());
+  expect(reminderRules()).toEqual(later);
+});
+
+it("keeps a rule that was set before any rules were known", async () => {
+  await clearAllEventNotifications();
+  const own = { minutesBefore: 30, allDay: null };
+  setReminderWriter(async () => {});
+  const readAfter = beforeReadingRules();
+  await setEventReminderRule(series, own);
+  await storeReminderRules(rules, readAfter);
+  expect(reminderRules()?.events).toEqual({ [series.id]: own });
+});
+
+it("does not give the next person a rule that was set before the sign-out", async () => {
+  setReminderWriter(async () => {});
+  const readAfter = beforeReadingRules();
+  await setEventReminderRule(series, { minutesBefore: 30, allDay: null });
+  await clearAllEventNotifications();
+  await storeReminderRules(rules, readAfter);
+  expect(reminderRules()).toEqual(rules);
+});
+
 for (const scope of ["event", "calendar"] as const) {
   it(`ignores a ${scope} rule response from before sign-out`, async () => {
     let release!: () => void;
@@ -365,7 +415,7 @@ for (const scope of ["event", "calendar"] as const) {
             { minutesBefore: 30, allDay: null },
           );
     await clearAllEventNotifications();
-    await storeReminderRules(rules);
+    await storeReminderRules(rules, beforeReadingRules());
     release();
     await changed;
     expect(await db.select().from(notificationsTable)).toEqual([]);
@@ -379,7 +429,7 @@ it("form helpers retain the master override when a detached override is cleared"
   await storeReminderRules({
     ...rules,
     events: { [series.id]: masterRule, [detached.id]: ownRule },
-  });
+  }, beforeReadingRules());
   expect(effectiveReminderRule(detached)).toEqual(ownRule);
   expect(inheritedReminderRule(detached)).toEqual(masterRule);
   expect(inheritedReminderRule(series)).toEqual(rules.default);
@@ -403,7 +453,7 @@ it("does not restore cached rules after sign-out or overwrite a newer server ans
     expect(reminderRules()).toBeNull();
     const next = loadCachedReminderRules();
     const fresh = { ...rules, default: { minutesBefore: 60, allDay: null } };
-    await storeReminderRules(fresh);
+    await storeReminderRules(fresh, beforeReadingRules());
     release(rules);
     expect(await next).toEqual(fresh);
   } finally {

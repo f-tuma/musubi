@@ -174,10 +174,32 @@ export async function loadCachedReminderRules() {
   return rules;
 }
 
-/** The server's answer, from a refresh or an SSE `reminders_updated`. */
-export async function storeReminderRules(document: RemindersDocument) {
+/** The rules this phone set, each with its place in the order they were set in. */
+const ownRules = new Map<
+  string,
+  { at: number; id: string; rule: ReminderRule | null; scope: "calendars" | "events" }
+>();
+let ownRulesSet = 0;
+
+/** Take this before the server is asked for its rules, for `storeReminderRules`. */
+export function beforeReadingRules() {
+  return ownRulesSet;
+}
+
+/**
+ * The server's answer, from a refresh or an SSE `reminders_updated`.
+ *
+ * It may have been read before a rule that this phone set since `readAfter`,
+ * so those rules stay in front of it.
+ */
+export async function storeReminderRules(
+  document: RemindersDocument,
+  readAfter: number,
+) {
   rules = document;
-  await cacheSetReminders(document).catch(() => undefined);
+  for (const { at, id, rule, scope } of ownRules.values())
+    if (at > readAfter) rules = withRule(rules, scope, id, rule);
+  await cacheSetReminders(rules).catch(() => undefined);
 }
 
 export function reminderRules() {
@@ -233,16 +255,26 @@ export function setReminderWriter(writer: ReminderWriter) {
   writeRemoteRule = writer;
 }
 
+function withRule(
+  document: RemindersDocument,
+  scope: "calendars" | "events",
+  id: string,
+  rule: ReminderRule | null,
+): RemindersDocument {
+  const branch = { ...document[scope] };
+  if (rule) branch[id] = rule;
+  else delete branch[id];
+  return { ...document, [scope]: branch };
+}
+
 function applyLocally(
   scope: "calendars" | "events",
   id: string,
   rule: ReminderRule | null,
 ) {
+  ownRules.set(`${scope}/${id}`, { at: ++ownRulesSet, id, rule, scope });
   if (!rules) return;
-  const branch = { ...rules[scope] };
-  if (rule) branch[id] = rule;
-  else delete branch[id];
-  rules = { ...rules, [scope]: branch };
+  rules = withRule(rules, scope, id, rule);
   void cacheSetReminders(rules).catch(() => undefined);
 }
 
@@ -591,6 +623,7 @@ export function cancelEventNotification(eventID: string) {
 export function clearAllEventNotifications(options: { requireCancellation?: boolean } = {}) {
   reminderGeneration++;
   rules = null;
+  ownRules.clear();
   return serializeReminders(async () => {
     if (options.requireCancellation) {
       // Auth-storage upgrades must stay closed until the previous account's

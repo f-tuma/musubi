@@ -11,6 +11,7 @@ const cache = vi.hoisted(() => ({
   getLastSync: vi.fn(async () => null),
   setLastSync: vi.fn(async () => {}),
 }));
+const ownRules = vi.hoisted(() => ({ set: 0, store: vi.fn(async () => {}) }));
 vi.mock("@/services/eventsCache", () => cache);
 vi.mock("@/services/api", () => ({ useApi: vi.fn() }));
 vi.mock("@/services/federation", () => ({
@@ -18,8 +19,9 @@ vi.mock("@/services/federation", () => ({
 }));
 vi.mock("@/services/notifications", () => ({
   adoptLegacyReminderRules: vi.fn(async () => {}),
+  beforeReadingRules: () => ownRules.set,
   cancelEventNotification: vi.fn(async () => {}),
-  storeReminderRules: vi.fn(async () => {}),
+  storeReminderRules: ownRules.store,
   syncScheduledReminders: vi.fn(async () => {}),
 }));
 vi.mock("@/services/settingsSync", () => ({ refreshSettingsDocument: vi.fn(async () => {}) }));
@@ -80,4 +82,11 @@ it("sends what waited for the server once a refresh has reached it, and not afte
   expect(noteServerTime).toHaveBeenCalledExactlyOnceWith("2026-09-01T00:00:00Z");
   expect(noteServerTime.mock.invocationCallOrder[0]).toBeLessThan(ready.mock.invocationCallOrder[0]);
   expect(ready).toHaveBeenCalledExactlyOnceWith(api);
+});
+
+it("counts a reminder set while the server is asked for its rules as newer than the answer", async () => {
+  const rules = { calendars: {}, default: { allDay: null, minutesBefore: 10 }, events: {} };
+  ownRules.set = 1;
+  await refreshEventData({ ...(api as object), getReminders: async () => { ownRules.set = 2; return rules; } } as never, { full: true });
+  expect(ownRules.store).toHaveBeenCalledExactlyOnceWith(rules, 1);
 });

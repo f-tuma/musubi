@@ -154,6 +154,7 @@ vi.mock("@/services/federation", () => ({
 }));
 vi.mock("@/services/notifications", () => ({
   setReminderWriter: vi.fn(),
+  beforeReadingRules: vi.fn(),
   storeReminderRules: vi.fn(),
   adoptLegacyReminderRules: vi.fn(),
   setEventReminderRule: mocks.reminder,
