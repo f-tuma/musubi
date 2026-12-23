@@ -214,6 +214,49 @@ it("sends nothing after the changes end, and takes no late answer", async () => 
   expect([store().events, vi.mocked(cacheUpsertEvents).mock.calls]).toEqual([[], []]);
 });
 
+it("asks once before it deletes an event that somebody changed after it was opened", async () => {
+  server.change(saved.id, { title: "Theirs" });
+  await refresh();
+  expect(await outcome(removeEvent(saved, api))).toBe("Changed elsewhere before it was deleted. Delete again to remove it anyway.");
+  expect([server.seen, shown()]).toEqual([[], ["Theirs"]]);
+  expect(await outcome(removeEvent(saved, api))).toBe("saved");
+  await idle();
+  expect([server.rows.size, shown(), failed()]).toEqual([0, [], []]);
+});
+
+it("keeps an event on the screen until the server answers when it may only leave some of its calendars", async () => {
+  const other = { ...calendar, id: "00000000-0000-4000-8000-000000000009", role: "viewer" as const };
+  useCalendarsStore.setState({ calendars: [calendar, other] });
+  const shared = { ...saved, calendars: [calendar.id, other.id] };
+  store().loadEvents([shared]);
+  const gate = held();
+  server.next = [gate.fault];
+  const removed = outcome(removeEvent(shared, api));
+  await vi.waitFor(() => expect(server.seen).toHaveLength(1));
+  expect([shown(), unsavedChanges().count]).toEqual([["Saved"], 0]);
+  gate.release();
+  expect(await removed).toBe("saved");
+  expect(shown()).toEqual([]);
+});
+
+it("finds a new event on a server without keys that saved it, lost the answer and refuses the repeat", async () => {
+  server.remembersKeys = false;
+  server.next = [lostAfter, refuse(400, { message: "It exists already." })];
+  expect(await outcome(addEvent(fresh, api))).toBe("saved");
+  expect([server.writes, server.seen.length, confirmed(), failed()]).toEqual([1, 2, ["New", "Saved"], []]);
+});
+
+it.each([409, 502])("asks again with the same key when the server saved an event but does not say what it saved (%i)", async (status) => {
+  const saysNothing = (run: () => unknown) => { run(); return refuse(status, { code: "provider-unavailable", localCommitted: true })(); };
+  server.next = [saysNothing, saysNothing];
+  expect(await outcome(edit({ title: "Mine" }))).toContain("not saved yet");
+  expect([waiting(), failed()]).toEqual([1, []]);
+  resumeChanges();
+  await idle();
+  expect([server.writes, server.seen.length, new Set(server.seen.map(({ key }) => key)).size]).toEqual([1, 3, 1]);
+  expect([waiting(), failed(), confirmed()]).toEqual([0, [], ["Mine"]]);
+});
+
 it("keeps the draft when the event was saved but not delivered, and says so", async () => {
   const committed = { ...saved, revision: 2, title: "Mine" };
   server.next = [refuse(409, { code: "provider-conflict", current: JSON.parse(JSON.stringify(committed)), error: "Saved locally.", localCommitted: true })];

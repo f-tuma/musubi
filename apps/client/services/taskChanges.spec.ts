@@ -99,6 +99,12 @@ it("keeps a tap that conflicts with somebody else's in the list, and shows what 
   expect([server.rows.get(saved.id)!.priority, failed()]).toEqual([1, []]);
 });
 
+it("reads a task again that an older server calls changed without saying to what", async () => {
+  server.next = [() => { server.change(saved.id, { priority: 9 }); return refuse(409, { code: "task-source-changed", localCommitted: false })(); }];
+  expect(await outcome(changeTask(saved, { priority: 1 }, context))).toBe("Also changed elsewhere.");
+  expect([shown()[0].priority, failed()[0].op.state, server.seen.length]).toEqual([9, "conflict", 1]);
+});
+
 it("reads the task again when its key was used for another body", async () => {
   server.next = [() => { server.change(saved.id, { title: "Mine" }); return refuse(409, { code: "task-mutation-duplicate", localCommitted: false })(); }];
   expect(await outcome(edit({ title: "Mine" }))).toBe("saved");
