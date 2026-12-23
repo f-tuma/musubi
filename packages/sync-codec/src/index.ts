@@ -249,6 +249,21 @@ export function encodeTaskV1(providerValue: SyncCodecProvider, input: Task, patc
   return json({ serializer: { id: targetProvider + "-task", version: 1 }, admittedProjection: { data: projection }, nativePlan: { kind: "codec-data", data: plan } });
 }
 function canonicalRecurrence(value: string | null) { return value ? [...new Set(value.split("\n").filter(Boolean))].sort().join("\n") : null; }
+/** The property's dates in the anchor's type: a day keeps its calendar date, a
+ * date-time on a day takes the anchor's time and zone. A period is refused. */
+function retypedDates(property: ICAL.Property, anchor: ICAL.Property) {
+  const time = anchor.getFirstValue() as ICAL.Time, next = new ICAL.Property(property.name);
+  next.setValues((property.getValues() as unknown[]).map(value => {
+    if (!(value instanceof ICAL.Time)) return refuse();
+    if (time.isDate) return ICAL.Time.fromData({ year: value.year, month: value.month, day: value.day, isDate: true });
+    const moved = time.clone();
+    moved.year = value.year; moved.month = value.month; moved.day = value.day;
+    return moved;
+  }));
+  const tzid = anchor.getParameter("tzid");
+  if (!time.isDate && typeof tzid === "string") next.setParameter("tzid", tzid);
+  return next;
+}
 function applyCaldav(currentResource: string, plan: CaldavPropertyPlanV1, expected: "VEVENT" | "VTODO") {
   if (!parseNativeWritePlanV1({id:expected === "VEVENT" ? "caldav-personal-event" : "caldav-task",version:1}, "update", expected === "VEVENT" ? "event" : "task", plan)) refuse("invalid-native-plan");
   if (plan.planKind !== "caldav-properties" || plan.component !== expected || !plan.uid ||
@@ -282,6 +297,13 @@ function applyCaldav(currentResource: string, plan: CaldavPropertyPlanV1, expect
     }
   }
   const map = new Map([...names].map(name => [name, replacement.getAllProperties(name)]));
+  // A date-type flip of the anchor keeps the dates the plan leaves alone, in
+  // the new type: a resource never mixes a DATE anchor with DATE-TIME dates.
+  const anchorName = expected === "VEVENT" ? "dtstart" : master.hasProperty("dtstart") ? "dtstart" : "due";
+  const oldAnchor = master.getFirstPropertyValue(anchorName) as ICAL.Time | null, newAnchor = names.has(anchorName) ? replacement.getFirstProperty(anchorName) : null;
+  if (oldAnchor && newAnchor && oldAnchor.isDate !== (newAnchor.getFirstValue() as ICAL.Time).isDate) {
+    for (const name of ["rdate", "exdate"]) if (!names.has(name) && master.hasProperty(name)) map.set(name, master.getAllProperties(name).map(property => retypedDates(property, newAnchor)));
+  }
   return replaceComponentPropertiesV1(currentResource, components.indexOf(master), map, kind as "vevent" | "vtodo");
 }
 export function applyCaldavEventPlanV1(currentResource: string, plan: CaldavPropertyPlanV1): string { return applyCaldav(currentResource, plan, "VEVENT"); }

@@ -13,7 +13,7 @@ export class TaskDiscardError extends Error {
 /** A change the person may discard: refused by the home calendar, or in
  * conflict with it before anything was written. */
 export function discardableTaskChange(row: { status: string; errorCode: string | null; uncertain: boolean }) {
-  return !row.uncertain && (row.status === "blocked" && row.errorCode === "task-recurrence-projection-unsupported"
+  return !row.uncertain && (row.status === "blocked" && (row.errorCode === "task-recurrence-projection-unsupported" || row.errorCode === "task-unseen-dates")
     || row.status === "conflict" && row.errorCode === "task-provider-conflict");
 }
 

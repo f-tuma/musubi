@@ -1125,6 +1125,12 @@ export const taskOutbox = pgTable("task_outbox", {
     /** The row's address, ETag and projectionBaseline are the version the
      * task showed when the change was made, and its delivery base. */
     shownBase?: true;
+    /** The calendar's dates (recurrence lines) that refused this repetition
+     * edit: the edit was made without them and would remove them. */
+    unseenDates?: string;
+    /** The dates the person applied the edit for: delivery replaces exactly
+     * these and refuses again if the calendar holds others by then. */
+    replaceUnseenDates?: string;
   }>().notNull(),
   status: text("status").$type<"pending" | "attempting" | "completed" | "not-needed" | "conflict" | "not-written" | "unconfirmed" | "retry" | "blocked" | "cancelled">().notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),

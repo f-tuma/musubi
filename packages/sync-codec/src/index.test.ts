@@ -123,6 +123,16 @@ assert.equal(matchesPinnedProjectionV1(todoUpdate.serializer,"update",todoUpdate
 assert.equal(matchesPinnedProjectionV1(todoUpdate.serializer,"update",{...todoUpdate.admittedProjection.data,due:"2026-10-12T14:30:00.789Z"},todoUpdate.nativePlan.data),false);
 const todoPlan = restrictCaldavTaskPlanV1(todoUpdate.nativePlan.data as CaldavPropertyPlanV1, ["title"]);
 assert.equal(applyCaldavTaskPlanV1(todoOriginal, todoPlan), todoOriginal.replace("SUMMARY:Old task", "SUMMARY:Task"));
+// An all-day flip keeps dates the plan leaves alone, in the anchor's new type.
+const datedTodo = todoOriginal.replace("DUE;TZID=UTC:20261012T143000", "DUE:20261012T143000Z\r\nRDATE:20261018T143000Z,20261019T143000Z\r\nEXDATE:20261020T143000Z");
+const allDayTask = { ...task, start: null, completedAt: null, status: "needs-action" as const, percentComplete: 0, isAllDay: true, due: new Date("2026-10-12T00:00:00Z") };
+const flipped = encodeTaskV1("caldav", allDayTask, undefined, { ...context, action: "update", uid: "todo-uid" });
+const allDayResource = applyCaldavTaskPlanV1(datedTodo, restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"]));
+assert.match(allDayResource, /DUE;VALUE=DATE:20261012\r\nRDATE;VALUE=DATE:20261018,20261019\r\nEXDATE;VALUE=DATE:20261020\r\n/);
+const timed = encodeTaskV1("caldav", { ...allDayTask, isAllDay: false, due: new Date("2026-10-12T09:15:00Z") }, undefined, { ...context, action: "update", uid: "todo-uid" });
+assert.match(applyCaldavTaskPlanV1(allDayResource, restrictCaldavTaskPlanV1(timed.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+  /DUE:20261012T091500Z\r\nRDATE:20261018T091500Z,20261019T091500Z\r\nEXDATE:20261020T091500Z\r\n/);
+assert.throws(() => applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", "RDATE;VALUE=PERIOD:20261018T143000Z/PT1H"), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])));
 if (google.nativePlan.data.planKind === "json-body") assert.deepEqual(restrictJsonBodyPlanV1(google.nativePlan.data, ["summary"]).body, { summary: "Accepted" });
 
 // Strict semantic decoder rejects transport escape hatches and wrong provider/action/family.

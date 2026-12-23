@@ -79,6 +79,10 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     if (!read || !unknownDates || typeof dates !== "string" || dates === (unknownDates.target as { recurrence?: unknown }).recurrence
       || !unreadTaskDates(unknownDates.baseline as Record<string, unknown> | null, read.projection)) return read;
     datesSeen = dates;
+    // A repetition edit made without these dates would remove them: it waits
+    // until the person, shown them, applies it for exactly these dates.
+    if ((unknownDates.target as { recurrence?: unknown }).recurrence != null && row.payload.replaceUnseenDates !== dates)
+      throw new ProviderTaskWriteError("task-unseen-dates");
     return { ...read, projection: { ...read.projection, recurrence: null } };
   };
   const classifyError = (error: unknown) => error instanceof TaskOutboxPredecessorError
@@ -108,7 +112,7 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     const providerError = outcome.error, facts = outcome.facts;
     const code = providerError?.code ?? "task-write-failed";
     const retryableStatus = providerError?.providerStatus === 429 || providerError?.providerStatus === 408 || (providerError?.providerStatus ?? 0) >= 500;
-    const blocked = ["task-source-read-only", "task-conditional-write-unsupported", "task-recurrence-projection-unsupported", "task-projection-unavailable"].includes(code);
+    const blocked = ["task-source-read-only", "task-conditional-write-unsupported", "task-recurrence-projection-unsupported", "task-projection-unavailable", "task-unseen-dates"].includes(code);
     const resourceAuthFailure = providerError?.providerStatus === 401 && !facts.possibleDispatch;
     const definite = !!providerError && !retryableStatus && !resourceAuthFailure && (providerError.providerStatus != null && providerError.providerStatus < 500 || blocked || code === "task-provider-conflict");
     // Preserve the historical complete-writer-return boundary independently of
@@ -117,6 +121,7 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     const uncertain = row.reconciling || providerError?.outcome === "unconfirmed" || facts.possibleDispatch && !definiteRejection;
     const status = uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry";
     await finishTaskOutbox(row.id, token, status, code, { uncertain, resultRef: facts.resultRef ?? row.resultRef,
+      ...(code === "task-unseen-dates" && datesSeen !== null ? { unseenDates: datesSeen } : {}),
       ...(facts.acknowledgementProjection === undefined ? {} : { remoteSnapshot: facts.acknowledgementProjection }),
       nextAttemptAt: deliveryNextAttemptAt(row.attempts, providerError?.retryAfterMs) });
   };

@@ -1,4 +1,4 @@
-import { taskDeliveryLabel, taskDeliveryCanDiscard, taskDeliveryCanRetry, taskDeliveryDiscardDetail, taskDeliveryReason } from "@musubi/calendar";
+import { taskDeliveryLabel, taskDeliveryCanApply, taskDeliveryCanDiscard, taskDeliveryCanRetry, taskDeliveryDiscardDetail, taskDeliveryReason, taskDeliveryUnseenDetail } from "@musubi/calendar";
 import type { TaskDeliveryTarget } from "@musubi/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -12,7 +12,7 @@ import { InlineError } from "~/components/ui/inline-error";
 import { ItemGroup } from "~/components/ui/item";
 import { Row } from "~/components/ui/row";
 
-export { taskDeliveryLabel, taskDeliveryCanDiscard, taskDeliveryCanRetry } from "@musubi/calendar";
+export { taskDeliveryLabel, taskDeliveryCanApply, taskDeliveryCanDiscard, taskDeliveryCanRetry } from "@musubi/calendar";
 
 export function TaskDeliveryDialog({ taskId, userId, returnFocus, onClose, onOpenConnections }: {
   taskId: string; userId: string; returnFocus?: HTMLElement | null; onClose: () => void; onOpenConnections?: () => void;
@@ -42,13 +42,19 @@ export function TaskDeliveryDialog({ taskId, userId, returnFocus, onClose, onOpe
     finally { setPending(undefined); }
   }
   const targets = delivery.isError ? [] : delivery.data?.targets ?? [];
+  const discardButton = (target: TaskDeliveryTarget) => <Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void discard(target)}>Discard change</Button>;
+  const trailing = (target: TaskDeliveryTarget) => target.issue === "reconnect-required" && target.owned && onOpenConnections ? <Button size="compact" variant="secondary" disabled={!!pending} onClick={onOpenConnections}>Reconnect</Button>
+    : taskDeliveryCanApply(target) ? <div className="flex gap-2">{taskDeliveryCanDiscard(target) ? discardButton(target) : null}<Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void retry(target)}>Apply</Button></div>
+    : taskDeliveryCanDiscard(target) ? discardButton(target)
+    : taskDeliveryCanRetry(target) ? <Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void retry(target)}>Retry</Button> : undefined;
+  const detail = (target: TaskDeliveryTarget) => taskDeliveryCanApply(target) ? taskDeliveryUnseenDetail(target) : taskDeliveryCanDiscard(target) ? taskDeliveryDiscardDetail(target) : target.reason ? taskDeliveryReason[target.reason] : target.provider;
   return <Dialog open onOpenChange={open => { if (!open && !pending) onClose(); }}>
     <DialogContent closeLabel="Close task delivery" size="form" returnFocus={returnFocus} aria-busy={delivery.isFetching || !!pending} dismissOnOutsideInteraction={!pending} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }}>
       <DialogHeader><div className="flex items-center gap-2"><DialogTitle>Task delivery</DialogTitle><HelpTooltip label="About task delivery">The task is saved in Musubi. Each provider receives that revision independently. Unconfirmed creation stays visible until the provider result is verified.</HelpTooltip></div></DialogHeader>
       <DialogBody>
         {delivery.isError ? <InlineError actions={<Button size="compact" variant="secondary" onClick={() => void delivery.refetch()}>Retry</Button>}>Could not load task delivery.</InlineError> : null}
         {!targets.length && !delivery.isError ? <Empty title={delivery.isPending ? "Loading delivery" : "No provider deliveries"} /> : null}
-        {targets.length ? <ItemGroup>{targets.map(target => <Row key={target.operationId} label={target.calendarName ?? "Calendar"} detail={taskDeliveryCanDiscard(target) ? taskDeliveryDiscardDetail(target) : target.reason ? taskDeliveryReason[target.reason] : target.provider} value={taskDeliveryLabel[target.status]} trailing={target.issue === "reconnect-required" && target.owned && onOpenConnections ? <Button size="compact" variant="secondary" disabled={!!pending} onClick={onOpenConnections}>Reconnect</Button> : taskDeliveryCanDiscard(target) ? <Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void discard(target)}>Discard change</Button> : taskDeliveryCanRetry(target) ? <Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void retry(target)}>Retry</Button> : undefined} />)}</ItemGroup> : null}
+        {targets.length ? <ItemGroup>{targets.map(target => <Row key={target.operationId} label={target.calendarName ?? "Calendar"} detail={detail(target)} value={taskDeliveryLabel[target.status]} trailing={trailing(target)} />)}</ItemGroup> : null}
         {error ? <InlineError>{error}</InlineError> : null}
       </DialogBody>
       <DialogFooter><Button variant="ghost" loading={delivery.isFetching} disabled={!!pending} onClick={() => void delivery.refetch()}>Refresh</Button><Button className="ml-auto" variant="secondary" disabled={!!pending} onClick={onClose}>Close</Button></DialogFooter>

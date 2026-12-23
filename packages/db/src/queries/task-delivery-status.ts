@@ -17,10 +17,20 @@ function deliveryIssue(status: TaskDeliveryTarget["status"], code: string | null
   if (code?.includes("reconnect")) return "reconnect-required";
   if (code === "task-source-read-only" || code === "provider-write-denied") return "write-denied";
   if (code === "task-conditional-write-unsupported" || code === "task-recurrence-projection-unsupported") return "write-unsupported";
+  if (code === "task-unseen-dates") return null;
   if (code === "task-version-unavailable") return "permission-unknown";
   if (status === "cancelled" || code === "destination-unavailable" || code === "destination-disconnected") return "destination-unavailable";
   if (code === "task-projection-unavailable") return "recovery-unavailable";
   return "delivery-failed";
+}
+
+/** The dates of CalDAV recurrence lines (`RDATE:20261025T160000Z,…`) as ISO
+ * dates or UTC date-times; a value that is neither stays as written. */
+function datesOf(recurrence: string) {
+  return recurrence.split("\n").flatMap(line => line.slice(line.indexOf(":") + 1).split(",")).filter(Boolean).map(value => {
+    const date = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?$/.exec(value);
+    return !date ? value : date[4] === undefined ? `${date[1]}-${date[2]}-${date[3]}` : `${date[1]}-${date[2]}-${date[3]}T${date[4]}:${date[5]}:${date[6]}${date[7]}`;
+  });
 }
 
 /** A provider projection's keys (CalDAV, Google Tasks, Microsoft To Do) as
@@ -62,6 +72,7 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
           then waiting.payload->'providerProjection'->'edited' else '[]'::jsonb end) edited(key) on true
         where waiting.task_id = ${taskOutbox.taskID} and waiting.external_calendar_link_id = ${taskOutbox.externalCalendarLinkID}
           and waiting.status not in ('completed', 'not-needed', 'cancelled'))`,
+      unseenDates: sql<string | null>`${taskOutbox.payload}->>'unseenDates'`,
       secondary: sql<boolean>`coalesce(${taskOutbox.payload}->'task'->>'originCalendarID', ${taskOutbox.payload}->'task'->>'calendarID') is distinct from ${taskOutbox.calendarID}::text`,
     }).from(taskOutbox).leftJoin(externalCalendars, currentSource)
       .leftJoin(calendars, eq(calendars.id, externalCalendars.calendarID))
@@ -77,8 +88,9 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
     const blockers = new Map((await receipts(true)).map((row) => [row.targetID, row]));
     return { taskId: taskID, localRevision: task?.revision ?? null,
       targets: latest.map((last) => {
-        const { targetID: _targetID, errorCode, uncertain, secondary, patchKeys: _patchKeys, editedKeys: _editedKeys, ...display } = blockers.get(last.targetID) ?? last;
-        const refused = display.status === "blocked" && !uncertain && errorCode === "task-recurrence-projection-unsupported";
+        const { targetID: _targetID, errorCode, uncertain, secondary, patchKeys: _patchKeys, editedKeys: _editedKeys, unseenDates, ...display } = blockers.get(last.targetID) ?? last;
+        const unseen = display.status === "blocked" && !uncertain && errorCode === "task-unseen-dates" && unseenDates !== null;
+        const refused = unseen || display.status === "blocked" && !uncertain && errorCode === "task-recurrence-projection-unsupported";
         // The newest waiting change carries the whole task, so its difference
         // from what the calendar confirmed is everything a discard drops; of
         // that, the dialog names what the waiting changes edited, not a
@@ -89,8 +101,8 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
         const discardDrops = (refused || conflict) && !secondary && display.action !== "create"
           ? known ? [...new Set(keys.flatMap(key => deliveryField[key]!))] : null : undefined;
         return { ...display, issue: deliveryIssue(display.status, errorCode, uncertain),
-          reason: refused ? secondary ? "linked-recurrence-unsupported" as const : "recurrence-unsupported" as const : null,
-          ...(discardDrops !== undefined ? { discardDrops } : {}) };
+          reason: unseen ? "unseen-dates" as const : refused ? secondary ? "linked-recurrence-unsupported" as const : "recurrence-unsupported" as const : null,
+          ...(unseen && unseenDates !== null ? { unseenDates: datesOf(unseenDates) } : {}), ...(discardDrops !== undefined ? { discardDrops } : {}) };
       }).sort((a, b) => a.calendarId.localeCompare(b.calendarId)) };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
@@ -134,6 +146,9 @@ export async function requestTaskDeliveryRetry(userID: string, taskID: string, o
     const [member] = await tx.select({ id: calendarMembers.userID }).from(calendarMembers)
       .where(and(eq(calendarMembers.calendarID, row.calendarID), eq(calendarMembers.userID, userID),
         inArray(calendarMembers.role, ["owner", "editor"]))).for("share");
+    // Applying an edit refused for dates it was made without replaces exactly
+    // the dates the person was shown.
+    const apply = row.errorCode === "task-unseen-dates" && typeof row.payload.unseenDates === "string";
     if (!member || !await assertTaskOutboxSourceInTransaction(tx, row) || row.uncertain || row.remoteSnapshot ||
       !["not-written", "blocked", "retry"].includes(row.status) ||
       ["task-conditional-write-unsupported", "task-recurrence-projection-unsupported", "task-provider-conflict"].includes(row.errorCode ?? ""))
@@ -142,8 +157,10 @@ export async function requestTaskDeliveryRetry(userID: string, taskID: string, o
       const [previous] = await tx.select({ status: taskOutbox.status }).from(taskOutbox).where(eq(taskOutbox.id, row.predecessorID));
       if (!previous || !["completed", "not-needed"].includes(previous.status)) throw new TaskDeliveryRetryError();
     }
+    // A refusal for unseen dates is no provider failure: no backoff holds it.
     await tx.update(taskOutbox).set({ status: "retry", updatedAt: new Date(),
-      nextAttemptAt: sql`greatest(${taskOutbox.nextAttemptAt}, clock_timestamp())` }).where(eq(taskOutbox.id, operationID));
+      ...(apply ? { payload: { ...row.payload, replaceUnseenDates: row.payload.unseenDates }, nextAttemptAt: sql`clock_timestamp()` }
+        : { nextAttemptAt: sql`greatest(${taskOutbox.nextAttemptAt}, clock_timestamp())` }) }).where(eq(taskOutbox.id, operationID));
     return operationID;
   });
 }

@@ -5,11 +5,11 @@ import { createServer } from "node:http";
 import { and, asc, eq } from "drizzle-orm";
 import { TaskSchema, type Task } from "@musubi/types";
 import { db, user, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox, saveCaldavAccount, createTask, updateTask, removeTask, linkTask,
-  upsertExternalTask, getTaskDeliveryStatus } from "@musubi/db";
+  upsertExternalTask, getTaskDeliveryStatus, requestTaskDeliveryRetry } from "@musubi/db";
 import { config } from "@musubi/config";
 import { icalToNormalizedTask } from "./adapters/caldav";
 import { canonicalTaskProjection } from "./task_write";
-import { getAdapter, prepareTaskWrites } from "./engine";
+import { discardTaskChangeFromCalendar, getAdapter, prepareTaskWrites } from "./engine";
 import { deliverTaskOutbox } from "./task_delivery";
 import { encryptSecret } from "./crypto";
 
@@ -149,32 +149,72 @@ async function main() {
       try { return await run(); } finally { config.api.syncOperationV1EncoderEnabled = true; oldView.clear(); down.clear(); }
     };
     const done = ["completed", "not-needed", "cancelled"];
-    const effect: Record<string, RegExp> = { "title edit": /SUMMARY:Edited/, "rule edit": /RRULE:FREQ=DAILY;COUNT=3/, complete: /STATUS:COMPLETED/, "all-day": /DUE;VALUE=DATE:20261019/ };
+    const effect: Record<string, RegExp> = { "title edit": /SUMMARY:Edited/, "rule edit": /RRULE:FREQ=DAILY;COUNT=3/, complete: /STATUS:COMPLETED/, "all-day": /DUE;VALUE=DATE:20261019/, exit: /SUMMARY:Exit/ };
+    const refusals = ["task-recurrence-projection-unsupported", "task-unseen-dates"];
+    const pathOf = (href: string) => new URL(href).pathname;
     // The end of one calendar, in the table's words. A change still open
     // must be refused with a reason the user sees; anything else is waiting
     // without an exit and fails.
     const endAt = async (taskID: string, calendarID: string, op: string) => {
       const open = (await rows(taskID)).filter(row => row.calendarID === calendarID && !done.includes(row.status));
-      for (const row of open) assert.deepEqual([row.status, row.errorCode], ["blocked", "task-recurrence-projection-unsupported"], `waiting without an exit: ${row.action} ${row.status} ${row.errorCode}`);
+      for (const row of open) assert.ok(row.status === "blocked" && refusals.includes(row.errorCode ?? ""), `waiting without an exit: ${row.action} ${row.status} ${row.errorCode}`);
       if (open.length) {
         const shown = (await getTaskDeliveryStatus(owner, taskID)).targets.find(target => target.calendarId === calendarID)!;
-        assert.equal(shown.status, "blocked"); return `refused (${shown.reason})`;
+        assert.equal(shown.status, "blocked"); return `refused ${shown.action} (${shown.reason})`;
       }
-      const mapping = await mappingAt(taskID, calendarID), resource = mapping && resources.get(new URL(mapping.externalTaskID).pathname);
+      const mapping = await mappingAt(taskID, calendarID), resource = mapping && resources.get(pathOf(mapping.externalTaskID));
       if (!resource) return op === "delete" ? "deleted" : "none";
       if (effect[op]) assert.match(resource.data, effect[op]!, `${op} written`);
       const rule = /RRULE/.test(resource.data), dates = /RDATE/.test(resource.data);
       return [effect[op] ? "written" : "unchanged", rule && dates ? "rule and dates" : rule ? "rule" : dates ? "dates kept" : "no dates"].join(", ");
     };
-    // The exits: a refused new task is replaced by an edit that removes its
-    // repetition; a linked calendar gets the task once it no longer repeats.
+    // An all-day task keeps the instants of its dates and reads them by day,
+    // as the calendar writes them; so they are compared by day.
+    const canonical = (value: string | null | undefined, allDay = false) => value
+      ? value.split("\n").filter(Boolean).map(line => allDay && /^(?:RDATE|EXDATE)/.test(line) ? line.replace(/(\d{8})T\d{6}Z?/g, "$1") : line).sort().join("\n") : null;
+    // After one more read, Musubi and the calendars agree and nothing waits:
+    // the task (title, status, due, all-day, repetition, deletion) and the
+    // home's stored state are what the home calendar holds, a linked copy
+    // holds the task, and a resource never mixes a DATE due with DATE-TIME dates.
+    const agree = async (s: Seeded, copies: Map<string, string>, label: string) => {
+      await pull(s); await deliverAll(s.taskID);
+      assert.deepEqual((await rows(s.taskID)).filter(row => !done.includes(row.status)).map(row => `${row.action} ${row.status} ${row.errorCode}`), [], `${label}: nothing waits`);
+      const task = await stored(s.taskID), resource = resources.get(s.path), mapping = await mappingAt(s.taskID, s.calendarID);
+      if (!resource) {
+        assert.ok(task.deletedAt, `${label}: a task gone from the calendar is deleted`);
+        assert.equal(mapping, undefined, `${label}: no stored state of a deleted task`);
+        for (const [calendarID, copy] of copies) assert.equal(resources.get(copy), undefined, `${label}: the copy in ${calendarID} is deleted`);
+        return task;
+      }
+      assert.equal(task.deletedAt, null, `${label}: the calendar holds the task`);
+      for (const data of [resource.data, ...[...copies.values()].map(copy => resources.get(copy)?.data ?? "")])
+        if (/DUE;VALUE=DATE:/.test(data)) assert.doesNotMatch(data, /^(?:RDATE|EXDATE)(?![^:\r\n]*VALUE=DATE)[^:\r\n]*:[^\r\n]*T\d{6}/m, `${label}: no DATE-TIME dates beside a DATE due`);
+      const native = icalToNormalizedTask({ url: s.href, etag: resource.etag, data: resource.data })!;
+      assert.deepEqual({ title: task.title, status: task.status, due: task.due?.toISOString() ?? null, allDay: task.isAllDay, rule: canonical(task.recurrence, task.isAllDay) },
+        { title: native.title, status: native.status, due: native.due?.toISOString() ?? null, allDay: native.isAllDay, rule: canonical(native.recurrence, native.isAllDay) }, `${label}: the task is the calendar's`);
+      assert.deepEqual(mapping?.projectionBaseline, canonicalTaskProjection(native), `${label}: the stored state is the calendar's`);
+      assert.equal(mapping?.etag, resource.etag, `${label}: the stored etag is the calendar's`);
+      for (const [calendarID, copy] of copies) {
+        const held = resources.get(copy);
+        assert.ok(held, `${label}: ${calendarID} holds a copy`);
+        const mirrored = icalToNormalizedTask({ url: `${origin}${copy}`, etag: held.etag, data: held.data })!;
+        assert.deepEqual([mirrored.title, mirrored.status, mirrored.recurrence ?? null], [task.title, task.status, null], `${label}: the copy in ${calendarID} is the task, without a repetition`);
+      }
+      return task;
+    };
+    const copiesOf = async (taskID: string, calendarIDs: string[]) => new Map((await Promise.all(calendarIDs.map(async calendarID => [calendarID, await mappingAt(taskID, calendarID)] as const)))
+      .filter(([, mapping]) => mapping).map(([calendarID, mapping]) => [calendarID, pathOf(mapping!.externalTaskID)]));
+    // The exits: a change made without the calendar's dates is applied for
+    // the dates shown; a refused new task is replaced by an edit that removes
+    // its repetition; a linked calendar gets the task once it no longer repeats.
     const exit = async (taskID: string, calendarID: string, home: boolean) => {
-      await edit(taskID, home ? { recurrence: null, title: "Exit" } : { recurrence: null });
+      const refused = (await rows(taskID)).find(row => row.calendarID === calendarID && row.status === "blocked")!;
+      if (refused.errorCode === "task-unseen-dates") await requestTaskDeliveryRetry(owner, taskID, refused.id);
+      else await edit(taskID, home ? { recurrence: null, title: "Exit" } : { recurrence: null });
       await deliverAll(taskID);
-      const end = await endAt(taskID, calendarID, "title edit").catch(() => "");
-      assert.ok(!end.startsWith("refused"), `exit of ${calendarID}`);
-      assert.ok((await rows(taskID)).every(row => done.includes(row.status)), "exit ends every change");
-      return home ? "edit written" : "repetition removed, written";
+      const end = await endAt(taskID, calendarID, refused.errorCode === "task-unseen-dates" ? "rule edit" : home ? "exit" : "repetition off");
+      assert.ok(!end.startsWith("refused") && end !== "none", `exit of ${calendarID}: ${end}`);
+      return refused.errorCode === "task-unseen-dates" ? "applied, written" : home ? "edit written" : "repetition removed, written";
     };
 
     const runCell = async (place: string, state: string, op: string) => {
@@ -204,8 +244,35 @@ async function main() {
       const parts = [await endAt(taskID, target, op)];
       const task = await stored(s.taskID);
       if (!task.deletedAt && /RDATE/.test(resources.get(s.path)?.data ?? "") && task.recurrence?.includes("RDATE")) parts.push("healed");
-      if (!home && await mappingAt(s.taskID, s.calendarID) && op !== "create refused before") parts.push(`home ${await endAt(s.taskID, s.calendarID, op)}`);
+      const homeEnd = !home && await mappingAt(s.taskID, s.calendarID) && op !== "create refused before" ? await endAt(s.taskID, s.calendarID, op) : undefined;
+      if (homeEnd) parts.push(`home ${homeEnd}`);
+      // The home's exit first: a change waiting at the home goes before the
+      // edit that ends the mirror's refusal.
+      const homeExit = homeEnd?.startsWith("refused") ? `home exit: ${await exit(s.taskID, s.calendarID, true)}` : undefined;
+      if (homeExit) parts.push(homeExit);
       if (parts[0]!.startsWith("refused")) parts.push(`exit: ${await exit(taskID, target, home)}`);
+      // Then both sides agree after one more read, and a second change
+      // reaches every calendar.
+      const label = `${place} | ${state} | ${op}`, mirrors = mirror ? [mirror] : [];
+      const subject = taskID === s.taskID ? s : null;
+      if (subject) {
+        const after = await agree(s, await copiesOf(s.taskID, mirrors), `${label}, first`);
+        if (!after.deletedAt) {
+          await edit(s.taskID, { title: "Second" }); await deliverAll(s.taskID);
+          const copies = await copiesOf(s.taskID, mirrors);
+          await agree(s, copies, `${label}, second`);
+          assert.match(resources.get(s.path)!.data, /SUMMARY:Second/, `${label}: the second change is at the home`);
+          for (const copy of copies.values()) assert.match(resources.get(copy)!.data, /SUMMARY:Second/, `${label}: the second change is in the copy`);
+        }
+      } else {
+        // A new task beside the old import: the old import heals on its own.
+        await agree(s, new Map(), `${label}, old import`);
+        assert.match(String((await stored(s.taskID)).recurrence), /RDATE/, `${label}: the old import heals`);
+        const fresh = await stored(taskID), freshMapping = await mappingAt(taskID, s.calendarID), held = freshMapping && resources.get(pathOf(freshMapping.externalTaskID));
+        assert.ok(held, `${label}: the new task reached its calendar`);
+        assert.match(held.data, /SUMMARY:Exit/); assert.doesNotMatch(held.data, /RRULE|RDATE/);
+        assert.deepEqual([fresh.title, fresh.recurrence, freshMapping.etag], ["Exit", null, held.etag]);
+      }
       return parts.join("; ");
     };
 
@@ -237,7 +304,67 @@ async function main() {
     assert.deepEqual((await rows(m.taskID)).map(row => row.status).filter(status => !done.includes(status)), []);
     assert.match(resources.get(copy)!.data, /SUMMARY:Edited[\s\S]*RDATE:20261025T160000Z|RDATE:20261025T160000Z[\s\S]*SUMMARY:Edited/);
     assert.match(resources.get(m.path)!.data, /SUMMARY:Edited/);
-    console.log(`CalDAV old imports: ${seen.length * ops.length} cells end written, healed or refused with an exit: OK`);
+    // The second change after an edit delivered while the dates were unread
+    // and the read that healed the task: each reaches the calendar.
+    const second: Record<string, [(taskID: string) => Promise<void>, (data: string | undefined) => void]> = {
+      title: [id => edit(id, { title: "Second" }), data => assert.match(data!, /SUMMARY:Second[\s\S]*RDATE:20261025T160000Z|RDATE:20261025T160000Z[\s\S]*SUMMARY:Second/)],
+      complete: [id => edit(id, { status: "completed" }), data => { assert.match(data!, /STATUS:COMPLETED/); assert.match(data!, /RDATE:20261025T160000Z/); }],
+      "repetition off": [id => edit(id, { recurrence: null }), data => { assert.match(data!, /SUMMARY:Edited/); assert.doesNotMatch(data!, /RDATE|RRULE/); }],
+      delete: [id => remove(id), data => assert.equal(data, undefined)],
+    };
+    for (const [name, [change, check]] of Object.entries(second)) {
+      const s = await oldImport();
+      await queued("before the heal", { resource: s.path, collection: collectionOf(s.calendarID) }, () => edit(s.taskID, { title: "Edited" }));
+      await deliverAll(s.taskID);
+      await agree(s, new Map(), `second ${name}, healed`);
+      assert.match(String((await stored(s.taskID)).recurrence), /RDATE/);
+      await change(s.taskID); await deliverAll(s.taskID);
+      check(resources.get(s.path)?.data);
+      await agree(s, new Map(), `second ${name}`);
+    }
+
+    // A repetition set without the calendar's dates: refused with the dates
+    // named, the stored state heals, and the person applies or discards it.
+    const refusedRule = async () => {
+      const s = await oldImport();
+      await queued("before the heal", { resource: s.path, collection: collectionOf(s.calendarID) }, () => edit(s.taskID, { recurrence: daily, title: "Edited" }));
+      await deliverAll(s.taskID);
+      const [row] = (await rows(s.taskID)).filter(item => !done.includes(item.status));
+      assert.deepEqual([row?.status, row?.errorCode, row?.payload.unseenDates], ["blocked", "task-unseen-dates", rdate]);
+      const shown = (await getTaskDeliveryStatus(owner, s.taskID)).targets[0]!;
+      assert.deepEqual([shown.reason, shown.unseenDates, shown.issue, shown.discardDrops], ["unseen-dates", ["2026-10-25T16:00:00Z"], null, ["repetition", "title"]]);
+      assert.match(resources.get(s.path)!.data, /SUMMARY:Water[\s\S]*RDATE:20261025T160000Z/);
+      assert.doesNotMatch(resources.get(s.path)!.data, /RRULE/);
+      await pull(s);
+      assert.equal((await mappingAt(s.taskID, s.calendarID))!.projectionBaseline!.recurrence, rdate, "the stored state heals");
+      assert.deepEqual([(await stored(s.taskID)).recurrence, (await stored(s.taskID)).title], [daily, "Edited"], "the waiting change stays the task's");
+      return { s, row: row! };
+    };
+    {
+      const { s, row } = await refusedRule();
+      await requestTaskDeliveryRetry(owner, s.taskID, row.id); await deliverAll(s.taskID);
+      assert.match(resources.get(s.path)!.data, /RRULE:FREQ=DAILY;COUNT=3/); assert.doesNotMatch(resources.get(s.path)!.data, /RDATE/);
+      await agree(s, new Map(), "applied");
+    }
+    {
+      const { s } = await refusedRule();
+      const before = resources.get(s.path)!.data;
+      assert.deepEqual(await discardTaskChangeFromCalendar(await taskOf(s.taskID), (await rows(s.taskID)).find(item => item.status === "blocked")!.id, s.calendarID), []);
+      assert.equal(resources.get(s.path)!.data, before, "a discard writes nothing");
+      const task = await agree(s, new Map(), "discarded");
+      assert.deepEqual([task.title, task.recurrence], ["Water", rdate]);
+    }
+    {
+      // Applied for the dates shown, while the calendar gained another under
+      // the same etag: refused again, naming both.
+      const { s, row } = await refusedRule();
+      const held = resources.get(s.path)!;
+      resources.set(s.path, { ...held, data: held.data.replace(rdate, `${rdate},20261026T160000Z`) });
+      await requestTaskDeliveryRetry(owner, s.taskID, row.id); await deliverAll(s.taskID);
+      assert.deepEqual((await getTaskDeliveryStatus(owner, s.taskID)).targets[0]!.unseenDates, ["2026-10-25T16:00:00Z", "2026-10-26T16:00:00Z"]);
+      assert.doesNotMatch(resources.get(s.path)!.data, /RRULE/);
+    }
+    console.log(`CalDAV old imports: ${seen.length * ops.length} cells end written, healed or refused with an exit, then agree after a read and a second change; second changes after a heal, unseen dates applied, discarded and refused again: OK`);
   } finally {
     globalThis.fetch = originalFetch;
     await db.delete(taskOutbox).where(eq(taskOutbox.userID, owner));
