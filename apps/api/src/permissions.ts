@@ -27,17 +27,6 @@ export async function assertCanViewEvent(userID: string, eventID: string): Promi
   return eventCalendars;
 }
 
-/** Runs work that checks its own permission. Its refusal reaches only a person
- * who can see the event; for anyone else the event is not found. */
-export async function refuseOnlyViewers<T>(userID: string, eventID: string, work: () => Promise<T>): Promise<T> {
-  try {
-    return await work();
-  } catch (error) {
-    if (error instanceof ForbiddenError) await assertCanViewEvent(userID, eventID);
-    throw error;
-  }
-}
-
 // Event-scoped gate for editing an event's SHARED content. A shared event lives
 // in many calendars, so editing is governed by its home (origin) calendar — not
 // whichever calendar the user is looking at. See ownership model.

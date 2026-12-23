@@ -124,6 +124,32 @@ export async function getEventCalendarsSeenBy(userID: string, eventID: string): 
 	return rows.some((row) => row.member) ? rows.map((row) => row.calendarID) : undefined;
 }
 
+/** What decides whether the person may edit the event, in one query for the same
+ * reason. A deleted event is in no calendar any more, but it still has its home. */
+export async function getEventEditScope(userID: string, eventID: string) {
+	const rows = await db
+		.select({
+			originCalendarID: events.originCalendarID, creatorID: events.creatorID,
+			calendarID: calendarEvents.calendarID, memberOf: calendarMembers.calendarID,
+		})
+		.from(events)
+		.leftJoin(calendarEvents, eq(calendarEvents.eventID, events.id))
+		.leftJoin(calendarMembers, and(
+			eq(calendarMembers.userID, userID),
+			or(eq(calendarMembers.calendarID, calendarEvents.calendarID), eq(calendarMembers.calendarID, events.originCalendarID)),
+		))
+		.where(eq(events.id, eventID));
+	const [event] = rows;
+	if (!event) return undefined;
+	return {
+		originCalendarID: event.originCalendarID,
+		creatorID: event.creatorID,
+		calendars: [...new Set(rows.flatMap((row) => row.calendarID ?? []))],
+		seen: rows.some((row) => row.memberOf && row.memberOf === row.calendarID),
+		inHome: rows.some((row) => row.memberOf && row.memberOf === row.originCalendarID),
+	};
+}
+
 /** Content and links from one PostgreSQL statement snapshot. */
 export async function getEventSnapshot(id: string) {
   const row = await db.query.events.findFirst({

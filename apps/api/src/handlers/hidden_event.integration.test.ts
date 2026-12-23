@@ -6,7 +6,7 @@ import { resolveEventTimeEdit } from "@musubi/calendar";
 import { config } from "@musubi/config";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
 import {
-  account, CALENDAR_SCOPE, calendarMembers, createCalendar, createEvent, createTask, db, events, getEventSnapshot,
+  account, CALENDAR_SCOPE, calendarEvents, calendarMembers, createCalendar, createEvent, createTask, db, events, getEventSnapshot,
   importExternalCalendar, replaceMemberToken, user,
 } from "@musubi/db";
 import { issueMemberToken } from "../federation_tokens";
@@ -56,14 +56,18 @@ async function main() {
   const google = await connected("google");
   const microsoft = await connected("microsoft");
   const time = { kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-03-28T09:00:00", endLocal: "2026-03-28T10:00:00" } as const;
-  const newEvent = () => createEvent({
+  const newEvent = (calendars = [shared.id]) => createEvent({
     id: randomUUID(), creatorID: id("owner"), organizer: id("owner"), title: "Hidden", color: "red",
     recurrence: "RRULE:FREQ=DAILY;COUNT=4", ...resolveEventTimeEdit(time),
-  }, [shared.id]);
+  }, calendars);
   const event = await newEvent();
   // An event from before origins were stored is checked through its calendars.
   const legacy = await newEvent();
   await db.update(events).set({ originCalendarID: null }).where(eq(events.id, legacy.id));
+  // A deleted event is in no calendar any more.
+  const deleted = await newEvent();
+  await db.delete(calendarEvents).where(eq(calendarEvents.eventID, deleted.id));
+  await db.update(events).set({ deletedAt: new Date() }).where(eq(events.id, deleted.id));
   const task = await createTask({ id: randomUUID(), creatorID: id("owner"), calendarID: shared.id, title: "Hidden" });
 
   const app = express();
@@ -197,11 +201,11 @@ async function main() {
   const before = flags.map(flag => config.api[flag]);
   try {
     for (const flag of flags) config.api[flag] = true;
-    for (const hidden of [event.id, legacy.id]) {
+    for (const hidden of [event.id, legacy.id, deleted.id]) {
       await sameAnswer(target => edits(target, own.id), hidden, 404);
       await sameAnswer(others, hidden, 404);
       await sameAnswer(aboutOwnSource, hidden);
-      await sameWork(target => edits(target, own.id).filter(call => /\/(scope|provider-reminders|provider-rsvp)$/.test(call.path)), hidden);
+      await sameWork(target => edits(target, own.id), hidden);
       await sameWork(others, hidden);
     }
     await sameAnswer(tasks, task.id, 404);
@@ -220,6 +224,18 @@ async function main() {
     }
     assert.equal((await send("viewer", { method: "get", path: `/events/${event.id}/attendees` })).status, 200);
     assert.equal((await send("viewer", { method: "post", path: `/events/${event.id}/fork`, body: { calendarID: viewerOwn.id, expectedRevision } })).status, 201, "who sees an event may still copy it");
+
+    const lateEdit = edits(deleted.id, shared.id)[0]!;
+    assert.equal((await send("viewer", lateEdit)).status, 404);
+    assert.equal((await send("owner", lateEdit)).status, 409, "an editor learns that the event was deleted");
+
+    // Who sees an event through one calendar acts on all of its calendars: taking
+    // it out of their own must leave it in the one they cannot see.
+    const both = await newEvent([shared.id, own.id]);
+    const unlinked = await send("stranger", { method: "delete", path: "/events", body: { id: both.id, expectedRevision, unlinkCalendarID: own.id } });
+    assert.equal(unlinked.status, 200, JSON.stringify(unlinked));
+    const left = (await getEventSnapshot(both.id))!;
+    assert.deepEqual([left.calendars, left.deletedAt], [[shared.id], null]);
 
     // The answers stay the same where a server has these edits turned off.
     for (const flag of flags) config.api[flag] = false;
