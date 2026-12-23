@@ -7,6 +7,7 @@ import { Feather } from '@expo/vector-icons';
 import { Tabs, router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { useUnsavedBarStore } from '@/store/useUnsavedBarStore';
 import { getOnboardingRoute } from '@/lib/onboardingState';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useRefreshData } from '@/hooks/useRefreshData';
@@ -36,6 +37,7 @@ export default function TabLayout() {
   const insets = useSafeAreaInsets();
   const tabBarLabels = useSettingsStore(s => s.tabBarLabels);
   const bottomInset = tabBarBottomInset(insets.bottom, tabBarLabels);
+  const unsavedBar = useUnsavedBarStore(s => s.height);
 
   // Expired session → any API call 401s → clean up once and land on welcome, instead of every screen failing silently.
   useEffect(() => onSessionExpired(() => {
@@ -139,6 +141,7 @@ export default function TabLayout() {
         backBehavior="initialRoute"
         screenListeners={{ tabPress: () => select() }}
         screenOptions={{
+          sceneStyle: { paddingBottom: unsavedBar },
           tabBarStyle: {
             backgroundColor: colors.bg1,
             borderTopColor: colors.line,

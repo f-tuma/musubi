@@ -85,7 +85,7 @@ import * as haptics from "@/lib/haptics";
 import { userFacingError } from "@/lib/network";
 import { ChangeError } from "@/services/changes";
 import { showToast } from "@/components/ui/Toast";
-import { tabBarHeight } from "@/constants/layout";
+import { useTabBarInset } from "@/hooks/useTabBarInset";
 import { SettingRowAction } from "@/components/SettingRow";
 import { OptionPicker } from "@/components/ui/OptionPicker";
 
@@ -182,12 +182,12 @@ export function AddEventModal({
   privacyEvent,
   sourceRemoved,
 }: Props) {
-  const { timeFormat, dateFormat, calendarOrder, tabBarLabels } =
+  const { timeFormat, dateFormat, calendarOrder } =
     useSettingsStore();
 
   const insets = useSafeAreaInsets();
-  const restingBottomInset =
-    dockBottomInset ?? tabBarHeight(insets.bottom, tabBarLabels);
+  const tabBarInset = useTabBarInset();
+  const restingBottomInset = dockBottomInset ?? tabBarInset;
   const { authClient } = useServer();
 
   const [newTitle, setNewTitle] = useState("");

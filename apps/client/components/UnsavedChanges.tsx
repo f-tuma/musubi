@@ -1,5 +1,5 @@
 import { spacing, typeSizes } from "@musubi/design-system";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomSheetFrame } from "@/components/ui/BottomSheetFrame";
@@ -12,6 +12,7 @@ import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { unsavedErrorText, useUnsavedChanges, type UnsavedEntry } from "@/hooks/useUnsavedChanges";
 import { resumeChanges } from "@/services/changes";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { useUnsavedBarStore } from "@/store/useUnsavedBarStore";
 
 const copy = () => ({ color: colors.fg2, fontFamily: fonts.sans, fontSize: typeSizes[13] });
 
@@ -62,21 +63,29 @@ function UnsavedSheet({ entries, onClose }: { entries: readonly UnsavedEntry[]; 
 /**
  * Changes that the server did not take. However many there are, they are one
  * line above the tab bar; the sheet keeps what the person entered until they
- * decide about it.
+ * decide about it. The content of the tabs ends above the line. A window that
+ * covers the tab bar shows the line itself: `inline` puts it where it is rendered.
  */
-export function UnsavedChanges() {
+export function UnsavedChanges({ inline = false }: { inline?: boolean }) {
   const { entries, notice } = useUnsavedChanges();
   const [reviewing, setReviewing] = useState(false);
   if (reviewing && !entries.length) setReviewing(false);
   const insets = useSafeAreaInsets();
   const tabBarLabels = useSettingsStore((state) => state.tabBarLabels);
+  const rests = !inline && Boolean(notice);
+  useEffect(() => {
+    if (rests) return () => useUnsavedBarStore.setState({ height: 0 });
+  }, [rests]);
   if (!notice) return null;
   const action = entries.length ? { label: "Review", run: () => setReviewing(true) } : { label: "Try now", run: resumeChanges };
 
   return <>
-    <View accessibilityLiveRegion="polite" style={{
-      alignItems: "center", backgroundColor: colors.bg3, borderTopColor: colors.line3, borderTopWidth: 1, bottom: tabBarHeight(insets.bottom, tabBarLabels),
-      flexDirection: "row", gap: spacing[3], left: 0, paddingLeft: spacing[4], position: "absolute", right: 0,
+    <View accessibilityLiveRegion="polite" onLayout={inline ? undefined : ({ nativeEvent }) => {
+      useUnsavedBarStore.setState({ height: nativeEvent.layout.height });
+    }} style={{
+      alignItems: "center", backgroundColor: colors.bg3, borderTopColor: colors.line3, borderTopWidth: 1,
+      flexDirection: "row", gap: spacing[3], paddingLeft: spacing[4],
+      ...(!inline && { bottom: tabBarHeight(insets.bottom, tabBarLabels), left: 0, position: "absolute", right: 0 }),
     }}>
       <Text numberOfLines={3} style={[copy(), { color: colors.fg, flex: 1, paddingVertical: spacing[2] }]}>{notice}</Text>
       <Tap accessibilityRole="button" onPress={action.run} style={{ justifyContent: "center", minHeight: 48, paddingHorizontal: spacing[4] }}>

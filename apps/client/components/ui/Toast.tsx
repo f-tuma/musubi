@@ -12,8 +12,7 @@ import { create } from "zustand";
 import { colors, fonts } from "@/constants/theme";
 import { Tap } from "@/components/ui/Tap";
 import { usePathname } from "expo-router";
-import { tabBarHeight } from "@/constants/layout";
-import { useSettingsStore } from "@/store/useSettingsStore";
+import { useTabBarInset } from "@/hooks/useTabBarInset";
 import { motionDurations } from "@musubi/design-system";
 
 // A single bottom toast — transient message with an optional action (e.g. Undo).
@@ -53,12 +52,12 @@ export function ToastHost() {
 	const hide = useToastStore((s) => s.hide);
 	const insets = useSafeAreaInsets();
 	const pathname = usePathname();
-	const tabBarLabels = useSettingsStore((s) => s.tabBarLabels);
+	const tabBarInset = useTabBarInset();
 	const bottom =
 		pathname === "/sign-in"
 			? insets.bottom + SIGN_IN_ACTIONS_H
 			: TAB_PATHS.has(pathname)
-				? tabBarHeight(insets.bottom, tabBarLabels) + 10
+				? tabBarInset + 10
 				: insets.bottom + 16;
 	const ty = useSharedValue(TRAVEL);
 	const op = useSharedValue(0);

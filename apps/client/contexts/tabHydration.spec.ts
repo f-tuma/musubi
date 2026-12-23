@@ -28,6 +28,7 @@ vi.mock("@/components/calendar/GlobalEventModals", () => ({ GlobalEventModals: "
 vi.mock("@/services/eventsCache", () => ({ cacheGetCalendars: h.calendars, cacheGetAllEvents: h.events, getLastSync: h.lastSync, cacheUpsertEvents: vi.fn(), cacheDeleteEvents: vi.fn() }));
 vi.mock("@/services/notifications", () => ({ cancelEventNotification: vi.fn(), syncScheduledReminders: vi.fn() }));
 vi.mock("@/store/useSettingsStore", () => ({ useSettingsStore: (selector: (value: { onboarded: boolean; tabBarLabels: boolean }) => unknown) => selector({ onboarded: true, tabBarLabels: true }) }));
+vi.mock("@/store/useUnsavedBarStore", () => ({ useUnsavedBarStore: () => 0 }));
 vi.mock("@/store/useEventsStore", async original => {
   const actual = await original<typeof import("@/store/useEventsStore")>();
   return { ...actual, useEventsStore: Object.assign(() => actual.useEventsStore.getState(), actual.useEventsStore) };

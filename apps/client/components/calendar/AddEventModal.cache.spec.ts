@@ -134,6 +134,7 @@ vi.mock("@/components/SettingRow", () => ({
 }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
 vi.mock("@/lib/haptics", () => ({ success: vi.fn(), warn: vi.fn() }));
+vi.mock("@/hooks/useTabBarInset", () => ({ useTabBarInset: () => 48 }));
 vi.mock("@/store/useSettingsStore", () => ({
   useSettingsStore: () => ({
     timeFormat: "24h",
