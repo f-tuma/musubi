@@ -18,7 +18,7 @@ function world() {
   does({ document: { fields: { title: "old" }, rev: 1 }, entity: "e", type: "observed" });
   return { does, ports };
 }
-const reopened = (state: State, now = 5) => restored(JSON.parse(JSON.stringify(storable(state))), now);
+const reopened = (state: State) => restored(JSON.parse(JSON.stringify(storable(state))));
 
 test("a request that was out is asked for again with its key, and only after resume", () => {
   const { does, ports } = world();
@@ -52,12 +52,15 @@ test("after a restart only the person asks before the time that the server named
   assert.equal(reduce(awake.state, { type: "resume" }, ports).effects[0]!.type, "send");
 });
 
-test("a clock that was set back does not hold a change for longer than the longest pause", () => {
-  const { does } = world();
-  does({ entity: "e", patch: { title: "mine" }, type: "edit" }, { key: "k1", type: "lost" }, { key: "k1", retryAt: 9_000_000, type: "lost" });
-  assert.equal(reopened(does()).ops[0]!.notBefore, 300_005);
-  assert.deepEqual([reopened(does()).ops[0]!.retryAt, reopened(does(), 8_999_999).ops[0]!.retryAt], [300_005, 9_000_000]);
-  assert.equal(reopened(does(), 8_999_999).ops[0]!.notBefore, 9_000_000);
+test("after a restart under a clock that was set back the same pause starts again, also the one the server named", () => {
+  const { does, ports } = world();
+  const later = { ...ports, now: () => 5_000_000 };
+  let state = does({ entity: "e", patch: { title: "mine" }, type: "edit" }, { key: "k1", type: "lost" });
+  state = reduce(state, { key: "k1", retryAt: 5_900_000, type: "lost" }, later).state;
+  const after = reopened(state);
+  assert.deepEqual([after.ops[0]!.restsFrom, after.ops[0]!.retryAt], [5_000_000, 5_900_000]);
+  assert.deepEqual(reduce(after, { type: "wake" }, later).effects, [{ at: 5_900_000, type: "wake" }]);
+  assert.deepEqual(reduce(after, { type: "wake" }, { ...ports, now: () => 1_000 }).effects, [{ at: 901_000, type: "wake" }]);
 });
 
 test("a saved change is stored only while a later one builds on it", () => {
@@ -85,6 +88,6 @@ test("anything else than a stored state is an error", () => {
     ...Object.keys(op).map(name => ({ ...good, ops: [{ ...op, [name]: undefined }] })),
     { ...good, ops: [{ ...op, state: "toString" }] }, { ...good, ops: [{ ...op, attempts: -1 }] },
   ];
-  for (const value of bad) assert.throws(() => restored(value, 5), JSON.stringify(value));
-  assert.equal(restored(good, 5).ops.length, 1);
+  for (const value of bad) assert.throws(() => restored(value), JSON.stringify(value));
+  assert.equal(restored(good).ops.length, 1);
 });

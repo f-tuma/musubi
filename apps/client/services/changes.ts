@@ -175,6 +175,9 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   function open(): Session {
     const { blocked, disk, stored } = load();
     const queue = createQueue({
+      // Stops while an Android phone sleeps. A clock set back in the same pause as a sleep can then
+      // start that pause again, but never makes it longer.
+      elapsed: () => performance.now(),
       initial: stored?.state,
       key: uuidv7,
       now: () => Date.now(),

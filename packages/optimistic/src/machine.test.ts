@@ -289,13 +289,46 @@ test("only the person asks before the time the server named, also when the pause
   assert.equal(named().does({ type: "resume" }).sent.length, 4);
 });
 
-test("a network that is back while the server wants a pause starts nothing anew, and the next one still does", () => {
-  const it = longResting().does({ document: { fields: server, rev: 1 }, entity: "other", type: "observed" })
-    .does({ entity: "other", patch: { title: "x" }, type: "edit" });
-  it.does({ key: "k2", retryAt: it.ports.now() + 10_000, type: "lost" }).does(back);
-  it.later(10_000).does(wake);
-  assert.deepEqual(it.sent.slice(6).map(({ key }) => key), ["k2", "k2"]);
-  assert.equal(it.does(back).sent.at(-1)!.key, "k1");
+test("no sign during a pause that the server wants shortens the rest of another change, and the next one does", () => {
+  for (const sign of [back, { type: "confirmed" }] as const) {
+    const it = longResting().does({ document: { fields: server, rev: 1 }, entity: "other", type: "observed" })
+      .does({ entity: "other", patch: { title: "x" }, type: "edit" });
+    it.does({ key: "k2", retryAt: it.ports.now() + 10_000, type: "lost" }).does(sign);
+    assert.equal(it.sent.length, 7, sign.type);
+    it.later(10_000).does(wake);
+    assert.deepEqual(it.sent.slice(6).map(({ key }) => key), ["k2", "k2"], sign.type);
+    assert.equal(it.does(sign).sent.at(-1)!.key, "k1", sign.type);
+  }
+});
+
+test("a stored change under a clock that was set back rests no longer than its pause, and keeps to the time the server named", () => {
+  const hour = 3_600_000;
+  const own = longResting().later(2 * hour).does(signal).does(lostAgain).later(-hour).does(signal);
+  assert.equal(own.sent.length, 7);
+  assert.ok(own.wakes.at(-1)! - own.ports.now() <= 64_000);
+  assert.equal(own.later(64_000).does(signal).sent.length, 8);
+
+  const reconnected = longResting().later(10_000);
+  reconnected.ports.random = () => 0.5;
+  reconnected.does(back).later(-5_000).does(signal);
+  assert.equal(reconnected.sent.length, 6);
+  assert.equal(reconnected.later(1_000).does(wake).sent.length, 7);
+
+  const named = world().later(2 * hour).edit({ title: "mine" });
+  named.does({ key: "k1", retryAt: named.ports.now() + 60_000, type: "lost" }).does(wake).later(-hour).does(signal);
+  assert.equal(named.later(59_000).does(signal).sent.length, 1);
+  assert.equal(named.later(1_000).does(signal).sent.length, 2);
+});
+
+test("a clock that starts from zero leaves no time below zero", () => {
+  const { state } = world().later(5_000).edit({ title: "mine" }).does({ by: 9_000_000, type: "clock-set-back" });
+  assert.equal(state.ops[0]!.since, 0);
+});
+
+test("a clock that was set back leaves a time that was never set alone", () => {
+  const it = world().later(5_000).edit({ title: "mine" }).does({ by: 1_000, type: "clock-set-back" });
+  const { notBefore, restsFrom, retryAt } = it.state.ops[0]!;
+  assert.deepEqual([notBefore, restsFrom, retryAt], [0, 0, 0]);
 });
 
 test("a confirmed session ends a long pause at once", () => {

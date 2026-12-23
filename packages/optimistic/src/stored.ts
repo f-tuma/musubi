@@ -1,5 +1,4 @@
 import { emptyState, isActive, type Document, type Fields, type Op, type OpState, type State } from "./machine";
-import { LONGEST_MS } from "./retry";
 
 const STATES: Record<OpState, true> = {
   accepted: true, conflict: true, gone: true, queued: true, refused: true, sending: true, unanswered: true,
@@ -22,11 +21,10 @@ export function storable({ documents, ops }: State): Pick<State, "documents" | "
  * The state to go on from after a restart. Nothing is sent before `wake`, which
  * keeps the pauses between tries and the time that the server named, or `resume`;
  * `confirmed` and `reconnected` count only after that. A request that was out may have
- * been saved, so its key is asked for again. No pause is longer than the longest
- * of our own: the clock may have been set back since.
+ * been saved, so its key is asked for again.
  * Throws when the value is not a stored state: a change is never dropped unseen.
  */
-export function restored(value: unknown, now: number): State {
+export function restored(value: unknown): State {
   const { documents, ops } = object(value, "state");
   const known = Object.fromEntries(Object.entries(object(documents, "documents")).map(([entity, item]) => [entity, readDocument(item)]));
   const read = array(ops, "ops").map(readOp);
@@ -35,8 +33,7 @@ export function restored(value: unknown, now: number): State {
     throw new Error("Two stored changes have the same key.");
   if (!read.length) return emptyState;
   return { documents: known, ops: read.map(op => ({
-    ...op, notBefore: Math.min(op.notBefore, now + LONGEST_MS), retryAt: Math.min(op.retryAt, now + LONGEST_MS),
-    state: op.state === "sending" ? "unanswered" : op.state,
+    ...op, state: op.state === "sending" ? "unanswered" : op.state,
   })), paused: read.some(isActive), reconnectedAt: null };
 }
 
@@ -64,6 +61,7 @@ function readOp(value: unknown): Op {
     reason: orNull(op.reason, item => text(item, "reason")),
     rebases: whole(op.rebases, "rebases"),
     replaced: array(op.replaced, "replaced").map(readOp),
+    restsFrom: whole(op.restsFrom, "restsFrom"),
     retryAt: whole(op.retryAt, "retryAt"),
     signalled: op.signalled,
     since: whole(op.since, "since"),

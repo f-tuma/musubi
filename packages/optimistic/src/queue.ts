@@ -12,6 +12,8 @@ export type Answer =
 export type QueuePorts = Ports & Readonly<{
   /** The state to go on from. */
   initial?: State;
+  /** Milliseconds that never go back, from any start. `now` follows the device's clock, which can be set. */
+  elapsed: () => number;
   /** A failure of the program itself, never of the network. */
   report: (error: unknown) => void;
   /**
@@ -43,15 +45,21 @@ export function createQueue(ports: QueuePorts): Queue {
   let state = ports.initial ?? emptyState;
   let stopped = false;
   let cancelWake: (() => void) | undefined;
+  let ahead = ports.now() - ports.elapsed();
 
-  type Run = Readonly<{ next: State; rejected: string | null; requests: readonly Request[]; wakes: readonly number[] }>;
+  /** `ahead` belongs to `next`: what was not taken over is told again. */
+  type Run = Readonly<{ ahead: number; next: State; rejected: string | null; requests: readonly Request[]; wakes: readonly number[] }>;
 
   function run(from: State, events: readonly Event[]): Run {
     let next = from;
     let rejected: string | null = null;
+    // A clock set back is told before anything else. One that jumps ahead, or a sleep, only ends pauses.
+    const seen = ports.now() - ports.elapsed();
+    const by = Math.floor(ahead - seen);
+    const told: Event[] = by > 0 ? [{ by, type: "clock-set-back" }] : [];
     const requests: Request[] = [];
     const wakes: number[] = [];
-    for (const event of events) {
+    for (const event of [...told, ...events]) {
       const step = reduce(next, event, ports);
       next = step.state;
       rejected ??= step.rejected;
@@ -60,11 +68,12 @@ export function createQueue(ports: QueuePorts): Queue {
         else wakes.push(effect.at);
       }
     }
-    return { next, rejected, requests, wakes };
+    return { ahead: by > 0 ? ahead - by : Math.max(ahead, seen), next, rejected, requests, wakes };
   }
 
-  function commit({ next, rejected, requests, wakes }: Run) {
+  function commit({ next, rejected, requests, wakes, ...run }: Run) {
     const changed = next !== state;
+    ahead = run.ahead;
     state = next;
     for (const at of wakes) {
       cancelWake?.();
