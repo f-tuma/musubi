@@ -6,6 +6,8 @@ const families = {
   device: [["bot", "bot|crawler|spider"], ["tablet", "ipad|tablet"], ["mobile", "mobi|iphone|android"], ["desktop", "windows|macintosh|x11|linux"]],
   os: [["ios", "iphone|ipad"], ["android", "android"], ["windows", "windows"], ["macos", "macintosh|mac os"], ["linux", "linux|x11"]],
   browser: [["edge", "edg/|edga/|edgios/"], ["firefox", "firefox/|fxios/"], ["chrome", "chrome/|crios/"], ["safari", "safari/"]],
+  // The phone apps talk through the system's HTTP library, not a browser.
+  client: [["bot", "bot|crawler|spider"], ["app", "okhttp|cfnetwork|expo"], ["web", "mozilla/"]],
 } as const;
 export function clientFamily(ua: string | undefined, kind: keyof typeof families): string {
   return families[kind].find(([, pattern]) => new RegExp(pattern, "i").test((ua ?? "").slice(0, 2048)))?.[0] ?? "unknown";
