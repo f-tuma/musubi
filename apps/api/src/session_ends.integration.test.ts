@@ -222,14 +222,16 @@ async function main() {
     assert.equal(await subscribe(one.id, 0, one.tokens[0]!), 401);
     assert.equal(await db.$count(t.session, eq(t.session.userId, one.id)), 2);
     assert.deepEqual(await browsers(one.id), all);
-    await setExpiry(one.tokens[1]!, past);
-    await post("/api/auth/sign-out", {}, one.tokens[1]);
-    assert.deepEqual(await browsers(one.id), ["0", "gone", "old"]);
+    // Another account: the end above has the streams of the first one looked up, which reads its sessions.
+    const other = await person();
+    await setExpiry(other.tokens[1]!, past);
+    await post("/api/auth/sign-out", {}, other.tokens[1]);
+    assert.deepEqual(await browsers(other.id), ["0", "gone", "old"]);
     const later = await newSession(one.id);
     await setExpiry(later, past);
     assert.equal(await subscribe(one.id, "later", await newSession(one.id)), 204);
     await t.deleteExpiredSessions();
-    assert.deepEqual(await browsers(one.id), ["0", "gone", "later", "old"]);
+    assert.deepEqual(await browsers(one.id), ["0", "1", "gone", "later", "old"]);
   });
   await check("a registration ends with its session, whichever of the two comes first", async () => {
     const one = await person();
@@ -263,6 +265,7 @@ async function main() {
         ["/api/auth/revoke-sessions", {}, one.tokens[0]],
         ["/api/auth/revoke-other-sessions", {}, one.tokens[0]],
         ["/api/auth/change-password", { currentPassword: PASSWORD, newPassword: `${PASSWORD}-2`, revokeOtherSessions: true }, one.tokens[0]],
+        ["/api/auth/change-password", { currentPassword: PASSWORD, newPassword: `${PASSWORD}-2` }, one.tokens[0]],
         ["/api/auth/email-otp/reset-password", { email: one.email, otp, password: `${PASSWORD}-2` }, undefined],
       ] as const) {
         assert.equal((await send(path, body, bearer)).status, 500, path);

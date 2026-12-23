@@ -242,8 +242,10 @@ export async function guardRemoval({ userId }: { userId: string }, ctx: HookCont
  * Better Auth also deletes an expired session when it is next read, and its
  * reminders go on. A sign-out with one is still a sign-out and ends them.
  * A request that ends the other sessions also ends what no valid session stands
- * behind. It goes before the first removal, so that a failure leaves the
- * sessions, and with them the password, as they were.
+ * behind. It goes before the first removal, so if it fails, the sessions and the
+ * password are as they were. That holds for this step only: the adapter has no
+ * transaction, so a failure after it leaves the sessions ended and the password
+ * unchanged.
  */
 export async function guardSessionRemoval(session: { id: string; userId: string; expiresAt: Date }, ctx: HookContext) {
   await guardRemoval(session, ctx);

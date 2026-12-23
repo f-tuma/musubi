@@ -263,7 +263,7 @@ async function main() {
         assert.deepEqual(await state(bystander.id, theirs), untouched(bystander.id, theirs));
         assert.equal(await sessions(bystander.id), 1);
       });
-      await check(`${name}: costs a proven account no connection`, async () => {
+      await check(`${name}: costs a proven account ${resets ? "only the device without a session" : "no connection"}`, async () => {
         const { id, email, token } = await signUp();
         const furnished = await furnish(id);
         await setVerified(id);
@@ -310,7 +310,7 @@ async function main() {
       assert.ok(few > 0, "no statement was seen");
       assert.equal(await largestStatement(100), few);
     });
-    await check("a second proof takes nothing connected after the first", async () => {
+    await check("a second proof, by a reset, takes only the device without a session", async () => {
       const { id, email } = await signUp();
       await proofs[0].prove(email);
       const furnished = await furnish(id);
