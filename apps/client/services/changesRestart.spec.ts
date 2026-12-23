@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CalendarSchema, editedEvent, EventSchema, type Event } from "@musubi/types";
-import { changesServer, lostBefore, refuse } from "@/test/changesServer";
+import { changesServer, held, lostBefore, refuse } from "@/test/changesServer";
 import { AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY } from "expo-secure-store";
 import { disk, secure, wipePhone } from "@/test/phone";
 
@@ -318,6 +318,27 @@ it("sends a resting change when the network is back", async () => {
   app.changes.reconnectChanges();
   await app.idle();
   expect(server.writes).toBe(1);
+});
+
+it("counts a request that was out when the network was lost as the first one without an answer", async () => {
+  await editUnanswered();
+  const { fault, release } = held();
+  server.next = [async () => { await fault(lostBefore); return lostBefore(); }];
+  vi.setSystemTime(Date.now() + CLOSED_MS);
+  await app.refresh();
+  await vi.waitFor(() => expect(server.seen).toHaveLength(1));
+  app.changes.reconnectChanges();
+  release();
+  await vi.waitFor(() => expect(app.ops()[0].state).toBe("unanswered"));
+  expect(app.ops()[0]).toMatchObject({ attempts: 3, failures: 1 });
+});
+
+it("sets no timer that is too long for the phone and would run at once", async () => {
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  await editUnanswered(refuse(503, { retryAfter: 60 * DAY / 1000 }));
+  const delays = timers.mock.calls.map(([, delay]) => delay ?? 0);
+  timers.mockRestore();
+  expect(Math.max(...delays)).toBe(2 ** 31 - 1);
 });
 
 it("never sends one person's changes as another's", async () => {
