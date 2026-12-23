@@ -215,6 +215,21 @@ test("a pause that was set while the clock was ahead goes on when the clock is r
   assert.equal(answers.length, 3);
 });
 
+test("a clock that runs a little slow moves no change until it is a second behind, and then all of it once", () => {
+  const { queue, setClock } = setup();
+  for (const entity of ["a", "b"]) queue.dispatch({ entity, fields: { title: entity }, type: "create" });
+  const before = queue.getState().ops;
+  const tick = (by: number) => {
+    setClock(by);
+    queue.dispatch({ document: { fields: { title: "old" }, rev: 1 }, entity: "e", type: "observed" });
+    return queue.getState().ops;
+  };
+  for (let behind = 1; behind < 1_000; behind++) assert.ok(tick(-1).every((op, index) => op === before[index]), `${behind} ms`);
+  const moved = tick(-1);
+  assert.deepEqual(moved.map(op => op.since), before.map(op => op.since - 1_000));
+  assert.ok(tick(-1).every((op, index) => op === moved[index]));
+});
+
 test("a clock set back while nothing can be saved is told again", async () => {
   let full = false;
   const { answers, queue, reach, setClock } = setup({ save: () => { if (full) throw new Error("full"); } });

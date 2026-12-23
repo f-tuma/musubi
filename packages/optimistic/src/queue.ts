@@ -39,6 +39,13 @@ export type Queue = Readonly<{
 /** What a failed save counts as: the next try comes after about a minute. */
 const SAVE_FAILURES = 5;
 
+/**
+ * Two clocks never run quite alike: time sync slows one down a little, all the
+ * time. Only when they are this far apart was one set back, which moves every
+ * change. Until then a pause can be off by less than this.
+ */
+const DRIFT_MS = 1_000;
+
 /** Runs the machine's effects. Events given together are one notification. */
 export function createQueue(ports: QueuePorts): Queue {
   const listeners = new Set<() => void>();
@@ -56,7 +63,8 @@ export function createQueue(ports: QueuePorts): Queue {
     // A clock set back is told before anything else. One that jumps ahead, or a sleep, only ends pauses.
     const seen = ports.now() - ports.elapsed();
     const by = Math.floor(ahead - seen);
-    const told: Event[] = by > 0 ? [{ by, type: "clock-set-back" }] : [];
+    const isSetBack = by >= DRIFT_MS;
+    const told: Event[] = isSetBack ? [{ by, type: "clock-set-back" }] : [];
     const requests: Request[] = [];
     const wakes: number[] = [];
     for (const event of [...told, ...events]) {
@@ -68,7 +76,7 @@ export function createQueue(ports: QueuePorts): Queue {
         else wakes.push(effect.at);
       }
     }
-    return { ahead: by > 0 ? ahead - by : Math.max(ahead, seen), next, rejected, requests, wakes };
+    return { ahead: isSetBack ? ahead - by : Math.max(ahead, seen), next, rejected, requests, wakes };
   }
 
   function commit({ next, rejected, requests, wakes, ...run }: Run) {

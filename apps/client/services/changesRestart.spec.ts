@@ -538,14 +538,18 @@ it("writes only the rows that a step changed", async () => {
   expect(rowsOf(nextEdit)).toBe(0);
 });
 
-it("writes every row once more when the clock was set back, which moves the times of each", async () => {
+it.each([
+  // Only the one that is new.
+  { back: 999, written: 1 },
+  // Also the three that waited, since the times of each move.
+  { back: 1_000, written: 4 },
+])("writes $written rows for a new change when the clock went back by $back ms", async ({ back, written }) => {
   await threeWaiting();
   let rows = 0;
   disk.beforeWrite((sql) => { if (rowWrites(sql)) rows += 1; });
-  vi.setSystemTime(Date.now() - 1);
+  vi.setSystemTime(Date.now() - back);
   void outcome(app.edit({ location: "Praha", title: "Other" }, second));
-  // The three that waited, and the one that is new.
-  expect(rows).toBe(4);
+  expect(rows).toBe(written);
 });
 
 it("takes a new event for older, never for younger, when the time of the server could not be stored", async () => {
