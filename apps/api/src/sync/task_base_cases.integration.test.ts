@@ -23,7 +23,8 @@ import { deliverTaskOutbox } from "./engine";
 // against, for a CalDAV, a Google Tasks and a Microsoft To Do home, over HTTP
 // through the task API: an edit or a delete in Musubi while the calendar is
 // out of reach, a change in the calendar, a pull of it, a repair of the
-// calendar access, and delivery. A small model of the rule (a change is sent
+// calendar access, delivery, and a delivery whose write lands but whose
+// response is lost. A small model of the rule (a change is sent
 // against the version the person last saw in Musubi) says how each order must
 // end; docs/testing/task-base-cases.md is that table, and the run compares it
 // with what the model and every provider give.
@@ -32,7 +33,7 @@ async function main() {
   const owner = `task-base-after-pull-${randomUUID()}`;
   // Native items by path. Every write checks If-Match and mints a new version.
   const items = new Map<string, { body: string; etag: string }>();
-  let versions = 0, online = true;
+  let versions = 0, online = true, loseResponse = false;
   const xmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const next = (quoted: boolean) => quoted ? `"v${++versions}"` : `W/"v${++versions}"`;
   const server = createServer(async (req, res) => {
@@ -60,15 +61,20 @@ async function main() {
       }
       if (!item && method !== "PUT") { res.writeHead(404); return res.end(); }
       if ((req.headers["if-match"] ?? null) !== (item?.etag ?? null)) { res.writeHead(412); return res.end(); }
-      if (method === "DELETE") { items.delete(url.pathname); res.writeHead(204); return res.end(); }
+      // The write lands; with loseResponse the connection drops before the answer.
+      const lost = () => { loseResponse = false; req.socket.destroy(); };
+      if (method === "DELETE") { items.delete(url.pathname); if (loseResponse) return lost(); res.writeHead(204); return res.end(); }
       if (dav) {
         assert.equal(method, "PUT"); const etag = next(true); items.set(url.pathname, { body, etag });
+        if (loseResponse) return lost();
         res.writeHead(204, { etag }); return res.end();
       }
       assert.equal(method, "PATCH");
       const google = url.pathname.startsWith("/tasks/v1/"), etag = next(google);
       const merged = { ...JSON.parse(item!.body), ...JSON.parse(body), ...(google ? { etag } : { "@odata.etag": etag }) };
-      items.set(url.pathname, { body: JSON.stringify(merged), etag }); return json(200, merged);
+      items.set(url.pathname, { body: JSON.stringify(merged), etag });
+      if (loseResponse) return lost();
+      return json(200, merged);
     } catch (error) { res.writeHead(500); res.end(String(error)); }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -228,7 +234,7 @@ async function main() {
     const deliver = async (taskID: string) => {
       online = true;
       for (let pass = 0; pass < 8; pass++) {
-        const open = (await rows(taskID)).filter(row => row.status === "pending" || row.status === "retry");
+        const open = (await rows(taskID)).filter(row => row.status === "pending" || row.status === "retry" || row.status === "unconfirmed");
         if (!open.length) break;
         await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(inArray(taskOutbox.id, open.map(row => row.id)));
         let ran = false;
@@ -237,15 +243,27 @@ async function main() {
       }
       online = false;
     };
+    // Delivery of the first waiting change, whose write lands while its
+    // response is lost.
+    const deliverLosingResponse = async (taskID: string) => {
+      const first = (await rows(taskID)).find(row => row.status === "pending" || row.status === "retry");
+      if (!first) return;
+      online = true; loseResponse = true;
+      await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(eq(taskOutbox.id, first.id));
+      try { if (await deliverTaskOutbox(first.id)) await delivered(); } finally { online = false; loseResponse = false; }
+    };
 
     // The rule as the person sees it. Each change is sent against the version
     // of the calendar's item the task showed when it was made: the version of
     // the last pull the task took or of Musubi's own last write, or, behind a
     // change still waiting, that change's result (or its own base when it
     // ends without writing). A pull is held back from the task while a change
-    // waits. A delete makes the changes before it unnecessary.
-    type Step = "E" | "D" | "C" | "P" | "A" | "S";
-    type ModelRow = { kind: "E" | "D"; title: string; base: number | "follow"; status: "open" | "completed" | "not-needed" | "conflict"; result?: number };
+    // waits. A delete makes the changes before it unnecessary. A change whose
+    // response was lost is read again: it completes when the calendar still
+    // holds what it wrote; else it never wrote anything the person saw, so
+    // the change behind it follows its base.
+    type Step = "E" | "D" | "C" | "P" | "A" | "S" | "L";
+    type ModelRow = { kind: "E" | "D"; title: string; base: number | "follow"; status: "open" | "completed" | "not-needed" | "conflict"; result?: number; wrote?: number | null };
     const model = (steps: readonly Step[]) => {
       let version = 1, cal: { version: number; title: string } | null = { version, title: "Water" }, seen = version;
       const task = { title: "Water", deleted: false }, changes: ModelRow[] = [];
@@ -263,13 +281,22 @@ async function main() {
           changes.push({ kind: step, title, base: waiting() ? "follow" : seen, status: "open" });
         } else if (step === "C") { if (cal) cal = { version: ++version, title: `Calendar ${n}` }; }
         else if (step === "P") { if (!waiting() && cal) { seen = cal.version; task.title = cal.title; } }
-        else if (step === "S") {
+        else if (step === "S" || step === "L") {
           for (let index = 0; index < changes.length; index++) {
             const row = changes[index]!;
             if (row.status === "conflict") break;
             if (row.status !== "open") continue;
-            if (row.kind === "E" && task.deleted) { row.status = "not-needed"; continue; }
+            if (row.wrote !== undefined) {
+              if (row.kind === "D" || cal?.version === row.wrote) { row.status = "completed"; if (row.kind === "E") row.result = seen = row.wrote!; continue; }
+              if (task.deleted) { row.status = "not-needed"; continue; }
+              break;
+            }
+            if (row.kind === "E" && task.deleted) { row.status = "not-needed"; if (step === "L") break; continue; }
             if (!cal || baseOf(index) !== cal.version) { row.status = "conflict"; break; }
+            if (step === "L") {
+              if (row.kind === "D") { cal = null; row.wrote = null; } else { cal = { version: ++version, title: row.title }; row.wrote = version; }
+              break;
+            }
             row.status = "completed";
             if (row.kind === "D") cal = null;
             else { cal = { version: ++version, title: row.title }; row.result = seen = version; }
@@ -280,21 +307,23 @@ async function main() {
     };
     // Every order of up to four steps that can matter: a pull only after a
     // change in the calendar or a repair, a repair only when nothing waits,
-    // delivery only when something waits, one delete and nothing after it in
-    // Musubi. Each runs on a task never delivered from Musubi and on one
+    // delivery only when something waits, one lost response, one delete and
+    // nothing after it in Musubi. Each runs on a task never delivered from Musubi and on one
     // whose first edit was delivered, and ends with delivery.
     const orders: Step[][] = [];
     const extend = (steps: Step[], depth: number) => {
       const order = [...steps, ...(steps[steps.length - 1] === "S" ? [] : ["S" as const])];
       if (steps.slice(steps.length - depth).some(step => step === "E" || step === "D") && !orders.some(known => known.join(" ") === order.join(" "))) orders.push(order);
       if (depth === 4) return;
-      let deleted = false, changed = false, open = false, repaired = false;
+      let deleted = false, changed = false, open = false, repaired = false, lost = false;
       for (const step of steps) {
         if (step === "D") deleted = open = true; else if (step === "E") open = true; else if (step === "S") open = false;
+        else if (step === "L") lost = true;
         else if (step === "P") changed = false; else { changed = true; repaired ||= step === "A"; }
       }
-      for (const step of ["E", "D", "C", "P", "A", "S"] as const) {
-        if ((step === "E" || step === "D") && deleted || step === "P" && !changed || step === "A" && (open || repaired) || step === "S" && !open) continue;
+      for (const step of ["E", "D", "C", "P", "A", "S", "L"] as const) {
+        if ((step === "E" || step === "D") && deleted || step === "P" && !changed || step === "A" && (open || repaired) || (step === "S" || step === "L") && !open ||
+          step === "L" && lost) continue;
         extend([...steps, step], depth + 1);
       }
     };
@@ -322,6 +351,7 @@ async function main() {
           else if (step === "C") { if (items.has(seeded.path)) changeRemotely(seeded, `Calendar ${n}`); }
           else if (step === "P") await pull(seeded);
           else if (step === "A") await repair(seeded);
+          else if (step === "L") await deliverLosingResponse(seeded.taskID);
           else await deliver(seeded.taskID);
         }
         const changes = await rows(seeded.taskID);

@@ -1989,7 +1989,10 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
           // read moves the mapping's. The change was then captured under the
           // new access from the version it was made against, which delivery
           // read and compared under that access; the ACK moves the mapping on.
-          const readBeforeRepair = !!mapping && mapping.providerAccessRevision < row.providerAccessRevision && matchesExpected;
+          // The mapping must still hold one of the versions the check below
+          // accepts: the expected one, this change's own write pulled back,
+          // or the version the chain was made against.
+          const readBeforeRepair = !!mapping && mapping.providerAccessRevision < row.providerAccessRevision;
           if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision && !readBeforeRepair ||
               !matchesExpected && !isObservedEcho && !matchesOriginal)) return conflict();
           if (row.action === "delete") {
