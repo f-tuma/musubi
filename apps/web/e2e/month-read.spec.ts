@@ -8981,7 +8981,8 @@ for (const [width, theme] of [[390, "dark"], [1280, "light"]] as const) {
   });
 
   for (const mode of ["zoned", "all-day"] as const) {
-    test(`creation draft identity survives lost response and reload ${mode} ${theme}`, async ({ page }) => {
+    /** Opens a filled-in new event whose first save gets no answer, and tries to save it. */
+    async function loseFirstSave(page: Page) {
       await page.setViewportSize({ width, height: 900 });
       await setTestTheme(page, theme);
       const calendarID = "00000000-0000-4000-8000-000000000155";
@@ -9006,7 +9007,11 @@ for (const [width, theme] of [[390, "dark"], [1280, "light"]] as const) {
       await page.getByRole("button", { name: "Create", exact: true }).click();
       await expect(page.getByRole("alert")).toBeVisible();
       expect(writes).toHaveLength(1);
-      const id = (writes[0].event ?? writes[0]).id;
+      return { id: (writes[0].event ?? writes[0]).id as string, writes };
+    }
+
+    test(`creation draft identity survives lost response and reload ${mode} ${theme}`, async ({ page }) => {
+      const { id, writes } = await loseFirstSave(page);
       await expect(page).toHaveURL(new RegExp(`createID=${id}`));
       await page.reload();
       await expect(page.getByRole("textbox", { name: "Event title" })).toHaveValue("Creation retry");
@@ -9018,6 +9023,13 @@ for (const [width, theme] of [[390, "dark"], [1280, "light"]] as const) {
       expect(writes[1].time.kind).toBe(mode);
       expect(writes[1].event.recurrence).toBe("RRULE:FREQ=DAILY;COUNT=4");
       expect(writes[1].event.createID).toBeUndefined();
+    });
+
+    test(`a new form does not take over the identity of a saved creation draft ${mode} ${theme}`, async ({ page }) => {
+      const { id, writes } = await loseFirstSave(page);
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await expect(page.getByRole("textbox", { name: "Event title" })).toHaveCount(0);
+      expect(writes).toHaveLength(2);
       await page.goto(`/app/p/${DEFAULT_PAGE_ID}/week/event/new?date=2026-07-30&view=week`);
       await expect(page.getByRole("textbox", { name: "Event title" })).toBeVisible();
       expect(new URL(page.url()).searchParams.get("createID")).not.toBe(id);
