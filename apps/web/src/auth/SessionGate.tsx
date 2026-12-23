@@ -4,6 +4,7 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
+import { signInsEndedCookieNotice } from "@musubi/types";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { AnnouncementGate } from "~/calendar/components/AnnouncementDialog";
@@ -11,6 +12,7 @@ import { stopChangeStores } from "~/calendar/change-stores";
 import { signOutAndReset } from "~/offline/sign-out";
 import { RouteState } from "~/components/route-state";
 import { AUTH_EXPIRED_EVENT, authClient } from "./auth-client";
+import { useSignInsEnded } from "./sign-ins-ended";
 import { useSessionUser } from "./use-session-user";
 
 export function SessionGate() {
@@ -26,7 +28,8 @@ export function SessionGate() {
   // signed in" would send someone with a perfectly good cookie to the login
   // page — where there is nothing to log in against either. The last known
   // account stands in; the server decides again the moment it can be reached.
-  const { fromSnapshot } = useSessionUser();
+  const { fromSnapshot, user } = useSessionUser();
+  const notice = signInsEndedCookieNotice(useSignInsEnded(), user?.id);
   const offlineSession = !session.data && fromSnapshot;
 
   useEffect(() => {
@@ -105,7 +108,8 @@ export function SessionGate() {
 
   return (
     <>
-      <AnnouncementGate />
+      {/* One dialog at a time: the news waits until the sign-in notice is closed. */}
+      {notice ? null : <AnnouncementGate />}
       <Outlet />
     </>
   );

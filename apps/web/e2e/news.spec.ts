@@ -135,3 +135,43 @@ test("settings and a former admin bookmark have no announcement editor", async (
   expect(state.writes).toEqual([]);
   expect(state.violations).toEqual([]);
 });
+
+test("what a sign-in ended is said once, before the news", async ({ context, page, baseURL }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const state = await fixture(page, { announcements: [news], isAdmin: false });
+  const cookie = { name: "signInsEnded", url: baseURL! };
+  await context.addCookies([{ ...cookie, value: "password.news-user" }]);
+  await page.goto("/app");
+  const notice = page.getByRole("dialog", { name: "Your passphrase was removed" });
+  await expect(notice).toBeVisible();
+  await expect(page).toHaveURL(url => url.pathname === `/app/p/${pageId}/month`);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await notice.getByRole("button", { name: "Continue" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "News and updates" })).toBeVisible();
+  expect((await context.cookies()).some(({ name }) => name === cookie.name)).toBe(false);
+
+  // Left by the sign-in of somebody else in this browser.
+  await context.addCookies([{ ...cookie, value: "password.somebody-else" }]);
+  await page.reload();
+  await expect(page.getByRole("dialog", { name: "News and updates" })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(state.violations).toEqual([]);
+});
+
+test("a link cannot say that a sign-in ended others", async ({ page }) => {
+  await fixture(page, { announcements: [news], isAdmin: false });
+  const notice = page.getByRole("dialog", { name: /passphrase was removed|sign-ins ended/ });
+  const query = "signInsEnded=password.news-user&signInsEnded=password";
+  for (const address of [`/app?${query}`, `/app/p/${pageId}/month?${query}#${query}`]) {
+    await page.goto(address);
+    await expect(page.getByRole("dialog", { name: "News and updates" })).toBeVisible();
+    await expect(notice).toHaveCount(0);
+  }
+  await page.route("**/api/auth/get-session", route => route.fulfill({ json: null }));
+  await page.goto(`/login?${query}`);
+  await expect(page.getByRole("button", { name: /sign in|continue/i }).first()).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
