@@ -11,7 +11,7 @@ import type { UnsavedEntry } from "../use-unsaved-changes";
 const QUIET_ATTEMPTS = 2;
 
 function reasonOf({ op }: UnsavedEntry) {
-  if (op.state === "gone") return "Deleted elsewhere.";
+  if (op.state === "gone") return "No longer available.";
   if (op.state === "refused") return op.reason ?? (op.patch ? "The server did not accept this change." : "The server did not accept the deletion.");
   return op.patch ? "Also changed elsewhere." : "Changed elsewhere before it was deleted.";
 }
