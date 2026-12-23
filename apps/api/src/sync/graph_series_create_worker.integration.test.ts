@@ -67,7 +67,7 @@ async function run(scenario: string, until = false) {
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init) => { const url = new URL(String(input)); assert.equal(url.origin, "https://graph.microsoft.com"); return realFetch(`http://127.0.0.1:${address.port}${url.pathname}${url.search}`, init); };
-  await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@example.test`, isExternal: true });
+  await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@federated.invalid`, isExternal: true });
   try {
     config.api.eventTimeEditsEnabled = true;
     await db.insert(account).values({ id: randomUUID(), userId: actor, providerId: "microsoft", accountId: "fixture", scope: "Calendars.ReadWrite", refreshToken: "fixture", accessToken: "fixture", accessTokenExpiresAt: new Date(Date.now() + 3600000) });

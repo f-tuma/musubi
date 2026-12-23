@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+// Test support shared with the reference conformance; pg is the only port it uses.
+import { dropIdleDatabase } from "../../../../apps/sync-reference/conformance/sessions.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, writeFile, copyFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -127,21 +128,11 @@ async function main() {
     try {
       await pool?.end();
       if (created) {
-        // Pool shutdown can finish before PostgreSQL has observed every socket
-        // close. Wait briefly for our sessions; never force another one away.
-        const deadline = Date.now() + 2_000;
-        let sessions: number;
-        do {
-          sessions = Number((await admin.query('select count(*) as count from pg_stat_activity where datname = $1', [name])).rows[0].count);
-          if (sessions === 0 || Date.now() >= deadline) break;
-          await setTimeout(25);
-        } while (true);
-        assert.equal(sessions, 0, `Refusing to drop ${name} while a session remains`);
-        await admin.query(`DROP DATABASE "${name}"`);
+        await dropIdleDatabase((text, values) => admin.query(text, values), name);
         const absent = (await admin.query('select 1 from pg_database where datname = $1', [name])).rowCount === 0;
         assert.equal(absent, true, "The test database must be absent after its ordinary DROP");
         console.log(JSON.stringify({ test: "task-migration", database: name,
-          sessionsBeforeDrop: sessions, cleanup: "ordinary-drop-after-pool-end", absent }));
+          sessionsBeforeDrop: 0, cleanup: "ordinary-drop-after-pool-end", absent }));
       }
     } finally {
       try { await admin.end(); }

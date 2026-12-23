@@ -10,6 +10,7 @@ async function main() {
   process.env.SYNC_OPERATION_V1_ENCODER_ENABLED = "true";
   const {
     config,
+    isFederatedAddress,
     isSignUpAllowed,
     parseDevAuthCookiePrefix,
     parseEnvironment,
@@ -105,6 +106,9 @@ async function main() {
   assert.equal(parseSignUpAllowlist(undefined, undefined), null);
   assert.equal(parseSignUpAllowlist("", ""), null);
   assert.equal(parseSignUpAllowlist("false", ""), null);
+  assert.equal(isFederatedAddress(" Someone@Federated.Invalid "), true);
+  assert.equal(isFederatedAddress("someone@federated.invalid.example.com"), false);
+  assert.equal(isFederatedAddress("someone@notfederated.invalid"), false);
   assert.equal(isSignUpAllowed(null, "anyone@example.com"), true);
   assert.deepEqual(parseSignUpAllowlist("true", undefined), []);
   assert.equal(isSignUpAllowed([], "anyone@example.com"), false);

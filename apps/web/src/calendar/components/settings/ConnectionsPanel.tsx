@@ -1,4 +1,12 @@
-import { parseInviteLink, providerDisplayName, providerFlavor, type Calendar, type ParsedInvite } from "@musubi/types";
+import {
+  parseInviteLink,
+  providerAccessLeft,
+  providerDisplayName,
+  providerFlavor,
+  type Calendar,
+  type ParsedInvite,
+  type ProviderAccessLeft,
+} from "@musubi/types";
 import { Globe, Link2, RefreshCw, Unlink } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import type { InvitePreview as InvitePreviewData } from "~/api/contracts";
@@ -81,6 +89,8 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
   const [caldav, setCaldav] = useState<{ draft: CaldavDraft; trigger: HTMLElement }>();
   const [inviteValue, setInviteValue] = useState("");
   const [invite, setInvite] = useState<{ parsed: ParsedInvite; preview: InvitePreviewData }>();
+  // Set by a disconnect that left Musubi's access in place at the provider.
+  const [accessLeft, setAccessLeft] = useState<ProviderAccessLeft>();
 
   const providers = connections.capabilities.data?.syncProviders ?? [];
   const accounts = connectedAccounts(calendars);
@@ -126,11 +136,14 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
 
   async function disconnectAccount(account: ConnectedAccount) {
     setErrorArea("accounts");
+    setAccessLeft(undefined);
     const disconnected = await run(async () => {
-      await connections.disconnectAccount({ accountId: account.accountId, provider: account.provider });
-      return true;
+      const response = await connections.disconnectAccount({ accountId: account.accountId, provider: account.provider });
+      return { left: providerAccessLeft(response) };
     }, "Could not disconnect the account.");
-    if (disconnected) onNotice(`${account.label} disconnected.`);
+    if (!disconnected) return;
+    setAccessLeft(disconnected.left);
+    onNotice(`${account.label} disconnected.`);
   }
 
   async function previewInvite(event: FormEvent<HTMLFormElement>) {
@@ -259,6 +272,21 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
             />
           </ItemGroup>
         )}
+        {accessLeft ? (
+          <ItemGroup>
+            <Row
+              label={`Musubi still has access at ${accessLeft.name}`}
+              role="status"
+              trailing={accessLeft.links.map((link) => (
+                <Button asChild key={link.href} size="compact" variant="link">
+                  <a href={link.href} rel="noopener noreferrer" target="_blank">
+                    {link.label}
+                  </a>
+                </Button>
+              ))}
+            />
+          </ItemGroup>
+        ) : null}
         {importFailed && accounts.length === 0 ? (
           <InlineError>The account is linked, but its calendars could not be fetched. {importFailed}</InlineError>
         ) : null}

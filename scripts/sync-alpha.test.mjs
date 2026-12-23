@@ -234,10 +234,11 @@ test("owned execution failures expose only a fixed failure code", async () => {
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 const RETENTION_IDS = ["db/reference/paired", "db/reference/second"], SECRET_URL = "postgresql://owner:hunter2@127.0.0.1:1/reference";
-const RETENTION_STUB = `import { writeFileSync } from "node:fs";
+const RETENTION_STUB = `import { mkdirSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2), at = name => args[args.indexOf(name) + 1], fixture = JSON.parse(process.env.STUB_FIXTURE), behavior = fixture.behavior;
 const url = process.env.REFERENCE_DATABASE_URL ?? "postgresql://absent", ids = fixture.ids;
-const result = id => ({ id, status: behavior === "passed" ? "passed" : "failed", durationMs: 12, exitCode: behavior === "passed" ? 0 : null, skipped: 0, todo: 0,
+const result = id => ({ id, status: behavior === "passed" ? "passed" : "failed", durationMs: 12, exitCode: behavior === "passed" ? 0 : 1, skipped: 0, todo: 0,
+  ...(behavior === "malicious-valid" ? { output: id.replaceAll("/", "_") + ".log" } : {}),
   ...(behavior === "passed" ? {} : { errorCode: "child-exit-failed", terminationReason: "timeout", stack: "Error at " + url }),
   cleanup: { required: true, completed: true, ...(behavior === "passed" ? {} : { leaked: url }) }, ...(behavior === "passed" ? {} : { cleanupEvidence: { url, outer: "c10_secret_db" } }) });
 const report = { schemaVersion: 1, kind: "sync-conformance-report", mode: at("--mode"), source: { head: fixture.head, tree: fixture.tree },
@@ -254,6 +255,7 @@ if (behavior === "runner-error") { for (const key of ["source", "candidate", "in
 if (behavior === "unknown-code") report.results[1].errorCode = "free text " + url;
 const bytes = behavior === "garbage" ? "not json " + url : behavior === "oversize" ? JSON.stringify({ ...report, padding: "x".repeat(3_000_000) }) : JSON.stringify(report);
 if (behavior !== "no-report") writeFileSync(at("--report"), bytes, { flag: "wx", mode: 0o600 });
+if (behavior === "malicious-valid") { mkdirSync(at("--report") + ".output", { mode: 0o700 }); for (const id of ids) writeFileSync(at("--report") + ".output/" + id.replaceAll("/", "_") + ".log", "redacted child output\\n", { mode: 0o600 }); }
 process.stdout.write("STDOUT-SECRET " + url + "\\n"); process.stderr.write("STDERR-SECRET " + url + "\\n");
 process.exit(behavior === "passed" ? 0 : 1);
 `;
@@ -281,20 +283,24 @@ test("installed conformance failure retains a strictly sanitized receipt and ret
   const fixture = await retentionFixture();
   try {
     const expectFailure = error => { assert.equal(error.code, "child-failed"); assert.equal(error.id, "installed-conformance-reference-db"); assert.doesNotMatch(error.message, /SECRET|hunter2/); return true; };
-    const read = async () => { const text = await readFile(fixture.conformanceReportPath, "utf8"); assert.doesNotMatch(text, /hunter2|postgresql|SECRET|c10_secret|candidate"?:\s*\{\s*"root|stack|debug|leaked|cleanupEvidence|free text/);
+    const read = async () => { const text = await readFile(fixture.conformanceReportPath, "utf8"); assert.doesNotMatch(text, /hunter2|postgresql|SECRET|c10_secret|candidate"?:\s*\{\s*"root|stack|debug|leaked|free text/);
       assert.equal((await lstat(fixture.conformanceReportPath)).mode & 0o777, 0o600); assert.throws(() => validateConformance(JSON.parse(text), { ...binding, root: fixture.root, expectedCaseIDs: RETENTION_IDS }));
       await rm(fixture.conformanceReportPath); return JSON.parse(text); };
     await assert.rejects(runRetention(fixture, "malicious-valid"), expectFailure);
-    assert.deepEqual(await read(), { ...retainedHeader, receipt: "retained", report: { status: "failed", partial: false, errorCode: null,
-      totals: { required: 2, recorded: 2, passed: 0, failed: 2 }, results: RETENTION_IDS.map(id => ({ id, status: "failed", durationMs: 12, exitCode: null, skipped: 0, todo: 0,
-        errorCode: "child-exit-failed", terminationReason: "timeout", cleanup: { required: true, completed: true } })) } });
+    // The real exit code, the cleanup facts without names or URLs, and the
+    // children's redacted output in a file beside the record.
+    assert.deepEqual(await read(), { ...retainedHeader, receipt: "retained", childOutput: "sync-alpha-reference-db.json.conformance.json.output", report: { status: "failed", partial: false, errorCode: null,
+      totals: { required: 2, recorded: 2, passed: 0, failed: 2 }, results: RETENTION_IDS.map(id => ({ id, status: "failed", durationMs: 12, exitCode: 1, skipped: 0, todo: 0,
+        errorCode: "child-exit-failed", terminationReason: "timeout", cleanup: { required: true, completed: true }, cleanupEvidence: {}, output: id.replaceAll("/", "_") + ".log" })) } });
+    for (const id of RETENTION_IDS) assert.equal(await readFile(join(`${fixture.conformanceReportPath}.output`, id.replaceAll("/", "_") + ".log"), "utf8"), "redacted child output\n");
+    await rm(`${fixture.conformanceReportPath}.output`, { recursive: true });
     await assert.rejects(runRetention(fixture, "runner-error"), expectFailure);
-    assert.deepEqual(await read(), { ...retainedHeader, receipt: "retained", report: { status: "failed", partial: true, errorCode: "conformance-unavailable",
+    assert.deepEqual(await read(), { ...retainedHeader, receipt: "retained", childOutput: null, report: { status: "failed", partial: true, errorCode: "conformance-unavailable",
       totals: { required: 2, recorded: 0, passed: 0, failed: 0 }, results: [] } });
     for (const [behavior, receipt] of [["foreign-case", "invalid"], ["bad-status", "invalid"], ["bad-duration", "invalid"], ["wrong-source", "invalid"], ["wrong-digest", "invalid"],
       ["unknown-code", "invalid"], ["garbage", "invalid"], ["oversize", "oversize"], ["no-report", "missing"]]) {
       await assert.rejects(runRetention(fixture, behavior), expectFailure, behavior);
-      assert.deepEqual(await read(), { ...retainedHeader, receipt, report: null }, behavior);
+      assert.deepEqual(await read(), { ...retainedHeader, receipt, report: null, childOutput: null }, behavior);
     }
     // A failed diagnostic write never masks the original installed-conformance failure.
     await writeFile(fixture.conformanceReportPath, "existing\n");

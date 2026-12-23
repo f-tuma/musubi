@@ -186,7 +186,7 @@ async function main() {
       await db.insert(user).values({
         id: owner,
         name: "Owner",
-        email: `${owner}@example.test`,
+        email: `${owner}@federated.invalid`,
         isExternal: true,
       });
       try {
@@ -316,7 +316,7 @@ async function main() {
             .values({
               id: `${owner}-editor`,
               name: "Other editor",
-              email: `${owner}-editor@example.test`,
+              email: `${owner}-editor@federated.invalid`,
               isExternal: true,
             });
           await db

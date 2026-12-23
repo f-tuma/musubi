@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "..";
 import { eventOutbox, taskOutbox } from "../schema";
 import { eligibleEventOutbox, schedulableEventOutbox } from "./event-outbox";
+import { ownerIsConverted } from "./federation";
 import { eligibleTaskOutbox, schedulableTaskOutbox } from "./task-outbox";
 
 export type SyncWorkFamily = "pull" | "event-delivery" | "task-delivery" | "outlook-move";
@@ -59,7 +60,7 @@ function baseQuery(specific?: SyncWorkReference): SQL {
     from ${taskOutbox} where ${where("task-delivery", eligibleTaskOutbox(), sql`${taskOutbox.id}`)}
     union all
     select m.id,'outlook-move','microsoft',m.actor_id,m.journal->'initial'->'identity'->>'oauthAccountID',m.link_id::text,'events',null,
-      m.next_attempt_at,m.created_at from outlook_moves m where ${where("outlook-move", sql`m.status='running' and m.next_attempt_at<=clock_timestamp() and (m.lease_until is null or m.lease_until<=clock_timestamp())`, sql`m.id`)}
+      m.next_attempt_at,m.created_at from outlook_moves m where ${where("outlook-move", sql`m.status='running' and m.next_attempt_at<=clock_timestamp() and (m.lease_until is null or m.lease_until<=clock_timestamp()) and ${ownerIsConverted(sql`m.actor_id`)}`, sql`m.id`)}
     union all
     select w.id,'pull',w.provider,w.user_id,w.account_id,w.source_id::text,w.stream,
       coalesce(w.oauth_account_id,w.caldav_account_id::text),w.not_before,w.created_at
@@ -128,7 +129,7 @@ export async function getNextSyncWorkEligibility(allowedFamilies: readonly SyncW
       from ${eventOutbox} where ${schedulableEventOutbox()}
     union all select 'task-delivery',greatest(${taskOutbox.nextAttemptAt},case when ${taskOutbox.status}='attempting' then coalesce(${taskOutbox.leaseUntil},${taskOutbox.nextAttemptAt}) else ${taskOutbox.nextAttemptAt} end)
       from ${taskOutbox} where ${schedulableTaskOutbox()}
-    union all select 'outlook-move',greatest(next_attempt_at,coalesce(lease_until,next_attempt_at)) from outlook_moves where status='running'
+    union all select 'outlook-move',greatest(next_attempt_at,coalesce(lease_until,next_attempt_at)) from outlook_moves where status='running' and ${ownerIsConverted(sql`outlook_moves.actor_id`)}
     union all select 'pull',greatest(w.not_before,coalesce(w.lease_until,w.not_before)) from sync_read_work w where ${readScopeEligibility()}
   ), current_clock as materialized(select clock_timestamp() as now)
   select ceil(extract(epoch from min(at))*1000)::text as next_ms from timing,current_clock

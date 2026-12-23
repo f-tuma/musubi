@@ -1,4 +1,4 @@
-import { config, logger } from "@musubi/config";
+import { config, isFederatedAddress, logger } from "@musubi/config";
 import nodemailer from "nodemailer";
 import { logoAttachment } from "./brand";
 
@@ -7,6 +7,7 @@ export { getDeleteAccountHtml } from "./delete_account";
 export { getVerifyEmailHtml } from "./verify_email";
 export { getChangeEmailHtml } from "./change_email";
 export { getSignInCodeHtml } from "./sign_in_code";
+export { getUnconfirmedAccountHtml } from "./unconfirmed_account";
 export { brandUrl, LOGO_CID, logoAttachment } from "./brand";
 export { getEventChangesHtml, type EventChange } from "./event_changes";
 export { getCalendarInviteHtml } from "./calendar_invite";
@@ -50,6 +51,11 @@ export function canSendEmail() {
 
 export async function sendEmail(to: string, subject: string, html: string) {
   if (!transporter) throw new Error("SMTP is not configured");
+  if (isFederatedAddress(to)) {
+    // No mailbox exists there, so there is nothing to deliver or to retry.
+    logger.warn("email.reserved_recipient_skipped");
+    return;
+  }
   try {
     const info = await transporter.sendMail({
       // Every template carries the mark, so every message carries the file it

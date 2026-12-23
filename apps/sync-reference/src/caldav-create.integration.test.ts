@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -54,7 +55,7 @@ before(async () => {
   }
   oldRows = await allRows(); oldOids = await oids(); await store.migrate();
 });
-after(async () => { await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } });
+after(async () => { await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } });
 test("populated upgrade preserves all six profiles, Graph NULL/weak adoption, unknown reservations, epochs/history/OIDs and old pending completion", async () => {
   await store.migrate(); await store.migrate(); assert.deepEqual(await allRows(), oldRows); assert.deepEqual(await oids(), oldOids); assert.equal((await pool.query("SELECT count(*) FROM reference_operations WHERE caldav_create_acceptance_status IS NOT NULL")).rows[0].count, "0");
   for (const f of old) { const ok = f.action === "graph-create" ? await store.completeGraphCreate(f.claim, graphObservation(f.id, f.calendarId)) : f.action === "graph-delete" ? await store.completeGraphDelete(f.claim, { kind: "exact-absence", read: { kind: "absent", status: 404 } }) : f.action === "dav-delete" ? await store.completeCaldavDelete(f.claim, { kind: "exact-absence", read: { kind: "absent", status: 404 } }) : f.action === "create" ? await store.completeCreate(f.claim, { eventId: f.eventId, etag: '"old-accepted"', projection: projection(content) }) : f.action === "update" ? await store.complete(f.claim, { etag: '"old-accepted"', projection: projection({ ...content, name: "Old UPDATE" }) }) : await store.completeDelete(f.claim, { kind: "exact-absence", read: { kind: "absent", status: 410 } }); assert.equal(ok, true, f.action); }

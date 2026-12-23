@@ -128,8 +128,7 @@ export default function TabLayout() {
   // user reached (an OAuth connect round-trip lands back here mid-flow).
   const onboarded = useSettingsStore(s => s.onboarded);
   useEffect(() => {
-    // `as any`: expo-router's typed routes regenerate on the next dev run
-    if (dataReady && !onboarded) router.replace(getOnboardingRoute() as any);
+    if (dataReady && !onboarded) router.replace(getOnboardingRoute());
   }, [dataReady, onboarded]);
 
   return (

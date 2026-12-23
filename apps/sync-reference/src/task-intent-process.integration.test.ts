@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -116,6 +117,6 @@ async function main() {
     }, false);
     const before = (await pool.query("SELECT id,payload,resolution_basis,completion_evidence FROM reference_task_operations ORDER BY id")).rows; await events.migrate(); await events.migrate(); assert.deepEqual((await pool.query("SELECT id,payload,resolution_basis,completion_evidence FROM reference_task_operations ORDER BY id")).rows, before);
     console.log(`Reference Task intent process: ${passed} cases passed; ${metrics} native metrics`);
-  } finally { for (const proc of children) proc.kill("SIGKILL"); await Promise.all([...children].map(proc => once(proc, "exit").catch(() => {}))); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } }
+  } finally { for (const proc of children) proc.kill("SIGKILL"); await Promise.all([...children].map(proc => once(proc, "exit").catch(() => {}))); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } }
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -2,6 +2,7 @@ import { isOneOffContentScope, EventSchema, EventScopeRequestSchema, occurrenceK
 import { expandRecurringEvents } from "./recurrence";
 import { civilToInstant, instantToCivil } from "./time-zone";
 import { resolveEventTimeEdit } from "./time-edit";
+import { withMovedUntil } from "./series-until";
 
 export type EventScopePlan = { updates: Event[]; creates: Event[]; deletes: string[] };
 const key = (master: Event, original: OccurrenceStart) => occurrenceKey({ seriesId: master.id, originalStart: original });
@@ -46,7 +47,15 @@ function edit(event: Event, request: Extract<EventScopeRequest, { action: "updat
  * not authorize, persist, enqueue provider work or promise a distributed commit.
  * The DB boundary must reserve operationID and recheck the supplied revisions.
  */
-export function planEventScope(masterInput: Event, childrenInput: readonly Event[], input: unknown, newID: () => string = () => crypto.randomUUID()): EventScopePlan {
+export type EventScopePlanOptions = {
+  /** false plans as servers before UNTIL followed a moved series did: only
+   * provider intents those servers queued, which their native bytes and local
+   * commit already describe, are planned so. */
+  untilFollowsDates?: boolean;
+};
+
+export function planEventScope(masterInput: Event, childrenInput: readonly Event[], input: unknown, newID: () => string = () => crypto.randomUUID(), options: EventScopePlanOptions = {}): EventScopePlan {
+  const moved = (before: Event, after: Event) => options.untilFollowsDates === false ? after : withMovedUntil(before, after);
   const request = EventScopeRequestSchema.parse(input);
   const master = EventSchema.parse(masterInput);
   const children = childrenInput.map(child => EventSchema.parse(child));
@@ -79,7 +88,7 @@ export function planEventScope(masterInput: Event, childrenInput: readonly Event
   };
   if (request.scope === "series") {
     if (request.action === "delete") return { updates: [], creates: [], deletes: [master.id, ...children.map(child => child.id)] };
-    const next = edit(master, request);
+    const next = moved(master, edit(master, request));
     if (unchanged(master, next)) return empty();
     const anchorChanged = civilStart(master) !== civilStart(next) || (master.timeModel?.kind === "zoned" && next.timeModel?.kind === "zoned" && master.timeModel.timeZone !== next.timeModel.timeZone);
     if (anchorChanged && /(?:^|\n)(?:RDATE|EXDATE)(?:;|:)/i.test(master.recurrence))
@@ -112,7 +121,7 @@ export function planEventScope(masterInput: Event, childrenInput: readonly Event
   const futureChildren = children.filter(child => originalDate(child.originalStart!) >= date);
   if (!prior.length) {
     if (request.action === "delete") return { updates: [], creates: [], deletes: [master.id, ...children.map(child => child.id)] };
-    return planEventScope(master, children, { ...request, scope: "series", originalStart: undefined, expectedOccurrenceRevision: undefined }, newID);
+    return planEventScope(master, children, { ...request, scope: "series", originalStart: undefined, expectedOccurrenceRevision: undefined }, newID, options);
   }
   const rule = master.recurrence.replace(/^RRULE:/i, "").toUpperCase();
   const parts = rule.split(";");
@@ -121,7 +130,7 @@ export function planEventScope(masterInput: Event, childrenInput: readonly Event
   if (request.action === "delete") return finish({ updates: [before], creates: [], deletes: futureChildren.map(child => child.id) });
   const remainder = count ? parts.map(part => part.startsWith("COUNT=") ? `COUNT=${Number(count.slice(6)) - prior.length}` : part).join(";") : rule;
   const base = EventSchema.parse({ ...generated, id: newID(), revision: undefined, recurrence: "RRULE:" + remainder });
-  const next = edit(base, request);
+  const next = moved(base, edit(base, request));
   const nextChildren = futureChildren.map(child => ({ ...child, seriesID: next.id, originalStart: shiftedOriginal(base, next, child.originalStart!) }));
   assertMembers(next, nextChildren);
   return finish({ updates: [before, ...nextChildren], creates: [next], deletes: [] });

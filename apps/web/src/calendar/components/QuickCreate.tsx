@@ -155,6 +155,7 @@ export function QuickCreate({
             if (target instanceof Element && target.closest("[data-draft]")) event.preventDefault();
           }}
           onCloseAutoFocus={event => {
+            if (event.defaultPrevented) return;
             event.preventDefault();
             if (anchor.returnFocus?.isConnected) anchor.returnFocus.focus();
           }}

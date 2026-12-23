@@ -45,7 +45,7 @@ const localCalls = steps => steps.filter(({ call }) => !["install", "browser-sys
 const github = [...workflowJobs(quality), ...workflowJobs(ios)];
 
 test("the local plan has exactly the jobs of both workflows", () => {
-  assert.equal(github.length, 22);
+  assert.equal(github.length, 23);
   assert.deepEqual(jobs.map(job => job.name).sort(), github.map(job => job.name).sort());
 });
 
@@ -96,7 +96,7 @@ test("every step that is called exists, and every step that exists is called", (
 
 test("every container a step starts is tied to its job", () => {
   const functions = script.split(/^(?=\w+\(\))/m).filter(body => body.includes("docker run"));
-  assert.equal(functions.length, 3);
+  assert.equal(functions.length, 4);
   for (const body of functions) assert.match(body, /<<< "\$CI_CONTAINER_ARGS/);
 });
 

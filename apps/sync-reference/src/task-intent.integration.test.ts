@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -74,7 +75,7 @@ before(async () => {
   const oldCreate = await fixture(), claim = await store.claimCreate(oldCreate.operationId, randomUUID()); assert(claim); await store.markCreateDispatch(claim); await store.recordCreateEvidence(claim, { provider: { kind: "accepted", validator: null }, acceptedStatus: 200, possibleDispatch: true, responseAddress: { taskId: "old-assigned", validator: null }, remote: { kind: "unobserved" } });
   previousRows = await oldRows(); previousOids = await oids(); await events.migrate();
 });
-after(async () => { await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } });
+after(async () => { await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } });
 
 test("causal migration retains ten populated profiles, full history/epochs/sidecars and every old28OID", async () => {
   assert.equal(previousOids.length, 28); await events.migrate(); await events.migrate(); assert.deepEqual(await oldRows(true), previousRows);

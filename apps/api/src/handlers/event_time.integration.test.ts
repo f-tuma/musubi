@@ -18,7 +18,7 @@ async function main() {
   const token = issueMemberToken();
   const viewerToken = issueMemberToken();
   for (const [id, credential] of [[owner, token], [viewer, viewerToken]] as const) {
-    await db.insert(user).values({ id, name: id, email: `${id}@example.test`, isExternal: true });
+    await db.insert(user).values({ id, name: id, email: `${id}@federated.invalid`, isExternal: true });
     await replaceMemberToken(id, credential.tokenHash);
   }
   const calendar = await createCalendar({ creatorID: owner, name: "Local", color: "red" });
@@ -135,6 +135,16 @@ async function main() {
     const committed = await getEventSnapshot(master.id);
     assert.equal((await send(operation.body, token.raw, operation.path)).status, 409);
     assert.deepEqual(await getEventSnapshot(master.id), committed);
+
+    // A later time keeps the last occurrence of a series that ends at a moment:
+    // the server moves UNTIL itself, and keeps a rule the client sent.
+    const bounded = { id: randomUUID(), creatorID: owner, organizer: owner, title: "Bounded", color: "red", calendars: [calendar.id], isCanceled: false, hasAttendees: false, recurrence: "FREQ=DAILY;UNTIL=20261030T080000Z" };
+    assert.equal((await send({ event: bounded, time: { kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-10-19T09:00:00", endLocal: "2026-10-19T09:30:00" } }, token.raw, "/events/time", "POST")).status, 201);
+    const later = await send({ expectedRevision: 1, time: { kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-10-19T10:00:00", endLocal: "2026-10-19T10:30:00" } }, token.raw, `/events/${bounded.id}/time`);
+    assert.equal(later.status, 200, JSON.stringify(later.body));
+    assert.equal(later.body.recurrence, "FREQ=DAILY;UNTIL=20261030T090000Z");
+    const own = await send({ expectedRevision: 2, patch: { recurrence: "FREQ=DAILY;UNTIL=20261028T090000Z" }, time: { kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-10-19T11:00:00", endLocal: "2026-10-19T11:30:00" } }, token.raw, `/events/${bounded.id}/time`);
+    assert.equal(own.body.recurrence, "FREQ=DAILY;UNTIL=20261028T090000Z");
 
     // Notification failure after commit must retain an honest committed receipt.
     const query = db.$client.query.bind(db.$client);

@@ -245,7 +245,7 @@ async function prepare(
       throw new EventDeliveryResolutionError("delivery-resolution-unavailable");
     const snapshot = context.caldavSplitSnapshot, saved = snapshot.journal.prepared;
     const observed = await adapter.readCaldavSeriesResolution(row.userID, row.accountID, row.externalCalendarID, { ...saved.split.source.baseline, ref }, saved.split.source.before, signal, null);
-    const split = prepareCaldavSeriesSplit(observed.evidence, observed.baseline, saved.split.request, saved.split.creation.master.id);
+    const split = prepareCaldavSeriesSplit(observed.evidence, observed.baseline, saved.split.request, saved.split.creation.master.id, saved.split.source.untilFollowsDates === true);
     await adapter.assertCaldavSplitCreation(row.userID, row.accountID, row.externalCalendarID, split, signal);
     const prepared = { context: { ...saved.context, mappings: saved.context.mappings.map(item => ({ ...item, etag: requireEventEtag(observed.evidence.ref.etag) })) }, split };
     const preview: EventDeliveryConflict = {
@@ -299,7 +299,7 @@ async function prepare(
     const patch = restoringExdates ? { recurrence: savedWrite.patch.recurrence } : zoneConversion || savedWrite.cancelTarget || savedWrite.followingDelete ? {} : { title: localTarget.title, description: localTarget.description ?? null, location: localTarget.location ?? null, ...(savedWrite.patch.recurrence !== undefined ? { recurrence: savedWrite.patch.recurrence } : {}) };
     const prepared = {
       context: { ...family, mappings: family.mappings.map(item => ({ ...item, etag: requireEventEtag(observed.evidence.ref.etag) })) },
-      write: prepareCaldavSeriesWrite(observed.evidence, observed.baseline, patch, targetEventID, savedWrite.cancelTarget, savedWrite.newDefinition, savedWrite.time, savedWrite.followingDelete),
+      write: prepareCaldavSeriesWrite(observed.evidence, observed.baseline, patch, targetEventID, savedWrite.cancelTarget, savedWrite.newDefinition, savedWrite.time, savedWrite.followingDelete, savedWrite.untilFollowsDates === true),
     };
     const preview: EventDeliveryConflict = {
       eventId: row.eventID, operationId: row.id, latestOperationId: context.latest.id,
