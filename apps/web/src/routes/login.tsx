@@ -79,6 +79,20 @@ const EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED";
 // API's message with spaces turned into underscores (Better Auth's convention).
 const SIGN_UP_REFUSED_OAUTH = "This_server_does_not_accept_new_accounts.";
 
+// The provider did not confirm that the address belongs to this person. Said the
+// same way whether or not the address has an account here.
+const ACCOUNT_NOT_LINKED = "account_not_linked";
+
+// The account's address was confirmed while the provider sign-in was under way.
+const SIGN_IN_AGAIN = "SIGN_IN_AGAIN";
+
+function returnMessage(errors: string[]) {
+  if (errors.includes(SIGN_UP_REFUSED_OAUTH)) return "This server does not accept new accounts.";
+  if (errors.includes(ACCOUNT_NOT_LINKED)) return "Sign in or sign up another way, then connect this account in settings.";
+  if (errors.includes(SIGN_IN_AGAIN)) return "Your address was just confirmed. Sign in again in a minute.";
+  return "That sign-in did not come back. Try again, or use your passphrase.";
+}
+
 function LoginRoute() {
   const session = authClient.useSession();
   const { error, redirect } = Route.useSearch();
@@ -95,13 +109,7 @@ function LoginRoute() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [message, setMessage] = useState(
-    !error
-      ? ""
-      : [error].flat().includes(SIGN_UP_REFUSED_OAUTH)
-        ? "This server does not accept new accounts."
-        : "That sign-in did not come back. Try again, or use your passphrase.",
-  );
+  const [message, setMessage] = useState(error ? returnMessage([error].flat()) : "");
   const [submitting, setSubmitting] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   // The address a confirmation link went to, which is also the sign that the

@@ -84,3 +84,4 @@ export * from "./queries/provider-budget-cooldowns";
 export type { SyncReadWorkExecution } from "./queries/read-work-transaction";
 export { ackSyncDiscoveryWork } from "./queries/read-work-transaction";
 export * from "./queries/delivery-postponement";
+export * from "./queries/address-proof";

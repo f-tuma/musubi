@@ -2,6 +2,7 @@ import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { eq, inArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db, user, userAvatars, calendars, events, calendarEvents, tasks, calendarTasks } from "..";
+import { forgetSecondSignUp } from "./address-proof";
 import { removeCalendarTasksInTransaction } from "./calendars";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, taskOutboxSnapshot } from "./task-outbox";
 import { config } from "@musubi/config";
@@ -43,6 +44,7 @@ export async function deleteUserWithCalendarRevisions(userID: string) {
     }
     for (const calendarID of ids) await removeCalendarTasksInTransaction(tx, calendarID, ids);
     const [deleted] = await tx.delete(user).where(eq(user.id, userID)).returning();
+    await forgetSecondSignUp(tx, userID);
     return deleted;
   });
 }

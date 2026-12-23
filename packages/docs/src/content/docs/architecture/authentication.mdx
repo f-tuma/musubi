@@ -72,7 +72,7 @@ The settings row must exist at signup. The client's onboarding gate (`app/(tabs)
 
 The client loads settings **first and independently** in `useRefreshData` — the onboarding decision (and theme) must not be held hostage to the events/calendar pipeline throwing later in the same refresh.
 
-Other Better Auth options in use: **account linking** (`allowDifferentEmails: true`, so a signed-in user can connect a second Google account with a different email), and **user deletion** (`deleteUser.enabled`).
+Other Better Auth options in use: **account linking** (`allowDifferentEmails: true`, so a signed-in user can connect a second Google account with a different email; a sign-in that rests on the address alone needs one the provider has verified), and **user deletion** (`deleteUser.enabled`).
 
 ## Password recovery and account deletion
 
