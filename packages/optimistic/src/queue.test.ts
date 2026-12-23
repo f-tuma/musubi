@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { view } from "./machine";
-import { createQueue, type Answer } from "./queue";
+import { view, type State } from "./machine";
+import { createQueue, type Answer, type QueuePorts } from "./queue";
 
-function setup() {
+function setup(more: Partial<QueuePorts> = {}) {
   const answers: { reject: (error: Error) => void; resolve: (answer: Answer) => void }[] = [];
   const reported: unknown[] = [];
   const timers = new Map<number, () => void>();
@@ -17,6 +17,7 @@ function setup() {
       timers.set(at, run);
       return () => timers.delete(at);
     },
+    ...more,
   });
   const seen: unknown[] = [];
   queue.dispatch({ document: { fields: { title: "old" }, rev: 1 }, entity: "e", type: "observed" });
@@ -63,4 +64,72 @@ test("an answer after the queue stopped is ignored", async () => {
   await answered();
   assert.deepEqual([seen, reported], [["mine"], []]);
   assert.ok(queue.dispatch({ type: "resume" }));
+});
+
+test("a state is saved before it is shown and before its request goes out", async () => {
+  const order: string[] = [];
+  const { queue } = setup({
+    save: state => order.push(`save ${state.ops.map(op => `${op.state} ${op.attempts}`)}`),
+    send: () => { order.push("send"); return new Promise(() => {}); },
+  });
+  queue.subscribe(() => order.push("show"));
+  order.length = 0;
+  queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
+  assert.deepEqual(order, ["save sending 1", "show", "send"]);
+});
+
+test("a change that cannot be saved is not made", () => {
+  let full = false;
+  const { answers, queue, seen } = setup({ save: () => { if (full) throw new Error("full"); } });
+  full = true;
+  assert.throws(() => queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" }), /full/);
+  assert.deepEqual([queue.getState().ops, answers.length, seen], [[], 0, []]);
+});
+
+test("an answer that cannot be saved still counts, and nothing more is sent until resume", async () => {
+  let full = false;
+  const { answers, queue, reported } = setup({ save: () => { if (full) throw new Error("full"); } });
+  queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
+  queue.dispatch({ entity: "e", patch: { title: "later" }, type: "edit" });
+  full = true;
+  answers[0]!.resolve({ rev: 2, type: "accepted" });
+  await answered();
+  assert.deepEqual([answers.length, reported.length, queue.getState().paused], [1, 1, true]);
+  assert.equal(view(queue.getState(), "e")?.fields?.title, "later");
+  full = false;
+  queue.dispatch({ type: "resume" });
+  assert.equal(answers.length, 2);
+});
+
+test("a time that comes while nothing can be saved is reported, not thrown", async () => {
+  let full = false;
+  const { answers, queue, reported, timers } = setup({ save: () => { if (full) throw new Error("full"); } });
+  queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
+  answers[0]!.resolve({ retryAt: 30, type: "lost" });
+  await answered();
+  full = true;
+  timers.get(30)!();
+  assert.deepEqual([answers.length, reported.length, queue.getState().ops.length], [1, 1, 1]);
+});
+
+test("a queue goes on from a saved state with the same key", async () => {
+  let saved: State | undefined;
+  const first = setup({ save: state => { saved = state; } });
+  first.queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
+  first.queue.stop();
+  const keys: string[] = [];
+  const initial = { ...saved!, ops: saved!.ops.map(op => ({ ...op, state: "unanswered" as const })), paused: true };
+  const next = setup({ initial, send: request => { keys.push(request.key); return new Promise(() => {}); } });
+  assert.deepEqual(keys, []);
+  next.queue.dispatch({ type: "resume" });
+  assert.deepEqual(keys, [saved!.ops[0]!.key]);
+});
+
+test("a missing item keeps the reason that came with the answer", async () => {
+  const { answers, queue } = setup();
+  queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
+  answers[0]!.resolve({ current: { fields: null, rev: 2 }, reason: "It was deleted.", type: "conflicted" });
+  await answered();
+  const [op] = queue.getState().ops;
+  assert.deepEqual([op!.state, op!.reason], ["gone", "It was deleted."]);
 });

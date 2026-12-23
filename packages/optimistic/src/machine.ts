@@ -67,7 +67,8 @@ export type Event =
   | Readonly<{ entity: string; type: "remove" }>
   | Readonly<{ document: Document; entity: string; type: "observed" }>
   | Readonly<{ key: string; rev: number; type: "accepted" }>
-  | Readonly<{ current: Document; key: string; type: "conflicted" }>
+  /** `reason` is kept when there is nothing left to change. */
+  | Readonly<{ current: Document; key: string; reason?: string; type: "conflicted" }>
   | Readonly<{ key: string; reason: string; type: "refused" }>
   /** No answer. `retryAt` is set when the server named a time to come back. */
   | Readonly<{ key: string; retryAt?: number; type: "lost" }>
@@ -185,7 +186,7 @@ function apply(state: State, event: Event, ports: Ports): State | string {
     case "refused":
       return fail(state, op, "refused", event.reason);
     case "conflicted":
-      return rebase(observe(state, op.entity, event.current), op, ports);
+      return rebase(observe(state, op.entity, event.current), op, ports, event.reason ?? null);
     case "lost":
       if (event.retryAt !== undefined) return { ...put(state, { ...op, state: "unanswered" }), paused: true };
       return put(state, { ...op, state: op.attempts < ATTEMPTS_BEFORE_WAITING ? "queued" : "unanswered" });
@@ -268,12 +269,12 @@ function observe(state: State, entity: string, document: Document): State {
 }
 
 /** The server holds another revision than the one this change was made on. */
-function rebase(state: State, op: Op, ports: Ports): State {
+function rebase(state: State, op: Op, ports: Ports, reason: string | null): State {
   const current = state.documents[op.entity]!;
   // It is already there: this very change was saved and its answer was lost.
   // So was a create whenever its ID is known: nobody else makes that ID.
   if (op.creates ? current.rev > op.baseRev : contains(current, op.patch)) return put(state, { ...op, acceptedRev: current.rev, state: "accepted" });
-  if (!current.fields) return fail(state, op, "gone", null);
+  if (!current.fields) return fail(state, op, "gone", reason);
   if (op.rebases >= MAX_REBASES || overlaps(op, current.fields)) return fail(state, op, "conflict", null);
   return put(state, {
     ...renewed(op, ports),
