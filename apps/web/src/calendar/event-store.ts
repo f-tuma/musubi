@@ -25,6 +25,7 @@ import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
 import { serverChecksUser } from "~/api/user-check";
 import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
+import { onSessionConfirmed } from "~/auth/session-signal";
 import { applyCurrent, applyRemoval, captureReceipt, eventQueryPrefix, upsertEvent } from "./event-cache";
 import { eventDocument, eventSpan, eventWrite, shownPatch, shownScopePatch, timeEditOf, withFields } from "./event-fields";
 import { getEventMutationError } from "./event-permissions";
@@ -350,11 +351,27 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
 
   // Coming back to the tab says nothing about a server that asked for time.
   const resume = () => {
-    if (queue.getState().paused) return;
-    if (document.visibilityState === "visible" && navigator.onLine) queue.dispatch({ type: "resume" });
+    if (!queue.getState().paused && navigator.onLine) queue.dispatch({ type: "resume" });
+  };
+  const resumeSeen = () => {
+    if (document.visibilityState === "visible") resume();
   };
   window.addEventListener("online", resume);
-  document.addEventListener("visibilitychange", resume);
+  document.addEventListener("visibilitychange", resumeSeen);
+
+  /** Sent once more because the session was confirmed right after a refusal. */
+  const askedAgain = new Set<string>();
+  // The person is signed in again. A server that says so and refuses the
+  // change all the same is not asked in a circle: once for each change, until
+  // a check got no answer in between.
+  const unsubscribeSession = onSessionConfirmed((owner, wasUnknown) => {
+    if (owner !== userId) return;
+    if (wasUnknown) askedAgain.clear();
+    const waiting = queue.getState().ops.filter((op) => op.state === "unanswered" && !askedAgain.has(op.key));
+    if (waiting.length === 0) return;
+    for (const { key } of waiting) askedAgain.add(key);
+    resume();
+  });
 
   return {
     dismiss: (op: Op) => queue.dispatch({ id: op.id, type: "dismiss" }),
@@ -425,7 +442,8 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
       unsubscribeQueue();
       unsubscribeCache();
       window.removeEventListener("online", resume);
-      document.removeEventListener("visibilitychange", resume);
+      document.removeEventListener("visibilitychange", resumeSeen);
+      unsubscribeSession();
       snapshot = idle;
       queueMicrotask(() => {
         notifyListeners();

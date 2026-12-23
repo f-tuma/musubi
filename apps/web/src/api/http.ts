@@ -8,6 +8,7 @@ import {
   type EventWriteReason,
 } from "@musubi/types";
 import { notifyAuthExpired } from "~/auth/auth-client";
+import { signedInAnswer } from "~/auth/session-signal";
 import { expectUserCheck, forgetUserCheck } from "./user-check";
 
 const ApiErrorEnvelopeSchema = z.object({
@@ -89,6 +90,7 @@ async function send(path: `/api/${string}`, init: RequestInit & { headers: Heade
   try {
     const response = await fetch(path, { ...init, credentials: "include" });
     checked?.(response);
+    if (checked && response.ok) signedInAnswer();
     return response;
   } catch (error) {
     // A request the caller gave up says nothing about the server.

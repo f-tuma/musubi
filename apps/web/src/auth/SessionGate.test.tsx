@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTH_EXPIRED_EVENT } from "./auth-client";
 import { SessionGate } from "./SessionGate";
+import { onSessionConfirmed } from "./session-signal";
 
 const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   queryClient: {},
   refetch: vi.fn(),
   session: { user: { id: "signed-in-user" } } as object | null,
+  sessionState: {} as { error?: object | null; isRefetching?: boolean },
   signOutAndReset: vi.fn(),
   stopEventStore: vi.fn(),
 }));
@@ -22,6 +24,7 @@ vi.mock("./auth-client", () => ({
       data: mocks.session,
       isPending: false,
       refetch: mocks.refetch,
+      ...mocks.sessionState,
     }),
   },
 }));
@@ -49,6 +52,7 @@ vi.mock("~/offline/sign-out", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.session = { user: { id: "signed-in-user" } };
+  mocks.sessionState = {};
   mocks.stopEventStore.mockReturnValue(0);
 });
 
@@ -100,6 +104,21 @@ describe("SessionGate auth-expired confirmation", () => {
     await checkSession();
     expect(mocks.refetch).toHaveBeenCalledTimes(1);
     expect(mocks.signOutAndReset).not.toHaveBeenCalled();
+  });
+
+  it("says who is signed in each time a read of the session ends well", async () => {
+    const heard = vi.fn();
+    const stop = onSessionConfirmed(heard);
+    const view = render(<SessionGate />);
+    expect(heard).toHaveBeenLastCalledWith("signed-in-user", expect.any(Boolean));
+    heard.mockClear();
+    for (const [state, times] of [[{ isRefetching: true }, 0], [{ error: { status: 503 } }, 0], [{ isRefetching: true }, 0], [{ error: null }, 1]] as const) {
+      mocks.sessionState = state;
+      view.rerender(<SessionGate />);
+      expect(heard).toHaveBeenCalledTimes(times);
+    }
+    expect(heard).toHaveBeenCalledWith("signed-in-user", true);
+    stop();
   });
 
   it.each([[2, 2], [0, undefined]])("tells the login page that %i changes were left", async (left, unsaved) => {
