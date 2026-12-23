@@ -24,6 +24,7 @@ import {
   type CachedEvent,
 } from "./eventsCache";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { confirmedEvents } from "@/store/unconfirmedEvents";
 import { deviceTimezone } from "@/lib/timezone";
 
 /**
@@ -398,8 +399,9 @@ export function syncScheduledReminders(
   options?: { onlyEventIDs?: string[] },
 ) {
   const generation = reminderGeneration;
+  // A change the server may still refuse must not decide what rings.
   // Own the queued input: later edits must not mutate a pending snapshot.
-  const snapshot = events.map((event) => ({
+  const snapshot = confirmedEvents(events).map((event) => ({
     ...event,
     start: new Date(event.start),
     end: new Date(event.end),

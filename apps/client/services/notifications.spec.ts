@@ -67,6 +67,7 @@ const {
   loadCachedReminderRules,
   reminderRules,
 } = await import("./notifications");
+const { showUnconfirmed } = await import("@/store/unconfirmedEvents");
 const series: CachedEvent = {
   ...EventSchema.parse({
     id: "00000000-0000-4000-8000-000000000001",
@@ -334,4 +335,17 @@ it("does not restore cached rules after sign-out or overwrite a newer server ans
   } finally {
     read.mockRestore();
   }
+});
+
+it("rings for the saved event, not for a change without an answer", async () => {
+  await cacheReplaceAllEvents([series]);
+  const edited = { ...series, title: "Unconfirmed" };
+  const created = { ...series, id: "00000000-0000-4000-8000-000000000009", title: "New" };
+  showUnconfirmed(edited, series);
+  showUnconfirmed(created, undefined);
+  await syncScheduledReminders([edited, created]);
+  const scheduled = await db.select().from(notificationsTable);
+  expect(new Set(scheduled.map((row) => row.eventID))).toEqual(new Set([series.id]));
+  expect([...os.pending.values()].length).toBe(2);
+  expect(JSON.stringify([...os.pending.values()])).not.toContain("Unconfirmed");
 });

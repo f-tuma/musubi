@@ -1,6 +1,7 @@
 import { useApi } from "@/services/api";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { getEventLifecycle, useEventsStore } from "@/store/useEventsStore";
+import { confirmedEvents } from "@/store/unconfirmedEvents";
 import {
   adoptLegacyReminderRules,
   storeReminderRules,
@@ -90,7 +91,7 @@ export function refreshEventData(
     if (since === undefined) {
       const cachedEvents = await cacheGetAllEvents().catch(error => {
         console.warn("Event cache could not hydrate; rebuilding from server:", error);
-        return useEventsStore.getState().events;
+        return confirmedEvents(useEventsStore.getState().events);
       });
       if (!isCurrent()) return;
       await cacheReplaceAllEvents(
