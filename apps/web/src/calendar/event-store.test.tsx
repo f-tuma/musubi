@@ -218,6 +218,12 @@ describe("deleting", () => {
     expect(failed()[0]!.op).toMatchObject({ patch: null, state: "refused" });
   });
 
+  it("says that the event is no longer available to who changes or deletes it again", () => {
+    store.remove(saved);
+    expect(() => store.update(rename("Planning"))).toThrow("This event is no longer available. Refresh the calendar.");
+    expect(() => store.remove(saved)).toThrow("This event is no longer available.");
+  });
+
   it("waits for the server when the event stays in someone else's calendar", () => {
     const shared = { ...saved, calendars: ["home", "theirs"] } as Event;
     seed([shared]);
