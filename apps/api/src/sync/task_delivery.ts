@@ -86,8 +86,10 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
       return;
     }
     if (outcome.kind === "not-needed") {
-      await finishTaskOutbox(row.id, token, "not-needed", null, { uncertain: false,
-        ...("current" in outcome ? { resultRef: outcome.current?.ref ?? row.resultRef, remoteSnapshot: outcome.current?.projection ?? null } : {}) });
+      // The version read here was not written by this change, so it is not
+      // its result: the change behind follows this change's own base and
+      // conflicts when the calendar holds a version nobody saw.
+      await finishTaskOutbox(row.id, token, "not-needed", null, { uncertain: false, resultRef: row.resultRef, remoteSnapshot: null });
       return;
     }
     const providerError = outcome.error, facts = outcome.facts;
