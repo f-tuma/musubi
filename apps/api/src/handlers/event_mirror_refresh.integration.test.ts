@@ -131,7 +131,7 @@ async function main() {
     return db.select().from(eventOutbox).where(eq(eventOutbox.eventID, eventID));
   };
 
-  await db.insert(user).values({ id: owner, name: owner, email: `${owner}@example.test`, isExternal: true });
+  await db.insert(user).values({ id: owner, name: owner, email: `${owner}@federated.invalid`, isExternal: true });
   try {
     await db.insert(memberTokens).values({ userID: owner, tokenHash: token.tokenHash });
     await db.insert(account).values({ id: randomUUID(), userId: owner, providerId: "microsoft", accountId: "primary", scope: CALENDAR_SCOPE.microsoft, accessToken: "fixture-access", refreshToken: "fixture-refresh", accessTokenExpiresAt: new Date(Date.now() + 3600_000) });

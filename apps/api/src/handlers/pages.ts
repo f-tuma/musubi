@@ -1,3 +1,4 @@
+import { ACCOUNT_NOT_READY } from "@musubi/auth";
 import { Request, Response } from "express";
 
 // Self-hosted auth pages, served by the API from its own origin (like the
@@ -177,6 +178,14 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
  * that ended the account's password with `password=ended`.
  */
 export function handlerEmailVerifiedPage(req: Request, res: Response) {
+  if (req.query.error === ACCOUNT_NOT_READY.code) {
+    const body = `
+    <div class="eyebrow">準備中 · Account</div>
+    <h1>Your account is not ready yet</h1>
+    <p class="lead">${ACCOUNT_NOT_READY.message} Until it expires, the link in your email still works.</p>`;
+    res.status(423).type("html").send(SHELL("Account not ready — Musubi", body, ""));
+    return;
+  }
   if (req.query.error !== undefined) {
     const body = `
     <div class="eyebrow">無効 · Account</div>

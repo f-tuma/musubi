@@ -55,7 +55,7 @@ async function main() {
       const scenario = series ? scenarioName.slice(7) : scenarioName;
       console.log(`CalDAV event alarm scenario: ${scenarioName}`);
       const owner = `alarm-${randomUUID()}`, credential = issueMemberToken();
-      await db.insert(user).values({ id: owner, name: "Fixture", email: `${owner}@example.test`, isExternal: true }); await replaceMemberToken(owner, credential.tokenHash);
+      await db.insert(user).values({ id: owner, name: "Fixture", email: `${owner}@federated.invalid`, isExternal: true }); await replaceMemberToken(owner, credential.tokenHash);
       config.api.caldavAlarmEditsEnabled = true; config.api.providerReminderEditsEnabled = false; config.api.eventTimeEditsEnabled = false;
       try {
         const account = await saveCaldavAccount(owner, origin + "/", "fixture", encryptSecret("fixture"));

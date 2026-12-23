@@ -48,7 +48,7 @@ Top-level timeEdit a graphOccurrence jsou podle C08 acceptance **reserved admiss
 
 - TRACE / OPS-02: logger může zdědit request context, ale explicitní fields jej přepisují; neznamená chybnou autorizaci ani zpochybnění HTTP výsledků.
 - DATA-02: asymetrie mazání je statický fakt; provider resurrekce závisí i na retainUnmappedCreatePull a nebyla runtime prokázána.
-- TRUST-01: možná vazba shadow e-mailu na session vyžaduje skutečný Better Auth integrační tok; nejde o potvrzený takeover.
+- TRUST-01: profilová adresa federovaného člena a přihlašovací sloupec; výsledek viz checkpoints/CP08-shadow-email.md.
 - SYNC-07: 0.2.16 přidala skutečný PG/HTTP coordinator+budget test. Zbývá rozsah ostatních rodin, nikoli nulové pokrytí.
 - TEST: korpusy v CI skutečně běží; mezera se týká společného vstupu a inventárního lepidla.
 - REL: chybějící veřejný restore receipt není důkaz nikdy neprovedené obnovy; StartedAt není app readiness; historická store inventura není současná verze.

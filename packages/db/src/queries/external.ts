@@ -42,8 +42,10 @@ import {
   taskOutbox,
   type NewEvent,
   type NewTask,
+  user,
 } from "..";
 import { hasProviderSyncScopes } from "./oauth";
+import { awaitsConversion } from "./federation";
 import { type DbTransaction, removeCalendarInTransaction, lockCalendarRemovalEvents } from "./calendars";
 import {
   createEventInTransaction,
@@ -1378,7 +1380,8 @@ export async function sweepExternalEvents(
   return changed;
 }
 
-/** Include connected accounts before their first mirror exists. */
+/** Include connected accounts before their first mirror exists. An account that
+ * waits for its conversion is about to lose its connections and is left out. */
 export async function getExternalSyncUserIDs(): Promise<string[]> {
   const rows = await db
     .selectDistinct({ userID: externalCalendars.userID })
@@ -1405,9 +1408,10 @@ export async function getExternalSyncUserIDs(): Promise<string[]> {
         (row.syncStatus === "reconnect_required" &&
           row.syncErrorCode === "insufficient_scope")),
   );
-  return [
-    ...new Set([...rows, ...caldav, ...eligible].map((row) => row.userID)),
-  ];
+  const waiting = await db.select({ id: user.id }).from(user).where(awaitsConversion());
+  const syncing = new Set([...rows, ...caldav, ...eligible].map((row) => row.userID));
+  for (const { id } of waiting) syncing.delete(id);
+  return [...syncing];
 }
 
 // For push update/delete: find the external id of an already-synced Musubi event.

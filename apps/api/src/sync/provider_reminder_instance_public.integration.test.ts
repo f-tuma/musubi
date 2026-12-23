@@ -65,7 +65,7 @@ async function main() {
     for (const scenario of ["public-queue", "public-concurrent", "public-parent-race", "public-native-parent", "public-native-original"]) {
       mode = "normal"; patches = 0; reads = 0; expectedPatchEtag = '"child"'; onRead = undefined; onPatch = undefined;
       const owner = `reminder-worker-${randomUUID()}`;
-      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@federated.invalid`, isExternal: true });
       try {
         const calendar = await createCalendar({ creatorID: owner, name: "Instance fixture", color: "red" });
         await db.insert(externalCalendars).values({ provider: "google", userID: owner, accountID: "fixture", calendarID: calendar.id, externalCalendarID: "guest@example.test" }).returning();

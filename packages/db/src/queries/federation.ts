@@ -1,7 +1,9 @@
-import { and, eq, lte, gt } from "drizzle-orm";
+import { and, eq, isNotNull, lte, gt, sql, type SQLWrapper } from "drizzle-orm";
 import { db, user, memberTokens, musubiAccounts } from "..";
 import { randomUUID } from "node:crypto";
+import { FEDERATED_DOMAIN, isFederatedAddress } from "@musubi/config";
 import { MEMBER_TOKEN_TTL_MS } from "@musubi/types";
+import type { DbTransaction } from "./calendars";
 
 // Federation (Musubi ↔ Musubi): shadow accounts + member tokens.
 // A shadow account is a normal `user` row (isExternal) standing in for someone
@@ -9,31 +11,44 @@ import { MEMBER_TOKEN_TTL_MS } from "@musubi/types";
 // event attribution work natively. See apps/api/src/handlers/federation.ts.
 
 /**
- * Create a shadow user. Security invariant: NEVER binds to an existing local
- * user — an unverified email claim must not impersonate a local account. On an
- * email collision the stored email falls back to a synthetic unique one (the
- * display name still shows who they are).
+ * Create a shadow user. Its `email` is always a placeholder, because that
+ * column is the sign-in identity. The unverified profile address is contact
+ * data only, and is dropped when it is the address of a local account or on the
+ * reserved domain.
  */
 export async function createExternalUser(profile: { name: string; email: string; image?: string | null; homeServer: string }) {
-  const base = {
-    id: `fed_${randomUUID()}`,
+  const id = `fed_${randomUUID()}`;
+  const [local] = await db.select({ id: user.id }).from(user)
+    .where(and(eq(user.isExternal, false), sql`lower(${user.email}) = lower(${profile.email})`)).limit(1);
+  const [row] = await db.insert(user).values({
+    id,
     name: profile.name,
+    email: id + FEDERATED_DOMAIN,
+    contactEmail: local || isFederatedAddress(profile.email) ? null : profile.email,
     emailVerified: false,
     image: profile.image ?? null,
     isExternal: true,
     homeServer: profile.homeServer,
-  };
-  try {
-    const [row] = await db.insert(user).values({ ...base, email: profile.email }).returning();
-    return row;
-  } catch {
-    // email unique collision (a local user owns it) — synthesize a unique one
-    const host = profile.homeServer.replace(/^https?:\/\//, "").replace(/[/:].*$/, "");
-    const [row] = await db.insert(user)
-      .values({ ...base, email: `federated+${base.id.slice(4, 12)}@${host}` })
-      .returning();
-    return row;
-  }
+  }).returning();
+  return row;
+}
+
+/** Once a local account verified its address, no shadow account keeps it as contact data. */
+export async function releaseContactAddress(userID: string, tx: Pick<DbTransaction, "select" | "update"> = db) {
+  const [local] = await tx.select({ email: user.email }).from(user)
+    .where(and(eq(user.id, userID), eq(user.emailVerified, true), eq(user.isExternal, false)));
+  if (!local) return;
+  await tx.update(user).set({ contactEmail: null })
+    .where(and(eq(user.isExternal, true), sql`lower(${user.contactEmail}) = lower(${local.email})`));
+}
+
+/**
+ * The address other calendar members see for this person. Clients require a
+ * valid address, so a shadow account without one gets a fixed value that names
+ * nobody; its sign-in placeholder is never shown.
+ */
+export function memberAddress(member: Pick<typeof user.$inferSelect, "email"> & Partial<Pick<typeof user.$inferSelect, "contactEmail" | "isExternal">>) {
+  return member.isExternal ? member.contactEmail ?? `unknown${FEDERATED_DOMAIN}` : member.email;
 }
 
 /** Replace every prior credential for this shadow user with one fresh token. */
@@ -91,6 +106,19 @@ export async function getUserByTokenHash(tokenHash: string, now = new Date()) {
 export async function isExternalUser(userID: string) {
   const [row] = await db.select({ isExternal: user.isExternal }).from(user).where(eq(user.id, userID));
   return row?.isExternal === true;
+}
+
+/** Migration 0088 leaves the home server on a member's row it made local, until finishMemberConversions is done with it. */
+export const awaitsConversion = () => and(eq(user.isExternal, false), isNotNull(user.homeServer));
+
+/** For work queued for an account's providers: nothing is sent while the account waits, and its conversion drops the queue. */
+export const ownerIsConverted = (userID: SQLWrapper) => sql`not exists (
+  select 1 from "user" waiting where waiting.id = ${userID} and not waiting.is_external and waiting.home_server is not null)`;
+
+/** Until its conversion is finished, nobody signs in to such an account and none of its sessions works. */
+export async function isAwaitingConversion(userID: string) {
+  const [row] = await db.select({ id: user.id }).from(user).where(and(eq(user.id, userID), awaitsConversion()));
+  return row !== undefined;
 }
 
 export async function deleteExpiredMemberTokens(now = new Date()) {

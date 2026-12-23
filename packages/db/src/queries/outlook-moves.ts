@@ -4,6 +4,7 @@ import { BadRequestError, OutlookMoveResultSchema, type OutlookMoveRequest } fro
 import { db } from "..";
 import { outlookMoves, externalEvents, eventOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
+import { ownerIsConverted } from "./federation";
 import { readOrganizerSourceInTransaction } from "./provider-organizer";
 import { graphMeetingContextInTransaction, lockGraphMeetingContext } from "./graph-meeting-cancel";
 import { sameCaldavScopeContext as same } from "./caldav-series-scope";
@@ -95,7 +96,7 @@ export async function claimOutlookMove(id: string) {
   return db.transaction(async tx => {
     const [candidate] = await tx.select({ id: outlookMoves.id }).from(outlookMoves).where(eq(outlookMoves.id, id)).for("update", { skipLocked: true });
     if (!candidate) return undefined;
-    const [row] = await tx.update(outlookMoves).set({ updatedAt: sql`clock_timestamp()`, leaseToken: randomUUID(), leaseUntil: sql`clock_timestamp() + interval '90 seconds'` }).where(and(eq(outlookMoves.id, id), eq(outlookMoves.status, "running"), sql`${outlookMoves.nextAttemptAt} <= clock_timestamp()`, sql`(${outlookMoves.leaseUntil} is null or ${outlookMoves.leaseUntil} <= clock_timestamp())`)).returning();
+    const [row] = await tx.update(outlookMoves).set({ updatedAt: sql`clock_timestamp()`, leaseToken: randomUUID(), leaseUntil: sql`clock_timestamp() + interval '90 seconds'` }).where(and(eq(outlookMoves.id, id), eq(outlookMoves.status, "running"), sql`${outlookMoves.nextAttemptAt} <= clock_timestamp()`, sql`(${outlookMoves.leaseUntil} is null or ${outlookMoves.leaseUntil} <= clock_timestamp())`, ownerIsConverted(outlookMoves.actorID))).returning();
     return row;
   });
 }
@@ -104,7 +105,7 @@ export async function releaseOutlookMove(row: OutlookMoveRow) {
 }
 export async function pendingOutlookMoves() {
   return db.select({ id: outlookMoves.id }).from(outlookMoves).where(and(eq(outlookMoves.status, "running"),
-    sql`${outlookMoves.nextAttemptAt} <= clock_timestamp()`, sql`(${outlookMoves.leaseUntil} is null or ${outlookMoves.leaseUntil} <= clock_timestamp())`)).orderBy(outlookMoves.nextAttemptAt, outlookMoves.updatedAt, outlookMoves.id).limit(4);
+    sql`${outlookMoves.nextAttemptAt} <= clock_timestamp()`, sql`(${outlookMoves.leaseUntil} is null or ${outlookMoves.leaseUntil} <= clock_timestamp())`, ownerIsConverted(outlookMoves.actorID))).orderBy(outlookMoves.nextAttemptAt, outlookMoves.updatedAt, outlookMoves.id).limit(4);
 }
 /** Pre-dispatch control deferral never rewrites the first unfinished child or
  * turns a provider budget refusal into a permanent move stop. */

@@ -20,7 +20,7 @@ async function main() {
   const token = issueMemberToken();
   const viewerToken = issueMemberToken();
   for (const [id, credential] of [[owner, token], [viewer, viewerToken]] as const) {
-    await db.insert(user).values({ id, name: id, email: `${id}@example.test`, isExternal: true });
+    await db.insert(user).values({ id, name: id, email: `${id}@federated.invalid`, isExternal: true });
     await replaceMemberToken(id, credential.tokenHash);
   }
   const calendar = await createCalendar({ creatorID: owner, name: "Provider", color: "red" });

@@ -70,7 +70,7 @@ async function main() {
       const owner = `rsvp-${randomUUID()}`;
       remote = { id: "meeting", etag: '\"v1\"', status: "confirmed", summary: "Private meeting", start: { dateTime: "2026-09-10T11:00:00+02:00", timeZone: "Europe/Prague" }, end: { dateTime: "2026-09-10T12:00:00+02:00", timeZone: "Europe/Prague" }, organizer: { email: "host@example.test", self: false }, attendees: [{ email: "guest@example.test", self: true, responseStatus: "needsAction", comment: "Private attendee comment" }, { email: "other@example.test", responseStatus: "accepted" }], reminders: { useDefault: true }, conferenceData: { entryPoints: [{ uri: "https://meet.example.test/private" }] }, extendedProperties: { private: { secret: "Private baseline" } } };
       if (scenario === "known-all-day") { remote.start = { date: "2026-09-10" }; remote.end = { date: "2026-09-11" }; }
-      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@federated.invalid`, isExternal: true });
       try {
         const accountID = randomUUID();
         await db.insert(account).values({ id: accountID, userId: owner, providerId: "google", accountId: "fixture", scope: scenario === "wrong-scope" ? "openid email" : "https://www.googleapis.com/auth/calendar.events", accessToken: "synthetic-rsvp-access", refreshToken: "synthetic-rsvp-refresh", accessTokenExpiresAt: new Date(Date.now() + 3600000) });
@@ -134,7 +134,7 @@ async function main() {
           await db.update(calendarMembers).set({ role: "owner" }).where(member);
           const other = `rsvp-other-${randomUUID()}`;
           const otherCredential = issueMemberToken();
-          await db.insert(user).values({ id: other, name: other, email: `${other}@example.test`, isExternal: true });
+          await db.insert(user).values({ id: other, name: other, email: `${other}@federated.invalid`, isExternal: true });
           try {
             await replaceMemberToken(other, otherCredential.tokenHash);
             await db.insert(calendarMembers).values({ calendarID: calendar.id, userID: other, role: "editor" });
