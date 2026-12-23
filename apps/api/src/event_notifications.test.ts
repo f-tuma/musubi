@@ -109,6 +109,11 @@ const base = {
   assert.deepEqual(denied.deliveries, []);
   assert.deepEqual(denied.discard, ["row-1"]);
 
+  // A federated member may have no address to mail; the row is still cleared.
+  const unreachable = planDeliveries([row({ email: null })]);
+  assert.deepEqual(unreachable.deliveries, []);
+  assert.deepEqual(unreachable.discard, ["row-1"]);
+
   // Two changes for one person are one email, not two.
   const { deliveries } = planDeliveries([
     row(),

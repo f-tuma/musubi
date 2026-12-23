@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import type { Request, Response as PageResponse } from "express";
 import { eq, inArray } from "drizzle-orm";
-import { handlerEmailVerifiedPage } from "./pages";
 import { ORIGIN, checks, setUp } from "./social_account.fixture";
 
 // Two sign-ups with one address before anybody proved it: either may be the
@@ -18,7 +17,8 @@ const LANDING_ENDED = "/email-verified?password=ended";
 async function main() {
   const server = await setUp();
   const { newAddress, findUser, send, post, sessions, cleanUp, mails, mailTo, linkIn, db, tables: t } = server;
-  const { deleteUserWithCalendarRevisions } = await import("@musubi/db");
+  const { deleteUserWithCalendarRevisions, noteSecondSignUp } = await import("@musubi/db");
+  const { handlerEmailVerifiedPage } = await import("./pages");
   const { check, finish } = checks();
 
   const signIn = async (email: string, password: string) => (await post("/sign-in/email", { email, password })).status;
@@ -119,8 +119,10 @@ async function main() {
       const account = await first();
       await change(account.id, { emailVerified: true });
       assert.deepEqual(await again(account.email), []);
-      await change(account.id, { emailVerified: false, isExternal: true });
-      assert.deepEqual(await again(account.email), []);
+      // A sign-up cannot reach a member's generated address, so the note is asked for directly.
+      await change(account.id, { emailVerified: false, isExternal: true, email: `${account.id}@federated.invalid` });
+      assert.equal(await noteSecondSignUp(account.id, { otherPassword: true, mail: true }), null);
+      assert.deepEqual(await notes({ id: account.id, email: `${account.id}@federated.invalid` }), []);
       assert.deepEqual(await notes(account), []);
     });
     await check("the mailbox is told at most once an hour", async () => {

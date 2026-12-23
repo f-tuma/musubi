@@ -16,6 +16,7 @@ import {
 	getUsersCalendars,
 	importExternalCalendar,
 	joinCalendarFromInvite,
+	memberAddress,
 	type NewCalendar,
 	removeCalendar,
 	removeCalendarMember,
@@ -120,7 +121,7 @@ async function createCalendarAtDestination(
 		return {
 			...created,
 			role: "owner",
-			members: [{ id: user.id, name: user.name, email: user.email }],
+			members: [{ id: user.id, name: user.name, email: memberAddress(user) }],
 			provider: link?.provider ?? input.provider,
 			accountId: link?.accountID ?? account.id,
 			accountLabel: link?.accountLabel ?? account.label,
@@ -137,7 +138,7 @@ async function createCalendarAtDestination(
 	return {
 		...result,
 		role: "owner",
-		members: [{ id: user.id, name: user.name, email: user.email }],
+		members: [{ id: user.id, name: user.name, email: memberAddress(user) }],
 	};
 }
 
@@ -255,7 +256,7 @@ export async function handlerGetCalendars(req: Request, res: Response) {
 			members.push({
 				id: user.user.id,
 				name: user.user.name,
-				email: user.user.email,
+				email: memberAddress(user.user),
 			});
 		}
 		const link = await getExternalLinkForCalendar(calendar.calendarID);
@@ -328,7 +329,7 @@ export async function getCalendarDetailsForUser(
 		...result,
 		members: members.map((u) => ({
 			name: u.user.name,
-			email: u.user.email,
+			email: memberAddress(u.user),
 			id: u.user.id,
 		})),
 	};

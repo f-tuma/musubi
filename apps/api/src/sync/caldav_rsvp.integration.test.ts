@@ -35,7 +35,7 @@ async function main() {
     for (const scenario of ["compat-db-positive", "compat-db-disabled", "compat-db-disconnected", "compat-db-account", "compat-db-mode", "compat-db-tag", "compat-db-legacy", "compat-boundary", "compat-forged-ack", "compat-marker-forged", "public", "all-day", "concurrent", "lost", "metadata", "no-op", "lowercase-no-op", "echo-before-ack", "echo-dst-duration", "OPTIONS-429", "PROPFIND-503", "disabled", "worker-disabled", "viewer", "role-after", "lease-after", "revision-after", "mapping-before", "source-before", "permission-before", "account-after-read", "changed-native", "forged-ack", "pending-pull", "marker-race", "marker-expired", "marker-payload", "marker-source", "marker-disconnected", "marker-flag", "marker-legacy", "marker-malformed", "marker-retry", "marker-crash", "marker-reclaim", "legacy-readonly", "legacy-recovered", "dispatch-412"]) {
       const fixture = await createCaldavRsvpFixture(), { state, collection, resource } = fixture;
       const actor = `caldav-rsvp-${randomUUID()}`, credential = issueMemberToken();
-      await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@federated.invalid`, isExternal: true });
       await replaceMemberToken(actor, credential.tokenHash);
       const headers = { authorization: `Bearer ${credential.raw}`, "content-type": "application/json", [CLIENT_VERSION_HEADER]: PRODUCT_VERSION };
       try {

@@ -23,7 +23,7 @@ async function main() {
   const users = [0, 1].map(() => `task-compat-${randomUUID()}`);
   const tokens = users.map(() => issueMemberToken());
   for (let i = 0; i < users.length; i++) {
-    await db.insert(user).values({ id: users[i], name: users[i], email: `${users[i]}@example.test`, isExternal: true });
+    await db.insert(user).values({ id: users[i], name: users[i], email: `${users[i]}@federated.invalid`, isExternal: true });
     await replaceMemberToken(users[i], tokens[i].tokenHash);
   }
   const home = await createCalendar({ creatorID: users[0], name: "Task compatibility", color: "#112233" });

@@ -79,7 +79,7 @@ async function main() {
       if (process.env.CALDAV_SCOPE_SCENARIOS && !process.env.CALDAV_SCOPE_SCENARIOS.split(",").includes(scenario)) continue;
       const owner = `caldav-scope-${randomUUID()}`;
       const credential = issueMemberToken();
-      await db.insert(user).values({ id: owner, name: "Fixture", email: `${owner}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: owner, name: "Fixture", email: `${owner}@federated.invalid`, isExternal: true });
       await replaceMemberToken(owner, credential.tokenHash);
       config.api.eventTimeEditsEnabled = true;
       try {

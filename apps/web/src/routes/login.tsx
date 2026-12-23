@@ -86,10 +86,16 @@ const ACCOUNT_NOT_LINKED = "account_not_linked";
 // The account's address was confirmed while the provider sign-in was under way.
 const SIGN_IN_AGAIN = "SIGN_IN_AGAIN";
 
+// The account waits for a step of a server upgrade. A provider sign-in comes back
+// with this code; the check of an existing session is refused with this status.
+const ACCOUNT_NOT_READY = "ACCOUNT_NOT_READY";
+const LOCKED = 423;
+
 function returnMessage(errors: string[]) {
   if (errors.includes(SIGN_UP_REFUSED_OAUTH)) return "This server does not accept new accounts.";
   if (errors.includes(ACCOUNT_NOT_LINKED)) return "Sign in or sign up another way, then connect this account in settings.";
   if (errors.includes(SIGN_IN_AGAIN)) return "Your address was just confirmed. Sign in again in a minute.";
+  if (errors.includes(ACCOUNT_NOT_READY)) return "Your account is being updated after a server upgrade. Try again in a few minutes.";
   return "That sign-in did not come back. Try again, or use your passphrase.";
 }
 
@@ -110,6 +116,7 @@ function LoginRoute() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [message, setMessage] = useState(error ? returnMessage([error].flat()) : "");
+  const sessionMessage = session.error?.status === LOCKED ? returnMessage([ACCOUNT_NOT_READY]) : "";
   const [submitting, setSubmitting] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   // The address a confirmation link went to, which is also the sign that the
@@ -396,7 +403,7 @@ function LoginRoute() {
           </Field>
         ) : null}
 
-        <AuthMessage>{message}</AuthMessage>
+        <AuthMessage>{message || sessionMessage}</AuthMessage>
         <AuthSubmit loading={submitting} type="submit">
           {submitting
             ? signingUp

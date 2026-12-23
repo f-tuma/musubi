@@ -15,7 +15,7 @@ async function main() {
   const users = Array.from({ length: 3 }, () => `task-api-${randomUUID()}`);
   const tokens = users.map(() => issueMemberToken());
   for (let index = 0; index < users.length; index++) {
-    await db.insert(user).values({ id: users[index], name: users[index], email: `${users[index]}@example.test`, isExternal: true });
+    await db.insert(user).values({ id: users[index], name: users[index], email: `${users[index]}@federated.invalid`, isExternal: true });
     await replaceMemberToken(users[index], tokens[index].tokenHash);
   }
   const home = await createCalendar({ creatorID: users[0], name: "Private home", color: "#112233" });

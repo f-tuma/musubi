@@ -1,8 +1,9 @@
 import type { BetterAuthOptions, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthMiddleware, getOAuthState, isAPIError } from "better-auth/api";
 import { verifyJWT } from "better-auth/crypto";
-import { forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, noteSecondSignUp, proveUserAddress } from "@musubi/db";
+import { forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, isAwaitingConversion, noteSecondSignUp, proveUserAddress } from "@musubi/db";
 import { getUnconfirmedAccountHtml, sendEmail } from "@musubi/emails";
+import { ACCOUNT_NOT_READY, refuseUnfinished } from "./unfinished-account";
 import { VERIFIED_LANDING } from "./verified_landing";
 
 /** How long every emailed confirmation link stays valid. */
@@ -27,12 +28,15 @@ type DatabaseHooks = NonNullable<BetterAuthOptions["databaseHooks"]>;
 type UpdateUserHook = NonNullable<NonNullable<NonNullable<DatabaseHooks["user"]>["update"]>["before"]>;
 type AccountHooks = NonNullable<DatabaseHooks["account"]>;
 type CreatedSessionHook = NonNullable<NonNullable<NonNullable<DatabaseHooks["session"]>["create"]>["after"]>;
+type SpentHook = NonNullable<NonNullable<NonNullable<DatabaseHooks["verification"]>["delete"]>["after"]>;
 type HookContext = GenericEndpointContext | null | undefined;
 
 // Requests that write a session after proving the mailbox themselves.
 const PROVES_MAILBOX = new Set(["/verify-email", "/sign-in/email-otp", "/email-otp/verify-email"]);
 const RESET_BY_LINK = "/reset-password";
 const RESET_BY_CODE = "/email-otp/reset-password";
+// Requests that use up what was mailed before they reach the account.
+const SPENDS_MAIL = new Set([RESET_BY_LINK, RESET_BY_CODE, "/sign-in/email-otp", "/email-otp/verify-email"]);
 
 /** What the steps of one request have to know from each other, by request. */
 type RequestNotes = {
@@ -42,6 +46,8 @@ type RequestNotes = {
   resetUserId?: string;
   /** Its proof of the address ended the account's password. */
   passwordEnded?: boolean;
+  /** The emailed code or reset token it used up. */
+  spent?: { identifier: string; value: string; expiresAt: Date };
 };
 const begun = new WeakMap<Request, RequestNotes>();
 
@@ -53,12 +59,18 @@ const begun = new WeakMap<Request, RequestNotes>();
  * cannot set it.
  */
 export const validateProviderUser: NonNullable<UserOptions["validateUserInfo"]> = async ({ user, source }) => {
-  if (source.method !== "oauth" || source.action === "sign-in" || user.emailVerified === true) return;
-  if (source.action === "link-account") {
+  if (source.method !== "oauth") return;
+  let allowed = source.action === "sign-in" || user.emailVerified === true;
+  if (!allowed && source.action === "link-account") {
     const link = (await getOAuthState())?.link;
-    if (link && link.userId === user.id) return;
+    allowed = link !== undefined && link.userId === user.id;
   }
-  return { error: NOT_LINKED.code, errorDescription: NOT_LINKED.message };
+  if (!allowed) return { error: NOT_LINKED.code, errorDescription: NOT_LINKED.message };
+  // Only somebody who would get in learns that the account waits. Nothing of it
+  // has been written yet.
+  if (source.action !== "create-user" && user.id && await isAwaitingConversion(user.id)) {
+    return { error: ACCOUNT_NOT_READY.code, errorDescription: ACCOUNT_NOT_READY.message };
+  }
 };
 
 /** What Better Auth's own answer leaves out or says differently. */
@@ -66,6 +78,8 @@ export const finishRequest = createAuthMiddleware(async (ctx) => {
   const { returned, responseHeaders } = ctx.context;
   if (ctx.path === "/sign-up/email") return noticeSecondSignUp(ctx, returned);
   if (!isAPIError(returned)) return;
+  const spent = ctx.request && begun.get(ctx.request)?.spent;
+  if (spent && returned.body?.code === ACCOUNT_NOT_READY.code) await giveBack(ctx, spent);
   // A thrown error replaces the body and the address but keeps the first answer's
   // status; a returned response replaces all of it.
   const location = responseHeaders?.get("location");
@@ -74,23 +88,45 @@ export const finishRequest = createAuthMiddleware(async (ctx) => {
     if (new URL(location, ctx.context.baseURL).pathname === VERIFIED_LANDING) throw ctx.redirect(withQuery(location, "password=ended"));
     return;
   }
-  if (ctx.path === "/callback/:id" && returned.body?.code === SIGN_IN_AGAIN.code) {
-    // A refused link would show its JSON as the page. It goes where a refused sign-in goes, with the same code.
+  // A browser that was sent here would show the JSON of a refusal as the page. It
+  // goes where a refused sign-in or link goes, with the same code.
+  const code = returned.body?.code;
+  if (ctx.path === "/callback/:id" && code === SIGN_IN_AGAIN.code) {
     const errorURL = (await getOAuthState())?.errorURL ?? `${ctx.context.baseURL}/error`;
-    return new Response(null, { status: 302, headers: { location: withQuery(errorURL, `error=${SIGN_IN_AGAIN.code}`) } });
+    return new Response(null, { status: 302, headers: { location: withQuery(errorURL, `error=${code}`) } });
   }
+  if (ctx.path === "/verify-email" && code === ACCOUNT_NOT_READY.code && ctx.query?.callbackURL) {
+    return new Response(null, { status: 302, headers: { location: withQuery(ctx.query.callbackURL, `error=${code}`) } });
+  }
+  // validateProviderUser can only name the refusal; its status is always 403.
+  if (ctx.path === "/sign-in/social" && code === ACCOUNT_NOT_READY.code) return Response.json(ACCOUNT_NOT_READY, { status: 423 });
   // For an unconfirmed local account the status, the body and the landing
   // address are made the same as for the rest.
   if (ctx.path === "/sign-in/social" && returned.body?.code === "OAUTH_LINK_ERROR" && returned.body.message === "account not linked") {
     return Response.json(NOT_LINKED, { status: 403 });
   }
   const landing = ctx.path === "/callback/:id" ? location : null;
-  if (landing?.includes(`error=${NOT_LINKED.code}&error_description=`)) {
+  if (landing && [NOT_LINKED, ACCOUNT_NOT_READY].some((refusal) => landing.includes(`error=${refusal.code}&error_description=`))) {
     throw ctx.redirect(landing.replace(/&error_description=[^&#]*/, ""));
   }
 });
 
 const withQuery = (url: string, query: string) => `${url}${url.includes("?") ? "&" : "?"}${query}`;
+
+/** Notes the emailed code or reset token that a request uses up: the first row it removes. */
+export const noteSpent: SpentHook = async ({ identifier, value, expiresAt }, ctx) => {
+  const notes = ctx?.request && begun.get(ctx.request);
+  if (notes && SPENDS_MAIL.has(ctx.path)) notes.spent ??= { identifier, value, expiresAt };
+};
+
+/**
+ * The person is told to try again in a few minutes, so the same link or code has
+ * to work then. It keeps its end and its count of wrong attempts, and gives way
+ * to a newer one.
+ */
+async function giveBack({ context: { internalAdapter } }: GenericEndpointContext, spent: NonNullable<RequestNotes["spent"]>) {
+  if (!await internalAdapter.findVerificationValue(spent.identifier)) await internalAdapter.createVerificationValue(spent);
+}
 
 /** Notes when a request began and, while its token still exists, whose password a reset link sets. */
 export const noteRequestStart = createAuthMiddleware(async (ctx) => {
@@ -132,7 +168,17 @@ async function proveBeforeReset(ctx: HookContext, password: unknown) {
     ? (await ctx.context.internalAdapter.findUserByEmail(ctx.body.email))?.user.id
     : ctx.request && begun.get(ctx.request)?.resetUserId;
   if (!userId) throw new APIError("INTERNAL_SERVER_ERROR", { message: "The password was not changed. Request a new reset." });
+  refuseUnfinished(await isAwaitingConversion(userId));
   await proveUserAddress(userId, EMAIL_LINK_SECONDS, { clearPassword: true });
+}
+
+/**
+ * A sign-in by emailed code removes what an unconfirmed account had before it
+ * confirms the address, so an unfinished account is refused at the first
+ * removal. Signing out ends one session and is always possible.
+ */
+export async function guardRemoval({ userId }: { userId: string }, ctx: HookContext) {
+  if (ctx?.path !== "/sign-out") refuseUnfinished(await isAwaitingConversion(userId));
 }
 
 export const guardAccounts = {
@@ -144,6 +190,7 @@ export const guardAccounts = {
     },
   },
   update: { before: (changes, ctx) => proveBeforeReset(ctx, changes.password) },
+  delete: { before: guardRemoval },
 } satisfies AccountHooks;
 
 /**
@@ -173,6 +220,7 @@ async function noticeSecondSignUp(ctx: GenericEndpointContext, returned: unknown
 
 /** The person holds the mailbox: they followed its link, or used its code. */
 export async function addressProved(user: { id: string }, request?: Request) {
+  refuseUnfinished(await isAwaitingConversion(user.id));
   const { passwordEnded } = await proveUserAddress(user.id, EMAIL_LINK_SECONDS);
   const notes = request && begun.get(request);
   if (notes) notes.passwordEnded = passwordEnded;

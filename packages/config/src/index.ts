@@ -467,6 +467,17 @@ export function isSignUpAllowed(allowlist: string[] | null, email: string): bool
   );
 }
 
+/**
+ * Domain of the generated addresses of accounts from other Musubi servers. It is
+ * under the reserved `.invalid` (RFC 2606), so no mailbox can exist on it.
+ */
+export const FEDERATED_DOMAIN = "@federated.invalid";
+
+/** Never a local account's address, contact data or a mail recipient. */
+export function isFederatedAddress(email: string): boolean {
+  return email.trim().toLowerCase().endsWith(FEDERATED_DOMAIN);
+}
+
 const securityConfig: SecurityConfig = {
   devAuthCookiePrefix: parseDevAuthCookiePrefix(environment, process.env.DEV_AUTH_COOKIE_PREFIX),
   caldavEncKey: process.env.CALDAV_ENC_KEY ?? "", // validated at use in the crypto helper

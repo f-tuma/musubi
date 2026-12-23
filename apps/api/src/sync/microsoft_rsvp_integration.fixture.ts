@@ -30,7 +30,7 @@ export async function runMicrosoftRsvpIntegration(recurring = false) {
     for (const scenario of ["live-tentative", "live-accept-pull", "live-accept-snapshot-mismatch", "live-accept", "live-accept-foreign", "live-accept-content", "mark-lock-role", "mark-lock-revision", "mark-lock-source", "mark-lock-account", "whitespace", "uid-backfill", "decline-pull-before-ack", "all-day", "echo-dst", "public", "accepted", "tentative", "declined", "no-op", "lost", "not-observed", "decline-absent", "changed", "before-network-restart", "echo-before-ack", "flag", "worker-flag", "account-after-read", "role-after-read", "revision-after-read", "lease-after-read", ...(recurring ? ["mark-lock-slot", "slot-after-read", "parent-after-read", "slot-before-ack", "admission-binding", "unanswered-parent", "parent-response-after-admission"] as const : [])] as const) {
       const actor = `graph-rsvp-${randomUUID()}`;
       const fixture = await graphRsvpFixture(recurring);
-      await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@federated.invalid`, isExternal: true });
       try {
         config.api.providerRsvpEditsEnabled = true;
         await db.insert(account).values({ id: randomUUID(), userId: actor, providerId: "microsoft", accountId: "account", scope: "Calendars.ReadWrite", refreshToken: "fixture", accessToken: "fixture", accessTokenExpiresAt: new Date(Date.now() + 3600000) });

@@ -80,8 +80,7 @@ export async function handlerFederationAccept(req: Request, res: Response) {
 	} else {
 		// The submitted profile is display-only on first contact. Never look up an
 		// existing shadow by these unverified claims.
-		// Check the invite first: a shadow row holds its email for good, so a junk
-		// token must not mint one (it would lock that address out of this server).
+		// Check the invite first, so a junk token cannot mint a shadow row.
 		await getCalendarIDFromToken(token);
 		shadow = await createExternalUser({ name, email, image, homeServer });
 	}

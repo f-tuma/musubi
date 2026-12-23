@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { Pool } from "pg";
+import { databaseLocks } from "./database_locks.fixture";
 import { ORIGIN, checks, setUp } from "./social_account.fixture";
 
 // What the previous user of an unconfirmed account does while its address is
@@ -12,45 +12,13 @@ const OLD_PASSWORD = "password-before-proof";
 const NEW_PASSWORD = "password-after-proof";
 const REFUSED = [401, "SIGN_IN_AGAIN"];
 const hidesAccounts = process.env.REQUIRE_EMAIL_VERIFICATION === "true";
-const LOCK_DEADLINE_MS = 10_000;
 
 async function main() {
   const server = await setUp();
   const { newAddress, findUser, idToken, send, post, start, linked, sessions, newSession, cleanUp, mailTo, linkIn, db, tables: t } = server;
   const { check, finish } = checks();
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
+  const { holding, waiting, failing, close } = databaseLocks();
 
-  /** Holds a lock while `run` puts requests in line behind it. */
-  async function holding<T>(sql: string, values: string[], run: () => Promise<T>) {
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(sql, values);
-      return await run();
-    } finally {
-      await client.query("ROLLBACK");
-      client.release();
-    }
-  }
-  /** Resolves once this many statements wait for a lock in this database. */
-  async function waiting(count: number) {
-    const deadline = Date.now() + LOCK_DEADLINE_MS;
-    for (;;) {
-      const { rows } = await pool.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
-      if (rows[0].n >= count) return;
-      assert.ok(Date.now() < deadline, `only ${rows[0].n} of ${count} requests wait for a lock`);
-    }
-  }
-  /** Makes one statement of this account's fail, as a lost connection would. */
-  async function failing(table: string, condition: string, run: () => Promise<void>) {
-    await pool.query(`CREATE FUNCTION proof_race_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$`);
-    try {
-      await pool.query(`CREATE TRIGGER proof_race_fail BEFORE INSERT OR UPDATE ON "${table}" FOR EACH ROW WHEN (${condition}) EXECUTE FUNCTION proof_race_fail()`);
-      await run();
-    } finally {
-      await pool.query("DROP FUNCTION proof_race_fail() CASCADE");
-    }
-  }
   /** Runs with this process's clock moved, as on another machine; the database keeps its own. */
   async function withClock(offsetMs: number, run: () => Promise<unknown>) {
     const RealDate = Date;
@@ -226,7 +194,7 @@ async function main() {
     });
   } finally {
     await cleanUp();
-    await pool.end();
+    await close();
   }
   finish("proof race");
 }

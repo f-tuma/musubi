@@ -197,7 +197,10 @@ ENVIRONMENT=test DATABASE_URL=postgresql://... BETTER_AUTH_URL=http://localhost:
 Run it only against a disposable, fully migrated PostgreSQL database. It creates
 and removes scoped fixtures, and verifies expiry cleanup, compare-and-swap
 rotation, unproved-profile isolation, proved shadow reuse and final-membership
-revocation.
+revocation. It also checks that a shadow account and a local account with the same
+address stay separate, and upgrades existing shadow accounts, including an
+interrupted and a failing one, in a temporary database of its own. Accounts that
+wait for that upgrade are checked to be locked while the server serves the others.
 
 `pnpm test:db` runs the database integration set that CI shards across four
 jobs. Run it only against a disposable, fully migrated PostgreSQL database.

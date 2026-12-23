@@ -131,7 +131,7 @@ async function main() {
   const token = issueMemberToken();
   await db
     .insert(user)
-    .values({ id, name: id, email: `${id}@example.test`, isExternal: true });
+    .values({ id, name: id, email: `${id}@federated.invalid`, isExternal: true });
   await replaceMemberToken(id, token.tokenHash);
   const home = await createCalendar({
     creatorID: id,
