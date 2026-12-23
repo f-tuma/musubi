@@ -33,6 +33,9 @@ const CONFORMANCE_EVIDENCE = [
   "sync-alpha-deterministic.json", "sync-alpha-deterministic.json.conformance.json",
   "sync-alpha-reference-db.json", "sync-alpha-reference-db.json.conformance.json",
   "sync-alpha-host-compat.json",
+  // The redacted output of failed cases, the only place their reason is kept.
+  "sync-alpha-deterministic.json.conformance.json.output", "sync-alpha-reference-db.json.conformance.json.output",
+  "sync-alpha-host-compat.json.output",
 ].map(name => `temp/${name}`);
 const SHARDS = [1, 2, 3, 4];
 
