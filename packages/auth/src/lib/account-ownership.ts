@@ -32,12 +32,13 @@ type CreatedSessionHook = NonNullable<NonNullable<NonNullable<DatabaseHooks["ses
 type SpentHook = NonNullable<NonNullable<NonNullable<DatabaseHooks["verification"]>["delete"]>["after"]>;
 type HookContext = GenericEndpointContext | null | undefined;
 
+const SIGN_IN_BY_CODE = "/sign-in/email-otp";
 // Requests that write a session after proving the mailbox themselves.
-const PROVES_MAILBOX = new Set(["/verify-email", "/sign-in/email-otp", "/email-otp/verify-email"]);
+const PROVES_MAILBOX = new Set(["/verify-email", SIGN_IN_BY_CODE, "/email-otp/verify-email"]);
 const RESET_BY_LINK = "/reset-password";
 const RESET_BY_CODE = "/email-otp/reset-password";
 // Requests that use up what was mailed before they reach the account.
-const SPENDS_MAIL = new Set([RESET_BY_LINK, RESET_BY_CODE, "/sign-in/email-otp", "/email-otp/verify-email"]);
+const SPENDS_MAIL = new Set([RESET_BY_LINK, RESET_BY_CODE, SIGN_IN_BY_CODE, "/email-otp/verify-email"]);
 
 /** What the steps of one request have to know from each other, by request. */
 type RequestNotes = {
@@ -186,12 +187,23 @@ async function proveAndWithdraw(userId: string, options?: { clearPassword: boole
 }
 
 /**
- * A sign-in by emailed code removes what an unconfirmed account had before it
- * confirms the address, so an unfinished account is refused at the first
- * removal. Signing out ends one session and is always possible.
+ * An unfinished account is refused at the first removal, before anything of it
+ * is gone. Signing out ends one session and is always possible.
  */
 export async function guardRemoval({ userId }: { userId: string }, ctx: HookContext) {
   if (ctx?.path !== "/sign-out") refuseUnfinished(await isAwaitingConversion(userId));
+}
+
+/**
+ * A sign-in by emailed code removes the accounts of an unconfirmed user one by
+ * one before it confirms the address. The proof goes before the first of them,
+ * so it finds the provider accounts and withdraws their grants. The password
+ * ends with it, as it does at the end of such a sign-in: a failure in between
+ * must not leave it on a confirmed account.
+ */
+async function guardAccountRemoval(account: { userId: string }, ctx: HookContext) {
+  await guardRemoval(account, ctx);
+  if (ctx?.path === SIGN_IN_BY_CODE) await proveAndWithdraw(account.userId, { clearPassword: true });
 }
 
 export const guardAccounts = {
@@ -208,7 +220,7 @@ export const guardAccounts = {
     },
   },
   update: { before: (changes, ctx) => proveBeforeReset(ctx, changes.password) },
-  delete: { before: guardRemoval },
+  delete: { before: guardAccountRemoval },
 } satisfies AccountHooks;
 
 /**
@@ -246,12 +258,13 @@ export async function addressProved(user: { id: string }, request?: Request) {
 
 /**
  * Two changes of a user that no other option reports before they are stored: a
- * sign-in by emailed code proves the address, and a link requested before the
+ * sign-in by emailed code proves the address, also of a user without any
+ * account to remove (guardAccountRemoval), and a link requested before the
  * proof must not move the account to an address chosen by its previous user.
  */
 export const guardUserUpdate: UpdateUserHook = async (changes, ctx) => {
   if (!ctx) return;
-  if (ctx.path === "/sign-in/email-otp" && changes.emailVerified === true) {
+  if (ctx.path === SIGN_IN_BY_CODE && changes.emailVerified === true) {
     const found = await ctx.context.internalAdapter.findUserByEmail(ctx.body.email);
     if (found) await addressProved(found.user);
   }
