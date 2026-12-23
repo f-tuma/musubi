@@ -9,6 +9,12 @@ import {
   CALDAV,
   requestedDavHrefs,
 } from "../caldav_properties";
+import { hostFixtureEnvironment } from "./host-fixture-env.mjs";
+
+// The batch scenarios load the production CalDAV client, which reads `config`
+// at import. It runs on the host fixture's environment, never the caller's, so
+// the suite passes or fails the same in a bare shell and in the gate.
+Object.assign(process.env, hostFixtureEnvironment());
 
 const identity = {
   id: z.string().regex(/^[a-z][a-z0-9-]{0,79}$/),
