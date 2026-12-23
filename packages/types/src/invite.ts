@@ -19,6 +19,14 @@ export type ParsedInvite = {
 const TOKEN_PATTERN = /^[0-9a-f-]{16,64}$/i;
 
 /**
+ * Whether a value has the shape of an invite token the server issues (hex
+ * digits and dashes). Anything else is not an invite, whatever carried it.
+ */
+export function isInviteToken(value: unknown): value is string {
+  return typeof value === "string" && TOKEN_PATTERN.test(value);
+}
+
+/**
  * Read an invite link the user pasted.
  *
  * Accepts a full `https://<server>/invite/<token>` link or a bare token. A link

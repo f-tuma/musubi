@@ -30,7 +30,7 @@ export default function OnboardingCalendar() {
       api.updateCalendar(updated).catch((e) => console.error("Calendar update failed:", e));
       localUpdateCalendar(updated);
     }
-    router.push("/onboarding/sync" as any);
+    router.push("/onboarding/sync");
   };
 
   return (

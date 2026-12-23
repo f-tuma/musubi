@@ -60,3 +60,15 @@ it("says why a provider sign-up was refused", async () => {
   render(<QueryClientProvider client={client}><LoginRoute /></QueryClientProvider>);
   expect(await screen.findByText("This server does not accept new accounts.")).toBeTruthy();
 });
+
+it("says what to do when a provider did not verify the address", async () => {
+  mocks.search = { error: ["oauth", "account_not_linked"] };
+  render(<QueryClientProvider client={client}><LoginRoute /></QueryClientProvider>);
+  expect(await screen.findByText("Sign in or sign up another way, then connect this account in settings.")).toBeTruthy();
+});
+
+it("says when to come back after the address was confirmed meanwhile", async () => {
+  mocks.search = { error: ["oauth", "SIGN_IN_AGAIN"] };
+  render(<QueryClientProvider client={client}><LoginRoute /></QueryClientProvider>);
+  expect(await screen.findByText("Your address was just confirmed. Sign in again in a minute.")).toBeTruthy();
+});
