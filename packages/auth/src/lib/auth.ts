@@ -22,6 +22,16 @@ import {
   getChangeEmailHtml,
   getSignInCodeHtml,
 } from "@musubi/emails";
+import {
+  EMAIL_LINK_SECONDS,
+  addressProved,
+  finishRequest,
+  guardAccounts,
+  guardNewSession,
+  guardUserUpdate,
+  noteRequestStart,
+  validateProviderUser,
+} from "./account-ownership";
 import { withVerifiedLanding } from "./verified_landing";
 import {
   appleClientSecret,
@@ -67,6 +77,8 @@ export const auth = betterAuth({
     // a server with no SMTP would create accounts nobody could ever sign into.
     // The config layer refuses that combination at boot.
     requireEmailVerification: config.security.requireEmailVerification,
+    // Whoever knew the old password may still be signed in.
+    revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, token }, _) => {
       // Served by this API on its own origin (apps/api handlers/pages.ts), so
       // self-hosters don't depend on the central website.
@@ -88,7 +100,8 @@ export const auth = betterAuth({
     // The click both verifies and signs in. Sending someone to a login form to
     // retype what they just proved is a step that only loses people.
     autoSignInAfterVerification: true,
-    expiresIn: 60 * 60, // 1 hour, same as password reset and account deletion
+    expiresIn: EMAIL_LINK_SECONDS, // same as password reset and account deletion
+    beforeEmailVerification: addressProved,
     sendVerificationEmail: async ({ user, url }) => {
       await sendEmail(
         user.email,
@@ -178,16 +191,18 @@ export const auth = betterAuth({
     accountLinking: {
       enabled: true,
       // Let a signed-in user connect additional accounts (e.g. a 2nd Google
-      // account) whose email differs from their Musubi login. Safe here because
-      // linking is always an explicit, authenticated linkSocial action.
+      // account) whose email differs from their Musubi login. This applies to
+      // linkSocial only: a sign-in finds its account by the same address.
       allowDifferentEmails: true,
       // Microsoft doesn't send the email_verified claim by default, and
-      // better-auth refuses to link unverified-email accounts from providers
-      // outside this list. Same explicit-linkSocial justification as above.
+      // better-auth refuses linkSocial for unverified-email accounts from
+      // providers outside this list. The list also covers sign-in, where the
+      // address is the only evidence: validateProviderUser refuses that case.
       trustedProviders: ["microsoft"],
     },
   },
   user: {
+    validateUserInfo: validateProviderUser,
     changeEmail: {
       enabled: true,
       // Who gets asked depends on where the trust is. A verified address is the
@@ -226,10 +241,15 @@ export const auth = betterAuth({
       },
     },
   },
+  hooks: { before: noteRequestStart, after: finishRequest },
   databaseHooks: {
     account: {
+      create: guardAccounts.create,
       update: {
+        ...guardAccounts.update,
         after: async (account) => {
+          // Null when a proof of the address removed the row meanwhile.
+          if (!account) return;
           // A successful OAuth relink writes a fresh refresh token to the
           // existing Better Auth account. Re-enable provider sync without
           // requiring the user to delete their mirrored calendars.
@@ -303,6 +323,7 @@ export const auth = betterAuth({
           }
         },
       },
+      update: { before: guardUserUpdate },
     },
     session: {
       create: {
@@ -318,6 +339,7 @@ export const auth = betterAuth({
             });
           }
         },
+        after: guardNewSession,
       },
     },
   },

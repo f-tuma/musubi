@@ -1,3 +1,6 @@
+/** The page of this API that says an address is confirmed. */
+export const VERIFIED_LANDING = "/email-verified";
+
 /**
  * Where the browser goes after the verification link is followed.
  *
@@ -8,5 +11,5 @@
  * caller chose deliberately is left alone.
  */
 export function withVerifiedLanding(url: string) {
-  return url.replace(/([?&]callbackURL=)(%2F|\/)?$/, "$1%2Femail-verified");
+  return url.replace(/([?&]callbackURL=)(%2F|\/)?$/, `$1${encodeURIComponent(VERIFIED_LANDING)}`);
 }
