@@ -559,17 +559,24 @@ export function createEvent(event: EventWriteRequest, connectionId?: string) {
   });
 }
 
-export function updateEvent(event: Event, connectionId?: string) {
+/** The same key with the same request is applied once, however often it is sent. */
+function idempotent(key?: string) {
+  return key ? { headers: { "idempotency-key": key } } : {};
+}
+
+export function updateEvent(event: Event, connectionId?: string, key?: string) {
   const operation = eventUpdateOperation(event);
   return apiRequest(route(connectionId, `/api/v1${operation.path}`), {
+    ...idempotent(key),
     body: operation.body,
     method: operation.method,
     responseSchema: EventSchema,
   });
 }
 
-export function removeEvent(event: Event, connectionId?: string) {
+export function removeEvent(event: Event, connectionId?: string, key?: string) {
   return apiRequest(route(connectionId, "/api/v1/events"), {
+    ...idempotent(key),
     body: { id: event.id, expectedRevision: requireEventRevision(event) },
     method: "DELETE",
     responseSchema: RemoveEventResponseSchema,

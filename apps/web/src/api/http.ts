@@ -52,6 +52,8 @@ export class ApiError extends Error {
     requestId?: string,
     readonly reason?: EventWriteReason,
     readonly organizerAdmissionRejected?: boolean,
+    /** When the server asked to be tried again, in epoch milliseconds. */
+    readonly retryAt?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -104,9 +106,17 @@ async function parseJson(response: Response): Promise<unknown> {
   }
 }
 
+/** `Retry-After` is a number of seconds or an HTTP date. */
+function retryAt(response: Response) {
+  const header = response.headers.get("retry-after")?.trim();
+  if (!header) return undefined;
+  const at = /^\d+$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header);
+  return Number.isNaN(at) ? undefined : at;
+}
+
 function throwApiError(response: Response, payload: unknown): never {
   const mutation = EventMutationFailureSchema.safeParse(payload);
-  if (mutation.success) throw EventMutationError.from(mutation.data);
+  if (mutation.success) throw EventMutationError.from(mutation.data, response.status, retryAt(response));
   const correlationId = responseRequestId(response, payload);
   const envelope = ApiErrorEnvelopeSchema.safeParse(payload);
   // Never `response.statusText`: it put "Internal Server Error" into sentences
@@ -127,6 +137,7 @@ function throwApiError(response: Response, payload: unknown): never {
     correlationId,
     envelope.success ? envelope.data.reason : undefined,
     response.status === 400 && envelope.success ? envelope.data.organizerAdmissionRejected : undefined,
+    retryAt(response),
   );
 }
 
