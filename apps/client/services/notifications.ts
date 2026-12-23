@@ -25,6 +25,7 @@ import {
 } from "./eventsCache";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { confirmedEvents } from "@/store/unconfirmedEvents";
+import { useEventsStore } from "@/store/useEventsStore";
 import { deviceTimezone } from "@/lib/timezone";
 
 /**
@@ -250,6 +251,9 @@ function applyLocally(
  *
  * The server write happens first: it is the copy that roams, and a local
  * schedule the server never heard about would vanish on the next refresh.
+ *
+ * An event that was deleted before the answer came does not ring: its deletion
+ * has already cancelled what was scheduled, and nothing would cancel this.
  */
 export async function setEventReminderRule(
   event: Event,
@@ -261,14 +265,14 @@ export async function setEventReminderRule(
   if (generation !== reminderGeneration) return;
   applyLocally("events", event.id, rule);
 
-  await syncScheduledReminders([event], { onlyEventIDs: [event.id] });
+  const current = useEventsStore.getState().events.find(({ id }) => id === event.id);
+  if (current) await syncScheduledReminders([current], { onlyEventIDs: [current.id] });
 }
 
-/** My rule for a whole calendar. Every event in it may change, so pass them all. */
+/** My rule for a whole calendar. Every event in it may change, so all that are left when the answer comes are rescheduled. */
 export async function setCalendarReminderRule(
   calendarID: string,
   rule: ReminderRule | null,
-  events: Event[],
 ) {
   if (!writeRemoteRule) throw new Error("Reminder writer is not bound yet.");
   const generation = reminderGeneration;
@@ -276,7 +280,7 @@ export async function setCalendarReminderRule(
   if (generation !== reminderGeneration) return;
   applyLocally("calendars", calendarID, rule);
 
-  await syncScheduledReminders(events);
+  await syncScheduledReminders(useEventsStore.getState().events);
 }
 
 function context(): ReminderContext | null {

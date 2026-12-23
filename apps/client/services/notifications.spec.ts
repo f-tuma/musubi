@@ -68,6 +68,7 @@ const {
   reminderRules,
 } = await import("./notifications");
 const { showUnconfirmed } = await import("@/store/unconfirmedEvents");
+const { useEventsStore } = await import("@/store/useEventsStore");
 const series: CachedEvent = {
   ...EventSchema.parse({
     id: "00000000-0000-4000-8000-000000000001",
@@ -109,6 +110,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
   await cacheReplaceAllEvents([]);
+  useEventsStore.getState().resetEvents();
   await storeReminderRules(rules);
 });
 afterEach(async () => {
@@ -273,6 +275,79 @@ it(" deleted detached receipt must not block restored original slot", async () =
   expect(rows.find((row) => row.occurrenceID === key)?.eventID).toBe(series.id);
 });
 
+const other = { ...series, id: "00000000-0000-4000-8000-000000000003" };
+const deletions = {
+  "a deletion": async () => {
+    await useEventsStore.getState().localRemoveEvent(series);
+  },
+  "a refresh without it": async () => {
+    await cacheReplaceAllEvents([other]);
+    useEventsStore.getState().loadEvents([other], { reconciled: true });
+    await syncScheduledReminders(useEventsStore.getState().events);
+  },
+  "the loss of its calendar": async () => {
+    await useEventsStore.getState().localRemoveCalendarEvents("calendar");
+  },
+};
+const ringing = () =>
+  [...os.pending.values()].map(({ content }) => content.data.eventID);
+/** Everything that was put in the queue before has run. */
+const settled = () => cancelEventNotification("nothing");
+
+for (const [name, remove] of Object.entries(deletions)) {
+  for (const scope of ["event", "calendar"] as const) {
+    it(`does not ring for an event gone by ${name} while its ${scope} reminder was on the way`, async () => {
+      const kept = { ...other, calendars: ["other"] };
+      await cacheReplaceAllEvents([series, kept]);
+      useEventsStore.getState().loadEvents([series, kept]);
+      await syncScheduledReminders([series, kept]);
+      expect(ringing()).toContain(series.id);
+      let answer!: () => void;
+      setReminderWriter(() => new Promise<void>((resolve) => { answer = resolve; }));
+      const rule = { minutesBefore: 30, allDay: null };
+      const set = scope === "event"
+        ? setEventReminderRule(series, rule)
+        : setCalendarReminderRule("calendar", rule);
+      await remove();
+      await settled();
+      expect(new Set(ringing())).toEqual(new Set([other.id]));
+      answer();
+      await set;
+      expect(new Set(ringing())).toEqual(new Set([other.id]));
+      expect(
+        (await db.select().from(notificationsTable)).map((row) => row.eventID),
+      ).not.toContain(series.id);
+    });
+  }
+
+  it(`stops a reminder that is being scheduled when its event is gone by ${name}`, async () => {
+    await cacheReplaceAllEvents([series]);
+    useEventsStore.getState().loadEvents([series]);
+    setReminderWriter(async () => {});
+    const gate = blockFirstSchedule();
+    const set = setEventReminderRule(series, { minutesBefore: 30, allDay: null });
+    await gate.entered;
+    const removed = remove();
+    gate.release();
+    await Promise.all([set, removed]);
+    await settled();
+    expect(ringing()).not.toContain(series.id);
+    expect(
+      (await db.select().from(notificationsTable)).map((row) => row.eventID),
+    ).not.toContain(series.id);
+  });
+}
+
+it("rings by the new rule for an event that is still there", async () => {
+  await cacheReplaceAllEvents([series]);
+  useEventsStore.getState().loadEvents([series]);
+  setReminderWriter(async () => {});
+  await setEventReminderRule(series, { minutesBefore: 30, allDay: null });
+  expect(
+    (await db.select().from(notificationsTable)).map((row) => row.triggerDate),
+  ).toEqual(["2026-01-02T08:30:00.000Z", "2026-01-03T08:30:00.000Z"]);
+});
+
 for (const scope of ["event", "calendar"] as const) {
   it(`ignores a ${scope} rule response from before sign-out`, async () => {
     let release!: () => void;
@@ -288,7 +363,6 @@ for (const scope of ["event", "calendar"] as const) {
         : setCalendarReminderRule(
             "calendar",
             { minutesBefore: 30, allDay: null },
-            [series],
           );
     await clearAllEventNotifications();
     await storeReminderRules(rules);
