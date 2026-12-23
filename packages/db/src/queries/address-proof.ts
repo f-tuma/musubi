@@ -52,17 +52,26 @@ export async function getDatabaseTime(tx: Pick<DbTransaction, "execute"> = db) {
  * `linkLifetimeSeconds` is how long an emailed link stays valid: links issued
  * before the proof are recognisable for that long. With `clearPassword` the old
  * password stops working in the same step: a reset that fails after it leaves an
- * account that nobody but the mailbox's holder can enter.
+ * account that nobody but the mailbox's holder can enter. `keepAccountId` is the
+ * provider account that proved the address: it stays, and without it nothing is
+ * proved.
  */
-export async function proveUserAddress(userID: string, linkLifetimeSeconds: number, { clearPassword = false } = {}) {
+export async function proveUserAddress(
+  userID: string, linkLifetimeSeconds: number, { clearPassword = false, keepAccountId }: { clearPassword?: boolean; keepAccountId?: string } = {},
+) {
   const result = await db.transaction(async (tx) => {
     await lockUserLifecycle(tx, [userID], "exclusive");
     const [current] = await tx.select({ email: user.email, emailVerified: user.emailVerified, isExternal: user.isExternal })
       .from(user).where(eq(user.id, userID)).for("update");
-    if (!current || current.emailVerified || current.isExternal) return { proved: false, passwordEnded: false, removedAccounts: [] };
+    const unchanged = { proved: false, passwordEnded: false, removedAccounts: [] };
+    if (!current || current.emailVerified || current.isExternal) return unchanged;
+    if (keepAccountId) {
+      const [kept] = await tx.select({ id: account.id }).from(account).where(and(eq(account.id, keepAccountId), eq(account.userId, userID)));
+      if (!kept) return unchanged;
+    }
     // Returned as stored, so that the caller can withdraw Musubi's access at
     // the providers once this has committed.
-    const removedAccounts = await endEarlierAccess(tx, userID, { keepSignIn: false });
+    const removedAccounts = await endEarlierAccess(tx, userID, { keepSignIn: false, keepAccountId });
 
     const now = (await getDatabaseTime(tx)).getTime();
     const [second] = await tx.delete(verification).where(eq(verification.identifier, secondSignUpIdentifier(userID)))
@@ -196,12 +205,12 @@ export async function forgetSecondSignUp(tx: DbTransaction, userID: string) {
 /**
  * Everything an account was given or gave out before its address was proved.
  * Answers with the provider accounts it deleted, as they were stored: none with
- * `keepSignIn`, which keeps them and their grants.
+ * `keepSignIn`, which keeps them and their grants, and never `keepAccountId`.
  */
-async function endEarlierAccess(tx: DbTransaction, userID: string, { keepSignIn }: { keepSignIn: boolean }) {
+async function endEarlierAccess(tx: DbTransaction, userID: string, { keepSignIn, keepAccountId }: { keepSignIn: boolean; keepAccountId?: string }) {
   await removeExternalAccountsInTransaction(tx, userID);
   const removedAccounts = keepSignIn ? [] : await tx.delete(account)
-    .where(and(eq(account.userId, userID), ne(account.providerId, "credential")))
+    .where(and(eq(account.userId, userID), ne(account.providerId, "credential"), keepAccountId ? ne(account.id, keepAccountId) : undefined))
     .returning({ providerId: account.providerId, accountId: account.accountId, refreshToken: account.refreshToken, accessToken: account.accessToken });
   if (!keepSignIn) await tx.delete(session).where(eq(session.userId, userID));
   await tx.delete(musubiAccounts).where(eq(musubiAccounts.userID, userID));

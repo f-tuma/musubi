@@ -13,7 +13,7 @@ const NEW_PASSWORD = "password-after-proof";
 
 async function main() {
   const server = await setUp();
-  const { newAddress, makeUser, findUser, idToken, send, post, linked, sessions, newSession, cleanUp, mails, mailTo, linkIn, db, tables: t } = server;
+  const { newAddress, makeUser, findUser, idToken, send, post, linked, sessions, newSession, sessionCookie, cleanUp, mails, mailTo, linkIn, db, tables: t } = server;
   const { check, finish } = checks();
 
   async function ok(response: Response | Promise<Response>) {
@@ -328,7 +328,39 @@ async function main() {
       const { id, email, cookies } = await signUp();
       await ok(open(await askConfirmation(email), cookies));
       const body = await (await send("/api/auth/get-session", { cookies })).json() as { user: { id: string; emailVerified: boolean } } | null;
-      assert.deepEqual([body?.user.id, body?.user.emailVerified], [id, true]);
+      assert.deepEqual([body?.user.id, body?.user.emailVerified, await sessions(id)], [id, true, 1]);
+    });
+    await check("confirming in another browser signs nobody in, and the browser that signed up only once", async () => {
+      const { id, email, cookies } = await signUp();
+      const link = await askConfirmation(email);
+      const visitor = await makeUser();
+      for (const signedInAs of [null, visitor.id]) {
+        const other = await signUp();
+        const browser = new Map(signedInAs ? [await sessionCookie(await newSession(signedInAs))] : []);
+        await ok(open(await askConfirmation(other.email), browser));
+        const body = await (await send("/api/auth/get-session", { cookies: browser })).json() as { user: { id: string } } | null;
+        assert.deepEqual([await isVerified(other.id), await sessions(other.id), body?.user.id ?? null], [true, 0, signedInAs]);
+      }
+      await ok(open(link, cookies));
+      const again = new Map([...cookies].filter(([name]) => !name.includes("session")));
+      await ok(open(link, again));
+      assert.deepEqual([await sessions(id), again.size], [1, 0]);
+    });
+    await check("a browser that signed up and is signed in to another account keeps that one", async () => {
+      const { id, email, cookies } = await signUp();
+      const visitor = await makeUser();
+      const [name, value] = await sessionCookie(await newSession(visitor.id));
+      cookies.set(name, value);
+      await ok(open(await askConfirmation(email), cookies));
+      const body = await (await send("/api/auth/get-session", { cookies })).json() as { user: { id: string } } | null;
+      assert.deepEqual([await isVerified(id), await sessions(id), body?.user.id], [true, 0, visitor.id]);
+    });
+    await check("a second sign-up with the address is not signed in by the link of the first", async () => {
+      const { id, email } = await signUp();
+      const cookies = new Map<string, string>();
+      await send("/api/auth/sign-up/email", { body: { email, password: NEW_PASSWORD, name: "Somebody else" }, cookies });
+      await ok(open(await askConfirmation(email), cookies));
+      assert.deepEqual([await isVerified(id), await sessions(id)], [true, 0]);
     });
     const requestChange = async (bearer: string, newEmail: string) => ok(post("/change-email", { newEmail }, bearer));
     for (const { name, prove } of [...proofs, codeSignIn]) {
