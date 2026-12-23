@@ -33,6 +33,8 @@ class World {
   open: Request[] = [];
   /** Documents on their way to the client, delivered in any order. */
   mail: { document: Document; entity: string }[] = [];
+  /** What the person made; the server hears of it later or never. */
+  readonly made: string[] = [];
   /** Values whose draft the person dropped. */
   readonly dismissed = new Set<unknown>();
   private counter = 0;
@@ -67,9 +69,24 @@ class World {
     return value;
   }
 
+  private entities() {
+    return ["a", "b", ...this.made];
+  }
+
   person() {
-    const entity = this.random.pick(["a", "b"]);
+    if (this.made.length < 3 && this.random.chance(0.1)) {
+      const entity = `new${this.made.length}`;
+      this.made.push(entity);
+      const given = this.random.chance(0.5) ? FIELDS : FIELDS.slice(0, 2);
+      const fields = Object.fromEntries(given.map(field => [field, this.type("person", entity, field, null)]));
+      assert.equal(this.dispatch({ entity, fields, type: "create" }), null);
+      return;
+    }
+    const entity = this.random.pick(this.entities());
     if (this.random.chance(0.06)) {
+      if (view(this.state, entity)?.fields) for (const op of this.state.ops) {
+        if (op.entity === entity) for (const value of Object.values(op.patch ?? {})) this.dismissed.add(value);
+      }
       this.dispatch({ entity, type: "remove" });
       return;
     }
@@ -79,7 +96,7 @@ class World {
   }
 
   someone() {
-    const entity = this.random.pick(["a", "b"]);
+    const entity = this.random.pick([...this.server.keys()]);
     const { fields, rev } = this.server.get(entity)!;
     if (!fields) return;
     const field = this.random.pick(FIELDS);
@@ -88,7 +105,7 @@ class World {
   }
 
   private save(entity: string, fields: Fields | null) {
-    const document = { fields, rev: this.server.get(entity)!.rev + 1 };
+    const document = { fields, rev: (this.server.get(entity)?.rev ?? 0) + 1 };
     this.server.set(entity, document);
     this.mail.push({ document, entity });
     if (this.random.chance(0.3)) this.mail.push({ document, entity });
@@ -114,16 +131,27 @@ class World {
     const receipt = this.receipts.get(key);
     if (receipt) {
       assert.equal(receipt.body, body, "one key was sent with two bodies");
+      // A server that only knows the ID answers with what it has now.
+      if (baseRev === 0 && this.random.chance(0.5)) return { current: this.server.get(entity)!, key, type: "conflicted" };
       return { key, rev: receipt.rev, type: "accepted" };
     }
-    const current = this.server.get(entity)!;
+    const current = this.server.get(entity);
+    if (!current) {
+      assert.ok(baseRev === 0 && patch && FIELDS[0] in patch && FIELDS[1] in patch, "it was changed before it was created whole");
+      if (refuse) return { key, reason: "refused", type: "refused" };
+      return this.keep(entity, key, body, patch!);
+    }
     if (current.rev !== baseRev || !current.fields) return { current, key, type: "conflicted" };
     if (refuse) return { key, reason: "refused", type: "refused" };
     for (const field of Object.keys(patch ?? FIELDS_BY_NAME)) {
-      const replaced = current.fields[field] as string;
-      assert.ok(this.seen.has(replaced), `${entity}.${field}: a value the person never saw was overwritten`);
+      const replaced = current.fields[field] as string | undefined;
+      assert.ok(replaced === undefined || this.seen.has(replaced), `${entity}.${field}: a value the person never saw was overwritten`);
     }
-    const rev = this.save(entity, patch && { ...current.fields, ...patch });
+    return this.keep(entity, key, body, patch, current.fields);
+  }
+
+  private keep(entity: string, key: string, body: string, patch: Fields | null, under: Fields = {}): Event {
+    const rev = this.save(entity, patch && { ...under, ...patch });
     for (const value of Object.values(patch ?? {})) this.typed.get(value as string)!.savedAt = rev;
     this.receipts.set(key, { body, rev });
     return { key, rev, type: "accepted" };
@@ -152,11 +180,17 @@ class World {
 
   /** After every step: the person never sees a value go back in time. */
   private look() {
-    for (const entity of ["a", "b"]) {
+    for (const entity of this.entities()) {
       const fields = view(this.state, entity)?.fields;
+      const ops = this.state.ops.filter(op => op.entity === entity);
+      const isDeleted = this.server.get(entity)?.fields === null;
+      assert.ok(isDeleted || !ops.some(op => op.state === "gone"), `${entity}: called gone while the server has it or never had it`);
+      if (ops.some(op => op.creates && isActive(op))) assert.ok(fields || ops.some(op => !op.patch), `${entity}: made but not shown`);
+      if (!this.server.has(entity)) assert.ok(ops.filter(op => !isActive(op)).length <= 1, `${entity}: refused in pieces`);
       if (!fields) continue;
       for (const field of FIELDS) {
-        const value = fields[field] as string;
+        const value = fields[field] as string | undefined;
+        if (value === undefined) continue;
         this.seen.add(value);
         const now = this.typed.get(value)!;
         const slot = `${entity}.${field}`;
@@ -188,6 +222,12 @@ class World {
       this.deliver();
     }
     assert.deepEqual(this.state.ops.filter(isActive), []);
+    for (const entity of this.made.filter(item => !this.server.has(item))) {
+      assert.equal(view(this.state, entity)?.fields, null, `${entity}: shown but never saved`);
+      const last = [...this.typed].filter(([, item]) => item.entity === entity).map(([value]) => value).slice(-1)[0]!;
+      const kept = this.state.ops.some(op => op.entity === entity && Object.values(op.patch ?? {}).includes(last));
+      assert.ok(kept || this.dismissed.has(last), `${entity}: what the person made was neither saved nor kept`);
+    }
     for (const [entity, document] of this.server) {
       assert.deepEqual(view(this.state, entity), document, `${entity}: the view is not the server's state`);
       // Unsaved edits of something that is deleted went with it.
