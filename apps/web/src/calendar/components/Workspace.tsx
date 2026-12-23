@@ -1,4 +1,4 @@
-import { counted } from "@musubi/calendar/text";
+import { counted, mayBeSaved } from "@musubi/calendar/text";
 import { taskCalendarIDs, uniqueTasks } from "@musubi/calendar";
 import { DateFormatContext } from "~/components/ui/date-picker";
 import { applyTheme } from "~/design/theme";
@@ -1496,7 +1496,7 @@ export function Workspace({
         ) : null}
         <ConfirmationDialog
           confirmLabel="Sign out"
-          description={`${counted(unsavedCount, "change is", "changes are")} not saved and will be lost.`}
+          description={`${counted(unsavedCount, "change is", "changes are")} not ${changes.asked ? "confirmed" : "saved"} and will be discarded.${mayBeSaved(changes.asked, unsavedCount)}`}
           onConfirm={onSignOut}
           onOpenChange={setSignOutOpen}
           open={signOutOpen}

@@ -192,9 +192,21 @@ describe("while something is not saved", () => {
     await user.click(screen.getByRole("button", { name: /Alex/ }));
     await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
     const question = within(await screen.findByRole("dialog", { name: "Sign out without saving?" }));
+    expect(question.getByText("1 change is not confirmed and will be discarded. The server may already have it.")).toBeTruthy();
     expect(onSignOut).not.toHaveBeenCalled();
     await user.click(question.getByRole("button", { name: "Sign out" }));
     expect(onSignOut).toHaveBeenCalledOnce();
+  });
+
+  it("does not say that the server may have what it refused", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    vi.mocked(updateEvent).mockRejectedValueOnce(refused);
+    await rename(store, "Planning");
+    await user.click(screen.getByRole("button", { name: /Alex/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
+    const question = within(await screen.findByRole("dialog", { name: "Sign out without saving?" }));
+    expect(question.getByText("1 change is not saved and will be discarded.")).toBeTruthy();
   });
 });
 
