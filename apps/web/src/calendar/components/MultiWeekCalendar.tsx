@@ -1,4 +1,4 @@
-import { isWaiting } from "../use-event-store";
+import { isWaiting } from "../use-change-store";
 import { bucketEventsByDay, getDaySegments } from "@musubi/calendar/layout";
 import type { Calendar, Event, Settings } from "@musubi/types";
 import {

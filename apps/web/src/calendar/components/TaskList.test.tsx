@@ -60,7 +60,7 @@ it("refreshes a coalesced retired baseline and keeps an explicit clear through r
   view.rerender(<TaskList {...props} tasks={[{ ...task, title: "Second permitted title", description: "Second permitted description", providerReadRetiredGeneration: 2 }]} />);
   expect((screen.getByRole("textbox", { name: "Notes" }) as HTMLInputElement).value).toBe("");
   await user.click(screen.getByRole("button", { name: "Save task" }));
-  expect(onUpdate).toHaveBeenCalledWith(task.id, expect.objectContaining({ title: "Second permitted title", description: null, expectedProviderReadRetiredGeneration: 2 }));
+  expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ title: "Second permitted title", description: null, expectedProviderReadRetiredGeneration: 2 }));
 });
 
 it("retires a removed source only after confirmed task data, retaining authored title", async () => {
@@ -96,7 +96,7 @@ it("refreshes untouched task fields after separate retirement and same-generatio
   expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", restored.title);
   expect(screen.getByRole("textbox", { name: "Notes" })).toHaveProperty("value", restored.description);
   await user.click(screen.getByRole("button", { name: "Save task" }));
-  expect(onUpdate).toHaveBeenCalledWith(task.id, expect.objectContaining({ title: restored.title, description: restored.description, url: restored.url, relatedTo: restored.relatedTo, expectedProviderReadRetiredGeneration: 1 }));
+  expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ title: restored.title, description: restored.description, url: restored.url, relatedTo: restored.relatedTo, expectedProviderReadRetiredGeneration: 1 }));
 });
 
 it("preserves authored title and explicit note clear through separate retirement and restoration", async () => {
@@ -114,7 +114,7 @@ it("preserves authored title and explicit note clear through separate retirement
   expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "My authored title");
   expect(screen.getByRole("textbox", { name: "Notes" })).toHaveProperty("value", "");
   await user.click(screen.getByRole("button", { name: "Save task" }));
-  expect(onUpdate).toHaveBeenCalledWith(task.id, expect.objectContaining({ title: "My authored title", description: null, expectedProviderReadRetiredGeneration: 1 }));
+  expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ title: "My authored title", description: null, expectedProviderReadRetiredGeneration: 1 }));
 });
 
 
@@ -135,7 +135,7 @@ it("keeps a folded imported recurrence unchanged when saving another field", asy
   expect(screen.getByRole("textbox", { name: "Recurrence rule" }).closest("details")).toHaveProperty("open", false);
   await user.type(screen.getByRole("textbox", { name: "Title" }), " together");
   await user.click(screen.getByRole("button", { name: "Save task" }));
-  expect(props.onUpdate).toHaveBeenCalledWith(task.id, expect.objectContaining({ title: "Plan workshop together", recurrence }));
+  expect(props.onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ title: "Plan workshop together", recurrence }));
 });
 
 it("creates the first task through the empty state's existing task editor", async () => {
@@ -171,7 +171,7 @@ it("keeps due-only recurrence anchored without adding a start", async () => {
   await user.click(screen.getByRole("combobox", { name: "Repeat" }));
   await user.click(screen.getByRole("option", { name: "Every week" }));
   await user.click(screen.getByRole("button", { name: "Save task" }));
-  expect(props.onUpdate).toHaveBeenCalledWith(task.id, expect.objectContaining({ recurrence: "FREQ=WEEKLY;BYDAY=MO", start: null }));
+  expect(props.onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ recurrence: "FREQ=WEEKLY;BYDAY=MO", start: null }));
 });
 
 it("updates status inline without dropping recurrence", async () => {
@@ -181,7 +181,7 @@ it("updates status inline without dropping recurrence", async () => {
   render(<TaskList {...props} />);
   await user.click(screen.getByRole("combobox", { name: "Status of Inline task" }));
   await user.click(screen.getByRole("option", { name: "Completed" }));
-  expect(props.onUpdate).toHaveBeenCalledWith(task.id, expect.objectContaining({ status: "completed", percentComplete: 100, completedAt: expect.any(Date), recurrence: "FREQ=WEEKLY" }));
+  expect(props.onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ status: "completed", percentComplete: 100, completedAt: expect.any(Date), recurrence: "FREQ=WEEKLY" }));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -193,7 +193,7 @@ it("exposes failed inline status writes", async () => {
   render(<TaskList {...props} />);
   await user.click(screen.getByRole("combobox", { name: "Status of Inline task" }));
   await user.click(screen.getByRole("option", { name: "In progress" }));
-  expect(props.onUpdate).toHaveBeenCalledWith(task.id, expect.objectContaining({ status: "in-process", completedAt: null, percentComplete: 0 }));
+  expect(props.onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ status: "in-process", completedAt: null, percentComplete: 0 }));
   expect(await screen.findByRole("dialog", { name: "Edit task" })).toBeTruthy();
   expect(screen.getByText(/This task could not be updated/)).toBeTruthy();
 });
@@ -204,7 +204,7 @@ it("returns keyboard focus to the status control after moving between groups", a
   const task = TaskSchema.parse({ revision: 1, id: "focus", creatorID: "owner", calendarID: fixtureCalendars[0]!.id, title: "Focus task" });
   function Example() {
     const [tasks, setTasks] = useState([task]);
-    return <TaskList {...emptyTaskProps()} tasks={tasks} onUpdate={async (_id, update) => {
+    return <TaskList {...emptyTaskProps()} tasks={tasks} onUpdate={async (_seen, update) => {
       const updated = { ...task, ...update };
       setTasks([updated]);
       return updated;
@@ -364,7 +364,7 @@ describe.each(["Europe/Prague", "America/Los_Angeles"])("date-only task scheduli
     await user.click(screen.getByRole("button", { name: "Due date: Friday, September 25, 2026" }));
     await user.click(screen.getByRole("button", { name: "Clear" }));
     await user.click(screen.getByRole("button", { name: "Save task" }));
-    expect(props.onUpdate).toHaveBeenCalledWith(created.id, expect.objectContaining({ due: null }));
+    expect(props.onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: created.id }), expect.objectContaining({ due: null }));
   });
 
   it("keeps the displayed day when moving a timed draft to a Google task list", async () => {
@@ -396,7 +396,7 @@ describe.each(["Europe/Prague", "America/Los_Angeles"])("date-only task scheduli
     await user.click(screen.getByRole("combobox", { name: "Repeat" }));
     await user.click(screen.getByRole("option", { name: "Every week" }));
     await user.click(screen.getByRole("button", { name: "Save task" }));
-    expect(props.onUpdate).toHaveBeenCalledWith(task.id, expect.objectContaining({ due, recurrence: "FREQ=WEEKLY;BYDAY=FR", start: null }));
+    expect(props.onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ due, recurrence: "FREQ=WEEKLY;BYDAY=FR", start: null }));
     expect(taskRecurrenceSummary("FREQ=WEEKLY", due, true)).toBe("Every week on Fri");
   });
 });

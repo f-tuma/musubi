@@ -9,7 +9,7 @@ export default defineConfig({
   fullyParallel: false,
   retries: 0,
   testDir: "./production-e2e",
-  testMatch: "write-latency.spec.ts",
+  testMatch: "*-latency.spec.ts",
   timeout: 300_000,
   use: {
     ...base.use,

@@ -1,8 +1,9 @@
 import { unsaved } from "@musubi/optimistic";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { idleSnapshot, type ChangeSnapshot } from "./change-store";
 import { getEventStore } from "./event-store";
+import { getTaskStore } from "./task-store";
 
 /** Most answers come sooner; a mark before this would only blink. */
 const SLOW_MS = 1_000;
@@ -10,18 +11,23 @@ const SLOW_MS = 1_000;
 const never = () => () => undefined;
 const empty = () => idleSnapshot;
 
-export function useEventStore(userId: string) {
+type Readable = { getSnapshot: () => ChangeSnapshot; subscribe: (listener: () => void) => () => void };
+
+function useChangeStore<S extends Readable>(get: (queryClient: QueryClient, userId: string) => S, userId: string) {
   const queryClient = useQueryClient();
-  const store = typeof window === "undefined" ? undefined : getEventStore(queryClient, userId);
+  const store = typeof window === "undefined" ? undefined : get(queryClient, userId);
   const snapshot = useSyncExternalStore(store?.subscribe ?? never, store?.getSnapshot ?? empty, empty);
-  return { snapshot, store };
+  return useMemo(() => ({ snapshot, store }), [snapshot, store]);
 }
 
+export const useEventStore = (userId: string) => useChangeStore(getEventStore, userId);
+export const useTaskStore = (userId: string) => useChangeStore(getTaskStore, userId);
+
 /**
- * Events whose change has been on its way for longer than a moment, and the one
+ * Items whose change has been on its way for longer than a moment, and the one
  * that is shown only after the server's answer.
  */
-export function useWaitingEvents({ state }: ChangeSnapshot, awaited?: string): ReadonlySet<string> {
+export function useWaiting({ state }: ChangeSnapshot, awaited?: string): ReadonlySet<string> {
   const [now, setNow] = useState(0);
   const waiting = useMemo(() => unsaved(state), [state]);
   const next = Math.min(...waiting.map((op) => op.since + SLOW_MS).filter((at) => at > now));

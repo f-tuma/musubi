@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   refetch: vi.fn(),
   session: { user: { id: "signed-in-user" } } as object | null,
   signOutAndReset: vi.fn(),
-  stopEventStore: vi.fn(),
+  stopChangeStores: vi.fn(),
 }));
 
 vi.mock("./auth-client", () => ({
@@ -40,7 +40,7 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("~/calendar/components/AnnouncementDialog", () => ({
   AnnouncementGate: () => null,
 }));
-vi.mock("~/calendar/event-store", () => ({ stopEventStore: mocks.stopEventStore }));
+vi.mock("~/calendar/change-stores", () => ({ stopChangeStores: mocks.stopChangeStores }));
 vi.mock("~/components/route-state", () => ({ RouteState: ({ title }: { title: string }) => <p>{title}</p> }));
 vi.mock("~/offline/sign-out", () => ({
   signOutAndReset: mocks.signOutAndReset,
@@ -49,7 +49,7 @@ vi.mock("~/offline/sign-out", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.session = { user: { id: "signed-in-user" } };
-  mocks.stopEventStore.mockReturnValue(0);
+  mocks.stopChangeStores.mockReturnValue(0);
 });
 
 async function checkSession() {
@@ -104,9 +104,9 @@ describe("SessionGate auth-expired confirmation", () => {
 
   it.each([[2, 2], [0, undefined]])("tells the login page that %i changes were left", async (left, unsaved) => {
     mocks.getSession.mockResolvedValue({ data: null, error: { status: 401 } });
-    mocks.stopEventStore.mockReturnValueOnce(left);
+    mocks.stopChangeStores.mockReturnValueOnce(left);
     mocks.signOutAndReset.mockImplementationOnce(async () => {
-      expect(mocks.stopEventStore).toHaveBeenCalledTimes(1);
+      expect(mocks.stopChangeStores).toHaveBeenCalledTimes(1);
       mocks.session = null;
     });
     const view = render(<SessionGate />);
