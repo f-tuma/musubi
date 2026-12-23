@@ -1,8 +1,13 @@
 import type { Request, Response } from "express";
-import { deleteUserAvatar, getUserAvatar, userExists } from "@musubi/db";
+import { deleteUserAvatar, getUserAvatar, isAwaitingConversion, userExists } from "@musubi/db";
 import { config, logger } from "@musubi/config";
-import { auth } from "@musubi/auth";
+import { auth, refuseUnfinished } from "@musubi/auth";
 import { BadRequestError, NotFoundError } from "@musubi/types";
+import {
+  collectProviderGrants,
+  withdrawProviderGrants,
+  type ProviderGrant,
+} from "../provider_access";
 import {
   deleteMedia,
   getMedia,
@@ -42,7 +47,11 @@ export async function handlerConfirmDeleteUser(req: Request, res: Response) {
   if (!pending || new Date(pending.expiresAt).getTime() < Date.now()) {
     throw new BadRequestError("This deletion link is invalid or has expired.");
   }
+  // Before the token is used up, so the same link works afterwards.
+  refuseUnfinished(await isAwaitingConversion(pending.value));
 
+  let grants: ProviderGrant[] = [];
+  let providersUnknown = false;
   await withMediaLock(avatarKey(pending.value), async () => {
     const record =
       await ctx.internalAdapter.consumeVerificationValue(identifier);
@@ -53,6 +62,14 @@ export async function handlerConfirmDeleteUser(req: Request, res: Response) {
     }
 
     const userId = record.value;
+    // Read what is needed to withdraw provider access while it still exists.
+    // The deletion goes ahead whether or not this works.
+    try {
+      grants = await collectProviderGrants(userId);
+    } catch {
+      providersUnknown = true;
+      logger.warn("provider_access.collect_failed", { reason: "account_deleted" });
+    }
     await ctx.internalAdapter.deleteUser(userId);
     await ctx.internalAdapter.deleteUserSessions(userId);
     await ctx.internalAdapter.deleteAccounts(userId);
@@ -64,7 +81,12 @@ export async function handlerConfirmDeleteUser(req: Request, res: Response) {
       logger.error("media.avatar_delete_failed", { error, userID: userId });
     }
   });
-  res.sendStatus(200);
+  // The data is gone. Only now are the providers asked, within a fixed time,
+  // and the page is told what happened at each.
+  const providers = await withdrawProviderGrants(grants, "account_deleted");
+  // `providersUnknown`: the grants could not be read, so the page tells the
+  // person to check each provider themselves.
+  res.status(200).json(providersUnknown ? { providers, providersUnknown } : { providers });
 }
 
 // Validation here is the trust boundary: size cap + magic bytes.

@@ -1,5 +1,6 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { db, dispatchCursors, pushSubscriptions } from "..";
+import { and, eq, inArray, not } from "drizzle-orm";
+import { db, dispatchCursors, pushSubscriptions, user } from "..";
+import { awaitsConversion } from "./federation";
 
 export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
 
@@ -73,7 +74,8 @@ export async function markPushSubscriptionsSeen(endpoints: string[]) {
  *
  * The dispatcher works user by user — reminder rules, calendars and events are
  * all per person — so it needs the list in that shape, and only for people who
- * have somewhere to be pushed to.
+ * have somewhere to be pushed to. The devices of an account that still waits for
+ * its conversion are left out, because the conversion removes them.
  */
 export async function getPushSubscriptionsByUser() {
   const rows = await db
@@ -84,6 +86,8 @@ export async function getPushSubscriptionsByUser() {
       userID: pushSubscriptions.userID,
     })
     .from(pushSubscriptions)
+    .innerJoin(user, eq(user.id, pushSubscriptions.userID))
+    .where(not(awaitsConversion()!))
     .orderBy(pushSubscriptions.userID);
 
   const byUser = new Map<string, typeof rows>();

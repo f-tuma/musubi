@@ -68,7 +68,7 @@ async function main() {
     for (const scenario of ["queue", "concurrent", "parent-revision", "parent-mapping", "parent-deleted", "parent-unlinked", "child-identity", "mapping-identity", "parent-pending", "parent-cancelled", "tamper", "deliver-normal", "deliver-lost", "deliver-503", "deliver-parent-before", "deliver-parent-after", "deliver-parent-map-before", "deliver-parent-map-after", "deliver-child-before", "deliver-grant-before", "deliver-grant-after", "deliver-lease-after", "deliver-pull-echo", "deliver-pull-state", "deliver-native-original-before", "deliver-native-original-after", "deliver-resolve-resend", "deliver-resolve-recover", "public-queue", "public-concurrent", "public-parent-race", "public-native-parent", "public-native-original"]) {
       mode = "normal"; patches = 0; expectedPatchEtag = '"child"'; onRead = undefined; onPatch = undefined;
       const owner = `rsvp-instance-${randomUUID()}`;
-      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@federated.invalid`, isExternal: true });
       try {
         // Durable before-write permission verifies the real connected grant,
         // including lower-level prepare/commit scenarios that stub token reads.

@@ -14,6 +14,7 @@ export * from "./time-edit";
 export * from "./time-draft";
 export * from "./sync-coverage";
 export * from "./scope-plan";
+export { withMovedUntil } from "./series-until";
 export * from "./scope-request";
 export { providerEventDetails, providerReminderDescription } from "./provider-event-details";
 

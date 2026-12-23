@@ -183,7 +183,7 @@ async function main() {
   await db.insert(user).values({
     id: owner,
     name: "Owned initial sync fixture",
-    email: `${owner}@example.test`,
+    email: `${owner}@federated.invalid`,
     isExternal: true,
   });
   await db

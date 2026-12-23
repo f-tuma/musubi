@@ -1041,7 +1041,7 @@ function occurrenceIdentityProperty(master: Event, originalStart: OccurrenceStar
 
 /** Rebuild the permitted content/cancellation change from complete original bytes.
  * A persisted replacement cannot widen the scope or invent a recurrence member. */
-export function prepareCaldavSeriesWrite(evidence: CaldavSeriesEvidence, baseline: CaldavSeriesIntent, patch: CaldavSeriesWrite["patch"], targetEventID?: string, cancelTarget?: true, newDefinition?: Event, time?: EventTimeEdit, followingDelete?: CaldavSeriesWrite["followingDelete"]): CaldavSeriesWrite {
+export function prepareCaldavSeriesWrite(evidence: CaldavSeriesEvidence, baseline: CaldavSeriesIntent, patch: CaldavSeriesWrite["patch"], targetEventID?: string, cancelTarget?: true, newDefinition?: Event, time?: EventTimeEdit, followingDelete?: CaldavSeriesWrite["followingDelete"], untilFollowsDates = true): CaldavSeriesWrite {
   if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(key => !["title", "description", "location", "recurrence"].includes(key)))
     throw new EventWriteError("event-write", "unsupported");
   caldavSeriesEvidence(evidence.data, baseline);
@@ -1059,7 +1059,7 @@ export function prepareCaldavSeriesWrite(evidence: CaldavSeriesEvidence, baselin
     const { master } = eventMaster(evidence.data, baseline.ref.icalUid);
     if (master.getAllProperties("rrule").length !== 1 || master.hasProperty("rdate") || master.hasProperty("exdate")) throw new EventWriteError("event-write", "unsupported");
   }
-  const desired = caldavSeriesDesired({ baseline, patch: cleanPatch, targetEventID, cancelTarget, newDefinition, time, followingDelete });
+  const desired = caldavSeriesDesired({ baseline, patch: cleanPatch, targetEventID, cancelTarget, newDefinition, time, followingDelete, ...(untilFollowsDates ? { untilFollowsDates } : {}) });
   if (time?.kind === "zoned" && baseline.master.timeModel?.kind === "zoned" && time.timeZone !== baseline.master.timeModel.timeZone) {
     // Embedded native rules must agree with the complete accepted IANA footprint.
     // Keep the original VTIMEZONE bytes even though UTC no longer references it.
@@ -1142,6 +1142,8 @@ export function prepareCaldavSeriesWrite(evidence: CaldavSeriesEvidence, baselin
   } else {
     const { recurrence: _recurrence, ...contentPatch } = cleanPatch;
     after = patchEventIcal(evidence.data, desired.master, baseline.ref.icalUid!, contentPatch);
+    if (cleanPatch.recurrence === undefined && desired.master.recurrence !== baseline.master.recurrence)
+      after = withPlannedUntil(after, baseline, desired.master.recurrence);
     if (cleanPatch.recurrence !== undefined) {
       const { master, index } = eventMaster(after, baseline.ref.icalUid);
       const rules: ICAL.Property[] = [];
@@ -1169,11 +1171,28 @@ export function prepareCaldavSeriesWrite(evidence: CaldavSeriesEvidence, baselin
     }
   }
   caldavSeriesEvidence(after, desired);
-  return { baseline, patch: cleanPatch, ...(targetEventID ? { targetEventID } : {}), ...(cancelTarget ? { cancelTarget } : {}), ...(newDefinition ? { newDefinition } : {}), ...(time ? { time } : {}), ...(followingDelete ? { followingDelete } : {}), before: evidence.data, after };
+  return { baseline, patch: cleanPatch, ...(targetEventID ? { targetEventID } : {}), ...(cancelTarget ? { cancelTarget } : {}), ...(newDefinition ? { newDefinition } : {}), ...(time ? { time } : {}), ...(followingDelete ? { followingDelete } : {}), ...(untilFollowsDates ? { untilFollowsDates } : {}), before: evidence.data, after };
+}
+
+/** The native rule with the planned end of a moved series (its UNTIL follows
+ * the dates); every other part keeps its bytes and order. A planned rule that
+ * differs in more than its UNTIL is no such move. */
+function withPlannedUntil(data: string, baseline: CaldavSeriesIntent, planned: string | null | undefined): string {
+  const until = (rule: string | null | undefined) => /(?:^|[;:])UNTIL=([^;\r\n]+)/i.exec(rule ?? "")?.[1];
+  const endless = (rule: string | null | undefined) => rule?.replace(/;UNTIL=[^;\r\n]+|UNTIL=[^;\r\n]+;?/i, "");
+  const value = until(planned), match = value && /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?$/.exec(value);
+  if (!match || !until(baseline.master.recurrence) || endless(planned) !== endless(baseline.master.recurrence)) throw new ProviderEventWriteError("provider-conflict");
+  const { master, index } = eventMaster(data, baseline.ref.icalUid);
+  const rules = master.getAllProperties("rrule");
+  if (rules.length !== 1) throw new EventWriteError("event-write", "unsupported");
+  const [, y, mo, d, h, mi, sec, utc] = match;
+  const json = structuredClone(rules[0]!.toJSON()) as [string, object, string, Record<string, unknown>];
+  json[3] = { ...json[3], until: h === undefined ? `${y}-${mo}-${d}` : `${y}-${mo}-${d}T${h}:${mi}:${sec}${utc}` };
+  return replaceEventProperties(data, index, new Map([["rrule", [new ICAL.Property(json)]]]));
 }
 
 /** Pure split preparation. It does not promise atomicity across two resources. */
-export function prepareCaldavSeriesSplit(evidence: CaldavSeriesEvidence, baseline: CaldavSeriesIntent, input: unknown, newRootID: string = randomUUID()): CaldavSeriesSplit {
+export function prepareCaldavSeriesSplit(evidence: CaldavSeriesEvidence, baseline: CaldavSeriesIntent, input: unknown, newRootID: string = randomUUID(), untilFollowsDates = true): CaldavSeriesSplit {
   const request = EventScopeRequestSchema.parse(input);
   if (request.scope !== "following" || request.action !== "update" || Object.keys(request.patch).some(key => !["title", "description", "location", "recurrence"].includes(key)) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(newRootID) || newRootID === baseline.ref.icalUid) throw new EventWriteError("event-write", "unsupported");
   caldavSeriesEvidence(evidence.data, baseline);
@@ -1184,7 +1203,7 @@ export function prepareCaldavSeriesSplit(evidence: CaldavSeriesEvidence, baselin
     if (!sameCaldavRecurrence(request.patch.recurrence, recurrence)) throw new EventWriteError("event-write", "unsupported");
     plannedRequest = { ...request, patch: { ...request.patch, recurrence } };
   }
-  const plan = planEventScope(baseline.master, baseline.children, plannedRequest, () => newRootID);
+  const plan = planEventScope(baseline.master, baseline.children, plannedRequest, () => newRootID, { untilFollowsDates });
   if (plan.creates.length !== 1 || plan.deletes.length || plan.creates[0]!.seriesID || !plan.updates.some(item => item.id === baseline.master.id)) throw new EventWriteError("event-write", "unsupported", "A first-slot or unchanged edit does not require a split.");
   const master = plan.creates[0]!;
   if (master.timeModel?.kind !== baseline.master.timeModel?.kind || master.timeModel?.kind === "zoned" && (baseline.master.timeModel?.kind !== "zoned" || master.timeModel.timeZone !== baseline.master.timeModel.timeZone)) throw new EventWriteError("event-write", "unsupported");
@@ -1217,12 +1236,12 @@ export function prepareCaldavSeriesSplit(evidence: CaldavSeriesEvidence, baselin
   }
   const creation = { ref: { externalEventId: new URL(`musubi-${newRootID}.ics`, baseline.ref.externalEventId).href, icalUid: newRootID }, master, children, data };
   caldavSeriesCreationEvidence(data, creation);
-  const source = prepareCaldavSeriesWrite(evidence, baseline, {}, undefined, undefined, undefined, undefined, { originalStart: request.originalStart!, expectedOccurrenceRevision: request.expectedOccurrenceRevision! });
+  const source = prepareCaldavSeriesWrite(evidence, baseline, {}, undefined, undefined, undefined, undefined, { originalStart: request.originalStart!, expectedOccurrenceRevision: request.expectedOccurrenceRevision! }, untilFollowsDates);
   return { source, request, creation };
 }
 
 function rebuildCaldavSplit(split: CaldavSeriesSplit): CaldavSeriesSplit {
-  const rebuilt = prepareCaldavSeriesSplit(caldavSeriesEvidence(split.source.before, split.source.baseline), split.source.baseline, split.request, split.creation.master.id);
+  const rebuilt = prepareCaldavSeriesSplit(caldavSeriesEvidence(split.source.before, split.source.baseline), split.source.baseline, split.request, split.creation.master.id, split.source.untilFollowsDates === true);
   if (!sameCaldavScopeContext(rebuilt, split)) throw new ProviderEventWriteError("provider-conflict");
   return rebuilt;
 }
@@ -1486,7 +1505,7 @@ export async function deleteCaldavSeriesResource(externalCalendarId: string, del
 export async function deliverCaldavSeriesResource(externalCalendarId: string, write: CaldavSeriesWrite, authorization: string, signal?: AbortSignal, beforeMutation?: () => Promise<void>): Promise<CaldavSeriesEvidence> {
   if (!config.api.eventTimeEditsEnabled) throw new EventWriteError("event-write", "unsupported");
   const { baseline } = write;
-  const rebuilt = prepareCaldavSeriesWrite(caldavSeriesEvidence(write.before, baseline), baseline, write.patch, write.targetEventID, write.cancelTarget, write.newDefinition, write.time, write.followingDelete);
+  const rebuilt = prepareCaldavSeriesWrite(caldavSeriesEvidence(write.before, baseline), baseline, write.patch, write.targetEventID, write.cancelTarget, write.newDefinition, write.time, write.followingDelete, write.untilFollowsDates === true);
   if (rebuilt.after !== write.after) throw new ProviderEventWriteError("provider-conflict");
   const desired = caldavSeriesDesired(rebuilt);
   const resource = caldavSeriesResourceURL(externalCalendarId, baseline.ref.externalEventId);

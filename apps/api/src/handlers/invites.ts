@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { createInvite, deleteInvite, getCalendar, getCalendarInvites, getInvite, NewCalendarInvite } from '@musubi/db';
 import { BadRequestError, Invite, InviteSchema, NotFoundError } from "@musubi/types";
-import { config } from "@musubi/config";
+import { config, isFederatedAddress } from "@musubi/config";
 import { canSendEmail, getCalendarInviteHtml, sendEmail } from "@musubi/emails";
 import { z } from "zod";
 import { assertCan } from "../permissions";
@@ -9,7 +9,7 @@ import { requireUUID } from "../request_validation";
 
 
 const SendInviteSchema = z
-  .object({ email: z.string().email().max(320) })
+  .object({ email: z.string().email().max(320).refine((email) => !isFederatedAddress(email)) })
   .strict();
 
 export async function handlerCreateCalendarInvite(req: Request, res: Response) {
@@ -24,6 +24,7 @@ export async function handlerCreateCalendarInvite(req: Request, res: Response) {
     expiresAt: invite.expiresAt, // null = never expires
     maxUses: invite.maxUses,     // null = unlimited
     calendarID: invite.calendarID,
+    createdBy: req.user!.id,
   }
   const result = await createInvite(newCalendarInvite);
 

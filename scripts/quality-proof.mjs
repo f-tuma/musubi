@@ -18,9 +18,10 @@ export const QUALITY_JOB_NAMES = Object.freeze([
   "API container boots and serves", "Android system bars", "Build API (arm64) image", "Build API image",
   "Build docs image", "Build web (arm64) image", "Build web image", "Client bundle secret scan",
   "Component interaction and accessibility", ...[1, 2, 3, 4].map((n) => `Database integration (${n}/4)`),
-  "Observability", "Old client compatibility", "Typecheck, test, lint, docs, and migrations",
+  "Observability", "Old client compatibility", "Task round trip through Radicale", "Typecheck, test, lint, docs, and migrations",
   ...[1, 2, 3, 4].map((n) => `Web end-to-end (${n}/4)`), "Web production container boots in Chromium",
 ].sort());
+const jobCount = QUALITY_JOB_NAMES.length;
 const nativeStepNames = Object.freeze([
   "Build native APK and AAB with system bar verification", "Verify shipped DEX",
 ]);
@@ -59,7 +60,7 @@ export function validateQualityProof(proof, { sourceSha, repository = repository
     run.status === "completed" && run.conclusion === "success" && timestamp(run.createdAt) &&
     timestamp(run.startedAt) && timestamp(run.updatedAt) && Date.parse(run.startedAt) >= Date.parse(run.createdAt) &&
     Date.parse(run.updatedAt) >= Date.parse(run.startedAt), "run identity, status or timing mismatch");
-  require(Array.isArray(proof.jobs) && proof.jobs.length === 21 && QUALITY_JOB_NAMES.length === 21, "expected all 21 Quality jobs");
+  require(Array.isArray(proof.jobs) && proof.jobs.length === jobCount, `expected all ${jobCount} Quality jobs`);
   const ids = new Set();
   for (let index = 0; index < proof.jobs.length; index++) {
     const job = proof.jobs[index];
@@ -183,7 +184,8 @@ async function discover(read, context, workflow) {
 }
 
 function sanitizeJobs(data) {
-  require(data?.total_count === 21 && Array.isArray(data.jobs) && data.jobs.length === 21, "expected all 21 current-attempt jobs");
+  require(data?.total_count === jobCount && Array.isArray(data.jobs) && data.jobs.length === jobCount,
+    `expected all ${jobCount} current-attempt jobs`);
   return data.jobs.map((job) => {
     require(job && typeof job.name === "string", "malformed job identity");
     let nativeSteps = [];
@@ -263,14 +265,14 @@ export async function runQualityProof({ mode, env = process.env, cwd = process.c
   const digest = hashQualityProof(proof);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `run_id=${proof.run.id}\nrun_attempt=${proof.run.attempt}\nproof_sha256=${digest}\n`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY,
-    `## Reused main Quality\n\n[Run ${proof.run.id}, attempt ${proof.run.attempt}](${proof.run.url}): all 21 exact-source jobs succeeded.\n\nSource: \`${proof.sourceSha}\`; receipt SHA256: \`${digest}\`. These jobs ran on main, not again in this publication.\n`);
+    `## Reused main Quality\n\n[Run ${proof.run.id}, attempt ${proof.run.attempt}](${proof.run.url}): all ${jobCount} exact-source jobs succeeded.\n\nSource: \`${proof.sourceSha}\`; receipt SHA256: \`${digest}\`. These jobs ran on main, not again in this publication.\n`);
   return proof;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const proof = await runQualityProof({ mode: process.argv[2] });
-    console.log(`Quality proof verified: main run ${proof.run.id}, attempt ${proof.run.attempt}, 21 jobs at ${proof.sourceSha}`);
+    console.log(`Quality proof verified: main run ${proof.run.id}, attempt ${proof.run.attempt}, ${jobCount} jobs at ${proof.sourceSha}`);
   } catch {
     console.error("Quality proof verification failed; no release authorization was established");
     process.exitCode = 1;

@@ -57,7 +57,7 @@ export default function OnboardingProfile() {
       showToast({ message: userFacingError(e, "Your profile will be saved later.") });
     } finally {
       setBusy(false);
-      router.push("/onboarding/calendar" as any);
+      router.push("/onboarding/calendar");
     }
   };
 

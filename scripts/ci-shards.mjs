@@ -280,7 +280,9 @@ function main() {
     // Playwright accepts an empty --test-list match as success. Verify the
     // selected inventory before execution, so path/title changes cannot hide tests.
     assertSelection(selected, collectWebTests([testList]));
-    const result = run(playwright, ["test", testList, "--reporter=list,json"], {
+    // Two workers, whatever the size of the machine: the default takes half of
+    // the host's cores even inside a container that may use three.
+    const result = run(playwright, ["test", testList, "--workers=2", "--reporter=list,json"], {
       cwd: webDirectory,
       env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: join(output, "web-results.json") },
     });

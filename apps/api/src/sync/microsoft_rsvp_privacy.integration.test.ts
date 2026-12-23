@@ -20,7 +20,7 @@ async function main() {
     for (const phase of ["before-dispatch", "after-dispatch", "access-aba"] as const) {
       const actor = `graph-rsvp-privacy-${randomUUID()}`;
       const fixture = await graphRsvpFixture();
-      await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@federated.invalid`, isExternal: true });
       try {
         await db.insert(account).values({ id: randomUUID(), userId: actor, providerId: "microsoft", accountId: "account", scope: "Calendars.ReadWrite", refreshToken: "fixture", accessToken: "fixture", accessTokenExpiresAt: new Date(Date.now() + 3600000) });
         const calendar = await importExternalCalendar("microsoft", actor, "account", "Fixture", { externalId: "calendar", name: "Fixture", color: "red" });

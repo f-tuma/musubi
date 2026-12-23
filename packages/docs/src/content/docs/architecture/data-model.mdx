@@ -21,7 +21,7 @@ the source of truth when adding a table.
 
 | Table | Purpose | Notes |
 | --- | --- | --- |
-| `user` | Core identity | `email` unique; cascades to everything the user owns. `isExternal` + `homeServer` mark a federated **shadow account** — a member whose real account lives on another Musubi server ([Federation](/docs/architecture/federation/)) |
+| `user` | Core identity | `email` unique; cascades to everything the user owns. `isExternal` + `homeServer` mark a federated **shadow account** — a member whose real account lives on another Musubi server; its `email` is a generated, unroutable address and `contactEmail` holds the unverified address from its profile (null when that is a local account's address) ([Federation](/docs/architecture/federation/)) |
 | `session` | Bearer/session tokens | `token` unique, indexed on `userId` |
 | `account` | OAuth + email/password credentials | `providerId` e.g. `"google"`; holds `accessToken`/`refreshToken` |
 | `verification` | Email verify + password-reset tokens | indexed on `identifier` |
@@ -48,7 +48,7 @@ You rarely edit these — Better Auth's Drizzle adapter owns them. See [Auth in 
 | `calendars` | A calendar | `creatorID`, `color`, `isDefault` (one auto-created per user, undeletable) |
 | `events` | An event | `title`, `start`/`end`, `isAllDay`, `hasAttendees`, `recurrence`, `creatorID`, **`originCalendarID`**, `deletedAt` |
 | `tasks` | One canonical task | `title`, status/progress, start/due/completion, **`originCalendarID`**, `revision`, privacy generation, `deletedAt` |
-| `calendarInvites` | Share links | `calendarID`, `expiresAt`, `maxUses` |
+| `calendarInvites` | Share links | `calendarID`, `createdBy`, `expiresAt`, `maxUses` |
 
 <Aside type="caution">
 The event/task title column is **`title`**, not `name`. Home foreign keys use
@@ -78,12 +78,12 @@ erDiagram
 | `calendarEvents` | which calendars an event is linked into (M:N) | cascades both sides; unique `(eventID, calendarID)` so retries cannot duplicate a link |
 | `calendarTasks` | which calendars a task belongs to (M:N) | cascades both sides; composite primary key `(taskID, calendarID)` |
 | `eventUsers` | attendees of an event (creator added on create; presence = attending) | cascades both sides; unique `(eventID, userID)` |
-| `calendarInvites` | invite links — the row's uuid `id` IS the token | cascades from calendar; `expiresAt` null = never expires, `maxUses` null = unlimited, `uses` counter checked (with expiry) at every token read |
+| `calendarInvites` | invite links — the row's uuid `id` IS the token | cascades from calendar; `expiresAt` null = never expires, `maxUses` null = unlimited, `uses` counter checked (with expiry) at every token read; `createdBy` null = made before the column existed, or its author was deleted |
 
 **Consequences you must respect:**
 
 - To find a user's events, you join `user → calendarMembers → calendars → calendarEvents → events`. There is no shortcut column.
-- Deleting a calendar kills the events **homed** in it (`originCalendarID`) everywhere — they're tombstoned *before* the calendar row goes, because the FK would otherwise `set null` their origin and hide them. Events merely *linked* into the deleted calendar survive in their other calendars; only fully **orphaned** ones (no remaining `calendarEvents` links) are removed. See `removeCalendar()` in `queries/calendars.ts`.
+- Deleting a calendar kills the events **homed** in it (`originCalendarID`) everywhere — they're tombstoned *before* the calendar row goes, because the FK would otherwise `set null` their origin and hide them. Events merely *linked* into the deleted calendar survive in their other calendars; only fully **orphaned** ones (no remaining `calendarEvents` links) are removed. An orphaned series master that a remaining occurrence still references stays as a tombstone until `purgeDeletedEvents()` can remove it. See `removeCalendar()` in `queries/calendars.ts`.
 - A shared event linked into 3 calendars is *one* row. Editing it edits it everywhere. That's the feature.
 
 <Aside type="note">

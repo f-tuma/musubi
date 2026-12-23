@@ -17,12 +17,15 @@ async function main() {
       {id: randomUUID(), token: randomUUID(), userId: id, updatedAt: new Date(), expiresAt: new Date(Date.now()+60000), userAgent: "Mozilla/5.0 (iPad) CriOS/140 Mobile Safari/604"},
       {id: randomUUID(), token: randomUUID(), userId: id, updatedAt: new Date(), expiresAt: new Date(0), userAgent: "secret-user-agent"},
     ]);
+    assert.equal((await loadUsageSnapshot()).awaitingConversion, before.awaitingConversion, "a local account does not wait");
+    await db.update(user).set({homeServer: ""}).where(eq(user.id, id));
     await db.insert(tasks).values([
       {id: randomUUID(), creatorID: id, calendarID: calendar, title: "Private live task", status: "in-process", priority: 5},
       {id: randomUUID(), creatorID: id, calendarID: calendar, title: "Private deleted task", deletedAt: new Date()},
     ]);
     const after = await loadUsageSnapshot();
     assert.equal(after.users, before.users + 1);
+    assert.equal(after.awaitingConversion, before.awaitingConversion + 1, "an unfinished conversion counts, even without a known server");
     assert.equal(after.activeSessions, before.activeSessions + 1, "expired sessions excluded");
     assert.equal(after.activeUsers, before.activeUsers + 1);
     const sum = (rows: {v: number}[]) => rows.reduce((n, r) => n+r.v, 0);

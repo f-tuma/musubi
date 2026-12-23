@@ -1,6 +1,7 @@
 import { appendEventOutbox, reserveEventMutation, type EventOutboxIntent } from "./event-outbox";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
-import { and, eq, getTableColumns, gt, gte, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gt, gte, isNotNull, isNull, lt, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "..";
 import {
 	type NewEvent,
@@ -231,8 +232,10 @@ export async function setAttendance(
 
 // Hard-delete tombstones older than `before` (cascades their calendarEvents +
 // externalEvents mappings). Clients that haven't synced in that long won't see
-// the removal, but that window is intentionally generous.
+// the removal, but that window is intentionally generous. A series master waits
+// for every occurrence that stays: deleting it alone would fail the whole purge.
 export async function purgeDeletedEvents(before: Date) {
+	const occurrence = alias(events, "occurrence");
 	await db
 		.delete(events)
 		.where(and(isNotNull(events.deletedAt), lt(events.deletedAt, before), sql`not exists (
@@ -240,5 +243,8 @@ export async function purgeDeletedEvents(before: Date) {
       where ${eventOutbox.eventID} = coalesce(${events.seriesID}, ${events.id})
         and (${eventOutbox.payload}->'caldavSplit' is not null or ${eventOutbox.payload}->'caldavSeriesDeletion' is not null or ${eventOutbox.payload}->'caldavSeries' is not null)
         and ${eventOutbox.status} not in ('completed', 'not-needed')
-    )`));
+    )`, notExists(db.select({ id: occurrence.id }).from(occurrence).where(and(
+			eq(occurrence.seriesID, events.id),
+			or(isNull(occurrence.deletedAt), gte(occurrence.deletedAt, before)),
+		)))));
 }

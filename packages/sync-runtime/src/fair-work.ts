@@ -78,7 +78,11 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
   const active = new Map<string, { permit: WorkPermit; controller: AbortController }>();
   const permits = new Map<WorkPermit, PermitState<H>>();
   const lastFamily = new Map<string, string>();
-  const refused = new Map<string, number>();
+  // binding: the host set the work's due time (deferral, failure), so it holds
+  // for every caller. Otherwise a claim was refused for the descriptor that was
+  // run (not-eligible, lost-lease): that only throttles background re-offers of
+  // it, and a request, which carries a newer descriptor, is claimed afresh.
+  const refused = new Map<string, { untilMs: number; binding: boolean }>();
   const parkedWaits = new Map<WorkPermit, { reject(error: unknown): void; detach(): void }>();
   const lastLane = new Map<string, string>(), recoveryStreak = new Map<string, number>();
   let lastAccount = "", cursor: string | undefined, pumping = false, requested = false, closed = false;
@@ -97,8 +101,9 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
     if (!candidate.auxiliary && !pending.has(candidate.key) && accountPending.length >= Math.max(4, options.capacity) && !foregroundPlace) {
       waiter?.reject(new ProviderDispatchDeferred({ retryAtMs: now() + 1000, reason: "work-capacity", blockedDimensions: [] })); return;
     }
-    const until = refused.get(candidate.key);
-    if (until !== undefined && until <= now()) refused.delete(candidate.key);
+    const refusal = refused.get(candidate.key);
+    if (refusal && refusal.untilMs <= now()) refused.delete(candidate.key);
+    const until = refusal && (refusal.binding || !waiter) ? refusal.untilMs : undefined;
     if (until !== undefined && until > candidate.dueAtMs) candidate = { ...candidate, dueAtMs: until };
     // A descriptor read before the previous claim deferred can arrive after its
     // completion. Report the known due time rather than retaining its caller
@@ -108,6 +113,9 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
     }
     const existing = pending.get(candidate.key);
     if (existing) {
+      // A request lifts a descriptor refusal from a background entry it joins.
+      if (waiter && refusal && !refusal.binding && existing.candidate.dueAtMs > candidate.dueAtMs)
+        existing.candidate = owned({ ...existing.candidate, dueAtMs: candidate.dueAtMs });
       if (waiter) { if (existing.waiters.length >= 128) { waiter.reject(new ProviderDispatchDeferred({ retryAtMs: now() + 1000, reason: "work-capacity", blockedDimensions: [] })); return; } existing.waiters.push(waiter); }
       return;
     }
@@ -115,11 +123,11 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
     if (pending.size >= maximum) { waiter?.reject(new ProviderDispatchDeferred({ retryAtMs: now() + 1000, reason: "work-capacity", blockedDimensions: [] })); return; }
     pending.set(candidate.key, { candidate: owned(candidate), waiters: waiter ? [waiter] : [], queueKey: candidate.key });
   }
-  function backoff(key: string, until: number, result?: Extract<WorkExecutionResult, { kind: "deferred" }>) {
-    refused.delete(key); refused.set(key, until);
+  function backoff(key: string, until: number, binding: boolean, result?: Extract<WorkExecutionResult, { kind: "deferred" }>) {
+    refused.delete(key); refused.set(key, { untilMs: until, binding });
     const maximum = Math.max(128, (options.candidateLimit ?? 80) * 4);
     while (refused.size > maximum) refused.delete(refused.keys().next().value!);
-    for (const item of pending.values()) if (!item.resume && item.candidate.key === key) {
+    for (const item of pending.values()) if (!item.resume && item.candidate.key === key && (binding || !item.waiters.length)) {
       item.candidate = owned({ ...item.candidate, dueAtMs: Math.max(item.candidate.dueAtMs, until) });
       // These callers requested a later capture while this claim was active.
       // Deferral is control information, never an ACK of their newer work.
@@ -206,12 +214,12 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
     permits.set(permit, state); for (const key of state.keys) collisions.set(key, permit);
     void Promise.resolve().then(() => options.host.execute(c, permit, controller.signal)).then(result => {
       closeHttp(state, new Error("Work execution finished while HTTP was queued."));
-      if (result.kind === "skipped" && ["not-eligible", "lost-lease"].includes(result.reason)) backoff(c.key, now() + 100);
-      else if (result.kind === "deferred") backoff(c.key, result.retryAtMs, result);
+      if (result.kind === "skipped" && ["not-eligible", "lost-lease"].includes(result.reason)) backoff(c.key, now() + 100, false);
+      else if (result.kind === "deferred") backoff(c.key, result.retryAtMs, true, result);
       for (const waiter of item.waiters) waiter.resolve(result);
     }, error => {
       closeHttp(state, error);
-      backoff(c.key, now() + 1000);
+      backoff(c.key, now() + 1000, true);
       for (const waiter of item.waiters) waiter.reject(error);
       try { options.host.onFailure?.(error, { phase: "execute", family: c.family }); } catch { /* Diagnostics have no authority. */ }
     }).finally(() => {
@@ -247,7 +255,7 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
       const regular = [...permits.values()].filter(state => !state.item.candidate.auxiliary);
       if (regular.length >= options.capacity && regular.every(state => !state.held)) {
         for (const [key, item] of pending) if (!item.resume && !item.candidate.auxiliary) {
-          pending.delete(key); backoff(item.candidate.key, now() + 1000);
+          pending.delete(key); backoff(item.candidate.key, now() + 1000, true);
           for (const waiter of item.waiters) waiter.reject(new ProviderDispatchDeferred({ retryAtMs: now() + 1000, reason: "work-capacity", blockedDimensions: [] }));
         }
       }

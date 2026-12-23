@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { hashQualityProof, validateQualityProof } from "./quality-proof.mjs";
+import { hashQualityProof, QUALITY_JOB_NAMES, validateQualityProof } from "./quality-proof.mjs";
 
 const repository = "f-tuma/musubi";
 const workflowPath = ".github/workflows/docker-publish.yml";
@@ -229,9 +229,10 @@ function validateLinkedQuality(run, jobs, proof, context) {
     run.html_url === proof.run.url && run.created_at === proof.run.createdAt &&
     run.run_started_at === proof.run.startedAt && run.updated_at === proof.run.updatedAt,
   "Linked Quality run changed after the frozen proof");
-  requireThat(jobs?.total_count === 21 && Array.isArray(jobs.jobs) && jobs.jobs.length === 21 &&
-    new Set(jobs.jobs.map((job) => job?.id)).size === 21,
-  "Linked Quality attempt does not contain all21 jobs");
+  requireThat(jobs?.total_count === QUALITY_JOB_NAMES.length && Array.isArray(jobs.jobs) &&
+    jobs.jobs.length === QUALITY_JOB_NAMES.length &&
+    new Set(jobs.jobs.map((job) => job?.id)).size === QUALITY_JOB_NAMES.length,
+  `Linked Quality attempt does not contain all ${QUALITY_JOB_NAMES.length} jobs`);
   const actual = [...jobs.jobs].sort((a, b) => a.name?.localeCompare(b.name));
   const expected = [...proof.jobs].sort((a, b) => a.name.localeCompare(b.name));
   requireThat(actual.every((job, index) => {
@@ -246,7 +247,7 @@ function validateLinkedQuality(run, jobs, proof, context) {
           actualStep.number === step.number && actualStep.started_at === step.startedAt &&
           actualStep.completed_at === step.completedAt && actualStep.status === "completed" &&
           actualStep.conclusion === "success").length === 1);
-  }), "Linked Quality jobs differ from the actual frozen21-job proof");
+  }), "Linked Quality jobs differ from the actual frozen proof");
 }
 
 export async function collectPublicationProof({
@@ -349,7 +350,7 @@ export async function collectPublicationProof({
       jobs: jobs.map((job) => ({ id: job.id, name: job.name, runAttempt: job.run_attempt,
         sourceSha: job.head_sha, status: job.status, conclusion: job.conclusion })) },
     linkedQuality: { runId: quality.value.run.id, attempt: quality.value.run.attempt,
-      url: quality.value.run.url, actualMainJobCount: 21, proofSha256: quality.sha256,
+      url: quality.value.run.url, actualMainJobCount: quality.value.jobs.length, proofSha256: quality.sha256,
       proof: quality.value, currentRunAndAttemptRechecked: true },
     evidenceArtifacts: selected.map((artifact, index) => ({ id: artifact.id, name: artifact.name,
       archiveSha256: artifact.digest.slice(7), fileSha256: extracted[index].sha256,

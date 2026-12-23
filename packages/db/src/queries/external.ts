@@ -22,7 +22,7 @@ import { ownMirrorMetadataMismatch } from "./event-outbox-projection";
 import { retainUnmappedEventDeletion, lockExternalEventAddress } from "./event-outbox-deletions";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { retireExternalSourceReads } from "./source-read-lifecycle";
-import { and, eq, inArray, isNull, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, isNotNull, notExists, sql, type SQL } from "drizzle-orm";
 import { logger } from "@musubi/config";
 import {
   availabilityAccounts,
@@ -42,8 +42,10 @@ import {
   taskOutbox,
   type NewEvent,
   type NewTask,
+  user,
 } from "..";
 import { hasProviderSyncScopes } from "./oauth";
+import { awaitsConversion } from "./federation";
 import { type DbTransaction, removeCalendarInTransaction, lockCalendarRemovalEvents } from "./calendars";
 import {
   createEventInTransaction,
@@ -225,35 +227,11 @@ export async function removeExternalAccountData(
 ) {
   return db.transaction(async (tx) => {
     if (provider === "google") await tx.delete(availabilityAccounts).where(inArray(availabilityAccounts.accountID, tx.select({ id: account.id }).from(account).where(and(eq(account.userId, userID), eq(account.providerId, provider), eq(account.accountId, accountID)))));
-    const links = await tx
-      .select({ calendarID: calendars.id })
-      .from(externalCalendars)
-      .innerJoin(calendars, eq(externalCalendars.calendarID, calendars.id))
-      .where(
-        and(
-          eq(externalCalendars.provider, provider),
-          eq(externalCalendars.userID, userID),
-          eq(externalCalendars.accountID, accountID),
-        ),
-      );
-
-    await lockCalendarLifecycle(tx, links.map((link) => link.calendarID), "exclusive");
-    await lockCalendarRemovalEvents(tx, links.map((link) => link.calendarID));
-    for (const link of links) {
-      await removeCalendarInTransaction(tx, link.calendarID);
-    }
-
-    // Live rows cascade with their calendars; this also removes disabled
-    // tombstones so reconnecting the account starts from a clean slate.
-    await tx
-      .delete(externalCalendars)
-      .where(
-        and(
-          eq(externalCalendars.provider, provider),
-          eq(externalCalendars.userID, userID),
-          eq(externalCalendars.accountID, accountID),
-        ),
-      );
+    const removed = await removeMirrorsInTransaction(tx, and(
+      eq(externalCalendars.provider, provider),
+      eq(externalCalendars.userID, userID),
+      eq(externalCalendars.accountID, accountID),
+    )!);
 
     if (provider === "caldav") {
       await tx
@@ -266,8 +244,31 @@ export async function removeExternalAccountData(
         );
     }
 
-    return links.map((link) => link.calendarID);
+    return removed;
   });
+}
+
+/** Disconnects every provider account of one user; the caller holds the user
+ * lifecycle lock and removes the OAuth accounts themselves. */
+export async function removeExternalAccountsInTransaction(tx: DbTransaction, userID: string) {
+  await removeMirrorsInTransaction(tx, eq(externalCalendars.userID, userID));
+  await tx.delete(caldavAccounts).where(eq(caldavAccounts.userID, userID));
+}
+
+async function removeMirrorsInTransaction(tx: DbTransaction, sources: SQL) {
+  const links = await tx
+    .select({ calendarID: calendars.id })
+    .from(externalCalendars)
+    .innerJoin(calendars, eq(externalCalendars.calendarID, calendars.id))
+    .where(sources);
+  const calendarIDs = links.map((link) => link.calendarID);
+  await lockCalendarLifecycle(tx, calendarIDs, "exclusive");
+  await lockCalendarRemovalEvents(tx, calendarIDs);
+  for (const calendarID of calendarIDs) await removeCalendarInTransaction(tx, calendarID);
+  // Live rows cascade with their calendars; this also removes disabled
+  // tombstones so reconnecting the account starts from a clean slate.
+  await tx.delete(externalCalendars).where(sources);
+  return calendarIDs;
 }
 
 // Keep the account label fresh across all of an account's calendars.
@@ -546,6 +547,17 @@ export async function patchEventAndCalendarLinks(
   });
 }
 
+/** Whether only the tombstone that removeCalendarInTransaction keeps is left of
+ * a series. No calendar holds it, so neither a sync nor a user can revive it. */
+async function isSeriesRemoved(tx: DbTransaction, seriesID: string) {
+  const [removed] = await tx.select({ id: events.id }).from(events).where(and(
+    eq(events.id, seriesID),
+    isNotNull(events.deletedAt),
+    notExists(tx.select({ id: calendarEvents.eventID }).from(calendarEvents).where(eq(calendarEvents.eventID, events.id))),
+  ));
+  return !!removed;
+}
+
 async function patchEventAndCalendarLinksInTransaction(
   tx: DbTransaction,
   eventID: string,
@@ -578,10 +590,13 @@ async function patchEventAndCalendarLinksInTransaction(
   // Legacy unlink/delete must not remove an exception definition (resurrecting
   // its original slot) or strand children after removing a master. K12 owns
   // atomic family scope operations; even tombstoned children require that path.
+  // An occurrence whose series left with its calendar has no slot to resurrect
+  // and no family to edit, so it is removed like a single event.
   if (removedCalendarIDs.length || (tombstoneIfOrphaned && incoming.length === 0)) {
     const [child] = await tx.select({ id: events.id }).from(events)
       .where(eq(events.seriesID, eventID)).limit(1);
-    if (current.seriesID || current.originalStart || child)
+    const isOccurrence = current.seriesID || current.originalStart;
+    if (child || (isOccurrence && !(current.seriesID && await isSeriesRemoved(tx, current.seriesID))))
       throw new BadRequestError("This removal requires an occurrence-aware scope operation. No changes were saved.");
   }
   const deletedAt =
@@ -1365,7 +1380,8 @@ export async function sweepExternalEvents(
   return changed;
 }
 
-/** Include connected accounts before their first mirror exists. */
+/** Include connected accounts before their first mirror exists. An account that
+ * waits for its conversion is about to lose its connections and is left out. */
 export async function getExternalSyncUserIDs(): Promise<string[]> {
   const rows = await db
     .selectDistinct({ userID: externalCalendars.userID })
@@ -1392,9 +1408,10 @@ export async function getExternalSyncUserIDs(): Promise<string[]> {
         (row.syncStatus === "reconnect_required" &&
           row.syncErrorCode === "insufficient_scope")),
   );
-  return [
-    ...new Set([...rows, ...caldav, ...eligible].map((row) => row.userID)),
-  ];
+  const waiting = await db.select({ id: user.id }).from(user).where(awaitsConversion());
+  const syncing = new Set([...rows, ...caldav, ...eligible].map((row) => row.userID));
+  for (const { id } of waiting) syncing.delete(id);
+  return [...syncing];
 }
 
 // For push update/delete: find the external id of an already-synced Musubi event.

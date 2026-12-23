@@ -1,5 +1,5 @@
 import { planEventScope, resolveEventTimeEdit } from "@musubi/calendar";
-import type { OccurrenceStart } from "@musubi/types";
+import type { EventTimeEdit, OccurrenceStart } from "@musubi/types";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -384,6 +384,69 @@ async function main() {
       config.api.eventTimeEditsEnabled = true;
       const noop = prepareCaldavSeriesWrite(evidence, baseline, {});
       reset(); await deliverCaldavSeriesResource(collection, noop, "fixture"); assert.equal(puts, 0);
+    }
+    // A moved series whose UNTIL follows its dates reaches the native object, and
+    // an intent queued before (no untilFollowsDates) still goes out as planned.
+    const { caldavSeriesDesired } = await import("@musubi/db");
+    const auth = "Basic Zml4dHVyZTpmaXh0dXJl";
+    const moveFamily = (kind: "zoned" | "floating" | "all-day", rule: string, exception?: { day: string; hour: string }, day = "19") => {
+      const stamp = (name: string, day: string, hour: string) => kind === "all-day" ? `${name};VALUE=DATE:202610${day}` : `${name}${kind === "zoned" ? ";TZID=Europe/Prague" : ""}:202610${day}T${hour}0000`;
+      const component = (...lines: string[]) => ["BEGIN:VEVENT", "UID:moved", ...lines, "END:VEVENT"].join("\r\n");
+      const exceptions = exception ? [component(stamp("RECURRENCE-ID", exception.day, "09"), stamp("DTSTART", exception.day, "14"), stamp("DTEND", exception.day, "15"), "SUMMARY:Last moved")] : [];
+      const data = ["BEGIN:VCALENDAR", "VERSION:2.0", component(stamp("DTSTART", day, "09"), stamp("DTEND", kind === "all-day" ? String(Number(day) + 1) : day, "10"), `RRULE:${rule}`, "SUMMARY:Standup"), ...exceptions, "END:VCALENDAR", ""].join("\r\n");
+      const ref = { externalEventId: collection + "moved.ics", etag: '"before"', icalUid: "moved" };
+      const [first, ...rest] = normalizeCaldavResource({ url: ref.externalEventId, etag: ref.etag, data });
+      const id = randomUUID();
+      const event = (raw: typeof first, index: number) => EventSchema.parse({ ...raw, id: index ? randomUUID() : id, seriesID: index ? id : null, revision: 1, creatorID: "fixture", organizer: "fixture@example.test", color: "red", calendars: ["calendar"], originCalendarID: "calendar" });
+      const baseline = { ref, master: event(first!, 0), children: rest.map((item, index) => event(item, index + 1)) };
+      return { data, baseline, evidence: caldavSeriesEvidence(data, baseline) };
+    };
+    const later = (kind: "zoned" | "floating", day = "19"): EventTimeEdit => {
+      const times = { startLocal: `2026-10-${day}T10:00:00.000`, endLocal: `2026-10-${day}T11:00:00.000` };
+      return kind === "zoned" ? { kind, timeZone: "Europe/Prague", ...times } : { kind, ...times };
+    };
+    const deliverMoved = async (fixture: ReturnType<typeof moveFamily>, write: ReturnType<typeof prepareCaldavSeriesWrite>) => {
+      createData = null; missing = false; data = fixture.data; etag = '"before"'; mode = "ok"; puts = gets = 0;
+      const result = await deliverCaldavSeriesResource(collection, JSON.parse(JSON.stringify(write)), auth, AbortSignal.timeout(5000));
+      assert.equal(puts, 1); assert.equal(putBody, write.after);
+      return result;
+    };
+    for (const [kind, rule, time, until, patch, exception] of [
+      ["zoned", "FREQ=DAILY;UNTIL=20261030T080000Z", later("zoned"), "UNTIL=20261030T090000Z", {}, undefined],
+      ["zoned", "FREQ=WEEKLY;UNTIL=20261029T080000Z;BYDAY=TH", later("zoned", "22"), "UNTIL=20261029T090000Z", { title: "Renamed" }, undefined],
+      ["floating", "FREQ=DAILY;UNTIL=20261030T090000", later("floating"), "UNTIL=20261030T100000", {}, undefined],
+      ["all-day", "FREQ=WEEKLY;UNTIL=20261109", { kind: "all-day", startDate: "2026-10-20", endDate: "2026-10-21" } as EventTimeEdit, "UNTIL=20261110", {}, undefined],
+      ["zoned", "FREQ=DAILY;UNTIL=20261030T080000Z", later("zoned"), "UNTIL=20261030T090000Z", {}, { day: "30", hour: "09" }],
+    ] as const) {
+      const fixture = moveFamily(kind, rule, exception, rule.includes("BYDAY=TH") ? "22" : "19");
+      const write = prepareCaldavSeriesWrite(fixture.evidence, fixture.baseline, patch, undefined, undefined, undefined, time);
+      assert.equal(write.untilFollowsDates, true);
+      assert.ok(write.after.includes(until), `${kind} ${rule}: ${write.after}`);
+      assert.ok(caldavSeriesDesired(JSON.parse(JSON.stringify(write))).master.recurrence!.includes(until));
+      const result = await deliverMoved(fixture, write);
+      assert.ok(result.master.recurrence!.includes(until));
+      assert.equal(result.exceptions.length, exception ? 1 : 0);
+      // As the previous server queued it: no untilFollowsDates, the end unmoved.
+      // It refused a move that orphans the last exception, so none was queued.
+      if (exception) { assert.throws(() => prepareCaldavSeriesWrite(fixture.evidence, fixture.baseline, patch, undefined, undefined, undefined, time, undefined, false), /orphan/); continue; }
+      const queued = JSON.parse(JSON.stringify(prepareCaldavSeriesWrite(fixture.evidence, fixture.baseline, patch, undefined, undefined, undefined, time, undefined, false)));
+      assert.equal("untilFollowsDates" in queued, false);
+      assert.ok(queued.after.includes(rule.match(/UNTIL=[^;]+/)![0]) && !queued.after.includes(until));
+      assert.equal(caldavSeriesDesired(queued).master.recurrence, fixture.baseline.master.recurrence);
+      await deliverMoved(fixture, queued);
+    }
+    {
+      const fixture = moveFamily("zoned", "FREQ=DAILY;UNTIL=20261030T080000Z");
+      const request = { operationID: randomUUID(), scope: "following", action: "update", expectedRevision: 1, originalStart: { kind: "instant", value: "2026-10-26T08:00:00.000Z" }, expectedOccurrenceRevision: null, patch: {}, time: later("zoned", "26") };
+      createPath = "";
+      for (const [untilFollowsDates, until] of [[true, "UNTIL=20261030T090000Z"], [false, "UNTIL=20261030T080000Z"]] as const) {
+        const split = JSON.parse(JSON.stringify(prepareCaldavSeriesSplit(fixture.evidence, fixture.baseline, request, undefined, untilFollowsDates)));
+        assert.equal(split.source.untilFollowsDates, untilFollowsDates || undefined);
+        assert.ok(split.creation.master.recurrence.includes(until) && split.creation.data.includes(until));
+        createPath = new URL(split.creation.ref.externalEventId).pathname; createData = null; createPuts = 0; mode = "ok";
+        const created = await createCaldavSplitResource(collection, split, auth, AbortSignal.timeout(5000));
+        assert.equal(createPuts, 1); assert.ok(created.master.recurrence!.includes(until));
+      }
     }
     console.log("CalDAV series HTTP delivery: preserved family, CAS, full-resource recovery and refusals OK");
   } finally {
