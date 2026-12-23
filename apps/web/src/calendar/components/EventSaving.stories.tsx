@@ -9,7 +9,7 @@ import { MonthCalendar } from "./MonthCalendar";
 import { MultiWeekCalendar } from "./MultiWeekCalendar";
 import { TimeGridView } from "./TimeGridView";
 
-/** One calendar per colour a person can pick, and in each a waiting event of two hours, of 15 minutes and of a whole day; the first also has one of three days. */
+/** One calendar per colour a person can pick, and in each a waiting event of two hours, of 15 minutes, of a whole day and without a title; the first also has one of three days. */
 const calendars: Calendar[] = MUSUBI_CALENDAR_COLORS.map(({ hex }, index) => ({
   ...fixtureCalendars[0]!, color: hex, id: `calendar-${index}`, name: `Calendar ${index + 1}`,
 }));
@@ -25,6 +25,7 @@ const events: Event[] = calendars.flatMap((calendar, index) => {
     { ...event, id: `short-${index}`, title: `Short ${index + 1}`, start: at(8), end: at(8, 15) },
     // The lowest block there is: the end of the day leaves it no room to grow.
     { ...event, id: `last-${index}`, title: `Last ${index + 1}`, start: at(23, 45), end: at(24) },
+    { ...event, id: `untitled-${index}`, title: "", start: at(12), end: at(14) },
     { ...event, id: `day-${index}`, title: `Whole day ${index + 1}`, isAllDay: true, start: day(0), end: day(0) },
     ...(index === 0 ? [{ ...event, id: "days", title: "Three days", isAllDay: true, start: day(0), end: day(2) }] : []),
   ];
@@ -47,7 +48,11 @@ const meta = {
     for (const button of waiting) {
       // In the month the later days of an event show neither its title nor the mark.
       const later = button.hasAttribute("data-continues-before") && !button.querySelector("[data-event-title]")?.textContent;
-      await expect(button.querySelector("[data-event-saving]") === null).toBe(later);
+      const mark = button.querySelector("[data-event-saving]");
+      await expect(mark === null).toBe(later);
+      // A title clips what stands outside its lines, so its box holds the whole mark.
+      const title = mark?.closest("[data-event-title]");
+      if (mark && title) await expect(title.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(mark.getBoundingClientRect().bottom);
       await expect(button).toHaveAccessibleName(/, waiting for the server$/);
       for (let node: Element | null = button.querySelector("[data-event-title]"); node; node = node === button ? null : node.parentElement) {
         await expect(getComputedStyle(node).opacity).toBe("1");
