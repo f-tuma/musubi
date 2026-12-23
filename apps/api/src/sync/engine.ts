@@ -48,6 +48,8 @@ import {
   upsertExternalTask,
   discardRefusedTaskChange,
   TaskDiscardError,
+  TaskSourceChangedError,
+  unreadTaskDates,
 } from "@musubi/db";
 import { notifyCalendarMembers } from "../handlers/stream";
 import type {
@@ -56,6 +58,7 @@ import type {
   NormalizedEvent,
   NormalizedChange,
   NormalizedTask,
+  TaskReadEvidence,
   TaskPreparedWrite,
 } from "./adapter";
 import { googleAdapter } from "./adapters/google";
@@ -120,6 +123,7 @@ export async function prepareTaskWrites(task: Task, actions: readonly { calendar
     let errorCode: string | undefined;
     let legacyRecurrence = false;
     let edited: string[] | undefined;
+    let heal: { read: TaskReadEvidence; externalTaskId: string } | undefined;
     try {
       if (source.disabled || !source.supportsTasks || !adapter?.projectTask || !adapter.assertTaskWrite) throw new ProviderTaskWriteError("task-source-read-only");
       const secondary = secondaryOf(task, calendarID);
@@ -131,7 +135,11 @@ export async function prepareTaskWrites(task: Task, actions: readonly { calendar
       if (options.from) edited = Object.keys(diffTaskProjection(jsonTaskProjection(adapter.projectTask(options.from)), projection)).sort();
       // A pending CREATE may not yet have an address. The immutable predecessor
       // resolves it in the executor; preflight never sends a speculative POST.
-      if (action !== "delete" || external) legacyRecurrence = (await withDeliveryDeadline(signal => adapter.assertTaskWrite!(source.userID, source.accountID, source.externalCalendarID, { task, action: action === "update" && !external ? "create" : action, external: external ?? undefined, projection, secondary, signal })))?.legacyRecurrence === true;
+      if (action !== "delete" || external) {
+        const checked = await withDeliveryDeadline(signal => adapter.assertTaskWrite!(source.userID, source.accountID, source.externalCalendarID, { task, action: action === "update" && !external ? "create" : action, external: external ?? undefined, projection, secondary, signal }));
+        legacyRecurrence = checked?.legacyRecurrence === true;
+        if (checked?.read && external && source.provider === "caldav" && unreadTaskDates(baseline, checked.read.projection)) heal = { read: checked.read, externalTaskId: external.externalTaskId };
+      }
     } catch (error) {
       if (options.refuseRecurrence && action !== "delete" && !secondaryOf(task, calendarID) && error instanceof ProviderTaskWriteError && error.code === "task-recurrence-projection-unsupported")
         throw new EventWriteError("recurrence", "unsupported", error.detail?.endsWith("No changes were saved.") ? error.detail
@@ -139,6 +147,15 @@ export async function prepareTaskWrites(task: Task, actions: readonly { calendar
       // No provider validation result exists for a scheduler/budget refusal.
       // Keep the frozen projection; the real executor must preflight it again.
       if (!providerDeferral(error)) errorCode = error instanceof ProviderTaskWriteError ? error.code : "task-write-failed";
+    }
+    // An edit made before the next read of a task imported without its dates:
+    // the read just made heals it as a pull would, and the edit is refused as
+    // made on an older revision, so the user sees the dates before saving.
+    if (heal?.read.task) {
+      const values = toTaskValues(heal.read.task);
+      if (await upsertExternalTask(source.provider, source.userID, calendarID, source.externalCalendarID, heal.externalTaskId, values, heal.read.ref.etag ?? null, heal.read.ref.icalUid ?? null, undefined,
+        { sourceID: source.id, accountID: source.accountID, providerAccessRevision: source.providerAccessRevision },
+        adapter!.projectTask!({ ...values, id: heal.read.task.externalId, creatorID: source.userID, calendarID }))) throw new TaskSourceChangedError();
     }
     prepared.push({ ...captured, providerProjection: { version: 1, projection, baseline, patch, ...(errorCode ? { errorCode } : {}), ...(legacyRecurrence ? { legacyRecurrence: true as const } : {}), ...(edited ? { edited } : {}) } });
   }

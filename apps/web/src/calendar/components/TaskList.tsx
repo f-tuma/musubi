@@ -165,6 +165,9 @@ export function taskRecurrenceSummary(
 ) {
   if (!recurrence) return "Does not repeat";
   const { rrule, extras } = splitRecurrence(recurrence);
+  // Dates without a rule (RFC 5545 RDATE) repeat the task on those dates only.
+  const dates = rrule ? 0 : extras.filter((line) => /^RDATE[;:]/i.test(line)).reduce((sum, line) => sum + line.slice(line.indexOf(":") + 1).split(",").length, 0);
+  if (dates) return `On ${dates} more ${dates === 1 ? "date" : "dates"}`;
   if (extras.length || !isEditableRRule(rrule)) return "Custom recurrence";
   const config = parseAdvanced(rrule, allDay ? start?.getUTCDay() : start?.getDay());
   if (!start && !rrule.includes("BYDAY=")) config.days = new Set();

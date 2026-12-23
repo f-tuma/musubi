@@ -37,6 +37,8 @@ describe("task recurrence summaries", () => {
   it("does not approximate imported rules or omit their exceptions", () => {
     expect(taskRecurrenceSummary("FREQ=MONTHLY;BYDAY=2MO")).toBe("Custom recurrence");
     expect(taskRecurrenceSummary("RRULE:FREQ=DAILY\nEXDATE:20260912T090000Z")).toBe("Custom recurrence");
+    expect(taskRecurrenceSummary("RDATE:20261025T160000Z")).toBe("On 1 more date");
+    expect(taskRecurrenceSummary("EXDATE:20261101T160000Z\nRDATE:20261025T160000Z\nRDATE:20261108T160000Z")).toBe("On 2 more dates");
   });
 });
 

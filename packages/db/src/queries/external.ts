@@ -10,7 +10,7 @@ import { assertExternalCalendarAccess, type ExternalCalendarAccessContext } from
 import { assertNoPendingGraphSeriesCreate } from "./graph-series-create";
 import { caldavSeriesDesired } from "./caldav-series-scope";
 import { expandRecurringEvents } from "@musubi/calendar";
-import { TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
+import { isRecurrenceRuleLine, recurrenceLines, TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, finishTaskOutboxInTransaction, assertTaskOutboxSourceInTransaction, taskOutboxLeaseGuard, getTaskOutboxPredecessorEvidenceInTransaction, assertTaskOutboxPredecessorResolutionInTransaction, TaskOutboxPredecessorError, type TaskOutboxRow, type TaskOutboxPredecessorResolution } from "./task-outbox";
@@ -1435,6 +1435,16 @@ async function assertTaskSyncScope(tx: DbTransaction, provider: string, calendar
   if (!source || source.providerAccessRole?.startsWith("caldav:read=no;")) throw new Error("Task source access changed during sync.");
 }
 
+/** Musubi once read a task's dates without a rule (RDATE) as no repetition,
+ * so a task imported then has none stored while its calendar holds dates. A
+ * read of the unchanged resource heals it once: the heal stores the dates, so
+ * the stored state is no longer empty and this never holds again for it,
+ * whatever a later read returns. */
+export function unreadTaskDates(baseline: Record<string, unknown> | null | undefined, projection: Record<string, unknown> | undefined) {
+  const read = projection?.recurrence;
+  return !!baseline && baseline.recurrence === null && typeof read === "string" && !recurrenceLines(read).some(isRecurrenceRuleLine);
+}
+
 function taskOriginPullPatch(provider: string, values: TaskValues, before: Record<string, unknown> | null, after: Record<string, unknown> | undefined): Partial<TaskValues> {
   if (provider === "caldav" || !after) return values;
   const fieldKeys: Partial<Record<keyof TaskValues, string>> = provider === "google"
@@ -1595,8 +1605,16 @@ export async function upsertExternalTaskInTransaction(tx: DbTransaction, read: {
       );
 
     if (mapping) {
-      if (!read.reread && etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
+      const healing = !read.reread && provider === "caldav" && unreadTaskDates(mapping.projectionBaseline, projection);
+      if (!read.reread && !healing && etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
         return false;
+      // A heal waits until no change is open for the task: the open change's
+      // delivery reports the difference as a conflict meanwhile.
+      if (healing && mapping.etag === etag) {
+        const [open] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID),
+          sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).limit(1);
+        if (open) return false;
+      }
       const [current] = await tx.select().from(tasks).where(eq(tasks.id, mapping.taskID)).for("update");
       const [accepted] = await tx.select().from(externalTasks).where(eq(externalTasks.id, mapping.id)).for("update");
       if (!current || !accepted) return false;

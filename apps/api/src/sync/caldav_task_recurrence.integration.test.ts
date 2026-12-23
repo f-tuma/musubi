@@ -3,16 +3,16 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import express from "express";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, TaskDeliverySchema, TaskSchema, type Task } from "@musubi/types";
-import { db, user, account as authAccount, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox, saveCaldavAccount, createTask, updateTask, removeTask, replaceMemberToken, upsertExternalTask, discardRefusedTaskChange, TaskDiscardError } from "@musubi/db";
+import { db, user, account as authAccount, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox, saveCaldavAccount, createTask, updateTask, removeTask, replaceMemberToken, upsertExternalTask, discardRefusedTaskChange, TaskDiscardError, TaskSourceChangedError } from "@musubi/db";
 import { config } from "@musubi/config";
 import { issueMemberToken } from "../federation_tokens";
 import { registerTaskRoutes } from "../task_routes";
 import { requireAuth } from "../middleware/require_auth";
 import { middlewareErrorHandler } from "../middleware/error_handler";
 import { handlerStream } from "../handlers/stream";
-import { caldavAdapter, icalToNormalizedTask } from "./adapters/caldav";
+import { caldavAdapter, icalToNormalizedTask, normalizedObjectChanges } from "./adapters/caldav";
 import { toGoogleTask } from "./adapters/google";
 import { canonicalTaskProjection } from "./task_write";
 import { discardTaskChangeFromCalendar, getAdapter, prepareTaskWrites } from "./engine";
@@ -204,6 +204,9 @@ async function main() {
     const rows = (taskID: string) => db.select().from(taskOutbox).where(eq(taskOutbox.taskID, taskID)).orderBy(asc(taskOutbox.createdAt), asc(taskOutbox.position));
     const at = async (taskID: string, calendarID: string) => (await rows(taskID)).filter(row => row.calendarID === calendarID).pop()!;
     const state = async (taskID: string, calendarID: string) => { const row = await at(taskID, calendarID); return [row.status, row.errorCode]; };
+    // The home calendar's baseline: the task's origin.
+    const baselineOf = async (taskID: string) => (await db.select({ baseline: externalTasks.projectionBaseline }).from(externalTasks).innerJoin(tasks, eq(tasks.id, externalTasks.taskID))
+      .where(and(eq(externalTasks.taskID, taskID), eq(externalTasks.calendarID, tasks.originCalendarID))))[0]!.baseline as Record<string, unknown>;
     const stored = async (taskID: string) => (await db.select().from(tasks).where(eq(tasks.id, taskID)))[0]!;
     const shown = async (taskID: string, calendarID: string) => TaskDeliverySchema.parse((await request("GET", `/api/v1/tasks/${taskID}/delivery`)).body).targets.find(target => target.calendarId === calendarID)!;
     const data = (href: string) => resources.get(new URL(href).pathname)!.data;
@@ -593,7 +596,136 @@ async function main() {
     (error: unknown) => error instanceof TaskDiscardError && error.code === "stale");
     assert.deepEqual((await rows(late.taskID)).map(row => row.status), ["blocked", "pending"]);
 
-    console.log("CalDAV task recurrence delivery: the home calendar decides an edit, a linked calendar only blocks its own copy, a discard takes the calendar's version and drops the waiting edits, a refused create is replaced by the next edit, an unimported EXRULE kept: OK");
+    // Dates without a rule are a task's whole repetition: kept on import,
+    // written on an edit and cleared at the provider.
+    const dated = await seed("RDATE:20261025T160000Z");
+    assert.equal(dated.stored.recurrence, "RDATE:20261025T160000Z");
+    const datedEdit = await edit(await seed(""), { recurrence: "RDATE:20261025T160000Z" });
+    assert.deepEqual(outcome(datedEdit), { status: "completed", code: null, writes: 1 }); assert.match(datedEdit.data, /RDATE:20261025T160000Z/);
+    const cleared = await edit(dated, { recurrence: null });
+    assert.deepEqual(outcome(cleared), { status: "completed", code: null, writes: 1 }); assert.doesNotMatch(cleared.data, /RDATE/);
+    // A task imported before Musubi read dates without a rule: the task and
+    // its baseline say it does not repeat, the calendar holds the dates.
+    const rdate = "RDATE:20261025T160000Z";
+    const oldImport = async (rule = rdate) => {
+      const s = await seed(rule);
+      await db.update(tasks).set({ recurrence: null }).where(eq(tasks.id, s.taskID));
+      await db.update(externalTasks).set({ projectionBaseline: { ...await baselineOf(s.taskID), recurrence: null } }).where(and(eq(externalTasks.taskID, s.taskID), eq(externalTasks.calendarID, s.calendarID)));
+      return { ...s, stored: await stored(s.taskID) };
+    };
+    // The next read of the unchanged resource heals it once: the dates come
+    // in, with one revision and one fanout; reading it again, also with a
+    // reader whose output differs, changes nothing.
+    const healed = await oldImport(), healedMirror = await mirror(healed);
+    assert.deepEqual(await state(healed.taskID, healedMirror), completed); assert.doesNotMatch((await mirrorData(healed.taskID, healedMirror))!, /RDATE/);
+    const unchanged = data(healed.href), rowsBefore = (await rows(healed.taskID)).length;
+    assert.equal(await pull(healed, unchanged, '"accepted"'), true);
+    assert.deepEqual([(await stored(healed.taskID)).recurrence, await revision(healed.taskID), (await baselineOf(healed.taskID)).recurrence], [rdate, 3, rdate]);
+    const fanout = (await rows(healed.taskID)).slice(rowsBefore);
+    assert.deepEqual(fanout.map(row => row.calendarID), [healedMirror]);
+    await deliverTaskOutbox(fanout[0]!.id, getAdapter);
+    assert.deepEqual(await state(healed.taskID, healedMirror), blocked);
+    for (const read of [unchanged, unchanged.replace(rdate, "RDATE:20261101T160000Z"), unchanged.replace(`${rdate}\r\n`, ""), unchanged.replace(rdate, "RDATE;VALUE=PERIOD:20261025T090000Z/PT1H")]) {
+      assert.equal(await pull(healed, read, '"accepted"'), false);
+      assert.deepEqual([(await stored(healed.taskID)).recurrence, await revision(healed.taskID), (await rows(healed.taskID)).length, (await baselineOf(healed.taskID)).recurrence], [rdate, 3, rowsBefore + 1, rdate]);
+    }
+    // A change still open for the task holds the heal back until it ends.
+    const held = await seed(rdate);
+    const [open] = await commit(held.taskID, { title: "Open" });
+    await db.update(tasks).set({ recurrence: null }).where(eq(tasks.id, held.taskID));
+    await db.update(externalTasks).set({ projectionBaseline: { ...await baselineOf(held.taskID), recurrence: null } }).where(eq(externalTasks.taskID, held.taskID));
+    assert.equal(await pull(held, data(held.href), '"accepted"'), false);
+    assert.deepEqual([(await stored(held.taskID)).recurrence, (await baselineOf(held.taskID)).recurrence], [null, null]);
+    await db.update(taskOutbox).set({ status: "cancelled" }).where(eq(taskOutbox.id, open!.id));
+    assert.equal(await pull(held, data(held.href), '"accepted"'), true);
+    assert.equal((await stored(held.taskID)).recurrence, rdate);
+    // An edit made before that read: the edit's own read heals the task and
+    // the edit is refused as made on an older revision, so the user sees the
+    // dates first (review of 9d3b7a0, #3). Nothing is written or queued.
+    const typed = await oldImport(), typedWrites = puts.length;
+    const first = await patchApp(typed.taskID, { title: "Typed" });
+    assert.deepEqual([first.status, first.body.code], [409, "task-source-changed"]);
+    assert.deepEqual([(await stored(typed.taskID)).title, (await stored(typed.taskID)).recurrence, await revision(typed.taskID), (await rows(typed.taskID)).length, puts.length], ["Water", rdate, 2, 0, typedWrites]);
+    assert.equal((await patchApp(typed.taskID, { title: "Typed" })).status, 200);
+    assert.deepEqual(await state(typed.taskID, typed.calendarID), completed); assert.ok(data(typed.href).includes("SUMMARY:Typed") && data(typed.href).includes(rdate), data(typed.href));
+    // The preparation itself refuses, whoever calls it.
+    const prepared = await oldImport();
+    await assert.rejects(() => prepareTaskWrites(TaskSchema.parse({ ...prepared.stored, title: "Typed", revision: 2, calendarIDs: [prepared.calendarID] }), [{ calendarID: prepared.calendarID, action: "update" }]),
+      (error: unknown) => error instanceof TaskSourceChangedError);
+    assert.equal((await stored(prepared.taskID)).recurrence, rdate);
+    // Setting a rule: refused once, then the rule replaces the dates the
+    // user now sees, without a conflict.
+    const ruled = await oldImport();
+    assert.equal((await patchApp(ruled.taskID, { recurrence: daily })).status, 409);
+    assert.equal((await patchApp(ruled.taskID, { recurrence: daily })).status, 200);
+    assert.deepEqual(await state(ruled.taskID, ruled.calendarID), completed); assert.match(data(ruled.href), /RRULE:FREQ=DAILY;COUNT=3/); assert.doesNotMatch(data(ruled.href), /RDATE/);
+    // An all-day switch keeps the dates, as dates, on the v1 writer, on the
+    // legacy writer and with an EXRULE that sends it to the legacy writer
+    // (review of 9d3b7a0, #1).
+    for (const [rule, encoder] of [[rdate, true], [rdate, false], [`${rdate}\nEXRULE:FREQ=DAILY;COUNT=1`, true]] as const) {
+      config.api.syncOperationV1EncoderEnabled = encoder;
+      try {
+        const day = await oldImport(rule);
+        assert.equal((await patchApp(day.taskID, allDay)).status, 409);
+        assert.equal((await patchApp(day.taskID, allDay)).status, 200);
+        assert.deepEqual(await state(day.taskID, day.calendarID), completed, `${rule} ${encoder}`);
+        assert.ok(data(day.href).includes("DUE;VALUE=DATE:20261019") && data(day.href).includes("RDATE;VALUE=DATE:20261025"), data(day.href));
+      } finally { config.api.syncOperationV1EncoderEnabled = true; }
+    }
+    // Exclusions alone exclude nothing: no repetition (review of 9d3b7a0, #5).
+    assert.equal((await seed("EXDATE:20261025T160000Z")).stored.recurrence, null);
+    // A date Musubi cannot read keeps the task, the calendar and the line:
+    // the line is kept as stored and an edit beside it is written
+    // (review of 9d3b7a0, #2).
+    const period = "RDATE;VALUE=PERIOD:20261025T090000Z/PT1H", malformedDate = "RDATE:2026XX25T160000Z";
+    const objects = [rdate, period, `${daily}\n${period}`, malformedDate, ""].map((rule, n) => ({ url: `${origin}/dav/home/batch/${n}.ics`, etag: `"${n}"`,
+      data: ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Owned fixture//EN", "BEGIN:VTODO", `UID:batch-${n}`, "DTSTAMP:20260901T000000Z", "SUMMARY:Water", "DUE:20261019T160000Z", ...rule.split("\n").filter(Boolean), "END:VTODO", "END:VCALENDAR", ""].join("\r\n") }));
+    const batch = normalizedObjectChanges(objects, new Set());
+    assert.deepEqual(batch.map(change => change.kind === "task" ? change.data.recurrence : change.kind), [rdate, period, `${daily}\n${period}`, malformedDate, null]);
+    for (const rule of [period, `${daily}\n${period}`]) {
+      const kept = await seed(rule), renamedKept = await edit(kept, { title: "Renamed" });
+      assert.deepEqual(outcome(renamedKept), { status: "completed", code: null, writes: 1 }, rule);
+      assert.ok(renamedKept.data.includes("SUMMARY:Renamed") && renamedKept.data.includes(period), renamedKept.data);
+    }
+    // Google and Microsoft: a second read of the same version changes
+    // nothing either, whatever it carries.
+    const msAccount = randomUUID();
+    await db.insert(authAccount).values({ id: randomUUID(), userId: owner, providerId: "microsoft", accountId: msAccount, scope: "Tasks.ReadWrite",
+      accessToken: "fixture.access", refreshToken: "fixture.refresh", accessTokenExpiresAt: new Date(Date.now() + 3_600_000) });
+    for (const provider of ["google", "microsoft"] as const) {
+      const g = await seedGoogle();
+      if (provider === "microsoft") {
+        const [link] = await db.update(externalCalendars).set({ provider, accountID: msAccount, externalCalendarID: `ms-list-${g.calendarID}` }).where(eq(externalCalendars.calendarID, g.calendarID)).returning();
+        await db.update(externalTasks).set({ provider, accountID: msAccount, externalCalendarID: link!.externalCalendarID, projectionBaseline: { title: "Water", recurrence: null } }).where(eq(externalTasks.taskID, g.taskID));
+      }
+      const [mapping] = await db.select().from(externalTasks).where(eq(externalTasks.taskID, g.taskID));
+      const [link] = await db.select().from(externalCalendars).where(eq(externalCalendars.calendarID, g.calendarID));
+      const values = { ...await stored(g.taskID), title: "Remote", recurrence: rdate };
+      const read = (etag: string) => upsertExternalTask(provider, owner, g.calendarID, link!.externalCalendarID, mapping!.externalTaskID, values, etag, null, undefined,
+        { sourceID: link!.id, accountID: link!.accountID, providerAccessRevision: link!.providerAccessRevision }, { ...mapping!.projectionBaseline as Record<string, unknown>, title: "Remote", recurrence: rdate });
+      assert.equal(await read(mapping!.etag!), false, provider);
+      assert.deepEqual([(await stored(g.taskID)).title, await revision(g.taskID)], ["Water", 1], provider);
+      assert.equal(await read('"changed"'), true, provider);
+      const after = await revision(g.taskID);
+      assert.equal(await read('"changed"'), false, provider);
+      assert.deepEqual([(await stored(g.taskID)).title, await revision(g.taskID), (await rows(g.taskID)).length], ["Remote", after, 0], provider);
+    }
+    // Migration 0091 resets the cursor of each CalDAV calendar with tasks,
+    // once, so the next read is a full one that heals every old import.
+    const reset = await seed(""), google = await seedGoogle(), eventsOnly = await seed("");
+    await db.update(externalCalendars).set({ cursor: "token" }).where(inArray(externalCalendars.calendarID, [reset.calendarID, google.calendarID, eventsOnly.calendarID]));
+    await db.update(externalCalendars).set({ supportsTasks: false, supportsEvents: true }).where(eq(externalCalendars.calendarID, eventsOnly.calendarID));
+    const migration = readFileSync(new URL("../../../../packages/db/drizzle/0091_caldav_task_dates_reread.sql", import.meta.url), "utf8");
+    const rolledBack = new Error("roll back");
+    await assert.rejects(() => db.transaction(async tx => {
+      const cursors = async () => (await tx.select().from(externalCalendars).where(inArray(externalCalendars.calendarID, [reset.calendarID, google.calendarID, eventsOnly.calendarID])))
+        .map(row => [row.calendarID, row.cursor, row.checkpointRevision]);
+      const before = await cursors();
+      await tx.execute(sql.raw(migration));
+      assert.deepEqual(await cursors(), before.map(([calendarID, cursor, checkpoint]) => calendarID === reset.calendarID ? [calendarID, null, (checkpoint as number) + 1] : [calendarID, cursor, checkpoint]));
+      throw rolledBack;
+    }), (error: unknown) => error === rolledBack);
+    console.log("CalDAV task recurrence delivery: the home calendar decides an edit, a linked calendar only blocks its own copy, a discard takes the calendar's version and drops the waiting edits, a refused create is replaced by the next edit, an unimported EXRULE kept, a task imported without its dates healed once: OK");
   } finally {
     await reader.cancel();
     api.closeAllConnections(); await new Promise<void>(resolve => api.close(() => resolve()));

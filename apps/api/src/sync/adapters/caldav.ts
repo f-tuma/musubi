@@ -4,7 +4,6 @@ import { lookup } from "node:dns/promises";
 import { isCaldavPersonalContentOperation, isIcloudPersonalContentDestination, type CaldavPersonalContentOperation } from "../caldav_personal_content";
 import { caldavOrganizerTransport } from "./caldav_organizer_delivery";
 import { caldavAlarmScope } from "@musubi/calendar";
-import { recurrenceDateValues } from "./caldav_recurrence_dates";
 import { editEventRdate, restoreEventExdates } from "./caldav_event_ical";
 import { inspectCaldavAlarm, writeCaldavAlarm } from "./caldav_alarms";
 import type { CaldavAlarmIntent } from "@musubi/db";
@@ -12,7 +11,7 @@ import { readCaldavRsvp, deliverCaldavRsvp } from "./caldav_rsvp_delivery";
 import { caldavEventState } from "./provider_event_state";
 import { caldavSeriesEvidence, caldavSeriesCreationEvidence, type CaldavSeriesSplit, caldavSeriesResolutionEvidence, caldavSeriesResourceURL, sameCaldavResource, type CaldavSeriesDeletion, type CaldavSeriesWrite, type CaldavSeriesEvidence, type CaldavSeriesIntent } from "./caldav_series";
 import ICAL from "ical.js";
-import { addCaldavRecurrenceV1 as addRecurrence, applyCaldavEventPlanV1, applyCaldavTaskPlanV1, restrictCaldavTaskPlanV1, type NativeWritePlanV1 } from "@musubi/sync-codec";
+import { addCaldavRecurrenceV1 as addRecurrence, caldavRecurrenceFromV1, applyCaldavEventPlanV1, applyCaldavTaskPlanV1, restrictCaldavTaskPlanV1, type NativeWritePlanV1 } from "@musubi/sync-codec";
 import { pinnedCaldavPlanV1 } from "../pinned_write";
 import { caldavRdateEdit, caldavExdateRestoration, finiteSeriesFootprint, planEventScope } from "@musubi/calendar";
 import { randomUUID } from "crypto";
@@ -182,26 +181,9 @@ function recurrenceDate(time: ICAL.Time) {
 }
 
 function recurrenceFrom(component: ICAL.Component): string | null {
-  const property = component.getFirstProperty("rrule"), rrule = property?.getFirstValue() as ICAL.Recur | undefined;
-  if (!rrule) {
-    if (component.name === "vevent" && ["rdate", "exdate"].some(name => component.hasProperty(name))) throw new EventWriteError("recurrence", "unsupported", "Dated recurrence requires a representable recurrence rule.");
-    return null;
-  }
-  // ical.js reads `RRULE: FREQ=DAILY` without its FREQ; the trimmed text keeps it.
-  const lines = new Set<string>([`RRULE:${rrule.freq ? rrule.toString() : recurrenceRuleValue(property!.toICALString()) ?? rrule.toString()}`]);
-  for (const propertyName of ["exdate", "rdate"] as const) {
-    for (const property of component.getAllProperties(propertyName)) {
-      for (const time of property.getValues() as ICAL.Time[]) {
-        if (component.name === "vevent" && time.isDate) {
-          if (!(component.getFirstPropertyValue("dtstart") as ICAL.Time)?.isDate) throw new EventWriteError("recurrence", "unsupported", "DATE recurrence requires an all-day event.");
-          const line = `${propertyName.toUpperCase()};VALUE=DATE:${time.toICALString()}`;
-          recurrenceDateValues(line);
-          lines.add(line);
-        } else lines.add(`${propertyName.toUpperCase()}:${recurrenceDate(time)}`);
-      }
-    }
-  }
-
+  const own = caldavRecurrenceFromV1(component);
+  if (own === null) return null;
+  const lines = new Set(own.split("\n"));
   // A CalDAV resource may store detached instances beside its master. Musubi's
   // recurrence string can represent their schedule as EXDATE + RDATE while the
   // original components remain untouched on write.
@@ -2155,7 +2137,8 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
       if (!current && operation.action === "delete") return;
       if (!current) throw new ProviderTaskWriteError("task-provider-conflict");
       assertTaskEtag(operation.external.etag, current.ref.etag);
-      if (operation.action === "update") return assertCaldavTaskWritable(operation.task, { data: current.data, uid: current.ref.icalUid, projection: current.projection }, operation.projection, operation.nativePlan);
+      if (operation.action === "update") return { ...assertCaldavTaskWritable(operation.task, { data: current.data, uid: current.ref.icalUid, projection: current.projection }, operation.projection, operation.nativePlan),
+        read: { ref: current.ref, projection: current.projection, task: current.task } };
     } else return assertCaldavTaskWritable(operation.task);
   },
 
