@@ -1534,8 +1534,8 @@ async function main() {
     const forkedEvent = await firstFork.json();
     const beforeRetry = mutationRequests().length;
     const secondFork = await sendDurable(`/events/${durableEvent.id}/fork`, forkBody, forkKey);
-    assert.equal(secondFork.status, 409);
-    assert.equal((await secondFork.json()).code, "event-mutation-duplicate");
+    assert.equal(secondFork.status, 201);
+    assert.equal((await secondFork.json()).id, forkedEvent.id, "the repeat names the copy that was made");
     assert.equal(mutationRequests().length, beforeRetry, "duplicate fork never reaches provider");
     const forkJobs = await db.select().from(eventOutbox).where(eq(eventOutbox.mutationID, forkKey));
     assert.equal(forkJobs.length, 1);
