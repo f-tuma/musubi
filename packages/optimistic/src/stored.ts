@@ -7,7 +7,8 @@ const STATES: Record<OpState, true> = {
 /**
  * What has to outlive the program: every change that the server is not known to
  * have, and the documents under them. A saved change stays only while a later
- * one on the same entity builds on it.
+ * one on the same entity builds on it. Who stores it also stores in which form it
+ * is: `restored` reads only what this version of the program would write.
  */
 export function storable({ documents, ops }: State): Pick<State, "documents" | "ops"> {
   const open = new Set(ops.filter(op => op.state !== "accepted").map(op => op.entity));

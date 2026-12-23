@@ -624,3 +624,44 @@ test("a server that knows the ID has saved it, whatever became of it since", () 
   const deleted = making().does({ current: { fields: null, rev: 2 }, key: "k1", type: "conflicted" });
   assert.deepEqual([deleted.sees, deleted.drafts], [null, []]);
 });
+
+/** Changes to several entities, with at most so many requests out. */
+function crowd(entities: readonly string[], atOnce?: number) {
+  let keys = 0;
+  let state: State = emptyState;
+  const sent: string[] = [];
+  const does = (event: Event) => {
+    const step = reduce(state, event, { ...(atOnce !== undefined && { atOnce }), key: () => `k${++keys}`, now: () => 1, random: () => 0 });
+    assert.equal(step.rejected, null);
+    state = step.state;
+    for (const effect of step.effects) if (effect.type === "send") sent.push(`${effect.request.entity}:${effect.request.key}`);
+  };
+  for (const entity of new Set(entities)) does({ document: { fields: { title: "old" }, rev: 1 }, entity, type: "observed" });
+  for (const [index, entity] of entities.entries()) does({ entity, patch: { [`field${index}`]: "mine" }, type: "edit" });
+  return { does, sent };
+}
+
+test("without a limit every entity is sent at once", () => {
+  assert.equal(crowd(["a", "b", "c", "d", "e", "f"]).sent.length, 6);
+});
+
+test("over the limit the next change goes when one has its answer, whatever that is", () => {
+  const it = crowd(["a", "b", "c", "d", "e"], 2);
+  assert.deepEqual(it.sent, ["a:k1", "b:k2"]);
+  it.does({ key: "k2", rev: 2, type: "accepted" });
+  assert.deepEqual(it.sent.slice(2), ["c:k3"]);
+  it.does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(it.sent.slice(3), ["d:k4"]);
+  it.does({ key: "k3", type: "lost" });
+  // The repeat of the lost one is the oldest, so it goes first.
+  assert.deepEqual(it.sent.slice(4), ["c:k3"]);
+  it.does({ key: "k3", type: "lost" });
+  assert.deepEqual(it.sent.slice(5), ["e:k5"]);
+});
+
+test("changes of one entity keep their order under a limit, and never go out together", () => {
+  const it = crowd(["a", "a", "b", "c"], 2);
+  assert.deepEqual(it.sent, ["a:k1", "b:k3"]);
+  it.does({ key: "k1", rev: 2, type: "accepted" });
+  assert.deepEqual(it.sent.slice(2), ["a:k2"]);
+});

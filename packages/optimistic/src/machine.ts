@@ -113,7 +113,13 @@ export type Effect =
   | Readonly<{ request: Request; type: "send" }>
   | Readonly<{ at: number; type: "wake" }>;
 
-export type Ports = Readonly<{ key: () => string; now: () => number; random: () => number }>;
+export type Ports = Readonly<{
+  /** The most requests that may be out together; without it there is no limit. */
+  atOnce?: number;
+  key: () => string;
+  now: () => number;
+  random: () => number;
+}>;
 
 /** `rejected` names why an event does not apply; the state is then unchanged. */
 export type Step = Readonly<{ effects: readonly Effect[]; rejected: string | null; state: State }>;
@@ -181,7 +187,7 @@ export function reduce(state: State, event: Event, ports: Ports): Step {
     const times = next.paused ? [] : next.ops.filter(op => op.state === "unanswered" && op.signalled).map(op => op.notBefore);
     if (times.length) effects.push({ at: Math.min(...times), type: "wake" });
   }
-  return { effects, rejected: null, state: send(settle(next), effects) };
+  return { effects, rejected: null, state: send(settle(next), effects, ports.atOnce) };
 }
 
 /**
@@ -422,14 +428,14 @@ function settle(state: State): State {
   return ops.length === state.ops.length ? state : { ...state, ops };
 }
 
-/** Send the next change of every entity that has no request open. */
-function send(state: State, effects: Effect[]): State {
+/** Send the next change of every entity that has no request open; what is over the limit goes when an answer comes. */
+function send(state: State, effects: Effect[], atOnce = Infinity): State {
   if (state.paused) return state;
   let next = state;
   for (;;) {
     const busy = new Set(next.ops.filter(op => op.state === "sending" || op.state === "unanswered").map(op => op.entity));
     const op = next.ops.find(item => item.state === "queued" && !busy.has(item.entity));
-    if (!op) return next;
+    if (!op || next.ops.filter(item => item.state === "sending").length >= atOnce) return next;
     if (op.attempts === 0 && !op.creates) {
       const under = saved(next, op.entity);
       if (!under.fields) {
@@ -513,7 +519,8 @@ function overlaps(op: Op, current: Fields) {
     !same(op.was[field], current[field]) && !(op.patch && same(op.patch[field], current[field])));
 }
 
-function contains(document: Document, patch: Fields | null) {
+/** Does the document say what this change wants? */
+export function contains(document: Document, patch: Fields | null) {
   if (!patch || !document.fields) return !patch && !document.fields;
   return Object.entries(patch).every(([field, value]) => same(value, document.fields![field]));
 }

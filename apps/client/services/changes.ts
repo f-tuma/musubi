@@ -86,6 +86,9 @@ const QUIET_ATTEMPTS = 2;
 /** Not known to be saved; the server may have named a time to come back. */
 const lost = (error: unknown): Answer => ({ retryAt: retryAtOf(error), type: "lost" });
 
+/** Each kind for itself, so that many changes do not go out in one burst after a start. */
+const REQUESTS_AT_ONCE = 4;
+
 const isPending = (op: Op) => isActive(op) && op.state !== "accepted";
 const revisionOf = (item: Item) => item.revision ?? 0;
 
@@ -175,6 +178,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   function open(): Session {
     const { blocked, disk, stored } = load();
     const queue = createQueue({
+      atOnce: REQUESTS_AT_ONCE,
       // Stops while an Android phone sleeps. A clock set back in the same pause as a sleep can then
       // start that pause again, but never makes it longer.
       elapsed: () => performance.now(),
