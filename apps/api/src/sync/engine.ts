@@ -714,9 +714,16 @@ type ReadReceipt = {
 // Request waiters consume local result details; only DB generations grant
 // completion. Bounded receipts contain no native payloads or credentials.
 const readReceipts = new Map<string, ReadReceipt>();
+// The error of the last failed read. The work row stores only that it failed;
+// the generation tells a waiter whether that read covered its request.
+type ReadFailure = { generation: string; bindingToken: string; error: unknown };
+const readFailures = new Map<string, ReadFailure>();
+function saveBounded<T>(saved: Map<string, T>, workID: string, value: T) {
+  saved.delete(workID); saved.set(workID, value);
+  while (saved.size > 2000) saved.delete(saved.keys().next().value!);
+}
 function saveReadReceipt(workID: string, receipt: ReadReceipt) {
-  readReceipts.delete(workID); readReceipts.set(workID, receipt);
-  while (readReceipts.size > 2000) readReceipts.delete(readReceipts.keys().next().value!);
+  readFailures.delete(workID); saveBounded(readReceipts, workID, receipt);
 }
 function readConfiguration(provider: string, stream: SyncReadWorkAddress["stream"]) {
   if (provider === "microsoft" && stream === "events") return graphReadConfigurationFingerprint();
@@ -802,12 +809,17 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
     }));
   } catch (error) {
     const deferral = providerDeferral(error), retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
+    // Before the row says "failure", so whoever reads that finds the error.
+    if (!deferral) saveBounded(readFailures, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken, error });
     await deferSyncReadWork(capture, retryAtMs, { reason: deferral ? "budget" : "failure" });
     if (deferral) return { kind: "deferred", retryAtMs, changedCalendarIDs: [] };
     throw error;
   } finally { attempt.dispose(); }
 }
-async function awaitReadGeneration(request: { workID: string; requestedGeneration: string }): Promise<ReadReceipt> {
+/** Settles with the result of a read that covers the request, whoever ran it:
+ * its receipt, or its failure. Only a request no read has answered is deferred,
+ * also when an older read failed and its retry time still holds. */
+export async function awaitReadGeneration(request: { workID: string; requestedGeneration: string }): Promise<ReadReceipt> {
   const before = await getSyncReadWorkStatus(request.workID);
   if (before?.retiredAt) throw new Error("Sync read source or membership changed.");
   if (before?.lastDeferralKind === "optional-unavailable" && before.notBeforeEpochMs > Date.now())
@@ -818,6 +830,9 @@ async function awaitReadGeneration(request: { workID: string; requestedGeneratio
   if (status?.retiredAt) throw new Error("Sync read source or membership changed.");
   if (status && receipt?.bindingToken === status.bindingToken && BigInt(receipt.generation) >= BigInt(request.requestedGeneration) &&
       (BigInt(status.completedGeneration) >= BigInt(request.requestedGeneration) || receipt.optionalUnavailable)) return receipt;
+  const failure = readFailures.get(request.workID);
+  if (status?.lastDeferralKind === "failure" && failure?.bindingToken === status.bindingToken &&
+      BigInt(failure.generation) >= BigInt(request.requestedGeneration)) throw failure.error;
   if (result.kind === "deferred") throw new SyncWorkDeferred(result.retryAtMs);
   throw new SyncWorkDeferred(Math.max(Date.now() + 1000, status?.notBeforeEpochMs ?? 0, status?.leaseUntilEpochMs ?? 0));
 }
