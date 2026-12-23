@@ -172,6 +172,23 @@ Event/calendar identifiers on this surface must use canonical hyphenated UUID
 form. Invalid body references, route parameters, `unlinkCalendarID`, and
 `since` cursors return `400` before authorization or database access.
 
+Update, time edit, delete, unlink, link and fork accept an optional
+`Idempotency-Key`: a UUID, scoped to the actor, that makes the request safe to
+repeat when its answer was lost.
+
+- The same key with the same request writes nothing again. It answers for the
+  change that was saved, with the event as it is now.
+- The same key with another request returns `409`,
+  `code: "event-mutation-duplicate"`, `localCommitted: false`.
+- If the event was deleted after the saved change, or you can no longer read it,
+  the repeat returns `409`, `code: "event-mutation-no-longer-active"`,
+  `localCommitted: true`, without the event. The change was saved: do not send it
+  again.
+- Only saved changes are remembered, for 30 days. Send a request that was refused
+  with a new `expectedRevision` under a new key.
+
+Requests without the header behave as before.
+
 `Event` is defined in `packages/types/src/event.ts`. The important fields are:
 
 ```ts
