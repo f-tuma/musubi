@@ -106,6 +106,23 @@ describe("a change that was not saved", () => {
     expect(region().textContent).toBe("");
   });
 
+  it("names a refused deletion as one and deletes only when asked to", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    vi.mocked(removeEvent).mockRejectedValueOnce(refused);
+    await act(async () => void store.remove(saved));
+    expect(screen.getByText("Project sync")).toBeTruthy();
+    expect(region().textContent).toMatch(/^“Project sync” was not deleted\. ./);
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Unsaved changes" }));
+    expect(dialog.getByRole("heading", { name: "Delete “Project sync”" })).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: /^Try again/ })).toBeNull();
+    expect(dialog.getByRole("button", { name: "Keep event: Project sync" })).toBeTruthy();
+    expect(removeEvent).toHaveBeenCalledOnce();
+    await user.click(dialog.getByRole("button", { name: "Delete again: Project sync" }));
+    expect(removeEvent).toHaveBeenCalledTimes(2);
+  });
+
   it("shares one notice with the others", async () => {
     const store = open(saved);
     const other: Event = { ...fixtureEvents.find((event) => event.id === "client-call")!, revision: 1 };

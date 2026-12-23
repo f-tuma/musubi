@@ -58,9 +58,12 @@ export class ChangeError extends Error {
 
 export const changeCount = (count: number) => (count === 1 ? "1 change" : `${count} changes`);
 
+/** What a refusal without words of its own means. */
+const refusalOf = (op: Op) => (op.patch ? "The server did not accept this change." : "The server did not accept the deletion.");
+
 export function reasonOf(op: Op) {
   if (op.state === "gone") return "No longer available.";
-  if (op.state === "refused") return op.reason ?? "The server did not accept this change.";
+  if (op.state === "refused") return op.reason ?? refusalOf(op);
   return op.patch ? "Also changed elsewhere." : "Changed elsewhere before it was deleted.";
 }
 
@@ -350,7 +353,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     // Something new cannot be missing; what it was to be put into is.
     if (statusOf(error) === 404 && !op.creates) return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
     if (isUnanswered(error)) return { type: "lost" };
-    return { reason: userFacingError(error, "The server did not accept this change."), type: "refused" };
+    return { reason: userFacingError(error, refusalOf(op)), type: "refused" };
   }
 
   function resume() {

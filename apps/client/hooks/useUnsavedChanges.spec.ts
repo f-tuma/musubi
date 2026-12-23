@@ -73,6 +73,26 @@ it("tells what was refused and why, and tries it again", async () => {
   expect(server.seen[0].key).not.toBe(server.seen[1].key);
 });
 
+it("names a refused deletion as one, and deletes only when asked to", async () => {
+  server.next = [refuse(422)];
+  await removeEvent(saved, api);
+  await idle();
+  const { entries: [entry], notice } = useUnsavedChanges();
+  expect(entry).toMatchObject({ drop: { label: "Keep event" }, fields: [], keep: { label: "Delete again" }, title: "Delete “Lunch”" });
+  expect(notice).toBe(`“Lunch” was not deleted. ${entry.reason}`);
+  await entry.keep.act();
+  await idle();
+  expect([server.rows.size, server.writes, useUnsavedChanges().entries]).toEqual([0, 1, []]);
+});
+
+it("keeps the event when its refused deletion is given up", async () => {
+  server.next = [refuse(422)];
+  await removeEvent(saved, api);
+  await idle();
+  await useUnsavedChanges().entries[0].drop.act();
+  expect([shownEvents().map(({ title }) => title), useUnsavedChanges(), server.seen.length]).toEqual([["Lunch"], { entries: [], notice: undefined }, 1]);
+});
+
 it("discards a refused change without sending anything", async () => {
   server.next = [refuse(422)];
   await edit({ title: "Dinner" });

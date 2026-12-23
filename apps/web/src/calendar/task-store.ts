@@ -26,7 +26,7 @@ function createTaskStore(queryClient: QueryClient, userId: string, left: number)
     itemsOf: (data) => (data as { tasks: Task[] } | undefined)?.tasks ?? [],
     name: "task",
     prefix,
-    reason: (error) => (error instanceof Error ? error.message : "The server did not accept this change."),
+    reason: (error, op) => (error instanceof Error ? error.message : `The server did not accept ${op.patch ? "this change" : "the deletion"}.`),
     refresh() {
       void queryClient.invalidateQueries({ queryKey: prefix });
       void queryClient.invalidateQueries({ queryKey: deliveries });

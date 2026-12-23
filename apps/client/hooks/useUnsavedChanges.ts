@@ -28,7 +28,10 @@ export type UnsavedEntry = Readonly<{
   keep: Choice;
   reason: string;
   since: number;
+  /** Names the item; a deletion says that it is one. */
   title: string;
+  /** What did not happen, as one sentence. */
+  notice: string;
 }>;
 
 const isEmpty = (value: unknown) => value === null || value === undefined || value === "";
@@ -73,19 +76,22 @@ type Changes = Readonly<Record<"dismiss" | "insist" | "retry", (op: Op) => unkno
 function entryOf(changes: Changes, item: Item, op: Op, fields: FieldText[], recreate: () => Promise<unknown>): UnsavedEntry {
   const dismiss = () => { changes.dismiss(op); };
   const conflict = op.state === "conflict";
-  let keep: Choice = { act: () => { changes.retry(op); }, label: "Try again" };
+  let keep: Choice = { act: () => { changes.retry(op); }, label: op.patch ? "Try again" : "Delete again" };
   if (conflict) keep = { act: () => { changes.insist(op); }, label: op.patch ? "Use mine" : "Delete anyway" };
   if (op.state === "gone") keep = { act: () => recreate().then(dismiss), label: "Create it again" };
-  const theirs = op.patch ? "Keep theirs" : `Keep ${changes.name}`;
+  let drop = conflict ? "Keep theirs" : "Discard";
+  if (!op.patch) drop = `Keep ${changes.name}`;
+  const reason = reasonOf(op);
   return {
-    drop: { act: dismiss, label: conflict ? theirs : "Discard" },
-    fields, keep, key: `${changes.name}:${op.id}`, reason: reasonOf(op), since: op.since, title: item.title,
+    drop: { act: dismiss, label: drop },
+    fields, title: op.patch ? item.title : `Delete “${item.title}”`, keep, key: `${changes.name}:${op.id}`,
+    notice: `“${item.title}” was not ${op.patch ? "saved" : "deleted"}. ${reason}`, reason, since: op.since,
   };
 }
 
 /** One sentence for everything that is not saved, or nothing. */
 function noticeOf(entries: readonly UnsavedEntry[], waiting: number) {
-  if (entries.length === 1) return `“${entries[0].title}” was not saved. ${entries[0].reason}`;
+  if (entries.length === 1) return entries[0].notice;
   if (entries.length) return `${changeCount(entries.length)} were not saved.`;
   return waiting ? `Waiting for the server. ${changeCount(waiting)} not saved yet.` : undefined;
 }
