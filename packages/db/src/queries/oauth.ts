@@ -350,3 +350,12 @@ export async function providerAccountHasGrant(provider: string, accountID: strin
     .limit(1);
   return Boolean(row);
 }
+
+/** Whether any row on this server, with or without tokens, is linked to this provider account. */
+export async function providerAccountLinked(provider: string, accountID: string) {
+  const [row] = await db.select({ id: account.id })
+    .from(account)
+    .where(and(eq(account.providerId, provider), eq(account.accountId, accountID)))
+    .limit(1);
+  return Boolean(row);
+}

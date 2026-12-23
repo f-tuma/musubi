@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { databaseLocks } from "./database_locks.fixture";
 import { ORIGIN, checks, setUp } from "./social_account.fixture";
+import { watchWithdrawals } from "./provider_withdrawal.fixture";
 
 // What the previous user of an unconfirmed account does while its address is
 // being proved. The database's own locks put the requests in order, so every
@@ -126,6 +127,27 @@ async function main() {
         assert.equal(await sessions(account.id), 1);
       });
     }
+    await check("a Google account linked across a confirmation is deleted again and its grant given back", async () => {
+      const seen = await watchWithdrawals(server);
+      try {
+        const account = await squat();
+        const subject = randomUUID();
+        seen.begin(subject);
+        const begun = await start("/link-social", "google", { errorCallbackURL: `${ORIGIN}/failed?error=oauth` }, account.token);
+        const landed = new URL(await overtake(account.id, await confirmation(account.email),
+          () => server.comeBack("google", idToken("google", { email: account.email, email_verified: true }, subject), begun)));
+        assert.deepEqual(landed.searchParams.getAll("error"), ["oauth", "SIGN_IN_AGAIN"]);
+        assert.deepEqual(await linked(account.id), ["credential"]);
+        // The grant Google had just issued, withdrawn after its row was deleted
+        // again. The Microsoft account the proof removed reports too, and has
+        // nothing to withdraw.
+        const { outcome, reason } = await seen.next("provider_access.withdrawal", ({ provider }) => provider === "google");
+        assert.deepEqual([outcome, reason], ["withdrawn", "accounts_removed"]);
+        assert.deepEqual(seen.revoked, [{ token: "refresh", rowsLeft: 0 }]);
+      } finally {
+        seen.stop();
+      }
+    });
     await check("a proof on an instance whose clock is ahead does not refuse later sign-ins", async () => {
       const account = await squat();
       const prove = await confirmation(account.email);

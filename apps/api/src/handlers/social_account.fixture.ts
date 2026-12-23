@@ -189,12 +189,21 @@ export function assertRefused(location: string) {
 /** Runs every check, reports each, and fails at the end if any did. */
 export function checks() {
   let failures = 0;
+  // A check that waits for something nothing will ever do leaves Node with no
+  // work, and it would end with code 0 without running the checks after it.
+  let finished = false;
+  process.on("exit", (code) => {
+    if (code !== 0 || finished) return;
+    console.error("FAIL the test ended before its last check: one of them waited for something that never happened");
+    process.exitCode = 1;
+  });
   return {
     async check(label: string, run: () => Promise<void>) {
       try { await run(); console.log(`ok   ${label}`); }
       catch (error) { failures += 1; console.log(`FAIL ${label}: ${(error as Error).message.split("\n").slice(0, 6).join(" | ")}`); }
     },
     finish(name: string) {
+      finished = true;
       if (failures) throw new Error(`${failures} ${name} check(s) failed`);
       console.log(`${name} integration: OK`);
     },

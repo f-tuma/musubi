@@ -4,6 +4,7 @@ import { verifyJWT } from "better-auth/crypto";
 import { forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, isAwaitingConversion, noteSecondSignUp, proveUserAddress } from "@musubi/db";
 import { getUnconfirmedAccountHtml, sendEmail } from "@musubi/emails";
 import { ACCOUNT_NOT_READY, refuseUnfinished } from "./unfinished-account";
+import { accountDeletionObserver } from "./provider-access-observer";
 import { VERIFIED_LANDING } from "./verified_landing";
 
 /** How long every emailed confirmation link stays valid. */
@@ -169,7 +170,19 @@ async function proveBeforeReset(ctx: HookContext, password: unknown) {
     : ctx.request && begun.get(ctx.request)?.resetUserId;
   if (!userId) throw new APIError("INTERNAL_SERVER_ERROR", { message: "The password was not changed. Request a new reset." });
   refuseUnfinished(await isAwaitingConversion(userId));
-  await proveUserAddress(userId, EMAIL_LINK_SECONDS, { clearPassword: true });
+  await proveAndWithdraw(userId, { clearPassword: true });
+}
+
+/**
+ * Proves the address and, for the provider accounts the proof deleted, has
+ * Musubi's access withdrawn at the provider: whoever connected them may not be
+ * the mailbox's holder, and Musubi must not keep a grant it no longer shows.
+ * The withdrawal starts after the proof has committed and is not waited for.
+ */
+async function proveAndWithdraw(userId: string, options?: { clearPassword: boolean }) {
+  const result = await proveUserAddress(userId, EMAIL_LINK_SECONDS, options);
+  if (result.removedAccounts.length) accountDeletionObserver()?.removed(result.removedAccounts);
+  return result;
 }
 
 /**
@@ -186,7 +199,12 @@ export const guardAccounts = {
     before: (account, ctx) => proveBeforeReset(ctx, account.password),
     after: async (account, ctx) => {
       if (account.providerId === "credential") return;
-      await refuseIfProvedMeanwhile(account.userId, ctx, ({ context }) => context.internalAdapter.deleteAccount(account.id));
+      await refuseIfProvedMeanwhile(account.userId, ctx, async ({ context }) => {
+        await context.internalAdapter.deleteAccount(account.id);
+        // The provider has just issued this grant to an account that is being
+        // refused; Musubi gives it back rather than leave it behind.
+        accountDeletionObserver()?.removed([account]);
+      });
     },
   },
   update: { before: (changes, ctx) => proveBeforeReset(ctx, changes.password) },
@@ -221,7 +239,7 @@ async function noticeSecondSignUp(ctx: GenericEndpointContext, returned: unknown
 /** The person holds the mailbox: they followed its link, or used its code. */
 export async function addressProved(user: { id: string }, request?: Request) {
   refuseUnfinished(await isAwaitingConversion(user.id));
-  const { passwordEnded } = await proveUserAddress(user.id, EMAIL_LINK_SECONDS);
+  const { passwordEnded } = await proveAndWithdraw(user.id);
   const notes = request && begun.get(request);
   if (notes) notes.passwordEnded = passwordEnded;
 }
