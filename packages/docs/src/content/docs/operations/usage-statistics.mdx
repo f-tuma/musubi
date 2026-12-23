@@ -16,8 +16,9 @@ Both read one list, `apps/api/src/usage_numbers.ts`; the queries are in
 - **Days and weeks are UTC.** A week runs from Monday to Sunday. Both are
   counted 5 seconds after midnight UTC.
 - **One period per number.** A number goes out for the day or for the week,
-  never for both and never for the last so many days. [Small groups](#small-groups)
-  says why.
+  never for the last so many days. Only active people have both, because a week
+  counts everybody once and is not the sum of its days.
+  [Small groups](#small-groups) says why.
 - **Only totals.** No ID, email, name, title, calendar name or address is sent.
 
 ## The numbers
@@ -39,6 +40,7 @@ Every name starts with `musubi_usage_`. The cost is the number of the
 | `shared_calendars` `members`: `2`, `3-5`, `6+` | Day | Calendars with at least two members | Couples, families or teams? | `calendar_members` | 2 |
 | `connected_people` `provider` | Day | People with an enabled calendar of the provider | Which provider matters? | `external_calendars` | 2 |
 | `reconnect_people` `provider` | Day | Those of them who have to sign in to the provider again | How many connections are broken? | `account` | 2 |
+| `active_people_week` | Week | People seen in the week. Somebody seen on several days counts once | How many people use Musubi at all? | `session.updated_at` | 9 |
 | `new_people` | Week | Accounts created in the week | Does anybody find us? | `user.created_at` | 7 |
 | `joined_people` `joined_weeks_ago`: `1`, `4`, `12`; `seen`: `yes`, `no` | Week | People who joined in the week that many weeks earlier, and whether they were seen in this week and at least a day after joining | Do new people come back, and do they stay? | `user.created_at`, sessions | 5 |
 | `feature_people` `feature`: `events`, `tasks`, `rsvp`, `reminders` | Week | People who created an event in Musubi, changed a task, answered an invitation or set an event reminder | Which feature to build on? | `events`, `task_mutations`, `event_users`, `event_reminders` | 6 |
@@ -50,9 +52,10 @@ What they cannot say:
 - **The last request can be recorded up to an hour late**
   (`session.updateAge`). Somebody recorded just before midnight whose only
   requests on the new day fall within that hour is missed for the new day.
-- **Signing out deletes the session**, so that person is not counted as seen.
-- **There is no weekly or 30-day active number.** Weekly would be a second
-  window of the same people, and a session disappears after 7 days without use.
+- **Signing out deletes the session**, so that person is not counted as seen. A
+  week can therefore be lower than one of its days.
+- **There is no 30-day active number**, because a session disappears after 7
+  days without use.
 - `joined_people` follows each joining week 1, 4 and 12 weeks later, not on
   day 1, 7 or 30.
 - Members from other servers count toward the size of a calendar.
@@ -106,7 +109,7 @@ What they cannot say:
 | `people` | Day | The two *active* numbers were not counted: the API was not running at midnight, or the count failed. Sessions can say who was seen only right after the day |
 | `content` | Day | The count failed. Every other number of the day is missing too |
 | `sync` | Day | The API started during the day, or the count failed |
-| `week_people` | Week | `joined_people` and `feature_people` were not counted, for the same reasons as `people` |
+| `week_people` | Week | `active_people_week`, `joined_people` and `feature_people` were not counted, for the same reasons as `people` |
 | `week_content` | Week | The count failed. Every number of the week is missing |
 
 The day or week stays empty and is never replaced by zero or counted again. With
@@ -141,8 +144,24 @@ does not give back one that was left out:
 - **`reconnect_people` is left out** also when all but 1 to 4 of the connected
   people have a broken connection.
 
+**The week's active people** cannot be added or subtracted, but they give bounds.
+They are at most the sum of the days, and at least the sum of the separate groups
+seen in that week: new people and those who joined 1, 4 and 12 weeks earlier.
+
+- `active_people_week` is left out when it reaches such a bound and so settles a
+  missing number. For example, the days that are sent add up to 42, one day is
+  missing and the week is 46: that day had 4.
+- It is also left out one person before that. Otherwise its absence would say
+  that the bound was reached.
+- When the API restarted during the week it no longer knows the size of every
+  day. It then uses how many people were last seen on each day, and leaves the
+  week out up to three people before the bound.
+- In most weeks people come on several days, so the week is far below the sum
+  and is sent, also when a day is missing.
+
 `usage_privacy.integration.test.ts` plays 60 days and tries to work out every
-missing value this way.
+missing value by sums, differences and these bounds. `usage_day.test.ts` tries
+every small week, with and without a restart.
 
 What this does not hide:
 
@@ -150,6 +169,8 @@ What this does not hide:
   to protect one that does.
 - Two totals that are both sent can differ by one: when `connected_people` goes
   from 10 to 11, somebody connected.
+- Somebody who also knows the exact number of accounts can narrow a missing
+  number further when nearly all of them were seen in the week.
 - A small server will see many empty charts.
 - The limit covers the `musubi_usage_` numbers on this page. The
   [other Prometheus metrics](/docs/operations/observability/) are exact, and are
@@ -175,8 +196,9 @@ PostgreSQL 17 with 128 MB of shared buffers, on a busy machine.
 | 6 | Features | 0.8–1.1 s |
 | 7 | New people and hours | 0.6–0.7 s |
 | 8 | Planned events | 0.08–0.10 s |
+| 9 | Seen in the week | 0.02–0.03 s |
 
-A day (1 to 4) takes 0.3 to 1.3 seconds and a week (5 to 8) 1.5 to 1.9 seconds,
+A day (1 to 4) takes 0.1 to 1.3 seconds and a week (5 to 9) 0.4 to 2.3 seconds,
 each once, on its own connection and in one read-only snapshot. Each query stops
 after 30 seconds. The larger ones read `events` from start to end; no index
 exists only for these numbers.
@@ -190,7 +212,8 @@ and save the settings under **Views**.
 Rustrak divides a shorter window into steps of less than a day. A 14-day chart
 is then separate dots, and 30-day bars are too thin to see. In the 90-day
 window one step is one day. Weekly numbers are single dots a week apart, about
-12 of them.
+12 of them, and a missing week is a gap. **Bars** show them too, but only
+without a group: grouped bars are too thin to see.
 </Aside>
 
 A sample carries the moment it was counted, so **a day appears under the next
@@ -199,6 +222,7 @@ date**: Monday's numbers are on Tuesday, and a week's are on the next Monday.
 | Chart | Settings |
 |---|---|
 | Active people | `active_people`, average |
+| Active people per week | `active_people_week`, average, area or bars |
 | Phone and web | `active_people_by_client`, average, group by `client` |
 | Returning people | `joined_people`, average, filter `joined_weeks_ago:4`, group by `seen` |
 | Shared calendars by size | `shared_calendars`, average, group by `members` |
@@ -206,7 +230,7 @@ date**: Monday's numbers are on Tuesday, and a week's are on the next Monday.
 | Where events come from | `new_events`, sum, group by `origin` |
 | Failed syncs | `sync_runs`, sum, filter `outcome:failed`, group by `provider` |
 | Busiest hours | `created_events_by_hour`, average, group by `hour`; read the table under the chart |
-| Missing days | `snapshot_complete`, minimum, group by `part` |
+| Missing days | `snapshot_complete`, minimum, filter one `part`, such as `part:people` |
 
 Use *average* for numbers of people: adding days together would count the same
 person again. *Sum* fits `new_people`, `new_events`, `new_tasks`, the hours and
@@ -215,7 +239,8 @@ check `snapshot_complete`.
 
 Rustrak cannot:
 
-- draw more than five series in one chart. The table below it lists all 24
+- draw more than five series in one chart, or let you choose them: it takes those
+  with the most samples, for hours often the empty night. The table below it lists all 24
   hours, but averages only the weeks in which the hour was not left out;
 - draw hours or weekdays along the axis, or a map of hours by weekdays;
 - divide one number by another, such as `yes` by all of `joined_people`;
