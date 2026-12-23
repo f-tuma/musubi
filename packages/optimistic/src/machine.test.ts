@@ -1,0 +1,449 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { emptyState, reduce, unsaved, view, type Document, type Event, type Fields, type OpState, type Request, type State } from "./machine";
+
+/** Drives the machine and keeps what it asked to send. */
+function world(fields: Fields = { color: "red", place: "Brno", title: "old" }) {
+  let state: State = emptyState;
+  let clock = 0;
+  let keys = 0;
+  const sent: Request[] = [];
+  const wakes: number[] = [];
+  const ports = { key: () => `k${++keys}`, now: () => ++clock };
+  const self = {
+    does(event: Event) {
+      const step = reduce(state, event, ports);
+      assert.equal(step.rejected, null);
+      state = step.state;
+      for (const effect of step.effects) {
+        if (effect.type === "send") sent.push(effect.request);
+        else wakes.push(effect.at);
+      }
+      return self;
+    },
+    edit: (patch: Fields) => self.does({ entity: "e", patch, type: "edit" }),
+    observed: (rev: number, value: Fields | null) => self.does({ document: { fields: value, rev }, entity: "e", type: "observed" }),
+    ops: () => state.ops.map(({ patch, state: at }) => [at, patch]),
+    ports,
+    remove: () => self.does({ entity: "e", type: "remove" }),
+    sees: (held?: Document) => view(state, "e", held)?.fields,
+    sent,
+    get state() { return state; },
+    wakes,
+  };
+  return self.observed(1, fields);
+}
+
+const server = { color: "red", place: "Brno", title: "old" };
+
+/** One change in each state, reached only through events. */
+const reach: Record<OpState, () => ReturnType<typeof world>> = {
+  accepted: () => world().edit({ title: "mine" }).does({ key: "k1", rev: 2, type: "accepted" }),
+  conflict: () => world().edit({ title: "mine" }).does({ current: { fields: { ...server, title: "theirs" }, rev: 2 }, key: "k1", type: "conflicted" }),
+  gone: () => world().edit({ title: "mine" }).does({ current: { fields: null, rev: 2 }, key: "k1", type: "conflicted" }),
+  queued: () => {
+    const paused = world();
+    paused.does({ document: { fields: server, rev: 1 }, entity: "other", type: "observed" })
+      .does({ entity: "other", patch: { title: "x" }, type: "edit" })
+      .does({ key: "k1", retryAt: 99, type: "lost" })
+      .does({ entity: "e", patch: { title: "mine" }, type: "edit" });
+    return paused;
+  },
+  refused: () => world().edit({ title: "mine" }).does({ key: "k1", reason: "too-long", type: "refused" }),
+  sending: () => world().edit({ title: "mine" }),
+  unanswered: () => world().edit({ title: "mine" }).does({ key: "k1", type: "lost" }).does({ key: "k1", type: "lost" }),
+};
+
+const about: Record<"accepted" | "conflicted" | "dismiss" | "insist" | "lost" | "refused" | "retry", (id: string, key: string) => Event> = {
+  accepted: (_, key) => ({ key, rev: 2, type: "accepted" }),
+  conflicted: (_, key) => ({ current: { fields: { ...server, title: "theirs" }, rev: 3 }, key, type: "conflicted" }),
+  dismiss: id => ({ id, type: "dismiss" }),
+  insist: id => ({ id, type: "insist" }),
+  lost: (_, key) => ({ key, type: "lost" }),
+  refused: (_, key) => ({ key, reason: "no", type: "refused" }),
+  retry: id => ({ id, type: "retry" }),
+};
+
+/** The whole table. A pair that is not here must be refused. */
+const listed: Record<string, OpState | "left"> = {
+  "conflict dismiss": "left",
+  "conflict insist": "sending",
+  "gone dismiss": "left",
+  "refused dismiss": "left",
+  "refused retry": "left",
+  "sending accepted": "accepted",
+  "sending conflicted": "conflict",
+  "sending lost": "sending",
+  "sending refused": "refused",
+};
+
+test("every pair of state and event that is not listed is refused and changes nothing", () => {
+  const seen = new Set<string>();
+  for (const [name, build] of Object.entries(reach)) {
+    for (const [type, event] of Object.entries(about)) {
+      const { ports, state } = build();
+      const op = state.ops.find(item => item.entity === "e")!;
+      assert.equal(op.state, name);
+      const pair = `${name} ${type}`;
+      const step = reduce(state, event(op.id, op.key), ports);
+      if (!(pair in listed)) {
+        assert.ok(step.rejected, pair);
+        assert.equal(step.state, state, pair);
+        assert.deepEqual(step.effects, [], pair);
+        continue;
+      }
+      seen.add(pair);
+      assert.equal(step.rejected, null, pair);
+      assert.equal(step.state.ops.find(item => item.id === op.id)?.state ?? "left", listed[pair], pair);
+    }
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(listed).sort());
+});
+
+test("events about nothing are refused", () => {
+  const { ports, state } = world();
+  for (const event of Object.values(about)) assert.ok(reduce(state, event("nobody", "nobody"), ports).rejected);
+  assert.ok(reduce(state, { entity: "unknown", patch: { title: "x" }, type: "edit" }, ports).rejected);
+  assert.ok(reduce(state, { entity: "unknown", type: "remove" }, ports).rejected);
+  const deleted = world().remove();
+  assert.ok(reduce(deleted.state, { entity: "e", patch: { title: "x" }, type: "edit" }, ports).rejected);
+  assert.ok(reduce(deleted.state, { entity: "e", type: "remove" }, ports).rejected);
+});
+
+test("a change is seen and sent at once, with the revision it was made on", () => {
+  const it = world().edit({ title: "mine" });
+  assert.deepEqual(it.sees(), { ...server, title: "mine" });
+  assert.deepEqual(it.sent, [{ baseRev: 1, entity: "e", key: "k1", patch: { title: "mine" } }]);
+});
+
+test("setting the value that is already there sends nothing", () => {
+  const it = world().edit({ title: "old" });
+  assert.deepEqual([it.sent, it.ops()], [[], []]);
+});
+
+test("a saved change stays until a document of its revision takes its place", () => {
+  const it = world().edit({ title: "mine" }).does({ key: "k1", rev: 3, type: "accepted" });
+  assert.deepEqual(unsaved(it.state), []);
+  // An older document that arrives late does not bring the old value back.
+  assert.equal(it.observed(2, { ...server, color: "blue" }).sees()!.title, "mine");
+  assert.equal(it.sees({ fields: server, rev: 2 })!.title, "mine");
+  // The hand-over: the caller's newer document replaces the change in one call.
+  assert.equal(it.sees({ fields: { ...server, title: "server's mine" }, rev: 3 })!.title, "server's mine");
+  assert.deepEqual(it.observed(3, { ...server, title: "mine" }).ops(), []);
+  assert.equal(it.sees({ fields: server, rev: 2 })!.title, "mine");
+});
+
+test("a document that comes before the answer, twice, or late changes nothing for the person", () => {
+  const saved = { ...server, title: "mine" };
+  const it = world().edit({ title: "mine" }).observed(2, saved).observed(2, saved).observed(1, server);
+  assert.deepEqual(it.sees(), saved);
+  assert.deepEqual(it.does({ key: "k1", rev: 2, type: "accepted" }).ops(), []);
+  assert.deepEqual(it.sees(), saved);
+});
+
+test("a lost answer is asked for once more with the same key, then waits", () => {
+  const it = world().edit({ title: "mine" }).does({ key: "k1", type: "lost" });
+  assert.equal(it.sent.length, 2);
+  it.does({ key: "k1", type: "lost" });
+  assert.equal(it.sent.length, 2);
+  assert.equal(it.sees()!.title, "mine");
+  assert.equal(unsaved(it.state).length, 1);
+  it.does({ type: "resume" });
+  assert.equal(it.sent.length, 3);
+  for (const request of it.sent) assert.deepEqual(request, it.sent[0]);
+});
+
+test("a change whose answer was lost is never altered, and one request is open at a time", () => {
+  const it = world().edit({ title: "a" }).does({ key: "k1", retryAt: 9, type: "lost" }).edit({ title: "b" });
+  assert.deepEqual(it.does({ type: "resume" }).sent.map(({ key, patch }) => [key, patch]), [["k1", { title: "a" }], ["k1", { title: "a" }]]);
+  it.does({ key: "k1", type: "lost" });
+  assert.deepEqual([it.sent.length, it.sees()!.title], [2, "b"]);
+});
+
+test("a server that asks for time stops every change, not only one", () => {
+  const it = world().edit({ title: "mine" }).does({ key: "k1", retryAt: 50, type: "lost" });
+  it.does({ document: { fields: server, rev: 1 }, entity: "f", type: "observed" }).does({ entity: "f", patch: { title: "two" }, type: "edit" });
+  assert.deepEqual([it.sent.length, it.wakes], [1, [50]]);
+  it.does({ type: "resume" });
+  assert.deepEqual(it.sent.map(request => request.key), ["k1", "k1", "k2"]);
+});
+
+test("edits made while one is on its way join into one that follows it", () => {
+  const it = world().edit({ title: "a" }).edit({ title: "b" }).edit({ color: "blue" });
+  assert.equal(it.sent.length, 1);
+  it.does({ key: "k1", rev: 2, type: "accepted" });
+  assert.deepEqual(it.sent[1], { baseRev: 2, entity: "e", key: "k2", patch: { color: "blue", title: "b" } });
+});
+
+test("an unsent edit that is put back is no longer a change", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue" }).edit({ color: "red" });
+  assert.equal(it.does({ key: "k1", rev: 2, type: "accepted" }).sent.length, 1);
+});
+
+test("someone else's change of another field is kept and mine is sent again", () => {
+  const it = world().edit({ title: "mine" }).does({ current: { fields: { ...server, color: "blue" }, rev: 5 }, key: "k1", type: "conflicted" });
+  assert.deepEqual(it.sees(), { ...server, color: "blue", title: "mine" });
+  assert.deepEqual(it.sent[1], { baseRev: 5, entity: "e", key: "k2", patch: { title: "mine" } });
+});
+
+test("the same field changed on both sides is shown as theirs and asked about", () => {
+  const it = reach.conflict();
+  assert.equal(it.sees()!.title, "theirs");
+  assert.deepEqual(it.ops(), [["conflict", { title: "mine" }]]);
+  it.does({ id: "k1", type: "insist" });
+  assert.equal(it.sees()!.title, "mine");
+  assert.deepEqual(it.sent[1], { baseRev: 2, entity: "e", key: "k2", patch: { title: "mine" } });
+});
+
+test("after three rebases the person is asked", () => {
+  const it = world().edit({ title: "mine" });
+  for (let turn = 1; turn <= 4; turn++) {
+    it.does({ current: { fields: { ...server, color: `c${turn}` }, rev: turn + 1 }, key: `k${turn}`, type: "conflicted" });
+  }
+  assert.deepEqual([it.sent.length, it.ops()], [4, [["conflict", { title: "mine" }]]]);
+});
+
+test("a conflict that already holds my value means it was saved", () => {
+  const it = world().edit({ title: "mine" }).does({ current: { fields: { ...server, title: "mine" }, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([it.ops(), it.sees()!.title], [[], "mine"]);
+  const deleted = world().remove().does({ current: { fields: null, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([deleted.ops(), deleted.sees()], [[], null]);
+});
+
+test("refusing the first of three changes keeps the others", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue" }).edit({ title: "b" });
+  it.does({ key: "k1", reason: "too-long", type: "refused" });
+  // The later title was typed over the refused one, so they are one draft.
+  assert.deepEqual(it.ops(), [["refused", { title: "b" }], ["sending", { color: "blue" }]]);
+  assert.deepEqual(it.sees(), { ...server, color: "blue" });
+  assert.equal(it.state.ops[0]!.reason, "too-long");
+  assert.deepEqual(it.sent[1], { baseRev: 1, entity: "e", key: "k2", patch: { color: "blue" } });
+});
+
+test("a later edit joins a draft without touching the draft's other fields", () => {
+  const it = world().edit({ color: "blue", title: "a" }).edit({ title: "b" }).does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(it.ops(), [["refused", { color: "blue", title: "b" }]]);
+});
+
+test("typing a field again replaces its draft and leaves the draft's other fields", () => {
+  const it = world().edit({ color: "blue", title: "a" }).does({ key: "k1", reason: "no", type: "refused" }).edit({ title: "b" });
+  assert.deepEqual(it.ops(), [["refused", { color: "blue" }], ["sending", { title: "b" }]]);
+});
+
+test("a queued change notices what changed under it before it is sent", () => {
+  const it = world().edit({ title: "mine" }).edit({ color: "blue" });
+  it.does({ current: { fields: { ...server, color: "green" }, rev: 4 }, key: "k1", type: "conflicted" });
+  it.does({ key: "k3", rev: 5, type: "accepted" });
+  assert.deepEqual(it.ops(), [["accepted", { title: "mine" }], ["conflict", { color: "blue" }]]);
+  assert.deepEqual(it.sees(), { ...server, color: "green", title: "mine" });
+});
+
+test("deleting hides at once and comes back when it is refused", () => {
+  const it = world().remove();
+  assert.equal(it.sees(), null);
+  assert.deepEqual(it.sent, [{ baseRev: 1, entity: "e", key: "k1", patch: null }]);
+  it.does({ key: "k1", reason: "forbidden", type: "refused" });
+  assert.deepEqual(it.sees(), server);
+});
+
+test("deleting something that someone just changed asks first", () => {
+  const it = world().remove().does({ current: { fields: { ...server, title: "theirs" }, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([it.ops(), it.sees()!.title], [[["conflict", null]], "theirs"]);
+  assert.equal(it.does({ id: "k1", type: "insist" }).sees(), null);
+  // A new revision with the same content is not a change to ask about.
+  const touched = world().remove().does({ current: { fields: server, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([touched.sent.length, touched.sees()], [2, null]);
+});
+
+test("deleting asks first when an unsent edit covered someone else's newer value", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue" }).observed(2, { ...server, color: "green", title: "a" }).remove();
+  assert.deepEqual(it.does({ key: "k1", rev: 2, type: "accepted" }).ops(), [["conflict", null], ["conflict", { color: "blue" }]]);
+  assert.equal(it.sees()!.color, "green");
+});
+
+test("deleting replaces unsent edits, and a refused edit before it is not asked about", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue" }).remove();
+  assert.deepEqual(it.ops(), [["sending", { title: "a" }], ["queued", null]]);
+  it.does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(it.ops(), [["sending", null]]);
+  assert.equal(it.does({ key: "k3", rev: 2, type: "accepted" }).sees(), null);
+  assert.deepEqual(it.observed(2, null).ops(), []);
+  assert.equal(it.sees({ fields: server, rev: 1 }), null);
+});
+
+test("a refused delete gives back the unsent edits it replaced, and they are sent", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue" }).remove().does({ key: "k1", rev: 2, type: "accepted" });
+  it.does({ key: "k3", reason: "forbidden", type: "refused" });
+  assert.deepEqual(it.sees(), { ...server, color: "blue", title: "a" });
+  assert.deepEqual(it.sent.at(-1), { baseRev: 2, entity: "e", key: "k2", patch: { color: "blue" } });
+  assert.deepEqual(it.ops().filter(([at]) => at !== "accepted"), [["refused", null], ["sending", { color: "blue" }]]);
+});
+
+test("a delete that meets someone else's change gives the edits back too", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue" }).remove().does({ key: "k1", rev: 2, type: "accepted" });
+  it.does({ current: { fields: { ...server, place: "Praha", title: "a" }, rev: 3 }, key: "k3", type: "conflicted" });
+  assert.deepEqual(it.sees(), { color: "blue", place: "Praha", title: "a" });
+  assert.deepEqual(it.sent.at(-1), { baseRev: 3, entity: "e", key: "k2", patch: { color: "blue" } });
+  // "Delete anyway" while the edit is on its way deletes after it, unasked.
+  it.does({ id: "k3", type: "insist" }).does({ key: "k2", rev: 4, type: "accepted" });
+  assert.equal(it.sees(), null);
+  assert.deepEqual([it.sent.at(-1)!.baseRev, it.sent.at(-1)!.patch], [4, null]);
+});
+
+test("a refused edit that a delete replaced comes back as a draft with what was typed over it", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue", title: "b" }).remove();
+  it.does({ key: "k1", reason: "too-long", type: "refused" }).does({ key: "k3", reason: "forbidden", type: "refused" });
+  assert.deepEqual(it.ops(), [["refused", null], ["refused", { title: "b" }], ["sending", { color: "blue" }]]);
+  assert.equal(it.state.ops[1]!.reason, "too-long");
+  assert.deepEqual(it.sees(), { ...server, color: "blue" });
+});
+
+test("a draft is replaced by a delete, and comes back when that is refused", () => {
+  const it = reach.refused().remove();
+  assert.deepEqual(it.ops(), [["sending", null]]);
+  it.does({ key: "k2", reason: "forbidden", type: "refused" });
+  assert.deepEqual(it.ops(), [["refused", null], ["refused", { title: "mine" }]]);
+});
+
+test("a refused change is tried again as a new one", () => {
+  const it = reach.refused().does({ id: "k1", type: "retry" });
+  assert.deepEqual(it.ops(), [["sending", { title: "mine" }]]);
+  assert.deepEqual(it.sent[1], { baseRev: 1, entity: "e", key: "k2", patch: { title: "mine" } });
+  const removal = world().remove().does({ key: "k1", reason: "no", type: "refused" }).does({ id: "k1", type: "retry" });
+  assert.deepEqual([removal.sees(), removal.sent[1]!.key], [null, "k2"]);
+});
+
+test("trying again after someone deleted the entity keeps an edit, and has nothing left to delete", () => {
+  const it = reach.refused().observed(2, null).does({ id: "k1", type: "retry" });
+  assert.deepEqual([it.ops(), it.sent.length], [[["gone", { title: "mine" }]], 1]);
+  const removal = world().remove().does({ key: "k1", reason: "no", type: "refused" }).observed(2, null);
+  assert.deepEqual(removal.does({ id: "k1", type: "retry" }).ops(), []);
+});
+
+test("a queued change to the value that someone else has just set is not a conflict", () => {
+  const it = world().edit({ title: "mine" }).edit({ color: "blue" });
+  it.does({ current: { fields: { ...server, color: "blue" }, rev: 4 }, key: "k1", type: "conflicted" });
+  it.does({ key: "k3", rev: 5, type: "accepted" });
+  assert.deepEqual(it.sent.at(-1), { baseRev: 5, entity: "e", key: "k2", patch: { color: "blue" } });
+});
+
+test("a document of the same revision replaces the one before it", () => {
+  assert.equal(world().observed(1, { ...server, title: "normalized" }).sees()!.title, "normalized");
+});
+
+test("a copy of the revision that was deleted does not bring it back", () => {
+  const it = world().observed(1, null).observed(1, server);
+  assert.deepEqual([it.sees(), view(it.state, "e", { fields: server, rev: 1 })!.fields], [null, null]);
+  assert.equal(it.observed(2, server).sees()!.title, server.title);
+});
+
+test("a document is forgotten only when no change stands on it", () => {
+  const it = world().edit({ title: "mine" });
+  assert.ok(reduce(it.state, { entity: "e", type: "forget" }, it.ports).rejected);
+  it.does({ key: "k1", rev: 2, type: "accepted" }).observed(2, { ...server, title: "mine" }).does({ entity: "e", type: "forget" });
+  assert.deepEqual(it.state.documents, {});
+});
+
+test("editing something that was deleted keeps the draft", () => {
+  const it = reach.gone();
+  assert.deepEqual([it.ops(), it.sees()], [[["gone", { title: "mine" }]], null]);
+});
+
+/** A new entity on its way to the server as `k1`. */
+function making(fields: Fields = { place: null, title: "new" }) {
+  const made = world();
+  made.sent.length = 0;
+  const self = {
+    ...made,
+    edit: (patch: Fields) => (made.does({ entity: "n", patch, type: "edit" }), self),
+    get all() { return made.state; },
+    get drafts() { return made.state.ops.map(({ patch, state }) => [state, patch]); },
+    does: (event: Event) => (made.does(event), self),
+    remove: () => (made.does({ entity: "n", type: "remove" }), self),
+    get sees() { return view(made.state, "n")?.fields; },
+  };
+  return self.does({ entity: "n", fields, type: "create" });
+}
+const pausedMaking = () => making().does({ key: "k1", retryAt: 9, type: "lost" });
+const noAnswer = { key: "k1", type: "lost" } as const;
+
+test("something new is shown at once and sent whole on revision 0", () => {
+  const made = making();
+  assert.deepEqual(made.sees, { place: null, title: "new" });
+  assert.deepEqual(made.sent, [{ baseRev: 0, entity: "n", key: "k1", patch: { place: null, title: "new" } }]);
+  assert.equal(unsaved(made.all).length, 1);
+});
+
+test("an entity is made once", () => {
+  const made = making();
+  assert.equal(reduce(made.all, { entity: "n", fields: {}, type: "create" }, made.ports).rejected, "create: it exists already");
+});
+
+test("an edit of something new goes on top of what was saved", () => {
+  const made = making().edit({ title: "newer" });
+  assert.equal(made.sent.length, 1);
+  made.does({ key: "k1", rev: 1, type: "accepted" });
+  assert.deepEqual(made.sees, { place: null, title: "newer" });
+  assert.deepEqual(made.sent[1], { baseRev: 1, entity: "n", key: "k2", patch: { title: "newer" } });
+});
+
+test("edits before the first attempt are sent with it", () => {
+  const made = world().edit({ title: "x" }).does({ key: "k1", retryAt: 9, type: "lost" });
+  made.does({ entity: "n", fields: { place: null, title: "new" }, type: "create" })
+    .does({ entity: "n", patch: { place: "Brno", title: "newer" }, type: "edit" })
+    .does({ entity: "n", patch: { place: null }, type: "edit" })
+    .does({ type: "resume" });
+  assert.deepEqual(made.sent.at(-1), { baseRev: 0, entity: "n", key: "k2", patch: { place: null, title: "newer" } });
+});
+
+test("something new that was never sent is deleted without a word to the server", () => {
+  const made = world().edit({ title: "x" }).does({ key: "k1", retryAt: 9, type: "lost" });
+  made.does({ entity: "n", fields: { title: "new" }, type: "create" }).does({ entity: "n", type: "remove" });
+  assert.equal(view(made.state, "n")?.fields, null);
+  assert.deepEqual(made.state.ops.map(op => op.entity), ["e"]);
+});
+
+test("something new that may have been saved is deleted once that is known", () => {
+  const made = pausedMaking().remove();
+  assert.equal(made.sees, null);
+  made.does({ type: "resume" }).does({ key: "k1", rev: 1, type: "accepted" });
+  assert.deepEqual(made.sent.at(-1), { baseRev: 1, entity: "n", key: "k2", patch: null });
+});
+
+test("a delete of something new that is refused leaves nothing", () => {
+  const made = making().remove().does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual([made.sees, made.drafts, made.sent.length], [null, [], 1]);
+});
+
+test("a repeat has the same key and the same content", () => {
+  const made = making().edit({ title: "newer" }).does(noAnswer);
+  assert.deepEqual(made.sent[1], made.sent[0]);
+});
+
+test("a refused one is kept whole, with the edits made since, and can be tried again", () => {
+  const made = making().edit({ colour: "red", title: "newer" }).does({ key: "k1", reason: "no", type: "refused" });
+  assert.equal(made.sees, null);
+  assert.deepEqual(made.drafts, [["refused", { colour: "red", place: null, title: "newer" }]]);
+  made.does({ id: "k1", type: "retry" });
+  assert.deepEqual(made.sees, { colour: "red", place: null, title: "newer" });
+  assert.deepEqual(made.sent[1], { baseRev: 0, entity: "n", key: "k3", patch: { colour: "red", place: null, title: "newer" } });
+});
+
+test("a refused one that turns out to exist is edited by trying again", () => {
+  const made = making().does({ key: "k1", reason: "no", type: "refused" })
+    .does({ document: { fields: { place: "Brno", title: "new" }, rev: 1 }, entity: "n", type: "observed" })
+    .does({ id: "k1", type: "retry" });
+  assert.deepEqual(made.sent[1], { baseRev: 1, entity: "n", key: "k2", patch: { place: null } });
+});
+
+test("a conflict on revision 0 does not say that something new was saved", () => {
+  const made = making().does({ current: { fields: null, rev: 0 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([made.sees, made.drafts], [null, [["gone", { place: null, title: "new" }]]]);
+});
+
+test("a server that knows the ID has saved it, whatever became of it since", () => {
+  const made = making().does({ current: { fields: { place: "Brno", title: "new" }, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([made.sees, made.drafts], [{ place: "Brno", title: "new" }, []]);
+  const deleted = making().does({ current: { fields: null, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([deleted.sees, deleted.drafts], [null, []]);
+});

@@ -1,3 +1,4 @@
+import { isWaiting } from "../use-change-store";
 import type { Calendar, Event, Settings } from "@musubi/types";
 import { eventDayKeys, getMonthGrid } from "@musubi/calendar/layout";
 import {
@@ -89,7 +90,7 @@ type MonthCalendarProps = EventActionHandlers & {
    */
   dimOutsideMonth?: boolean;
   /** The event a write is in flight for, so its chip can say so. */
-  busyEventId?: string;
+  busyEventIds?: ReadonlySet<string>;
   calendars: Calendar[];
   events: Event[];
   onCreateAtDate?: (
@@ -132,7 +133,7 @@ type MonthCalendarProps = EventActionHandlers & {
 
 export function MonthCalendar({
   anchor,
-  busyEventId,
+  busyEventIds,
   calendars,
   days: providedDays,
   dimOutsideMonth = true,
@@ -752,11 +753,7 @@ export function MonthCalendar({
                             continuesBefore={dayIndex > span.startCol}
                             ghost={drag?.event.id === event.id}
                             event={event}
-                            pending={
-                              busyEventId !== undefined &&
-                              (event.id === busyEventId ||
-                                event.id.startsWith(`${busyEventId}_`))
-                            }
+                            pending={isWaiting(busyEventIds, event)}
                             key={span.id}
                             onBeginDrag={
                               onMoveEventToDate &&
@@ -824,13 +821,7 @@ export function MonthCalendar({
                                     calendars={calendars}
                                     event={span.event}
                                     key={span.id}
-                                    pending={
-                                      busyEventId !== undefined &&
-                                      (span.event.id === busyEventId ||
-                                        span.event.id.startsWith(
-                                          `${busyEventId}_`,
-                                        ))
-                                    }
+                                    pending={isWaiting(busyEventIds, span.event)}
                                     showLabel
                                     showTime={
                                       dateKey === toDateKey(span.event.start)

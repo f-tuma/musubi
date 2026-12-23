@@ -1,7 +1,7 @@
 import { TaskForkAttempts } from "@musubi/calendar";
-import { TaskSchema, TASK_FORK_NOT_COMMITTED_CODE } from "@musubi/types";
+import { TaskMutationError, TaskSchema, TASK_FORK_NOT_COMMITTED_CODE } from "@musubi/types";
 import { afterEach, expect, it, vi } from "vitest";
-import { createTask, updateTask, linkTask, forkTask, removeTask } from "./resources";
+import { createTask, getTask, patchTask, updateTask, linkTask, forkTask, removeTask } from "./resources";
 import { taskForkAttempts } from "./task-fork-attempts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -24,6 +24,40 @@ it("fails closed before a request when a cached task lacks its canonical revisio
   await expect(updateTask(task.id, { calendarID: task.calendarID, title: task.title, isAllDay: false, status: "needs-action", percentComplete: 0, priority: 0 })).rejects.toThrow(/revision/);
   expect(() => removeTask({ ...task, revision: undefined })).toThrow(/revision/);
   expect(fetch).not.toHaveBeenCalled();
+});
+it("names the account and the change of a write that may be repeated", async () => {
+  const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async (_url, init) => json(init.method === "DELETE" ? { id: task.id, revision: 8, removed: true, task: null, localCommitted: true } : { task, localCommitted: true }));
+  vi.stubGlobal("fetch", fetch);
+  const attempt = { key: "change-1", userId: "owner" };
+  await createTask(task, attempt);
+  await patchTask(task.id, { patch: { priority: 1 }, expectedRevision: 7 }, attempt);
+  await removeTask(task, undefined, attempt);
+  for (const [, init] of fetch.mock.calls) {
+    const headers = new Headers(init.headers);
+    expect([headers.get("idempotency-key"), headers.get("x-musubi-expected-user")]).toEqual(["change-1", "owner"]);
+  }
+  expect(JSON.parse(fetch.mock.calls[1]![1].body as string)).toEqual({ patch: { priority: 1 }, expectedRevision: 7 });
+});
+it.each([
+  ["the saved task", { current: task }, task],
+  ["that the task is gone", { current: null }, null],
+  ["nothing when an older server does not say", {}, undefined],
+])("tells from a refused write %s", async (_name, extra, expected) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "The task changed.", code: "task-source-changed", localCommitted: false, ...extra }), { status: 409, headers: { "content-type": "application/json" } })));
+  const error = await patchTask(task.id, { patch: { title: "Mine" }, expectedRevision: 6 }).catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(TaskMutationError);
+  expect(error).toMatchObject({ code: "task-source-changed", status: 409 });
+  expect((error as TaskMutationError).task).toEqual(expected);
+});
+it("reads one task, and tells a missing one from a failure", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(json(task))
+    .mockResolvedValueOnce(new Response("{}", { status: 404, headers: { "content-type": "application/json" } }))
+    .mockResolvedValueOnce(new Response("{}", { status: 500, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await getTask(task.id)).toEqual(task);
+  expect(fetch.mock.calls[0]![0]).toBe(`/api/v1/tasks/${task.id}`);
+  expect(await getTask(task.id)).toBeNull();
+  await expect(getTask(task.id)).rejects.toMatchObject({ status: 500 });
 });
 it("keeps link, fork and unlink independent of task content and carries the privacy fence", async () => {
   const requests: RequestInit[] = [];
