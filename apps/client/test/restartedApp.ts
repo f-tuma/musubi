@@ -105,7 +105,8 @@ const tombstones = new Map<string, Date>();
 const deleted = (since: Date) => [...tombstones].filter(([, at]) => at > since).map(([id]) => id);
 
 beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
+  // Both clocks stand still: one that went on alone would tell of a clock that was set back, which moves every change.
+  vi.useFakeTimers({ toFake: ["Date", "performance"] });
   // Every pause is the shortest one.
   vi.spyOn(Math, "random").mockReturnValue(0);
   wipePhone();

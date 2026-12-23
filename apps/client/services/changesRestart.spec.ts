@@ -464,7 +464,7 @@ it("finds an old new event that the server has, and does not make it again", asy
 
 it("counts the age of a change by the server, whatever the clock of the phone says", async () => {
   await oldCreate(1);
-  vi.useFakeTimers({ now: new Date("2031-01-01"), toFake: ["Date"] });
+  vi.useFakeTimers({ now: new Date("2031-01-01"), toFake: ["Date", "performance"] });
   await start();
   await app.refresh();
   await app.idle();
@@ -475,7 +475,7 @@ it("counts the age of a change by the server, whatever the clock of the phone sa
 it("looks an old new event up also when the clock of the phone went back", async () => {
   await oldCreate(31);
   server.rows.delete(fresh.id);
-  vi.useFakeTimers({ now: new Date("2020-01-01"), toFake: ["Date"] });
+  vi.useFakeTimers({ now: new Date("2020-01-01"), toFake: ["Date", "performance"] });
   await start();
   await app.refresh();
   await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
@@ -536,6 +536,16 @@ it("writes only the rows that a step changed", async () => {
   // The two rows of the event for the new document, and one for the edit.
   expect(rowsOf(nextEdit)).toBe(3);
   expect(rowsOf(nextEdit)).toBe(0);
+});
+
+it("writes every row once more when the clock was set back, which moves the times of each", async () => {
+  await threeWaiting();
+  let rows = 0;
+  disk.beforeWrite((sql) => { if (rowWrites(sql)) rows += 1; });
+  vi.setSystemTime(Date.now() - 1);
+  void outcome(app.edit({ location: "Praha", title: "Other" }, second));
+  // The three that waited, and the one that is new.
+  expect(rows).toBe(4);
 });
 
 it("takes a new event for older, never for younger, when the time of the server could not be stored", async () => {

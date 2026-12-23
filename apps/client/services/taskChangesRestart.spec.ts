@@ -63,7 +63,7 @@ async function start(list = async () => [...server.rows.values()].map((row) => T
 
 let app: Awaited<ReturnType<typeof start>>;
 beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ toFake: ["Date", "performance"] });
   wipePhone();
   vi.spyOn(console, "error").mockImplementation(() => {});
   server.reset();
