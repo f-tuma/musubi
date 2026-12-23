@@ -12,6 +12,7 @@ import { logger } from "@musubi/config";
 import { collectProviderGrants, withdrawProviderGrants, type ProviderGrant } from "../provider_access";
 import { notifyCalendarMembers } from "./stream";
 import { syncUser } from "../sync/engine";
+import { CalendarReadAccessLost } from "../sync/read_access_lost";
 import { z } from "zod";
 
 const syncRequest = z
@@ -35,7 +36,8 @@ export async function handlerSyncConnections(req: Request, res: Response) {
   if (forgetClaim) res.append("set-cookie", forgetClaim);
   try {
     await syncUser(req.user!.id, { ...parsed.data, throwOnError: true });
-  } catch {
+  } catch (error) {
+    if (error instanceof CalendarReadAccessLost) throw error;
     throw new BadRequestError(
       "Connected, but the calendar sync failed. Please retry.",
     );

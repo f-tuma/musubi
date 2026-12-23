@@ -7,6 +7,7 @@ import type { ServerCapabilities } from "~/api/contracts";
 import { getServerCapabilities } from "~/api/resources";
 import { authClient } from "~/auth/auth-client";
 import { ThemeToggle } from "~/calendar/components/ThemeToggle";
+import { unsavedNews } from "~/calendar/unsaved-news";
 import {
   AuthForm,
   AuthHint,
@@ -28,6 +29,8 @@ const loginSearchSchema = z.object({
   // Better Auth appends its own `error` to our `?error=oauth`, so it may repeat.
   error: z.union([z.string(), z.array(z.string())]).optional().catch(undefined),
   redirect: z.string().optional().catch(undefined),
+  /** How many calendar changes a session that ended by itself left unsaved. */
+  unsaved: z.number().int().positive().optional().catch(undefined),
 });
 
 const WEB_PROVIDERS = [
@@ -101,7 +104,7 @@ function returnMessage(errors: string[]) {
 
 function LoginRoute() {
   const session = authClient.useSession();
-  const { error, redirect } = Route.useSearch();
+  const { error, redirect, unsaved } = Route.useSearch();
   // Which buttons this server can honour. A self-hosted Musubi with no OAuth
   // credentials shows none of them rather than a button that dead-ends.
   const capabilities = useQuery({
@@ -115,7 +118,9 @@ function LoginRoute() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [message, setMessage] = useState(error ? returnMessage([error].flat()) : "");
+  const [message, setMessage] = useState(
+    error ? returnMessage([error].flat()) : unsaved ? unsavedNews(unsaved, "Your session ended.") : "",
+  );
   const sessionMessage = session.error?.status === LOCKED ? returnMessage([ACCOUNT_NOT_READY]) : "";
   const [submitting, setSubmitting] = useState(false);
   const [resetSent, setResetSent] = useState(false);

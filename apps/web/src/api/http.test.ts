@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
+import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, SESSION_USER_CHANGED_CODE, type Calendar } from "@musubi/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUTH_EXPIRED_EVENT } from "~/auth/auth-client";
 import { ApiError, ApiResponseError, apiRawBodyRequest, apiRequest, apiTextRequest } from "./http";
@@ -46,6 +46,16 @@ describe("apiRequest", () => {
       expect(error).toMatchObject({ reason, message });
       expect(getEventMutationError(error, "update")).toEqual({ message, requestId: "k04-request" });
     }
+  });
+
+  it("says an event is gone instead of blaming its provider", () => {
+    const google = { id: "c", name: "Work", color: "red", provider: "google" } as Calendar;
+    const missing = new ApiError("Event not found...", 404, "request-404");
+    for (const action of ["update", "delete"] as const)
+      expect(getEventMutationError(missing, action, google)).toEqual({
+        message: "This event is no longer available. Reload the calendar.",
+        requestId: "request-404",
+      });
   });
 
   it("sends first-party credentials and validates successful data", async () => {
@@ -118,6 +128,17 @@ describe("apiRequest", () => {
       requestId: "request-401",
       status: 401,
     });
+    expect(onExpired).toHaveBeenCalledOnce();
+    window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+  });
+
+  it("has the session read again when it belongs to somebody else", async () => {
+    const onExpired = vi.fn();
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: SESSION_USER_CHANGED_CODE, error: "You are signed in to another account. No changes were saved.", localCommitted: false,
+    }), { status: 412 })));
+    await expect(apiRequest("/api/v1/events", { responseSchema: z.unknown() })).rejects.toMatchObject({ code: SESSION_USER_CHANGED_CODE, status: 412 });
     expect(onExpired).toHaveBeenCalledOnce();
     window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
   });

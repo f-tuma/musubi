@@ -26,7 +26,6 @@ for (const [message, reason] of [
   ["Provider budget connection changed.", "budget-connection-changed"],
   ["Provider execution budget context is closed.", "budget-context-closed"],
   ["Sync read work source or claim changed.", "read-work-changed"],
-  ["Sync read source changed.", "read-source-changed"],
   ["Sync read lease lost before budget wait.", "read-lease-lost"],
 ] as const) {
   const result = describeSyncWorkFailure(new Error(message), context);

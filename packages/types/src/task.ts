@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EventMutationError } from "./event";
 
 export const TaskStatusSchema = z.enum([
   "needs-action",
@@ -141,6 +142,29 @@ export const TaskDeleteResponseSchema = z.object({
   localCommitted: z.literal(true),
   delivery: TaskDeliverySchema.optional(),
 });
+
+/** `current` is null when the task is gone, and absent when the server does not say. */
+export const TaskMutationFailureSchema = z.object({
+  error: z.string(),
+  code: z.string().startsWith("task-"),
+  localCommitted: z.literal(false),
+  current: TaskSchema.nullish(),
+});
+
+/** A refused task write, with the saved task when the server sent it along. */
+export class TaskMutationError extends EventMutationError {
+  readonly task: Task | null | undefined;
+
+  constructor(
+    failure: z.infer<typeof TaskMutationFailureSchema>,
+    status?: number,
+    retryAt?: number,
+  ) {
+    super(failure.error, false, undefined, failure.code, status, retryAt);
+    this.name = "TaskMutationError";
+    this.task = failure.current;
+  }
+}
 
 export function requireTaskRevision(task: Pick<Task, "revision">): number {
   if (!Number.isSafeInteger(task.revision) || task.revision! < 1)

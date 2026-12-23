@@ -1,3 +1,4 @@
+import { isWaiting } from "../use-change-store";
 import { isCalendarTask } from "@musubi/calendar";
 import { buildDayAxis, singleDayAxis, sharedWeekAxis, coordinateToInstant, coordinateBoundaryInstant, instantToCoordinate, intervalAxisSegments, civilCandidates, utcOffsetLabel, type TimeAxis } from "../day-axis";
 import { availabilityDaySegments, type GridAvailabilityInterval } from "../availability-grid";
@@ -89,7 +90,7 @@ type TimeGridViewProps = EventActionHandlers & {
   availabilityIntervals?: GridAvailabilityInterval[];
 	anchor: Date;
 	/** The event a write is in flight for, so its block can say so. */
-	busyEventId?: string;
+	busyEventIds?: ReadonlySet<string>;
 	calendars: Calendar[];
 	events: Event[];
 	geometry: TimeGeometry;
@@ -101,6 +102,8 @@ type TimeGridViewProps = EventActionHandlers & {
 		dayOffset: number;
 		end: Date;
 		event: Event;
+		/** Says what was done, once it is; a move without one is named in general. */
+		message?: string;
 		start: Date;
 	}) => Promise<unknown>;
 	/**
@@ -472,7 +475,7 @@ export function TimeGridView({
 	onCancelDraft,
 	onCreateAtTime,
 	onMoveEvent,
-	busyEventId,
+	busyEventIds,
 	onMoveDraft,
 	pendingCreate,
 	showWeekend = true,
@@ -580,7 +583,7 @@ export function TimeGridView({
 	});
 
 	/**
-	 * Apply a keyboard nudge. Announced through the notice live region, because a
+	 * Apply a keyboard nudge. Its message names the new time, because a
 	 * screen-reader user gets no visual confirmation from the block moving.
 	 */
 	async function adjustByKeyboard(event: Event, times: DragTimes) {
@@ -591,11 +594,9 @@ export function TimeGridView({
 				dayOffset: 0,
 				end: times.exactRange?.end ?? new Date(day.getTime() + times.endMinutes * 60_000),
 				event,
+				message: `${event.title} now ${axisTimeLabel(axis, days.findIndex(value => dayKey(value) === dayKey(day)), times.startMinutes, timeFormat)}–${axisTimeLabel(axis, days.findIndex(value => dayKey(value) === dayKey(day)), times.endMinutes, timeFormat, "end")}.`,
 				start: times.exactRange?.start ?? new Date(day.getTime() + times.startMinutes * 60_000),
 			});
-			eventActions.onNotice(
-				`${event.title} now ${axisTimeLabel(axis, days.findIndex(value => dayKey(value) === dayKey(day)), times.startMinutes, timeFormat)}–${axisTimeLabel(axis, days.findIndex(value => dayKey(value) === dayKey(day)), times.endMinutes, timeFormat, "end")}.`,
-			);
 		} catch (error) {
 			eventActions.onNotice(
 				error instanceof Error
@@ -1197,11 +1198,7 @@ export function TimeGridView({
 										axis={axis}
 										detailBoundary={detailBoundary}
 										detailInsideTrigger={dayMode}
-										pending={
-											busyEventId !== undefined &&
-											(segment.event.id === busyEventId ||
-												segment.event.id.startsWith(`${busyEventId}_`))
-										}
+										pending={isWaiting(busyEventIds, segment.event)}
 										calendar={calendarsById.get(eventHomeCalendarId(segment.event) ?? "")}
 										calendars={calendars}
 										dayIndex={dayIndex}

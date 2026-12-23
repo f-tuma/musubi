@@ -18,8 +18,8 @@ The one calendar that governs **who may edit** an event or task, stored as
 `events.originCalendarID` or `tasks.originCalendarID`. Read access can come
 through another membership, but content edits, task completion, and global
 deletion require home authority. The home is chosen at creation and is not
-moved by a link. Event authorization uses `assertCanEditEvent`
-(`apps/api/src/permissions.ts`); task authorization uses the current
+moved by a link. Event authorization uses `assertEventContentAccess`
+(`apps/api/src/event_permissions.ts`); task authorization uses the current
 membership/source checks in `packages/db/src/queries/tasks.ts`.
 
 ### Link vs Fork

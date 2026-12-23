@@ -22,6 +22,8 @@ type ToastAction = {
 type ToastProps = {
   /** At most one, and it should be Undo. */
   action?: ToastAction;
+  /** Off when a standing live region already reads the message out. */
+  announce?: boolean;
   message: ReactNode;
   /** `workspace` centres on the calendar grid and clears the create button. */
   placement?: "page" | "workspace";
@@ -32,7 +34,7 @@ type ToastProps = {
  * A non-modal notice that never takes focus. The parent owns timing, so an
  * undo can stay for as long as the operation behind it can be reversed.
  */
-function Toast({ action, message, placement = "page", tone = "neutral" }: ToastProps) {
+function Toast({ action, announce = true, message, placement = "page", tone = "neutral" }: ToastProps) {
   const portalTarget = useSyncExternalStore(subscribeToPortalTarget, getPortalTarget, () => null);
   const isError = tone === "error";
 
@@ -51,7 +53,7 @@ function Toast({ action, message, placement = "page", tone = "neutral" }: ToastP
         )}
       >
         {isError ? <CircleAlert aria-hidden="true" className="size-4 flex-none text-shu" strokeWidth={1.7} /> : null}
-        <p aria-atomic="true" className="min-w-0 flex-auto leading-snug" role={isError ? "alert" : "status"}>
+        <p aria-atomic="true" className="min-w-0 flex-auto leading-snug" role={announce ? (isError ? "alert" : "status") : undefined}>
           {message}
         </p>
         {action ? (
