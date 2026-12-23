@@ -1,0 +1,207 @@
+import type { BetterAuthOptions, GenericEndpointContext } from "better-auth";
+import { APIError, createAuthMiddleware, getOAuthState, isAPIError } from "better-auth/api";
+import { verifyJWT } from "better-auth/crypto";
+import { forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, noteSecondSignUp, proveUserAddress } from "@musubi/db";
+import { getUnconfirmedAccountHtml, sendEmail } from "@musubi/emails";
+import { VERIFIED_LANDING } from "./verified_landing";
+
+/** How long every emailed confirmation link stays valid. */
+export const EMAIL_LINK_SECONDS = 60 * 60;
+/** How far the clocks of two API instances may differ before a link's date misleads. */
+const CLOCK_MARGIN_MS = 60_000;
+
+// One answer whether the address has an account here, has an unconfirmed one or
+// has none, so a refusal does not tell which addresses are registered.
+const NOT_LINKED = {
+  code: "account_not_linked",
+  message: "Sign in or sign up another way, then connect this account in settings.",
+};
+
+const SIGN_IN_AGAIN = {
+  code: "SIGN_IN_AGAIN",
+  message: "This account's address was just confirmed. Sign in again in a minute.",
+};
+
+type UserOptions = NonNullable<BetterAuthOptions["user"]>;
+type DatabaseHooks = NonNullable<BetterAuthOptions["databaseHooks"]>;
+type UpdateUserHook = NonNullable<NonNullable<NonNullable<DatabaseHooks["user"]>["update"]>["before"]>;
+type AccountHooks = NonNullable<DatabaseHooks["account"]>;
+type CreatedSessionHook = NonNullable<NonNullable<NonNullable<DatabaseHooks["session"]>["create"]>["after"]>;
+type HookContext = GenericEndpointContext | null | undefined;
+
+// Requests that write a session after proving the mailbox themselves.
+const PROVES_MAILBOX = new Set(["/verify-email", "/sign-in/email-otp", "/email-otp/verify-email"]);
+const RESET_BY_LINK = "/reset-password";
+const RESET_BY_CODE = "/email-otp/reset-password";
+
+/** What the steps of one request have to know from each other, by request. */
+type RequestNotes = {
+  /** When it began, in database time. */
+  at: Date;
+  /** Whose password its reset link sets. */
+  resetUserId?: string;
+  /** Its proof of the address ended the account's password. */
+  passwordEnded?: boolean;
+};
+const begun = new WeakMap<Request, RequestNotes>();
+
+/**
+ * A provider account reaches a local user in three ways: the signed-in user
+ * connects it (linkSocial), a sign-in matches a user by address, or a sign-in
+ * creates one. The last two rest on the address alone, so the provider must have
+ * verified it. The OAuth state carries `link` only for linkSocial, and clients
+ * cannot set it.
+ */
+export const validateProviderUser: NonNullable<UserOptions["validateUserInfo"]> = async ({ user, source }) => {
+  if (source.method !== "oauth" || source.action === "sign-in" || user.emailVerified === true) return;
+  if (source.action === "link-account") {
+    const link = (await getOAuthState())?.link;
+    if (link && link.userId === user.id) return;
+  }
+  return { error: NOT_LINKED.code, errorDescription: NOT_LINKED.message };
+};
+
+/** What Better Auth's own answer leaves out or says differently. */
+export const finishRequest = createAuthMiddleware(async (ctx) => {
+  const { returned, responseHeaders } = ctx.context;
+  if (ctx.path === "/sign-up/email") return noticeSecondSignUp(ctx, returned);
+  if (!isAPIError(returned)) return;
+  // A thrown error replaces the body and the address but keeps the first answer's
+  // status; a returned response replaces all of it.
+  const location = responseHeaders?.get("location");
+  if (ctx.path === "/verify-email" && location && ctx.request && begun.get(ctx.request)?.passwordEnded) {
+    // Only this server's own page can explain it; a client's address is kept as it is.
+    if (new URL(location, ctx.context.baseURL).pathname === VERIFIED_LANDING) throw ctx.redirect(withQuery(location, "password=ended"));
+    return;
+  }
+  if (ctx.path === "/callback/:id" && returned.body?.code === SIGN_IN_AGAIN.code) {
+    // A refused link would show its JSON as the page. It goes where a refused sign-in goes, with the same code.
+    const errorURL = (await getOAuthState())?.errorURL ?? `${ctx.context.baseURL}/error`;
+    return new Response(null, { status: 302, headers: { location: withQuery(errorURL, `error=${SIGN_IN_AGAIN.code}`) } });
+  }
+  // For an unconfirmed local account the status, the body and the landing
+  // address are made the same as for the rest.
+  if (ctx.path === "/sign-in/social" && returned.body?.code === "OAUTH_LINK_ERROR" && returned.body.message === "account not linked") {
+    return Response.json(NOT_LINKED, { status: 403 });
+  }
+  const landing = ctx.path === "/callback/:id" ? location : null;
+  if (landing?.includes(`error=${NOT_LINKED.code}&error_description=`)) {
+    throw ctx.redirect(landing.replace(/&error_description=[^&#]*/, ""));
+  }
+});
+
+const withQuery = (url: string, query: string) => `${url}${url.includes("?") ? "&" : "?"}${query}`;
+
+/** Notes when a request began and, while its token still exists, whose password a reset link sets. */
+export const noteRequestStart = createAuthMiddleware(async (ctx) => {
+  // Reading a session is by far the most frequent request and never creates one.
+  if (!ctx.request || begun.has(ctx.request) || ctx.path === "/get-session") return;
+  const start: RequestNotes = { at: await getDatabaseTime() };
+  begun.set(ctx.request, start);
+  if (ctx.path !== RESET_BY_LINK) return;
+  const token = ctx.body?.token || ctx.query?.token;
+  if (token) start.resetUserId = (await ctx.context.internalAdapter.findVerificationValue(`reset-password:${token}`))?.value;
+});
+
+/**
+ * Refuses what a request wrote if the address was proved after the request
+ * began: it may rest on a provider account, password or session that the proof
+ * took away. The row is written first because its reference to the user waits
+ * for a proof in progress, so the proof is always visible here.
+ */
+async function refuseIfProvedMeanwhile(userId: string, ctx: HookContext, undo: (ctx: GenericEndpointContext) => Promise<void>) {
+  const start = ctx?.request && begun.get(ctx.request);
+  if (!ctx || !start || PROVES_MAILBOX.has(ctx.path)) return;
+  const proof = await getRecentAddressProof(userId);
+  if (!proof || proof.at < start.at) return;
+  await undo(ctx);
+  throw new APIError("UNAUTHORIZED", SIGN_IN_AGAIN);
+}
+
+export const guardNewSession: CreatedSessionHook = (session, ctx) =>
+  refuseIfProvedMeanwhile(session.userId, ctx, ({ context }) => context.internalAdapter.deleteSession(session.token));
+
+/**
+ * A reset proves the address just before the new password is stored, so there is
+ * no moment, and no failure, that leaves the new password on an account still
+ * open to its previous user.
+ */
+async function proveBeforeReset(ctx: HookContext, password: unknown) {
+  if (!ctx || !password || (ctx.path !== RESET_BY_LINK && ctx.path !== RESET_BY_CODE)) return;
+  const userId = ctx.path === RESET_BY_CODE
+    ? (await ctx.context.internalAdapter.findUserByEmail(ctx.body.email))?.user.id
+    : ctx.request && begun.get(ctx.request)?.resetUserId;
+  if (!userId) throw new APIError("INTERNAL_SERVER_ERROR", { message: "The password was not changed. Request a new reset." });
+  await proveUserAddress(userId, EMAIL_LINK_SECONDS, { clearPassword: true });
+}
+
+export const guardAccounts = {
+  create: {
+    before: (account, ctx) => proveBeforeReset(ctx, account.password),
+    after: async (account, ctx) => {
+      if (account.providerId === "credential") return;
+      await refuseIfProvedMeanwhile(account.userId, ctx, ({ context }) => context.internalAdapter.deleteAccount(account.id));
+    },
+  },
+  update: { before: (changes, ctx) => proveBeforeReset(ctx, changes.password) },
+} satisfies AccountHooks;
+
+/**
+ * Somebody signed up with an address that an unconfirmed account already uses.
+ * Where the screen answers as for a new address, only the mailbox learns of it.
+ * The same password again is the same person trying twice and ends nothing.
+ */
+async function noticeSecondSignUp(ctx: GenericEndpointContext, returned: unknown) {
+  const refused = isAPIError(returned);
+  if (refused && returned.body?.code !== "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL") return;
+  const { internalAdapter, logger, password } = ctx.context;
+  const found = await internalAdapter.findUserByEmail(ctx.body.email, { includeAccounts: true });
+  // A new account is answered with its own id, an existing one with a made-up id.
+  if (!found || found.user.emailVerified || (!refused && (returned as { user: { id: string } }).user.id === found.user.id)) return;
+  const hash = found.accounts.find((account) => account.providerId === "credential")?.password;
+  const otherPassword = !hash || !await password.verify({ hash, password: ctx.body.password });
+  const email = await noteSecondSignUp(found.user.id, { otherPassword, mail: !refused });
+  if (!email) return;
+  try {
+    await sendEmail(email, "Your address already has a Musubi account", getUnconfirmedAccountHtml());
+  } catch (error) {
+    // Answered as a new sign-up whose confirmation could not be sent; the next attempt mails again.
+    logger.error("Failed to tell a mailbox about its unconfirmed account", error);
+    await forgetSecondSignUpMail(email);
+  }
+}
+
+/** The person holds the mailbox: they followed its link, or used its code. */
+export async function addressProved(user: { id: string }, request?: Request) {
+  const { passwordEnded } = await proveUserAddress(user.id, EMAIL_LINK_SECONDS);
+  const notes = request && begun.get(request);
+  if (notes) notes.passwordEnded = passwordEnded;
+}
+
+/**
+ * Two changes of a user that no other option reports before they are stored: a
+ * sign-in by emailed code proves the address, and a link requested before the
+ * proof must not move the account to an address chosen by its previous user.
+ */
+export const guardUserUpdate: UpdateUserHook = async (changes, ctx) => {
+  if (!ctx) return;
+  if (ctx.path === "/sign-in/email-otp" && changes.emailVerified === true) {
+    const found = await ctx.context.internalAdapter.findUserByEmail(ctx.body.email);
+    if (found) await addressProved(found.user);
+  }
+  if (ctx.path === "/verify-email" && changes.email) {
+    const link = await verifyJWT<{ userId: string; iat: number }>(ctx.query?.token, ctx.context.secret);
+    const proof = link && await getRecentAddressProof(link.userId);
+    // The link is dated by the clock of the instance that sent it and the proof by
+    // the database's, so their ages are compared, with a margin for that clock. A
+    // change asked for within the margin after the proof has to be asked for again.
+    if (!link || (proof && Date.now() - link.iat * 1000 >= proof.ageMs - CLOCK_MARGIN_MS)) {
+      if (ctx.query?.callbackURL) {
+        const landing = new URL(ctx.query.callbackURL, ctx.context.baseURL);
+        landing.searchParams.set("error", "INVALID_TOKEN");
+        throw ctx.redirect(landing.toString());
+      }
+      throw new APIError("UNAUTHORIZED", { code: "INVALID_TOKEN", message: "This link is no longer valid. Request the change again." });
+    }
+  }
+};

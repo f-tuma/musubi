@@ -15,7 +15,7 @@ import { useRefreshData } from "@/hooks/useRefreshData";
 import { Feather } from "@expo/vector-icons";
 import { userFacingError } from "@/lib/network";
 import { showToast } from "@/components/ui/Toast";
-import { rememberPendingInvite } from "@/lib/pendingInvite";
+import { inviteTokenFromParam, rememberPendingInvite } from "@/lib/pendingInvite";
 
 // How far ahead the "WHAT'S ON IT" preview looks.
 const PREVIEW_WINDOW_DAYS = 30;
@@ -31,7 +31,7 @@ export default function Invite() {
   }>();
   const router = useRouter();
   const refresh = useRefreshData();
-  const inviteToken = typeof token === "string" ? token : token?.[0];
+  const inviteToken = inviteTokenFromParam(token);
   const inviteServer = typeof server === "string" ? server : server?.[0];
   const restoredAfterAuth = afterAuth === "1" || (Array.isArray(afterAuth) && afterAuth[0] === "1");
 
@@ -47,6 +47,15 @@ export default function Invite() {
   const [loadError, setLoadError] = useState("");
   const [acceptError, setAcceptError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
+
+  // A link whose token is not one a server issues is not an invitation: say
+  // so and leave, without storing it or sending it anywhere.
+  useEffect(() => {
+    if (inviteToken || isSessionPending) return;
+    console.warn("Refused an invitation link: its token is not an invite token.");
+    showToast({ message: "This invitation link is not valid." });
+    router.replace(session ? "/(tabs)" : "/(auth)/welcome");
+  }, [inviteToken, isSessionPending, session, router]);
 
   // A calendar preview is private. Remember the invite before leaving this
   // route, then continue exactly where the user started after authentication.
@@ -116,7 +125,7 @@ export default function Invite() {
     else router.back();
   };
 
-  if (isSessionPending || !session) return null;
+  if (isSessionPending || !session || !inviteToken) return null;
 
   return (
     <View style={styles.screen}>

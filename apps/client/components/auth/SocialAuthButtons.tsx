@@ -79,7 +79,7 @@ export default function SocialAuthButtons({ separatorLabel }: { separatorLabel?:
           warn();
           alert(userFacingError(error, "Google sign-in failed."));
         } else {
-          router.replace((await takePendingInviteHref() ?? "/(tabs)") as any);
+          router.replace(await takePendingInviteHref() ?? "/(tabs)");
         }
       } else {
         warn();
@@ -128,7 +128,7 @@ export default function SocialAuthButtons({ separatorLabel }: { separatorLabel?:
         warn();
         alert(userFacingError(error, "Apple sign-in failed."));
       } else {
-        router.replace((await takePendingInviteHref() ?? "/(tabs)") as any);
+        router.replace(await takePendingInviteHref() ?? "/(tabs)");
       }
     } catch (e: any) {
       if (e?.code === "ERR_REQUEST_CANCELED") return; // user backed out — not an error
