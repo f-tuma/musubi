@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { SyncJsonValueSchema } from "@musubi/types";
-const config = { api: { providerRsvpEditsEnabled: false } };
 import { mock } from "node:test";
+import { mockConfig } from "./config-fixture";
 // The native port does not use DB credentials: its existing authorized-token
 // callback is supplied below. Refuse any unexpected DB fallback.
 const unexpectedDb = () => { throw new Error("Unexpected DB port in native RSVP scenario"); };
 mock.module(new URL("../../../../../packages/db/src/index.ts", import.meta.url), { namedExports: { getOAuthCredentials: unexpectedDb, hasProviderSyncScopes: unexpectedDb } });
 const unexpectedDiagnostic = () => { throw new Error("Unexpected diagnostic in native RSVP scenario"); };
-mock.module(new URL("../../../../../packages/config/src/index.ts", import.meta.url), { namedExports: { config,
-  logger: { warn: unexpectedDiagnostic, error: unexpectedDiagnostic, info: unexpectedDiagnostic, debug: unexpectedDiagnostic } } });
+const flags = await mockConfig(unexpectedDiagnostic, { providerRsvpEditsEnabled: false });
 const { googleRsvpMethods } = await import("../adapters/google_rsvp_delivery");
 const { googleRsvpEvidence } = await import("../adapters/google_rsvp");
 
@@ -34,13 +33,13 @@ export async function runGoogleRsvpScenario(input: z.infer<typeof GoogleRsvpScen
   if (running) throw new GoogleRsvpScenarioFailure("concurrent-run", "Fetch fixtures require sequential execution.");
   const scenario = GoogleRsvpScenarioSchema.parse(input);
   running = true;
-  const savedFetch = globalThis.fetch, flag = config.api.providerRsvpEditsEnabled;
+  const savedFetch = globalThis.fetch, flag = flags.providerRsvpEditsEnabled;
   let index = 0, patches = 0, grants = 0, credentials = 0;
   let fixtureFailure: GoogleRsvpScenarioFailure | undefined;
   let policyGetterCalls = 0, evidenceGetterCalls = 0;
   const methods: string[] = [];
   try {
-    config.api.providerRsvpEditsEnabled = true;
+    flags.providerRsvpEditsEnabled = true;
     globalThis.fetch = async (request, init) => {
       const receipt = scenario.exchanges[index++];
       const method = init?.method ?? "GET";
@@ -114,6 +113,6 @@ export async function runGoogleRsvpScenario(input: z.infer<typeof GoogleRsvpScen
     if (index !== scenario.exchanges.length) throw new GoogleRsvpScenarioFailure("unconsumed-exchange", `Not all HTTP receipts were consumed: ${index}/${scenario.exchanges.length}, methods=${JSON.stringify(methods)}, outcomes=${JSON.stringify(outcomes)}.`);
     if (!isEqual({ patches, grants, credentials }, scenario.expected)) throw new GoogleRsvpScenarioFailure("expectation-mismatch", `Summary mismatch: ${JSON.stringify({ patches, grants, credentials })}.`);
     return { methods, patches, grants, credentials, outcomes };
-  } finally { globalThis.fetch = savedFetch; config.api.providerRsvpEditsEnabled = flag; running = false; }
+  } finally { globalThis.fetch = savedFetch; flags.providerRsvpEditsEnabled = flag; running = false; }
 }
 function isEqual(actual: unknown, expected: unknown) { try { assert.deepEqual(actual, expected); return true; } catch { return false; } }
