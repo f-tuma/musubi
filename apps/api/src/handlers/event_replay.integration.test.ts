@@ -10,9 +10,10 @@ import {
   calendarMembers, createCalendar, createEvent, db, eventMutations, events, getEventSnapshot,
   patchEventAndCalendarLinks, purgeEventMutations, replaceMemberToken, user,
 } from "@musubi/db";
-import { CLIENT_VERSION_HEADER, EXPECTED_USER_HEADER, PRODUCT_VERSION } from "@musubi/types";
+import { CLIENT_VERSION_HEADER, EXPECTED_USER_HEADER, PRODUCT_VERSION, USER_CHECKED_HEADER } from "@musubi/types";
 import { issueMemberToken } from "../federation_tokens";
 import { middlewareErrorHandler } from "../middleware/error_handler";
+import { middlewareLogHandler } from "../middleware/log_handler";
 import { requireAuth } from "../middleware/require_auth";
 import {
   handlerEditEventTime, handlerForkEvent, handlerLinkEvent, handlerRemoveEvent, handlerUpdateEvent,
@@ -25,6 +26,7 @@ const CRASH = "crash-before-answer";
  * nobody hears about it. */
 async function serve(crash = false) {
   const app = express();
+  app.use(middlewareLogHandler);
   app.use(express.json());
   if (crash) app.use((_req, res, next) => {
     const json = res.json.bind(res);
@@ -142,8 +144,13 @@ async function main() {
       const refusal = { error: "You are signed in to another account. No changes were saved.", code: "session-user-changed", localCommitted: false };
       // `other` may edit this event too: only the header stops the change.
       for (const expected of [other.id, "", `${owner.id}, ${other.id}`, owner.id.toUpperCase()]) {
-        assert.deepEqual(await send("PATCH", "/events", rename(id, "Wrong person"), { key, expected }), { status: 412, body: refusal });
-        assert.deepEqual(await send("DELETE", "/events", { id, expectedRevision: 1 }, { key, expected }), { status: 412, body: refusal });
+        for (const { status, body: { requestId, ...body } } of [
+          await send("PATCH", "/events", rename(id, "Wrong person"), { key, expected }),
+          await send("DELETE", "/events", { id, expectedRevision: 1 }, { key, expected }),
+        ]) {
+          assert.deepEqual({ status, body }, { status: 412, body: refusal });
+          assert.equal(typeof requestId, "string");
+        }
       }
       assert.equal(await revision(id), 1);
       assert.equal((await receipts(key)).length, 0);
@@ -151,6 +158,23 @@ async function main() {
       assert.equal((await send("PATCH", "/events", rename(id, "Right person"), { key, expected: owner.id })).status, 200);
       assert.equal((await send("PATCH", "/events", rename(id, "Right person"), { key, expected: other.id })).status, 412, "a repeat too");
       assert.equal((await send("PATCH", "/events", rename(id, "No header", 2), { as: other })).status, 200);
+    },
+    async "every signed-in answer says that the user is checked, and to which request"() {
+      const { id } = await event();
+      const ask = async (headers: Record<string, string>) => {
+        const requestID = randomUUID();
+        const response = await fetch(`${origin}/events`, {
+          method: "PATCH", body: JSON.stringify(rename(id, "Asked", 9)),
+          headers: { "content-type": "application/json", "x-request-id": requestID, ...headers },
+        });
+        await response.arrayBuffer();
+        return [response.status, response.headers.get(USER_CHECKED_HEADER) === requestID, response.headers.has(USER_CHECKED_HEADER)];
+      };
+      const signedIn = { authorization: `Bearer ${owner.token}`, [CLIENT_VERSION_HEADER]: PRODUCT_VERSION };
+      assert.deepEqual(await ask(signedIn), [409, true, true]);
+      assert.deepEqual(await ask({ ...signedIn, [EXPECTED_USER_HEADER]: other.id }), [412, true, true]);
+      assert.deepEqual(await ask({ ...signedIn, [CLIENT_VERSION_HEADER]: "0.1.7" }), [426, true, true]);
+      assert.deepEqual(await ask({ [CLIENT_VERSION_HEADER]: PRODUCT_VERSION }), [401, false, false]);
     },
     async "the same edit twice is saved once and answered the same"() {
       const { id } = await event(), key = randomUUID();

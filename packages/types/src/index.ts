@@ -26,6 +26,7 @@ export {
   MIN_PEER_VERSION,
   PRODUCT_VERSION,
   SESSION_USER_CHANGED_CODE,
+  USER_CHECKED_HEADER,
 } from "./version";
 export * from "./event-scope";
 export * from "./provider-event-state";

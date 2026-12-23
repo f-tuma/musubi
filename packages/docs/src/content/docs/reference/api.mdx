@@ -101,6 +101,11 @@ otherwise be saved under another account. Without the header requests behave as
 before. The federation gateway checks it against the home user and does not
 forward it.
 
+Every authenticated answer of a server that makes this check carries
+`x-musubi-user-checked` with the ID of the request it answers. An older server
+ignores the expected user and does not send it. Compare the value with the
+`x-request-id` you sent: a cached answer carries the ID of an earlier request.
+
 ## Public routes
 
 | Method and path | Purpose | Rate limit |
