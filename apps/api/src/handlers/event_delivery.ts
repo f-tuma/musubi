@@ -82,7 +82,7 @@ export async function handlerResolveEventDelivery(req: Request, res: Response) {
         if (!prepared) throw new EventDeliveryResolutionError("delivery-resolution-unavailable");
         await adoptGraphCreatedFamily(prepared.context, prepared.observation, request);
         // Post-commit refresh only. Delivery retirement must not dispatch a write.
-        void notifyMembersOf([prepared.context.row.calendarID], "external_sync", { calendars: [prepared.context.row.calendarID] }, [req.user!.id]).catch(() => undefined);
+        void notifyMembersOf([prepared.context.row.calendarID], "external_sync", {}, [req.user!.id]).catch(() => undefined);
       }
       return res.json(await getEventDeliveryStatus(req.user!.id, eventID));
     } catch { return res.status(409).json({ error: "The provider family or saved creation changed. Load a fresh comparison before accepting it." }); }

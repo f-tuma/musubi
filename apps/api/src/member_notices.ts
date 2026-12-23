@@ -125,7 +125,7 @@ export function createMemberNotices(ports: Ports) {
       if (!waiting) retry(0);
       throw error;
     }
-    await notifyMembersOf(readers, "external_sync", { calendars: readers }, [userID]);
+    await notifyMembersOf(readers, "external_sync", {}, [userID]);
     return readers;
   }
 

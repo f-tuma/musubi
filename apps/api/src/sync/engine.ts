@@ -138,7 +138,7 @@ async function executeTaskDeliveryAndNotify(id: string, adapterFor: (provider: s
   const result = await executeTaskOutbox(id, adapterFor);
   if (result) {
     if (!["completed", "not-needed", "cancelled"].includes(result.status)) recordExternalSyncFailure("push", result.provider);
-    await notifyMembersOf([result.calendarID], "external_sync", { calendars: [result.calendarID] }, [result.userID]);
+    await notifyMembersOf([result.calendarID], "external_sync", {}, [result.userID]);
   }
   return result;
 }
@@ -170,7 +170,7 @@ async function executeEventDeliveryAndNotify(id: string) {
     if (!result) return;
     if (!["completed", "not-needed", "cancelled"].includes(result.status))
       recordExternalSyncFailure("push", result.provider);
-    await notifyMembersOf([result.calendarID], "external_sync", { calendars: [result.calendarID] }, [result.userID]);
+    await notifyMembersOf([result.calendarID], "external_sync", {}, [result.userID]);
     return result;
   } catch {
     // Never log driver-bound JSON or provider content. Persisted work survives.
@@ -280,13 +280,13 @@ export async function reconcileExternalChanges(
 async function reconcileMicrosoftAccessAndNotify(...args: Parameters<typeof reconcileMicrosoftCalendarAccess>) {
   const calendars = await reconcileMicrosoftCalendarAccess(...args);
   if (!calendars) return;
-  await notifyMembersOf(calendars, "external_sync", { calendars }, [args[0]]);
+  await notifyMembersOf(calendars, "external_sync", {}, [args[0]]);
 }
 
 async function reconcileCaldavAccessAndNotify(...args: Parameters<typeof reconcileCaldavReadAccess>) {
   const calendars = await reconcileCaldavReadAccess(...args);
   if (!calendars) return;
-  await notifyMembersOf(calendars, "external_sync", { calendars }, [args[0]]);
+  await notifyMembersOf(calendars, "external_sync", {}, [args[0]]);
 }
 
 async function reconcileGoogleAccessAndNotify(...args: Parameters<typeof reconcileGoogleCalendarAccess>) {
@@ -294,7 +294,7 @@ async function reconcileGoogleAccessAndNotify(...args: Parameters<typeof reconci
   if (!calendars) return;
   // Publish the committed downgrade before any subsequent provider fetch can
   // fail. Linked-calendar readers must refresh the same shared canonical row.
-  await notifyMembersOf(calendars, "external_sync", { calendars }, [args[0]]);
+  await notifyMembersOf(calendars, "external_sync", {}, [args[0]]);
 }
 
 // A user who lost their last link is absent from subsequent event deltas.
@@ -366,7 +366,7 @@ export async function discoverProviderAccount(
     if (removed.calendarIDs.length) {
       // Memberships were captured before source deletion. Publish the committed
       // invalidation even when a later unrelated calendar fetch fails.
-      await notifyMembersOf([], "external_sync", { calendars: removed.calendarIDs }, removed.userIDs);
+      await notifyMembersOf([], "external_sync", {}, removed.userIDs);
       changedCalendarIDs.push(...removed.calendarIDs);
     }
   }
@@ -871,6 +871,7 @@ export async function syncProvider(...args: Parameters<typeof syncProviderImpl>)
 // When anything actually changed, the affected calendars' members get an SSE
 // "external_sync" nudge — connected clients run a silent delta refresh, which is
 // what makes provider changes land in the app without a manual pull-to-refresh.
+// It names no calendar: a member of one may not see the others that changed.
 export async function syncUser(
   userID: string,
   options: ProviderSyncOptions = {},
@@ -892,7 +893,7 @@ export async function syncUser(
   );
 
   if (changedCalendarIDs.length > 0) {
-    await notifyMembersOf(changedCalendarIDs, "external_sync", { calendars: changedCalendarIDs });
+    await notifyMembersOf(changedCalendarIDs, "external_sync", {});
   }
   return changedCalendarIDs;
 }

@@ -134,7 +134,7 @@ Current event types:
 | `calendar_updated` | Merge into calendar store |
 | `calendar_removed` | Drop calendar and its orphaned event links |
 | `attendance_changed` | Refresh open attendee state |
-| `external_sync` | Silent delta refresh; do not trigger provider sync again |
+| `external_sync` | Silent delta refresh; do not trigger provider sync again. The payload is empty |
 | `settings_updated` | Refetch settings; carries only `{ revision }` |
 | `reminders_updated` | Refetch reminder rules and reschedule; carries no payload |
 | `page_created` | Add the `PageDocument` in `data.page` |

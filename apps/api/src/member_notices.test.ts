@@ -133,7 +133,7 @@ test("when no try succeeds, everyone connected reads again, spread over time and
 test("the readers of a calendar are the members of every calendar that shows its rows", async () => {
   const it = await server(0);
   assert.deepEqual(await it.tellReaders("family", "eve"), ["family", "work"]);
-  assert.deepEqual(it.sent, [[["eve", "ann", "bob", "cid"], "external_sync", { calendars: ["family", "work"] }]]);
+  assert.deepEqual(it.sent, [[["eve", "ann", "bob", "cid"], "external_sync", {}]]);
   assert.equal(it.timers.length, 0);
 });
 
