@@ -436,6 +436,11 @@ test("a refused one that turns out to exist is edited by trying again", () => {
   assert.deepEqual(made.sent[1], { baseRev: 1, entity: "n", key: "k2", patch: { place: null } });
 });
 
+test("a conflict on revision 0 does not say that something new was saved", () => {
+  const made = making().does({ current: { fields: null, rev: 0 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([made.sees, made.drafts], [null, [["gone", { place: null, title: "new" }]]]);
+});
+
 test("a server that knows the ID has saved it, whatever became of it since", () => {
   const made = making().does({ current: { fields: { place: "Brno", title: "new" }, rev: 2 }, key: "k1", type: "conflicted" });
   assert.deepEqual([made.sees, made.drafts], [{ place: "Brno", title: "new" }, []]);
