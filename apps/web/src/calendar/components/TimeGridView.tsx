@@ -102,6 +102,8 @@ type TimeGridViewProps = EventActionHandlers & {
 		dayOffset: number;
 		end: Date;
 		event: Event;
+		/** Says what was done, once it is; a move without one is named in general. */
+		message?: string;
 		start: Date;
 	}) => Promise<unknown>;
 	/**
@@ -581,7 +583,7 @@ export function TimeGridView({
 	});
 
 	/**
-	 * Apply a keyboard nudge. Announced through the notice live region, because a
+	 * Apply a keyboard nudge. Its message names the new time, because a
 	 * screen-reader user gets no visual confirmation from the block moving.
 	 */
 	async function adjustByKeyboard(event: Event, times: DragTimes) {
@@ -592,11 +594,9 @@ export function TimeGridView({
 				dayOffset: 0,
 				end: times.exactRange?.end ?? new Date(day.getTime() + times.endMinutes * 60_000),
 				event,
+				message: `${event.title} now ${axisTimeLabel(axis, days.findIndex(value => dayKey(value) === dayKey(day)), times.startMinutes, timeFormat)}–${axisTimeLabel(axis, days.findIndex(value => dayKey(value) === dayKey(day)), times.endMinutes, timeFormat, "end")}.`,
 				start: times.exactRange?.start ?? new Date(day.getTime() + times.startMinutes * 60_000),
 			});
-			eventActions.onNotice(
-				`${event.title} now ${axisTimeLabel(axis, days.findIndex(value => dayKey(value) === dayKey(day)), times.startMinutes, timeFormat)}–${axisTimeLabel(axis, days.findIndex(value => dayKey(value) === dayKey(day)), times.endMinutes, timeFormat, "end")}.`,
-			);
 		} catch (error) {
 			eventActions.onNotice(
 				error instanceof Error
