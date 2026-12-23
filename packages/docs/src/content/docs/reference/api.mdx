@@ -178,10 +178,12 @@ repeat when its answer was lost.
 
 - The same key with the same request writes nothing again. It answers for the
   change that was saved, with the event as it is now.
-- The same key with another request returns `422`,
-  `code: "event-mutation-key-reused"`, `localCommitted: false`.
-- If the event was deleted after the saved change, the repeat returns `409`,
-  `code: "event-revision-conflict"`, `localCommitted: true`.
+- The same key with another request returns `409`,
+  `code: "event-mutation-duplicate"`, `localCommitted: false`.
+- If the event was deleted after the saved change, or you can no longer read it,
+  the repeat returns `409`, `code: "event-mutation-no-longer-active"`,
+  `localCommitted: true`, without the event. The change was saved: do not send it
+  again.
 - Only saved changes are remembered, for 30 days. Send a request that was refused
   with a new `expectedRevision` under a new key.
 

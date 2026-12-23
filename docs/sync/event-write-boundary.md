@@ -175,13 +175,14 @@ for new persisted intents. Automatic recovery still belongs to K08b.
   receipt (`event_mutations`) in the same transaction as the change, for local-only
   writes too. Repeating the key with the same request writes nothing, delivers
   nothing and answers from the receipt with the event as it is now; the same key
-  with another request returns 422 `event-mutation-key-reused`. Two requests at once
+  with another request returns 409 `event-mutation-duplicate`. Two requests at once
   wait on the key's lock, so one writes and the other answers from its receipt.
 - A receipt holds the event ID, revision and calendars, never event content, and is
   removed after 30 days. Only a saved change makes one, so a refused request may be
-  sent again under its key. A replay checks access again: an unreadable event
-  returns 404, one deleted since returns 409 `event-revision-conflict` with
-  `localCommitted: true`.
+  sent again under its key. A replay checks access again: when the event was
+  deleted since, or the actor can no longer read it, it returns 409
+  `event-mutation-no-longer-active` with `localCommitted: true` and no content.
+  Receipts are looked up by actor, so nobody else can get that answer.
 - Missing headers generate a new identity and leave no receipt; existing revision
   CAS still applies. Creates replay by event ID. Duplicate outbound slots without a
   receipt still return 409 `event-mutation-duplicate` before another change commits.

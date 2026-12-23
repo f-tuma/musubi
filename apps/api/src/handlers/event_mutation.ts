@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import {
-  EventMutationKeyReusedError,
+  DuplicateEventMutationError,
   getEventMutationReceipt,
   getEventSnapshot,
   getUserRoleForCalendar,
   type EventMutation,
 } from "@musubi/db";
-import { NotFoundError, type Event } from "@musubi/types";
+import type { Event } from "@musubi/types";
 import { requireUUID } from "../request_validation";
 
 /** Optional transport identity for an explicit retry. A request without the
@@ -31,13 +31,11 @@ export class EventRevisionConflict extends Error {
   }
 }
 
-export function sendEventConflict(res: Response, current: Event, localCommitted = false) {
+export function sendEventConflict(res: Response, current: Event) {
   return res.status(409).json({
-    error: localCommitted
-      ? "Your change was saved, but this event was deleted afterwards."
-      : "This event changed after editing began. Your draft was kept. Refresh and reconcile before saving again.",
+    error: "This event changed after editing began. Your draft was kept. Refresh and reconcile before saving again.",
     code: "event-revision-conflict",
-    localCommitted,
+    localCommitted: false,
     current,
     currentRevision: current.revision,
   });
@@ -50,12 +48,14 @@ type Operation = "update" | "time" | "remove" | "link" | "fork";
 
 /** Answer a repeated key from its receipt. The event is read as it is now, so
  * its revision may be newer than the saved one but never older, and it is shown
- * only to someone who may still see it. False when the key saved nothing yet. */
+ * only to someone who may still see it. A deleted event and one the actor can no
+ * longer read get the same answer, which only their own receipt can earn.
+ * False when the key saved nothing yet. */
 async function sendReplay(res: Response, mutation: EventMutation, operation: Operation) {
   const receipt = await getEventMutationReceipt(mutation.actorID, mutation.mutationID);
   if (!receipt) return false;
   if (receipt.fingerprint !== mutation.fingerprint)
-    throw new EventMutationKeyReusedError();
+    throw new DuplicateEventMutationError();
   const { id, revision, calendars, previousCalendars, removed } = receipt.result;
   const current = await getEventSnapshot(id);
   const unchanged = current?.revision === revision;
@@ -70,8 +70,11 @@ async function sendReplay(res: Response, mutation: EventMutation, operation: Ope
     res.json({ id, revision, calendars, removed, ...(readable ? { event: current } : {}) });
     return true;
   }
-  if (!readable) throw new NotFoundError("Event not found.");
-  if (current.deletedAt) sendEventConflict(res, current, true);
+  if (!readable || current.deletedAt) res.status(409).json({
+    error: "Your change was saved, but this event is no longer available.",
+    code: "event-mutation-no-longer-active",
+    localCommitted: true,
+  });
   else res.status(operation === "fork" ? 201 : 200).json(current);
   return true;
 }

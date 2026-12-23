@@ -114,6 +114,12 @@ async function main() {
     return answers;
   }
 
+  /** Saved, and gone for this person: nothing of the event is told. */
+  function assertGone({ status, body }: Awaited<ReturnType<typeof send>>) {
+    const { error: _error, requestId: _requestId, ...rest } = body;
+    assert.deepEqual([status, rest], [409, { code: "event-mutation-no-longer-active", localCommitted: true }]);
+  }
+
   /** Production runs without explicit time edits. Only a case about them turns
    * them on, and only for itself. */
   async function withTimeEdits(run: () => Promise<void>) {
@@ -154,8 +160,8 @@ async function main() {
         await send("PATCH", "/events", rename(second.id, "Mine"), { key }),
         await send("DELETE", "/events", { id, expectedRevision: 2 }, { key }),
       ]) {
-        assert.equal(reused.status, 422);
-        assert.equal(reused.body.code, "event-mutation-key-reused");
+        assert.equal(reused.status, 409);
+        assert.equal(reused.body.code, "event-mutation-duplicate");
         assert.equal(reused.body.localCommitted, false);
       }
       assert.equal((await getEventSnapshot(id))?.title, "Mine");
@@ -188,9 +194,7 @@ async function main() {
       assert.deepEqual([again.status, again.body.revision, again.body.title], [200, 3, "Newer"]);
       await send("DELETE", "/events", { id, expectedRevision: 3 }, { as: other });
       const gone = await send("PATCH", "/events", rename(id, "Mine"), { key });
-      assert.equal(gone.status, 409);
-      assert.equal(gone.body.localCommitted, true);
-      assert.notEqual(gone.body.current.deletedAt, null);
+      assertGone(gone);
     },
     async "a delete replays although its links are gone"() {
       const { id } = await event([home.id, copy.id]), key = randomUUID(), body = { id, expectedRevision: 1 };
@@ -216,8 +220,23 @@ async function main() {
       assert.equal((await send("PATCH", "/events", rename(id, "Guest"), { key, as: guest })).status, 200);
       await db.delete(calendarMembers).where(and(eq(calendarMembers.calendarID, home.id), eq(calendarMembers.userID, guest.id)));
       const again = await send("PATCH", "/events", rename(id, "Guest"), { key, as: guest });
-      assert.equal(again.status, 404);
-      assert.equal(JSON.stringify(again.body).includes("Guest"), false);
+      assertGone(again);
+    },
+    async "someone else's key tells nothing about the event it changed"() {
+      const stranger = await person("replay-stranger");
+      const { id } = await event(), key = randomUUID();
+      await send("PATCH", "/events", rename(id, "Secret"), { key });
+      const said = async (borrowed?: string) => {
+        const { status, body: { requestId: _, ...body } } = await send("PATCH", "/events", rename(id, "Secret"), { key: borrowed, as: stranger });
+        return { status, body };
+      };
+      const active = await said(key);
+      assert.deepEqual([active.status, active.body.localCommitted], [403, undefined]);
+      assert.deepEqual(active, await said());
+      await send("DELETE", "/events", { id, expectedRevision: 2 });
+      const deleted = await said(key);
+      assert.deepEqual([deleted.status, deleted.body.localCommitted], [403, undefined]);
+      assert.deepEqual(deleted, await said());
     },
     "time edits, links and copies replay": () => withTimeEdits(async () => {
       const { id } = await event();

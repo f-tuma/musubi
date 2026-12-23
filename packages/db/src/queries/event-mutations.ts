@@ -8,13 +8,6 @@ import { DuplicateEventMutationError, lockEventMutation } from "./event-outbox";
  * and its whole validated body, so one key can only ever mean one change. */
 export type EventMutation = { actorID: string; mutationID: string; fingerprint: string };
 
-export class EventMutationKeyReusedError extends Error {
-  constructor() {
-    super("This Idempotency-Key already saved a different change. No changes were saved.");
-    this.name = "EventMutationKeyReusedError";
-  }
-}
-
 type SavedEvent = { id: string; revision: number; calendars: string[]; deletedAt: Date | null };
 
 export async function getEventMutationReceipt(actorID: string, mutationID: string) {
