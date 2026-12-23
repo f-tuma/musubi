@@ -278,7 +278,8 @@ jobs:
         if: matrix.shard == 1
         run: scripts/ci.sh step conformance
 
-      # Receipts only: the private candidate archive is not published by CI.
+      # Receipts and the redacted output of failed cases (`*.output/`, see
+      # redactChildOutput); the private candidate archive is not published by CI.
       - name: Standalone conformance evidence
         if: always() && matrix.shard == 1
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -291,6 +292,9 @@ jobs:
             ${{ runner.temp }}/sync-alpha-reference-db.json
             ${{ runner.temp }}/sync-alpha-reference-db.json.conformance.json
             ${{ runner.temp }}/sync-alpha-host-compat.json
+            ${{ runner.temp }}/sync-alpha-deterministic.json.conformance.json.output/
+            ${{ runner.temp }}/sync-alpha-reference-db.json.conformance.json.output/
+            ${{ runner.temp }}/sync-alpha-host-compat.json.output/
           retention-days: 7
 
       - if: always()

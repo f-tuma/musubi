@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -48,7 +49,7 @@ before(async () => {
   }
   beforeOids = await oids(); beforeRows = await oldRows(); await store.migrate();
 });
-after(async () => { await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } });
+after(async () => { await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } });
 
 test("upgrade preserves populated Google/Graph/DAV payloads, epochs, attempts and OIDs before completing old pending operations", async () => {
   await store.migrate(); assert.deepEqual(await oids(), beforeOids); assert.deepEqual(await oldRows(), beforeRows);

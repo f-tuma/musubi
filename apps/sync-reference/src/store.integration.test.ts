@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
@@ -28,7 +29,7 @@ before(async () => {
 });
 after(async () => {
   await pool.end();
-  try { if (ownedCreated && admin && ownedDatabase) await admin.query(`DROP DATABASE "${ownedDatabase}"`); }
+  try { if (ownedCreated && admin && ownedDatabase) await dropIdleDatabase((text, values) => admin.query(text, values), ownedDatabase); }
   finally { await admin?.end(); }
 });
 async function fixture() {

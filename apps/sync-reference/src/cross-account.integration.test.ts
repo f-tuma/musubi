@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -112,8 +113,7 @@ async function main() {
       { id: "paired-identical-native-locators-foreign-receipt-adoption-ack", status: "passed" }, { id: "denied-a-does-not-authorize-or-block-b", status: "passed" }], liveProvider: false }));
   } finally {
     for (const gate of gates) gate.resolve(); await Promise.allSettled(activeRuns); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end();
-    assert.equal((await admin.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=$1", [name])).rows[0].count, 0);
-    await admin.query(`DROP DATABASE "${name}"`); assert.equal((await admin.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount, 0);
+    await dropIdleDatabase((text, values) => admin.query(text, values), name); assert.equal((await admin.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount, 0);
     console.log(JSON.stringify({ cleanup: { database: name, sessionsBeforeDrop: 0, plainDrop: true, databaseAbsent: true } })); await admin.end();
   }
 }
