@@ -120,11 +120,15 @@ export async function appendTaskOutbox(tx: DbTransaction, task: Task, intents: r
     await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-source-generation", updatedAt: new Date() })
       .where(and(eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, intent.externalCalendarLinkID),
         staleNotWrittenTaskOutbox({ providerAccessRevision: intent.providerAccessRevision, retiredGeneration: intent.retiredGeneration ?? 0 })));
-    const [predecessor] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
+    const [predecessor] = await tx.select({ id: taskOutbox.id, status: taskOutbox.status }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, intent.externalCalendarLinkID),
       sql`${taskOutbox.status} not in ('not-needed', 'cancelled')`,
     )).orderBy(desc(taskOutbox.revision), desc(taskOutbox.createdAt), desc(taskOutbox.position)).limit(1);
-    const payload = await admitTaskOperationInTransaction(tx, task, intent, predecessor?.id ?? null);
+    // A settled predecessor already wrote its result into the mapping this
+    // intent captured, so that capture is the newest known provider version:
+    // the predecessor's own result or a later pull.
+    const payload = { ...await admitTaskOperationInTransaction(tx, task, intent, predecessor?.id ?? null),
+      ...(predecessor?.status === "completed" ? { baseAfterPredecessor: true as const } : {}) };
     let inserted: { id: string } | undefined;
     try {
       [inserted] = await tx.insert(taskOutbox).values({
@@ -287,6 +291,11 @@ async function resolveTaskOutboxPredecessorEvidence(row: TaskOutboxRow, read: (i
     if (!evidence && previous.resultRef) evidence = previous;
     predecessorID = previous.predecessorID;
   }
+  // The row's own capture supersedes the predecessor's result once it was read
+  // after that predecessor settled: a pull may have moved the version since.
+  if (evidence && row.payload.baseAfterPredecessor === true && row.externalTaskID !== null) return {
+    ref: { externalTaskId: row.externalTaskID, etag: row.expectedEtag, icalUid: row.icalUid }, projectionBaseline: row.payload.projectionBaseline ?? null,
+    hasPredecessorEvidence: true, matchingPredecessorSource, originalMappingBaseline, lineage, evidenceOperationId: evidence.id, noTask: false };
   if (evidence) return { ref: evidence.resultRef!, projectionBaseline: evidence.remoteSnapshot, hasPredecessorEvidence: true,
     matchingPredecessorSource, originalMappingBaseline, lineage, evidenceOperationId: evidence.id, noTask: false };
   const terminal = lineage[lineage.length - 1];
