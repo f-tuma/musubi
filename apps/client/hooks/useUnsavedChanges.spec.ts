@@ -141,7 +141,7 @@ it("says without the title that a change waits for the person of an expired sess
   server.next = [refuse(422), refuse(422)];
   await edit({ title: "Dinner" });
   setChangeOwner(null);
-  expect(useKeptChanges()).toBe("1 change is waiting for me@example.test to sign in.");
+  expect(useKeptChanges()).toBe("1 change is waiting for m•••@e•••.test to sign in.");
   endChanges();
   expect(useKeptChanges()).toBeUndefined();
 });

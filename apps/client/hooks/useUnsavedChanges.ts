@@ -5,6 +5,7 @@ import { hasKnownEventTime, type Event } from "@musubi/types";
 import { useStore } from "zustand";
 import { useServer } from "@/contexts/ServerContext";
 import { formatDateMedium, formatTime, type DateFormat, type TimeFormat } from "@/lib/datetimeFormat";
+import { maskedEmail } from "@/lib/maskedEmail";
 import { userFacingError } from "@/lib/network";
 import { formatTaskDate, taskPriorityLabel } from "@/lib/taskPresentation";
 import { useApi } from "@/services/api";
@@ -120,13 +121,13 @@ export function useUnsavedChanges() {
 
 /**
  * For the page without anybody signed in: that changes are kept, and for whom.
- * What they are is not said, since somebody else may be looking.
+ * Neither what they are nor the whole address, since somebody else may be looking.
  */
 export function useKeptChanges() {
   useStore(eventChanges.store);
   useStore(taskChanges.store);
   const { count, email } = unsavedChanges();
-  return count ? `${changeCount(count)} ${count === 1 ? "is" : "are"} waiting for ${email} to sign in.` : undefined;
+  return count && email ? `${changeCount(count)} ${count === 1 ? "is" : "are"} waiting for ${maskedEmail(email)} to sign in.` : undefined;
 }
 
 export const unsavedErrorText = (error: unknown) => userFacingError(error, "It could not be created. Try again.");
