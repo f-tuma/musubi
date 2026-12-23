@@ -38,7 +38,7 @@ automation; verify the actual selected runtime, backup result and provider
 recovery at execution time.
 
 The [publication contract](releases/publication.md) remains nine publication
-jobs plus evidence of all 21 jobs from the exact trusted main-push Quality run;
+jobs plus evidence of every job from the exact trusted main-push Quality run;
 publication does not rerun Quality. Version and `latest` image pointers move
 before the deployment tag. Reconcile existing refs and deployment consumers
 before dispatch; never bypass checks or blindly repeat an uncertain release.

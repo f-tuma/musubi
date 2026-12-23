@@ -4,6 +4,7 @@ import { type RefObject, useRef } from "react";
 import { DEFAULT_CALENDAR_COLOR } from "@musubi/types";
 import { useSessionUser } from "~/auth/use-session-user";
 import { EventEditorForm } from "~/calendar/components/EventEditorForm";
+import { returnFocusToEvent } from "~/calendar/event-focus";
 import { toDateKey } from "~/calendar/date-key";
 import {
   applyEventEditorSearch,
@@ -39,6 +40,7 @@ function NewEventRoute() {
   // The caret belongs in the title: whoever pressed "More options" was already
   // typing there.
   const titleRef = useRef<HTMLInputElement>(null);
+  const createdIdRef = useRef<string>(undefined);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   // Same account resolution as the workspace: a snapshot read offline has to
@@ -69,7 +71,11 @@ function NewEventRoute() {
       }}
       open
     >
-     <DialogContent aria-describedby={undefined} closeLabel="Close event editor" initialFocus={titleRef} size="wide" tall>
+     <DialogContent aria-describedby={undefined} closeLabel="Close event editor" initialFocus={titleRef} onCloseAutoFocus={event => {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        returnFocusToEvent(createdIdRef.current, date);
+      }} size="wide" tall>
       <DialogHeader>
         <DialogTitle>New event</DialogTitle>
       </DialogHeader>
@@ -84,6 +90,7 @@ function NewEventRoute() {
         <NewEventForm
           back={back}
           calendars={calendars}
+          createdIdRef={createdIdRef}
           date={date}
           eventMutations={eventMutations}
           search={search}
@@ -100,6 +107,7 @@ function NewEventRoute() {
 type NewEventFormProps = {
   back: () => void;
   calendars: ReturnType<typeof getEditableCalendars>;
+  createdIdRef: RefObject<string | undefined>;
   date: string;
   eventMutations: ReturnType<typeof useEventMutations>;
   search: ReturnType<typeof Route.useSearch>;
@@ -111,6 +119,7 @@ type NewEventFormProps = {
 function NewEventForm({
   back,
   calendars,
+  createdIdRef,
   date,
   eventMutations,
   search,
@@ -131,13 +140,14 @@ function NewEventForm({
 
   async function handleSubmit(values: EventFormValues) {
     const calendar = calendars.find((item) => item.id === values.calendarId);
-    await eventMutations.createEvent(
+    const created = await eventMutations.createEvent(
       createEventFromForm(
         values,
         { email: user?.email ?? "", userId: user?.id ?? "anonymous" },
         calendar?.color ?? DEFAULT_CALENDAR_COLOR,
       ),
     );
+    createdIdRef.current = created.id;
     back();
   }
 

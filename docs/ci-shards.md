@@ -13,7 +13,13 @@ node scripts/ci-shards.mjs web 1/4 --list
 
 Omit `--list` to execute it. Database jobs need the same environment and migrated
 Postgres as `pnpm test:db`; the local command `pnpm test:db` still runs everything.
-Web jobs keep the existing Playwright configuration, fixtures, retries and browser.
+Web jobs keep the existing Playwright configuration, fixtures and browser. Browser
+tests have no retries, so a test that fails once fails the job. They run two
+Playwright workers on any machine, which is what a four-core runner picks by itself.
+
+Judge a browser failure by a run inside a container of `scripts/ci.sh`. On the host,
+starting or stopping any container changes the network interfaces, and Chromium then
+fails open requests with `ERR_NETWORK_CHANGED`.
 
 ## Coverage and balancing
 
@@ -174,7 +180,7 @@ runner speed and ordering effects are outside the model, and there is no guarant
 of a speedup. Measure actual job and step durations on later ordinary CI runs and
 compare `shard-plan.json` with `db-results.json` before claiming savings. The four
 database services, sequential suite execution, the frozen conformance step,
-Playwright workers/retries and selection guards stay unchanged.
+Playwright workers and selection guards stay unchanged.
 
 `node --test scripts/ci-shards.test.mjs` checks complete partitions, reservation
 placement and validation, inventory expansion, unknown tests and obsolete weights,

@@ -45,6 +45,11 @@ export function getAppliedTheme(): AppliedTheme {
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
+/** The browser chrome colour of the theme this document shows; light on the server. */
+export function getAppliedThemeColor() {
+  return THEME_COLORS[getAppliedTheme()];
+}
+
 function setDocumentTheme(theme: AppliedTheme) {
   document.documentElement.dataset.theme = theme;
   document
