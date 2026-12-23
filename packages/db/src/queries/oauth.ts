@@ -251,17 +251,6 @@ export async function markOAuthAccountActive(userID: string, provider: string, a
   });
 }
 
-export async function getOAuthRefreshToken(userID: string, provider: string) {
-  const [row] = await db.select()
-    .from(account)
-    .where(and(
-      eq(account.userId, userID),
-      eq(account.providerId, provider),
-    ));
-
-  return row?.refreshToken;
-}
-
 // Provider-wide legacy cleanup. Do not use this for an account-specific
 // disconnect; it intentionally clears every matching account for the user.
 export async function cleanProviderOAuthTokens(userID: string, provider: string) {
@@ -312,4 +301,52 @@ export async function cleanOAuthAccountTokens(
     ));
   await retireExternalSourceReads(tx, oauthSourcePredicate(userID, provider, accountID));
   });
+}
+
+/**
+ * A user's OAuth rows as needed to withdraw Musubi's access at the provider:
+ * the stored token material and whether a row of ANOTHER user on this server
+ * uses the same provider account. A provider's grant belongs to the provider
+ * account, not to the row, so withdrawing it would cut that other user off too.
+ * `onlyAccountID` narrows it to one connected account.
+ */
+export async function getProviderGrantRows(userID: string, onlyProvider?: string, onlyAccountID?: string) {
+  return db.select({
+    id: account.id,
+    provider: account.providerId,
+    accountID: account.accountId,
+    refreshToken: account.refreshToken,
+    accessToken: account.accessToken,
+    // Outer columns are written out: inside a subquery on the same table an
+    // unqualified column would bind to the inner row.
+    usedByAnotherUser: sql<boolean>`exists (
+      select 1 from "account" other
+      where other.provider_id = "account"."provider_id"
+        and other.account_id = "account"."account_id"
+        and other.user_id <> "account"."user_id")`,
+  })
+    .from(account)
+    .where(and(
+      eq(account.userId, userID),
+      onlyProvider === undefined ? undefined : eq(account.providerId, onlyProvider),
+      onlyAccountID === undefined ? undefined : eq(account.accountId, onlyAccountID),
+    ))
+    .orderBy(account.id);
+}
+
+/**
+ * Whether any row on this server holds a token for this provider account
+ * right now. Asked after a person's own credentials were removed: a hit then
+ * means a connection made since, or one of another user.
+ */
+export async function providerAccountHasGrant(provider: string, accountID: string) {
+  const [row] = await db.select({ id: account.id })
+    .from(account)
+    .where(and(
+      eq(account.providerId, provider),
+      eq(account.accountId, accountID),
+      sql`(coalesce(length(${account.refreshToken}), 0) > 0 or coalesce(length(${account.accessToken}), 0) > 0)`,
+    ))
+    .limit(1);
+  return Boolean(row);
 }
