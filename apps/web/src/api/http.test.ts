@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
+import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, type Calendar } from "@musubi/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUTH_EXPIRED_EVENT } from "~/auth/auth-client";
 import { ApiError, ApiResponseError, apiRawBodyRequest, apiRequest, apiTextRequest } from "./http";
@@ -46,6 +46,16 @@ describe("apiRequest", () => {
       expect(error).toMatchObject({ reason, message });
       expect(getEventMutationError(error, "update")).toEqual({ message, requestId: "k04-request" });
     }
+  });
+
+  it("says an event is gone instead of blaming its provider", () => {
+    const google = { id: "c", name: "Work", color: "red", provider: "google" } as Calendar;
+    const missing = new ApiError("Event not found...", 404, "request-404");
+    for (const action of ["update", "delete"] as const)
+      expect(getEventMutationError(missing, action, google)).toEqual({
+        message: "This event is no longer available. Reload the calendar.",
+        requestId: "request-404",
+      });
   });
 
   it("sends first-party credentials and validates successful data", async () => {

@@ -59,7 +59,7 @@ import {
   type CalendarEventWrite,
 } from "../sync/engine";
 import { committedFailure } from "./event_commit";
-import { assertCanViewEvent } from "../permissions";
+import { assertCanViewEvent, refuseOnlyViewers } from "../permissions";
 import {
   assertEventCalendarAccess,
   assertEventContentAccess,
@@ -379,7 +379,8 @@ export async function handlerEventScope(req: Request, res: Response) {
   if (!config.api.eventTimeEditsEnabled)
     throw new EventWriteError("event-write", "unsupported", "Scope editing is not enabled on this server. No changes were saved.");
   const eventID = requireUUID(req.params.eventId, "eventId");
-  let result = await applyLocalEventScope(eventID, req.user!.id, req.body, { prepareProvider: true });
+  let result = await refuseOnlyViewers(req.user!.id, eventID, () =>
+    applyLocalEventScope(eventID, req.user!.id, req.body, { prepareProvider: true }));
   if (result.status === "provider_required") {
     try {
       const provider = await prepareGoogleOccurrence(result.context, req.body);
@@ -419,7 +420,7 @@ export async function handlerEventScope(req: Request, res: Response) {
     }
   }
   if (result.status === "provider_required" || result.status === "caldav_required" || result.status === "graph_delete_required") throw new Error("Missing provider scope preparation.");
-  if (result.status === "not_found") throw new NotFoundError("Event not found.");
+  if (result.status === "not_found") throw new NotFoundError("Event not found...");
   if (result.status === "conflict") return conflict(res, result.current);
   if (result.status === "replayed") return res.json({ ...result.outcome, localCommitted: true, replayed: true });
   try {
@@ -708,7 +709,8 @@ export async function handlerGetProviderEventState(req: Request, res: Response) 
 
 export async function handlerProviderReminderEdit(req: Request, res: Response) {
   const id = requireUUID(req.params.eventId, "eventId");
-  const receipt = req.body?.provider === "caldav" ? await queueCaldavAlarms(req.user!.id, id, req.body) : await queueGoogleReminders(req.user!.id, id, req.body);
+  const receipt = await refuseOnlyViewers(req.user!.id, id, () => req.body?.provider === "caldav"
+    ? queueCaldavAlarms(req.user!.id, id, req.body) : queueGoogleReminders(req.user!.id, id, req.body));
   res.setHeader("Cache-Control", "private, no-store");
   res.status(202).json({ ...receipt, localCommitted: true });
 }
@@ -716,7 +718,7 @@ export async function handlerProviderReminderEdit(req: Request, res: Response) {
 /** A durable intent receipt is not proof that an organizer received an email. */
 export async function handlerProviderRsvpEdit(req: Request, res: Response) {
   const id = requireUUID(req.params.eventId, "eventId");
-  const receipt = await queueProviderRsvp(req.user!.id, id, req.body);
+  const receipt = await refuseOnlyViewers(req.user!.id, id, () => queueProviderRsvp(req.user!.id, id, req.body));
   res.setHeader("Cache-Control", "private, no-store");
   res.status(202).json({ ...receipt, localCommitted: true, notificationDelivery: "unknown" });
 }

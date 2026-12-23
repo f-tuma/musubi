@@ -1,8 +1,9 @@
 import {
-  getCalendar, getCaldavAccountsByUser, getEventCalendars, getEventOrigin,
+  getCalendar, getCaldavAccountsByUser, getEventOrigin,
   getExternalLinkForCalendar, getOAuthCredentials, getUserRoleForCalendar,
 } from "@musubi/db";
 import { can, EventWriteError, NotFoundError } from "@musubi/types";
+import { assertCanViewEvent, refuseOnlyViewers } from "./permissions";
 
 /** App authorization only. Callers MUST complete provider preflight before mutating.
  * The original connected-account owner's viewer role is a provider projection;
@@ -32,12 +33,13 @@ export async function assertEventContentAccess(userID: string, eventID: string) 
   const origin = await getEventOrigin(eventID);
   if (!origin) throw new NotFoundError("Event not found...");
   if (origin.originCalendarID) {
-    await assertEventCalendarAccess(userID, origin.originCalendarID);
+    const home = origin.originCalendarID;
+    await refuseOnlyViewers(userID, eventID, () => assertEventCalendarAccess(userID, home));
     return;
   }
   // Preserve the existing legacy local-origin fallback, never prefer a copy.
   if (origin.creatorID === userID) return;
-  for (const calendarID of await getEventCalendars(eventID)) {
+  for (const calendarID of await assertCanViewEvent(userID, eventID)) {
     if (can(await getUserRoleForCalendar(userID, calendarID), "editEvents")) return;
   }
   throw new EventWriteError("event-write", "denied");
