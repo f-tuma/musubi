@@ -55,7 +55,7 @@ async function said(peer: ChildProcess, key: "closed" | "connected" | "port") {
 async function main() {
   const { db, musubiAccounts, upsertMusubiAccount, user } = await import("@musubi/db");
   const { auth, observeAddressProof } = await import("@musubi/auth");
-  const { updateFederatedStreams } = await import("./federation_stream");
+  const { startFederatedStreams, updateFederatedStreams } = await import("./federation_stream");
   const { encryptSecret } = await import("./sync/crypto");
   const { handlerDeleteMusubiAccount, handlerFederationConnect } = await import("./handlers/federation");
   const peers: ChildProcess[] = [];
@@ -175,6 +175,14 @@ async function main() {
     await annClient.hears(9);
     assert.equal(bobClient.told.length, 5, "a deleted connection says nothing more");
 
+    // A server that is disconnected while its read still waits is not read any more.
+    const briefly = said(back.peer, "connected");
+    await change("POST", bob, firstOrigin);
+    await briefly;
+    back.peer.send("live");
+    await bobClient.hears(6);
+    await change("DELETE", bob, firstOrigin);
+
     // A server that drops the stream again and again is asked after longer and longer pauses.
     const pauses: number[] = [];
     for (let drop = 0; drop < 2; drop++) {
@@ -185,6 +193,8 @@ async function main() {
       pauses.push(performance.now() - since);
     }
     assert.ok(pauses[0]! >= 2_000 && pauses[1]! >= 4_000, `${pauses}`);
+    // A read waits for 5 seconds at most, and the two pauses took longer.
+    assert.deepEqual(bobClient.told.slice(5), [live(firstOrigin)], "a server that is gone was read");
 
     // Connecting a server does not wait for such a pause.
     const third = said(other.peer, "connected");
@@ -204,6 +214,14 @@ async function main() {
     await db.delete(user).where(inArray(user.id, [ann, bob]));
     await db.$client.end();
   }
+
+  // Without a database every lookup fails. The wait for the next one lets the
+  // process end, so this timer only runs when something else holds it.
+  startFederatedStreams(ann, () => {});
+  setTimeout(() => {
+    console.error("The process did not end.");
+    process.exit(1);
+  }, 3_000).unref();
 }
 
 void (process.argv[2] === "peer" ? servePeer() : main()).catch((error) => {

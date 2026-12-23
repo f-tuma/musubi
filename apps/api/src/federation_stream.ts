@@ -41,6 +41,8 @@ type Subscription = {
   streams: Map<string, Stream>;
   /** The read that waits, and the servers it is for. */
   read?: { origins: Set<string>; timer: NodeJS.Timeout };
+  /** Aborted when the last client leaves. */
+  stopped: AbortController;
 };
 
 /** The users with a client online. */
@@ -202,7 +204,11 @@ async function matchStreams(userID: string, subscription: Subscription) {
       logger.warn("federation.stream.lookup_failed", {
         error: error instanceof Error ? error.message : String(error),
       });
-      await pause(LOOKUP_RETRY_MS);
+      try {
+        await pause(LOOKUP_RETRY_MS, undefined, { ref: false, signal: subscription.stopped.signal });
+      } catch {
+        return; // Only an abort ends the pause early.
+      }
       continue;
     }
     // The last client left while the connections were loading.
@@ -236,7 +242,7 @@ async function matchStreams(userID: string, subscription: Subscription) {
  */
 export function startFederatedStreams(userID: string, emit: Emit) {
   if (subscriptions.has(userID)) return;
-  subscriptions.set(userID, { emit, lookup: Promise.resolve(), streams: new Map() });
+  subscriptions.set(userID, { emit, lookup: Promise.resolve(), stopped: new AbortController(), streams: new Map() });
   updateFederatedStreams(userID);
 }
 
@@ -254,7 +260,9 @@ export function updateFederatedStreams(userID: string) {
 
 /** Drop every upstream stream for a user once their last client disconnects. */
 export function stopFederatedStreams(userID: string) {
-  for (const { abort } of subscriptions.get(userID)?.streams.values() ?? []) abort.abort();
+  const subscription = subscriptions.get(userID);
+  subscription?.stopped.abort();
+  for (const { abort } of subscription?.streams.values() ?? []) abort.abort();
   subscriptions.delete(userID);
 }
 
