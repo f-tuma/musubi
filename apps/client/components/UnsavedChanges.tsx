@@ -9,7 +9,7 @@ import { Tap } from "@/components/ui/Tap";
 import { tabBarHeight } from "@/constants/layout";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
-import { unsavedErrorText, useUnsavedChanges, type UnsavedEntry } from "@/hooks/useUnsavedChanges";
+import { unsavedErrorText, useUnsavedChanges, type Choice, type UnsavedEntry } from "@/hooks/useUnsavedChanges";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { useUnsavedBarStore } from "@/store/useUnsavedBarStore";
 
@@ -20,7 +20,7 @@ function Entry({ entry }: { entry: UnsavedEntry }) {
   const [error, setError] = useState<string>();
   const { drop, fields, keep, reason, title } = entry;
 
-  async function decide(choice: typeof keep) {
+  async function decide(choice: Choice) {
     setBusy(true);
     setError(undefined);
     try { await choice.act(); }
@@ -41,7 +41,7 @@ function Entry({ entry }: { entry: UnsavedEntry }) {
     {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
     <View style={{ flexDirection: "row", gap: spacing[2] }}>
       <Btn disabled={busy} label={drop.label} onPress={() => { void decide(drop); }} style={{ flex: 1 }} variant="secondary" />
-      <Btn label={keep.label} loading={busy} onPress={() => { void decide(keep); }} style={{ flex: 1 }} />
+      {keep ? <Btn label={keep.label} loading={busy} onPress={() => { void decide(keep); }} style={{ flex: 1 }} /> : null}
     </View>
   </View>;
 }

@@ -1,5 +1,5 @@
 import { restored, storable, type Document, type Op, type State } from "@musubi/optimistic";
-import { ReminderRuleOrInheritSchema, type ReminderRule } from "@musubi/types";
+import { ReminderRuleOrInheritSchema, sameRule, type ReminderRule } from "@musubi/types";
 import type { Item } from "./changes";
 import { deleteChanges, readChanges, readServerTime, writeChanges, type ChangeRow } from "./changesFile";
 import { UnreadableChanges } from "./changesFormat";
@@ -15,6 +15,10 @@ export type Asked<T> = Readonly<{
 
 /** The reminder chosen for an item; `null` takes the one of its calendar. */
 export type Reminder = ReminderRule | null;
+
+/** By what they say: a rule read from the disk is another object. */
+export const isSameReminder = (one: Reminder | undefined, other: Reminder | undefined) =>
+  one && other ? sameRule(one, other) : one === other;
 
 /** The reminder that was chosen with this change: it is set once the change is saved, and by no other. */
 export const reminderOf = ({ along }: Op) => along as Reminder | undefined;

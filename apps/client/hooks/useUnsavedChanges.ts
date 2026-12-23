@@ -22,7 +22,7 @@ import { useSettingsStore } from "@/store/useSettingsStore";
 
 type Formats = Readonly<{ dateFormat: DateFormat; timeFormat: TimeFormat }>;
 type FieldText = Readonly<{ label: string; mine: string; name: string; theirs?: string }>;
-type Choice = Readonly<{ act: () => Promise<unknown> | void; label: string }>;
+export type Choice = Readonly<{ act: () => Promise<unknown> | void; label: string }>;
 
 /** A change that the server did not take, as the person decides about it. */
 export type UnsavedEntry = Readonly<{
@@ -30,8 +30,8 @@ export type UnsavedEntry = Readonly<{
   drop: Choice;
   fields: readonly FieldText[];
   key: string;
-  /** Saves the person's change after all. */
-  keep: Choice;
+  /** Saves the person's change after all; nothing when there is no more to do for it. */
+  keep?: Choice;
   reason: string;
   since: number;
   /** Names the item; a deletion says that it is one. */
@@ -90,9 +90,10 @@ type Changes = Readonly<Record<"dismiss" | "insist" | "retry", (op: Op) => unkno
 function entryOf(changes: Changes, item: Item, op: Op, fields: FieldText[], recreate: () => Promise<unknown>): UnsavedEntry {
   const dismiss = () => { changes.dismiss(op); };
   const conflict = op.state === "conflict";
-  let keep: Choice = { act: () => { changes.retry(op); }, label: op.patch ? "Try again" : "Delete again" };
+  let keep: Choice | undefined = { act: () => { changes.retry(op); }, label: op.patch ? "Try again" : "Delete again" };
   if (conflict) keep = { act: () => { changes.insist(op); }, label: op.patch ? "Use mine" : "Delete anyway" };
-  if (op.state === "gone") keep = { act: () => recreate().then(dismiss), label: "Create it again" };
+  // A reminder alone is no reason to bring back what somebody deleted.
+  if (op.state === "gone") keep = isReminderOnly(op) ? undefined : { act: () => recreate().then(dismiss), label: "Create it again" };
   let drop = conflict ? "Keep theirs" : "Discard";
   if (!op.patch) drop = `Keep ${changes.name}`;
   const reason = reasonOf(op);

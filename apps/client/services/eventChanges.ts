@@ -12,7 +12,7 @@ import { useEventsStore } from "@/store/useEventsStore";
 import { uuidv7 } from "uuidv7";
 import { effectiveReminderRule, inheritedReminderRule, reminderRules, setEventReminderRule } from "./notifications";
 import { createChanges, type Accepted, type Attempt, type Failed, type Sent, type Verdict } from "./changes";
-import { reminderOf, type Reminder } from "./storedChanges";
+import { isSameReminder, reminderOf, type Reminder } from "./storedChanges";
 
 type Api = ReturnType<typeof useApi>;
 
@@ -111,7 +111,7 @@ export function reminderChange(event: Event, rule: ReminderRule): Reminder | und
   const waiting = eventChanges.waitingReminder(event.id);
   if (waiting === undefined && !rules) return chosen;
   const now = waiting === undefined ? rules!.events[event.id] ?? null : waiting;
-  return now === chosen || (now && chosen && sameRule(now, chosen)) ? undefined : chosen;
+  return isSameReminder(now, chosen) ? undefined : chosen;
 }
 
 /** Shows a new event now and resolves when it is saved. */

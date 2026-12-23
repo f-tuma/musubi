@@ -136,6 +136,7 @@ const refusal = (status: number, message: string) => Object.assign(new Error(mes
 it("keeps a reminder that was chosen without a connection, and sends nothing else once there is one", async () => {
   h.remind.mockRejectedValue(noAnswer());
   expect(await outcome(onlyReminder())).toBe("stored");
+  expect(h.toast).toHaveBeenLastCalledWith({ message: "The reminder is stored on this phone and is sent when the server can be reached." });
   expect([app.eventChanges.waitingReminder(saved.id), app.changes.unsavedChanges().count, app.shown()]).toEqual([tenMinutes, 1, ["Saved"]]);
   await start();
   expect(app.eventChanges.waitingReminder(saved.id)).toEqual(tenMinutes);
@@ -179,11 +180,22 @@ it("keeps a reminder that the server refused until the person decides", async ()
   expect([[...reminders], stored()]).toEqual([[[saved.id, tenMinutes]], []]);
 });
 
-it("keeps a reminder whose event was deleted by someone else, and says so", async () => {
+it("does not send a reminder whose event was deleted by someone else, and says so", async () => {
   h.remind.mockRejectedValue(noAnswer());
   await onlyReminder();
   server.remove(saved.id);
   tombstones.set(saved.id, clock.now);
+  await start();
+  // The server would take it.
+  h.remind.mockClear();
+  await app.refresh();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  expect([app.failed()[0].op.state, h.remind.mock.calls, reminders.size]).toEqual(["gone", [], 0]);
+});
+
+it("says so too when only the server knows yet that the event was deleted", async () => {
+  h.remind.mockRejectedValue(noAnswer());
+  await onlyReminder();
   await start();
   h.remind.mockRejectedValue(refusal(404, "Not found."));
   await app.refresh();
@@ -223,4 +235,18 @@ it("tells in the form that the server refused a reminder", async () => {
   h.remind.mockRejectedValueOnce(refusal(422, "No."));
   expect(await outcome(onlyReminder())).toContain("No.");
   expect([app.ops(), stored(), h.toast.mock.calls]).toEqual([[], [], []]);
+});
+
+it("tells everyone who chose the same reminder that the new event was refused", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.add();
+  const gate = Promise.withResolvers<void>();
+  server.next = [() => gate.promise.then(refuse(422))];
+  app.changes.resumeChanges();
+  await vi.waitFor(() => expect(app.ops()[0].state).toBe("sending"));
+  // Equal rules, as two forms or the disk give them.
+  const choices = [{ ...tenMinutes }, { ...tenMinutes }].map((rule) => outcome(app.edit({}, fresh, rule)));
+  gate.resolve();
+  expect(await Promise.all(choices)).toEqual([expect.not.stringMatching("stored"), expect.not.stringMatching("stored")]);
+  expect(app.failed().map(({ op }) => [op.state, op.along])).toEqual([["refused", tenMinutes]]);
 });

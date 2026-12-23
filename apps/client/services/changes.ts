@@ -13,7 +13,7 @@ import {
 } from "./changesFile";
 import { UnreadableChanges } from "./changesFormat";
 import { keepServerTime, knownServerTime } from "./serverTime";
-import { reminderOf, storedChanges, type Account, type Asked, type Reminder } from "./storedChanges";
+import { isSameReminder, reminderOf, storedChanges, type Account, type Asked, type Reminder } from "./storedChanges";
 
 /** What can be changed here: an event or a task. */
 export type Item = { id: string; revision?: number; title: string };
@@ -380,7 +380,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
         if (asked !== session) return finish(new ChangeError("The session ended before this change was saved.", "failed"));
         const op = opsOf(id).find((other) => other.id === mine.id);
         if (op && isWaiting(op)) {
-          const message = `This ${kind.name} is stored on this phone and is sent when the server can be reached.`;
+          const message = `${isReminderOnly(op) ? "The reminder" : `This ${kind.name}`} is stored on this phone and is sent when the server can be reached.`;
           if (keep) return finish(new ChangeError(message, "waiting", true));
           // An open form has done its part: the change outlives it, and the app.
           kind.tell(message);
@@ -389,7 +389,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
         if (op && isPending(op)) return false;
         // An earlier change of the same fields that failed takes this one along.
         const failed = op ? (isActive(op) ? undefined : op) : opsOf(id).find((other) => !isActive(other) && other.patch
-          && (!isReminderOnly(mine) || other.along === mine.along) && Object.keys(mine.patch!).every((field) => field in other.patch!));
+          && (!isReminderOnly(mine) || isSameReminder(reminderOf(other), reminderOf(mine))) && Object.keys(mine.patch!).every((field) => field in other.patch!));
         const note = asked.notes.get(mine.id);
         if (!failed) return finish(note ? new ChangeError(note, "failed") : undefined);
         if (!keep && failed === op) {
@@ -428,7 +428,11 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     if (!signedIn || asked.held || !context) return { type: "lost" };
     const during = signIns;
     const op = asked.queue.getState().ops.find(({ key }) => key === request.key)!;
-    if (isReminderOnly(op)) return await remind(asked, op) ?? { rev: op.baseRev, type: "accepted" };
+    if (isReminderOnly(op)) {
+      // The server may take a reminder of a deleted item too, and this phone would then remind of it.
+      if (!kind.saved(op.entity)) return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
+      return await remind(asked, op) ?? { rev: op.baseRev, type: "accepted" };
+    }
     const answer = await ask(asked, op, request, context);
     const isSaved = answer.type === "accepted"
       || (answer.type === "conflicted" && (op.creates ? answer.current.fields !== null : contains(answer.current, op.patch)));

@@ -76,6 +76,17 @@ it("names a reminder that was not set, and sets it by trying again", async () =>
   expect([useUnsavedChanges().entries, server.seen]).toEqual([[], []]);
 });
 
+it("offers only to discard a reminder whose event is gone", async () => {
+  server.remove(saved.id);
+  h.remind.mockRejectedValueOnce(Object.assign(new Error("Not found."), { status: 404 }));
+  await updateEvent(editedEvent(saved, saved), api, { keep: true, reminder: tenMinutes }).catch(() => {});
+  const [entry] = useUnsavedChanges().entries;
+  expect(entry).toMatchObject({ drop: { label: "Discard" }, reason: "No longer available.", title: "Reminder of “Lunch”" });
+  expect(entry.keep).toBeUndefined();
+  await entry.drop.act();
+  expect([useUnsavedChanges().entries, server.seen, h.remind.mock.calls.length]).toEqual([[], [], 1]);
+});
+
 it("names the reminder that waits with a change which was refused", async () => {
   server.next = [refuse(422)];
   await updateEvent(editedEvent(saved, { ...saved, title: "Dinner" }), api, { keep: true, reminder: null }).catch(() => {});
@@ -92,7 +103,7 @@ it("tells what was refused and why, and tries it again", async () => {
     reason: expect.stringContaining("The title is not allowed."), title: "Lunch",
   });
   expect(notice).toBe(`“Lunch” was not saved. ${entry.reason}`);
-  await entry.keep.act();
+  await entry.keep!.act();
   await idle();
   expect([useUnsavedChanges().entries, shownEvents()[0].title]).toEqual([[], "Dinner"]);
   expect(server.seen[0].key).not.toBe(server.seen[1].key);
@@ -105,7 +116,7 @@ it("names a refused deletion as one, and deletes only when asked to", async () =
   const { entries: [entry], notice } = useUnsavedChanges();
   expect(entry).toMatchObject({ drop: { label: "Keep event" }, fields: [], keep: { label: "Delete again" }, title: "Delete “Lunch”" });
   expect(notice).toBe(`“Lunch” was not deleted. ${entry.reason}`);
-  await entry.keep.act();
+  await entry.keep!.act();
   await idle();
   expect([server.rows.size, server.writes, useUnsavedChanges().entries]).toEqual([0, 1, []]);
 });
@@ -133,7 +144,7 @@ it("shows both versions of a field that somebody else changed", async () => {
     drop: { label: "Keep theirs" }, fields: [{ label: "Title", mine: "Dinner", theirs: "Brunch" }],
     keep: { label: "Use mine" }, reason: "Also changed elsewhere.",
   });
-  await entry.keep.act();
+  await entry.keep!.act();
   await idle();
   expect([server.rows.get(saved.id)!.title, useUnsavedChanges().entries]).toEqual(["Dinner", []]);
 });
@@ -145,7 +156,7 @@ it("asks again before it deletes what somebody else changed", async () => {
   const [entry] = useUnsavedChanges().entries;
   expect(entry).toMatchObject({ drop: { label: "Keep event" }, fields: [], keep: { label: "Delete anyway" }, reason: "Changed elsewhere before it was deleted." });
   expect(server.rows.size).toBe(1);
-  await entry.keep.act();
+  await entry.keep!.act();
   await idle();
   expect([server.rows.size, shownEvents()]).toEqual([0, []]);
 });
@@ -155,7 +166,7 @@ it("creates an event again that is gone, with the person's change", async () => 
   await edit({ title: "Dinner" });
   const [entry] = useUnsavedChanges().entries;
   expect(entry).toMatchObject({ drop: { label: "Discard" }, keep: { label: "Create it again" }, reason: "No longer available." });
-  await entry.keep.act();
+  await entry.keep!.act();
   expect(useUnsavedChanges().entries).toEqual([]);
   expect([...server.rows.values()]).toEqual([expect.objectContaining({ title: "Dinner" })]);
   expect(server.rows.has(saved.id)).toBe(false);
