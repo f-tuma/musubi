@@ -5,6 +5,7 @@ import {
     seriesEditWrites,
     withSeriesEditIntent,
 } from "@musubi/calendar";
+import { isUnchanged } from "@musubi/calendar/event-fields";
 import { uuidv7 } from "uuidv7";
 import { chooseOption } from "@/lib/confirm";
 import { reminderRules, setEventReminderRule } from "@/services/notifications";
@@ -41,6 +42,7 @@ export async function applySeriesEdit({
     if (!master?.recurrence) {
         const source = master ?? occurrence;
         if (provider === "caldav" && hasKnownEventTime(source)) {
+            if (isUnchanged(edited)) return onlyReminder(source, remind);
             if (!applyEventScope) throw new Error("Scope editing is unavailable. Refresh before saving.");
             const saved = await applyEventScope(source, eventScopeRequest(source, source, "series", edited, uuidv7));
             if (!saved) throw new EventMutationError("Saved locally. Refresh to load the edited event.", true);
@@ -72,6 +74,7 @@ export async function applySeriesEdit({
     if (!scope) return false;
 
     if (hasKnownEventTime(master)) {
+        if (scope === "series" && isUnchanged(edited)) return onlyReminder(master, remind);
         if (!applyEventScope) throw new Error("Scope editing is unavailable. Refresh before saving.");
         const saved = await applyEventScope(master, eventScopeRequest(master, occurrence, scope, edited, uuidv7, true));
         if (!saved) throw new EventMutationError("Saved locally. Refresh to load the edited occurrence before setting its reminder.", true);
@@ -121,4 +124,10 @@ export async function applySeriesEdit({
     }
 
     return true;
+}
+
+/** The event itself stays as it is, so the server is not asked to save it. */
+async function onlyReminder(event: Event, remind?: (saved: Event) => Promise<void>): Promise<Event> {
+    await remind?.(event);
+    return event;
 }

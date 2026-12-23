@@ -78,6 +78,14 @@ test("what waits for a decision is kept, and does not stop the rest", () => {
   assert.deepEqual([after.ops[0]!.state, after.ops[0]!.reason, after.paused], ["refused", "No.", false]);
 });
 
+test("what goes along with a change is kept, also when it is nothing but `null`", () => {
+  const { does } = world();
+  const before = does({ along: { minutes: 5 }, entity: "e", patch: { title: "mine" }, type: "edit" }, { along: null, entity: "e", patch: {}, type: "edit" });
+  assert.deepEqual(reopened(before).ops.map(op => op.along), [{ minutes: 5 }, null]);
+  const without = world().does({ entity: "e", patch: { title: "mine" }, type: "edit" });
+  assert.equal("along" in reopened(without).ops[0]!, false);
+});
+
 test("anything else than a stored state is an error", () => {
   const { does } = world();
   const good = JSON.parse(JSON.stringify(storable(does({ entity: "e", patch: { title: "mine" }, type: "edit" }))));

@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { CalendarSchema, editedEvent, EventSchema, TaskSchema, type Event } from "@musubi/types";
 import { changesServer, lostBefore, refuse } from "@/test/changesServer";
 
-const h = vi.hoisted(() => ({ confirm: vi.fn(), fetch: vi.fn(), refresh: vi.fn(async () => {}) }));
+const h = vi.hoisted(() => ({ remind: vi.fn(async () => {}), confirm: vi.fn(), fetch: vi.fn(), refresh: vi.fn(async () => {}) }));
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(), useState: (value: unknown) => [value, vi.fn()] }));
 vi.mock("react-native", () => ({ Alert: {}, Platform: { OS: "android" } }));
 vi.mock("@/lib/confirm", () => ({ confirm: h.confirm }));
@@ -14,7 +14,7 @@ vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
 vi.mock("@/hooks/useRefreshData", () => ({ refreshEventData: h.refresh }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
 vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => null }));
-vi.mock("@/services/notifications", () => ({ cancelEventNotification: vi.fn(async () => {}), setReminderWriter: vi.fn(), syncScheduledReminders: vi.fn(async () => {}) }));
+vi.mock("@/services/notifications", () => ({ cancelEventNotification: vi.fn(async () => {}), setEventReminderRule: h.remind, setReminderWriter: vi.fn(), syncScheduledReminders: vi.fn(async () => {}) }));
 vi.mock("@/services/eventsCache", () => ({ cacheDeleteEvents: vi.fn(async () => {}), cacheUpsertEvents: vi.fn(async () => {}) }));
 vi.mock("@/services/tasksCache", () => ({ cacheDeleteTasks: vi.fn(), cacheGetTasks: () => null, cacheSetTasks: vi.fn() }));
 vi.mock("@/store/useSettingsStore", () => ({ useSettingsStore: () => ({ dateFormat: "DMY", timeFormat: "24h" }) }));
@@ -58,6 +58,29 @@ it("says nothing while everything is saved or on its way", async () => {
   expect(useUnsavedChanges()).toMatchObject({ entries: [], notice: undefined });
   await pending;
   expect(useUnsavedChanges()).toMatchObject({ entries: [], notice: undefined });
+});
+
+const tenMinutes = { allDay: null, minutesBefore: 10 };
+
+it("names a reminder that was not set, and sets it by trying again", async () => {
+  h.remind.mockRejectedValueOnce(Object.assign(new Error("No."), { status: 422 }));
+  await updateEvent(editedEvent(saved, saved), api, { keep: true, reminder: tenMinutes }).catch(() => {});
+  const { entries: [entry], notice } = useUnsavedChanges();
+  expect(entry).toMatchObject({
+    fields: [{ label: "Reminder", mine: "10 min" }], keep: { label: "Try again" }, title: "Reminder of “Lunch”",
+  });
+  expect(notice).toBe("The reminder of “Lunch” was not saved. No.");
+  await entry.keep!.act();
+  await idle();
+  expect(h.remind).toHaveBeenLastCalledWith(expect.objectContaining({ id: saved.id }), tenMinutes);
+  expect([useUnsavedChanges().entries, server.seen]).toEqual([[], []]);
+});
+
+it("names the reminder that waits with a change which was refused", async () => {
+  server.next = [refuse(422)];
+  await updateEvent(editedEvent(saved, { ...saved, title: "Dinner" }), api, { keep: true, reminder: null }).catch(() => {});
+  expect(useUnsavedChanges().entries).toMatchObject([{ fields: [{ label: "Title", mine: "Dinner" }, { label: "Reminder", mine: "As in its calendar" }], title: "Lunch" }]);
+  expect(h.remind).not.toHaveBeenCalled();
 });
 
 it("tells what was refused and why, and tries it again", async () => {

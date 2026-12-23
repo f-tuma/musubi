@@ -1,4 +1,4 @@
-import { EventSchema, Event } from "@musubi/types";
+import { editedEvent, EventSchema, Event } from "@musubi/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const SILENT = { minutesBefore: null, allDay: null };
@@ -109,6 +109,18 @@ describe("applySeriesEdit", () => {
     expect(applyEventScope).toHaveBeenCalledTimes(1);
     await expect(applySeriesEdit({ ...options, applyEventScope: undefined })).rejects.toThrow(/unavailable/);
     expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "a plain CalDAV event", provider: "caldav", recurrence: null },
+    { name: "a whole series", provider: undefined, recurrence: "RRULE:FREQ=WEEKLY" },
+  ])("sets only the reminder of $name when nothing else was changed", async ({ provider, recurrence }) => {
+    answer("All events");
+    const source = EventSchema.parse({ ...master, id: "00000000-0000-4000-8000-000000000991", creatorID: "owner", organizer: "", revision: 1, isCanceled: false, recurrence, color: "red", timeModel: { kind: "zoned", timeZone: "UTC", startLocal: "2026-07-06T09:00:00.000", endLocal: "2026-07-06T10:00:00.000" } });
+    const [applyEventScope, remind] = [vi.fn(), vi.fn(async () => {})];
+    expect(await applySeriesEdit({ addEvent, applyEventScope, edited: editedEvent(source, source), master: source, occurrence: source, provider, remind, updateEvent })).toBe(source);
+    expect(remind).toHaveBeenCalledExactlyOnceWith(source);
+    expect([applyEventScope.mock.calls, updateEvent.mock.calls]).toEqual([[], []]);
   });
 
   it("detaches one occurrence and leaves the series named as it was", async () => {

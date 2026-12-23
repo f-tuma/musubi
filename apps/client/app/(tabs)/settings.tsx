@@ -38,6 +38,7 @@ import { useRefreshData } from "@/hooks/useRefreshData";
 import { Btn } from "@/components/ui/Btn";
 import { Tap } from "@/components/ui/Tap";
 import { success, warn } from "@/lib/haptics";
+import { reminderLabel } from "@/lib/reminderLabel";
 import { Avatar } from "@/components/Avatar";
 import { pickAvatarBase64 } from "@/lib/avatar";
 import { Feather } from "@expo/vector-icons";
@@ -64,15 +65,6 @@ const FEEDBACK_URL = "https://feedback.musubi.pro/";
 const KOFI_URL = "https://ko-fi.com/frgtn";
 const PRIVACY_URL = "https://musubi.pro/privacy/";
 const TERMS_URL = "https://musubi.pro/terms/";
-
-/** What the row shows on the right: whatever is stored, in the shared wording. */
-function reminderLabel(rule: ReminderRule, kind: "allDay" | "timed") {
-  const value = kind === "timed" ? timedValue(rule) : allDayValue(rule);
-  return (
-    optionsFor(rule, kind).find((option) => option.value === value)?.label ??
-    "Off"
-  );
-}
 
 export default function SettingsTab() {
   const [deliveryVisible, setDeliveryVisible] = useState(false);

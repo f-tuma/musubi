@@ -60,7 +60,7 @@ export function GlobalEventModals() {
             edited,
             master: privacyRefresh(composer.master) ?? composer.master,
             occurrence: privacyRefresh(composer.prefilled) ?? composer.prefilled ?? edited,
-            remind: (saved) => eventChanges.setReminder(saved, options.reminder),
+            remind: (saved) => eventChanges.setReminder(saved, options.reminder, api),
             updateEvent: (event) => updateEvent(event, api, event.id === edited.id ? options : undefined),
           });
         }}

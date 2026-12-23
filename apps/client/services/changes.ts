@@ -1,6 +1,6 @@
 import { counted } from "@musubi/calendar/text";
 import {
-  contains, createQueue, isActive,
+  contains, createQueue, isActive, isEmpty,
   type Answer, type Document, type Event as Change, type Fields, type Op, type Request, type State,
 } from "@musubi/optimistic";
 import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
@@ -8,11 +8,12 @@ import { uuidv7 } from "uuidv7";
 import { createStore } from "zustand/vanilla";
 import { isUnanswered, retryAtOf, statusOf, userFacingError } from "@/lib/network";
 import {
-  deleteOwner, discardFile, fileProblem, readServerTime, reopenFile, waitingOwners, writeServerTime,
+  deleteOwner, discardFile, fileProblem, reopenFile, waitingOwners,
   type FileProblem, type Waiting,
 } from "./changesFile";
 import { UnreadableChanges } from "./changesFormat";
-import { storedChanges, type Account, type Asked, type Reminder } from "./storedChanges";
+import { keepServerTime, knownServerTime } from "./serverTime";
+import { reminderOf, storedChanges, type Account, type Asked, type Reminder } from "./storedChanges";
 
 /** What can be changed here: an event or a task. */
 export type Item = { id: string; revision?: number; title: string };
@@ -74,8 +75,14 @@ export class ChangeError extends Error {
 
 export const changeCount = (count: number) => counted(count, "change");
 
+/** Changes nothing of the item itself: it only takes a reminder along. */
+export const isReminderOnly = ({ patch }: Op) => patch !== null && isEmpty(patch);
+
 /** What a refusal without words of its own means. */
-const refusalOf = (op: Op) => (op.patch ? "The server did not accept this change." : "The server did not accept the deletion.");
+function refusalOf(op: Op) {
+  if (isReminderOnly(op)) return "The server did not accept this reminder.";
+  return op.patch ? "The server did not accept this change." : "The server did not accept the deletion.";
+}
 
 export function reasonOf(op: Op) {
   if (op.state === "gone") return op.reason ?? "No longer available.";
@@ -92,7 +99,7 @@ const lost = (error: unknown): Answer => ({ retryAt: retryAtOf(error), type: "lo
 /** Each kind for itself, so that many changes do not go out in one burst after a start. */
 const REQUESTS_AT_ONCE = 4;
 
-/** `reminder`: chosen in the same form; set once the change is saved, however long that takes. */
+/** `reminder`: chosen in the same form; set once this very change is saved, however long that takes. */
 type Options = Readonly<{ keep?: boolean; reminder?: Reminder }>;
 
 const isPending = (op: Op) => isActive(op) && op.state !== "accepted";
@@ -156,8 +163,6 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     /** `op.id` -> what its editor has to say although the change is saved. */
     notes: Map<string, string>;
     queue: ReturnType<typeof createQueue>;
-    /** Item -> the reminder that is set once a change of it is saved. */
-    reminders: Map<string, Reminder>;
     /** Throws when the disk does not take it. */
     save: (next: State) => void;
     /** What happened while the changes were held; it counts as soon as they go on. */
@@ -208,18 +213,14 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     const opened: Session = {
       save(next) {
         if (!disk || blocked) throw new Error("There is nowhere to store changes.");
-        opened.asked = disk.save(next, (id) => itemOf(opened, id), opened.reminders, opened.asked);
+        opened.asked = disk.save(next, (id) => itemOf(opened, id), opened.asked);
       },
       asked: stored?.asked ?? new Map(), blocked, context: undefined, discard: () => disk?.remove(),
       editors: new Set(), held: Boolean(stored), items: stored?.items ?? new Map(), notes: new Map(), queue,
-      reminders: stored?.reminders ?? new Map(), sign: undefined, told: new Map(), written: new Map(),
+      sign: undefined, told: new Map(), written: new Map(),
     };
     queue.subscribe(() => {
-      // A reminder goes with the last change of its item.
-      for (const id of opened.reminders.keys())
-        if (!queue.getState().ops.some((op) => op.entity === id)) opened.reminders.delete(id);
-      if (opened !== session) return;
-      store.setState(shown());
+      if (opened === session) store.setState(shown());
     });
     return opened;
   }
@@ -227,12 +228,10 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   const itemOf = (from: Session, id: string) => kind.saved(id) ?? from.items.get(id)!;
 
   /** What a person does. Throws when the disk does not take it; then nothing has changed. */
-  const decide = (...events: readonly Change[]) => taken(() => session.queue.dispatch(...events));
-
-  function taken<R>(write: () => R): R {
+  function decide(...events: readonly Change[]) {
     if (session.blocked || !account) throw new ChangeError(NOT_IN_USE, "failed");
     try {
-      return write();
+      return session.queue.dispatch(...events);
     } catch (error) {
       console.error("A change could not be stored:", error);
       throw new ChangeError(NOT_STORED, "failed");
@@ -248,23 +247,6 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
 
   function recordWrite(id: string, from: number, to: number) {
     if (to > from) session.written.set(`${id}@${from}`, to);
-  }
-
-  /** Runs `decision` with the reminder that was chosen with it: the disk takes both or neither. */
-  function withReminder(id: string, reminder: Reminder | undefined, decision: () => string | null): string | null {
-    const { reminders } = session;
-    if (reminder === undefined) return decision();
-    const before = reminders.get(id);
-    const undo = () => { if (before === undefined) reminders.delete(id); else reminders.set(id, before); };
-    reminders.set(id, reminder);
-    try {
-      const rejected = decision();
-      if (rejected) undo();
-      return rejected;
-    } catch (error) {
-      undo();
-      throw error;
-    }
   }
 
   const opsOf = (id: string) => session.queue.getState().ops.filter((op) => op.entity === id);
@@ -310,30 +292,22 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
    * draft and shows the reason.
    */
   async function edit(seen: T, patch: Fields, context: C, { keep = false, reminder }: Options = {}): Promise<T> {
-    if (isHeld(seen.id, patch)) {
-      session.context = context;
-      if (opsOf(seen.id).some(isPending)) withReminder(seen.id, reminder, () => {
-        taken(() => session.save(session.queue.getState()));
-        return null;
-      });
-      else await setReminder(seen, reminder);
-      return answerTo(seen, keep);
-    }
-    compare(seen, patch);
+    const held = isHeld(seen.id, patch);
+    if (!held) compare(seen, patch);
     session.context = context;
-    observe(seen.id);
-    if (withReminder(seen.id, reminder, () => decide({ entity: seen.id, patch, type: "edit" })))
-      throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
-    if (!opsOf(seen.id).some(isPending)) await setReminder(seen, reminder);
+    if (!held || reminder !== undefined) {
+      observe(seen.id);
+      if (decide({ along: reminder, entity: seen.id, patch: held ? {} : patch, type: "edit" }))
+        throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
+    }
     return answerTo(seen, keep);
   }
 
-  /** For a reminder that no change takes along. The item is saved, whatever becomes of it. */
-  async function setReminder({ id }: T, rule: Reminder | undefined) {
-    const item = kind.saved(id);
-    if (rule === undefined || !item) return;
+  /** For an item that was saved just now, whatever becomes of its reminder. */
+  async function setReminder(item: T, reminder: Reminder | undefined, context: C) {
+    if (reminder === undefined) return;
     try {
-      await kind.setReminder!(item, rule);
+      await edit(item, {}, context, { reminder });
     } catch (error) {
       console.warn("A reminder could not be set:", error);
       kind.tell(REMINDER_NOT_SET);
@@ -357,7 +331,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     for (const op of opsOf(item.id)) if (!isActive(op)) decide({ id: op.id, type: "dismiss" });
     observe(item.id);
     session.items.set(item.id, item);
-    if (withReminder(item.id, options.reminder, () => decide({ entity: item.id, fields, type: "create" })))
+    if (decide({ along: options.reminder, entity: item.id, fields, type: "create" }))
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
     return answerTo(item, false);
   }
@@ -414,8 +388,8 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
         }
         if (op && isPending(op)) return false;
         // An earlier change of the same fields that failed takes this one along.
-        const failed = op ? (isActive(op) ? undefined : op) : opsOf(id).find((other) =>
-          !isActive(other) && other.patch && Object.keys(mine.patch!).every((field) => field in other.patch!));
+        const failed = op ? (isActive(op) ? undefined : op) : opsOf(id).find((other) => !isActive(other) && other.patch
+          && (!isReminderOnly(mine) || other.along === mine.along) && Object.keys(mine.patch!).every((field) => field in other.patch!));
         const note = asked.notes.get(mine.id);
         if (!failed) return finish(note ? new ChangeError(note, "failed") : undefined);
         if (!keep && failed === op) {
@@ -454,6 +428,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     if (!signedIn || asked.held || !context) return { type: "lost" };
     const during = signIns;
     const op = asked.queue.getState().ops.find(({ key }) => key === request.key)!;
+    if (isReminderOnly(op)) return await remind(asked, op) ?? { rev: op.baseRev, type: "accepted" };
     const answer = await ask(asked, op, request, context);
     const isSaved = answer.type === "accepted"
       || (answer.type === "conflicted" && (op.creates ? answer.current.fields !== null : contains(answer.current, op.patch)));
@@ -466,21 +441,22 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   /**
    * Sets the reminder that was chosen with a change which the server has now.
    * The change stays on the disk until then: without an answer both are asked
-   * for again, and the change is known by its key.
+   * for again, and the change is known by its key. The server keeps one rule per
+   * person and item, so a repeat changes nothing and the last choice stands.
    */
-  async function remind(asked: Session, { entity }: Op): Promise<Answer | undefined> {
-    const { reminders } = asked;
-    // Another one may be chosen while this one is on its way.
-    for (let rule = reminders.get(entity); rule !== undefined; rule = reminders.get(entity)) {
-      try {
-        await kind.setReminder!(itemOf(asked, entity), rule);
-      } catch (error) {
-        if (isUnanswered(error)) return lost(error);
-        console.warn("The server did not take a reminder:", error);
-        kind.tell(REMINDER_NOT_SET);
-      }
-      if (reminders.get(entity) === rule) reminders.delete(entity);
+  async function remind(asked: Session, op: Op): Promise<Answer | undefined> {
+    const rule = reminderOf(op);
+    if (rule === undefined) return undefined;
+    const during = signIns;
+    try {
+      await kind.setReminder!(itemOf(asked, op.entity), rule);
+    } catch (error) {
+      if (during !== signIns || isUnanswered(error)) return lost(error);
+      if (isReminderOnly(op)) return refusal(error, op);
+      console.warn("The server did not take a reminder:", error);
+      kind.tell(REMINDER_NOT_SET);
     }
+    return undefined;
   }
 
   async function ask(asked: Session, op: Op, request: Request, context: C): Promise<Answer> {
@@ -542,9 +518,12 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       else kind.tell(read.note);
     }
     if (read) return read.answer;
+    return isUnanswered(error) ? lost(error) : refusal(error, op);
+  }
+
+  function refusal(error: unknown, op: Op): Answer {
     // Something new cannot be missing; what it was to be put into is.
     if (statusOf(error) === 404 && !op.creates) return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
-    if (isUnanswered(error)) return lost(error);
     return { reason: userFacingError(error, refusalOf(op)), type: "refused" };
   }
 
@@ -659,8 +638,8 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       const item = kind.saved(op.entity) ?? session.items.get(op.entity);
       return item ? [{ item, op }] : [];
     }),
-    /** The reminder that is set once the changes of this item are saved. */
-    reminderOf: (id: string) => session.reminders.get(id),
+    /** The reminder that this item gets when its changes are saved. */
+    waitingReminder: (id: string) => opsOf(id).filter(isPending).map(reminderOf).findLast((rule) => rule !== undefined),
     isWaitingFor: (id: string) => opsOf(id).filter(isPending).some((op) => isWaiting(op)),
     /** Each change that waits for a server that does not answer, by its item. */
     waiting: (state: State) => state.ops.flatMap((op) =>
@@ -678,31 +657,11 @@ export function reconnectChanges() {
   for (const queue of queues) queue.reconnected();
 }
 
-/** Closer than this, two times of the server are the same: the disk is not written at every refresh. */
-const SAME_TIME_MS = 3_600_000;
-
-/** The newest time that a server named, also when the disk did not take it. */
-let newestTime: Readonly<{ at: Date; owner: string }> | undefined;
-
-function serverTime() {
-  if (newestTime && newestTime.owner === account?.id) return newestTime.at;
-  const at = account && readServerTime(account.id);
-  return at ? new Date(at) : null;
-}
+const serverTime = () => account ? knownServerTime(account.id) : null;
 
 /** The age of a change is counted between times that the server named; the clock of the phone can be changed. */
 export function noteServerTime(value: Date | string) {
-  const at = new Date(value);
-  if (!account || Number.isNaN(at.getTime())) return;
-  // A change is stored with the time that the disk knows, and that may only be
-  // too early: it then looks older than it is, and is looked up before it is made again.
-  newestTime = { at, owner: account.id };
-  try {
-    const known = readServerTime(account.id);
-    if (!known || Math.abs(at.getTime() - Date.parse(known)) > SAME_TIME_MS) writeServerTime(account.id, at.toISOString());
-  } catch (error) {
-    console.warn("The time of the server could not be stored:", error);
-  }
+  if (account) keepServerTime(account.id, new Date(value));
 }
 
 /** What would be lost if the changes ended now. */

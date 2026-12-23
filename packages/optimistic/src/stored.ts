@@ -50,6 +50,8 @@ function readOp(value: unknown): Op {
   if (typeof op.signalled !== "boolean") throw wrong("signalled");
   return {
     acceptedRev: orNull(op.acceptedRev, item => whole(item, "acceptedRev")),
+    // What it is, only the caller can check.
+    ...(op.along !== undefined && { along: op.along }),
     attempts: whole(op.attempts, "attempts"),
     baseRev: whole(op.baseRev, "baseRev"),
     creates: op.creates,

@@ -68,6 +68,10 @@ function contentFields(patch: object): Fields | undefined {
   return Object.fromEntries(entries.map(([field, value]) => [field, value ?? null]));
 }
 
+/** Is a reminder the most that this edit can change? */
+export const isUnchanged = ({ contentPatch, scopeEdit, timeEdit }: EventWriteRequest) =>
+  !!contentPatch && !scopeEdit && !timeEdit && Object.values(contentPatch).every(value => value === undefined);
+
 /** What an edit changes on screen, or nothing when it must wait for the server. */
 export function shownPatch(saved: Event, edited: EventWriteRequest): Fields | undefined {
   if (!edited.contentPatch || saved.seriesID || saved.originalStart) return undefined;

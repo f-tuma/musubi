@@ -108,12 +108,12 @@ it("asks for no reminder of a new event that was deleted before its answer came"
   server.remove(event.id);
   resumeChanges();
   await vi.waitFor(() => expect(eventChanges.store.getState().state.ops).toEqual([]));
-  expect([h.set.mock.calls, eventChanges.reminderOf(event.id)]).toEqual([[], undefined]);
+  expect([h.set.mock.calls, eventChanges.waitingReminder(event.id)]).toEqual([[], undefined]);
 });
 
 it("keeps no reminder of an edit that was not taken", async () => {
   server.next = [lostBefore, lostBefore, lostBefore];
   await removeEvent(saved, api);
   await expect(updateEvent(editedEvent(saved, { ...saved, title: "Mine" }), api, { reminder: chosen })).rejects.toThrow("no longer available");
-  expect(eventChanges.reminderOf(saved.id)).toBeUndefined();
+  expect(eventChanges.waitingReminder(saved.id)).toBeUndefined();
 });

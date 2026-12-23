@@ -33,6 +33,11 @@ export type OpState =
 
 export type Op = Readonly<{
   acceptedRev: number | null;
+  /**
+   * Sent together with this change but not in the document, so nobody else can
+   * be in its way. Only the caller knows what it is; `undefined` means nothing.
+   */
+  along?: unknown;
   attempts: number;
   baseRev: number;
   /** The entity does not exist before this change; `patch` is all of it. */
@@ -46,7 +51,7 @@ export type Op = Readonly<{
   key: string;
   /** An unanswered change is not sent before this time unless the person asks. */
   notBefore: number;
-  /** The new values, or `null` to delete the entity. */
+  /** The new values, none when only `along` is new, or `null` to delete the entity. */
   patch: Fields | null;
   reason: string | null;
   rebases: number;
@@ -76,8 +81,8 @@ export type State = Readonly<{
 
 export type Event =
   /** `entity` is a new ID, which the server keeps. */
-  | Readonly<{ entity: string; fields: Fields; type: "create" }>
-  | Readonly<{ entity: string; patch: Fields; type: "edit" }>
+  | Readonly<{ along?: unknown; entity: string; fields: Fields; type: "create" }>
+  | Readonly<{ along?: unknown; entity: string; patch: Fields; type: "edit" }>
   | Readonly<{ entity: string; type: "remove" }>
   | Readonly<{ document: Document; entity: string; type: "observed" }>
   | Readonly<{ key: string; rev: number; type: "accepted" }>
@@ -211,9 +216,9 @@ function earlier(op: Op, by: number): Op {
 function apply(state: State, event: Event, ports: Ports): State | string {
   switch (event.type) {
     case "create":
-      return create(state, event.entity, event.fields, ports);
+      return create(state, event.entity, event.fields, event.along, ports);
     case "edit":
-      return edit(state, event.entity, event.patch, ports);
+      return edit(state, event.entity, event.patch, event.along, ports);
     case "remove":
       return remove(state, event.entity, ports);
     case "observed":
@@ -318,35 +323,35 @@ function reconnected(state: State, ports: Ports): State {
   return { ...state, ops: anew(state.ops, now, Math.ceil(reconnectDelay(ports.random()))), reconnectedAt: now };
 }
 
-function again(state: State, { entity, patch }: Op, ports: Ports) {
-  return patch ? edit(state, entity, patch, ports) : remove(state, entity, ports);
+function again(state: State, { along, entity, patch }: Op, ports: Ports) {
+  return patch ? edit(state, entity, patch, along, ports) : remove(state, entity, ports);
 }
 
-function create(state: State, entity: string, fields: Fields, ports: Ports): State | string {
+function create(state: State, entity: string, fields: Fields, along: unknown, ports: Ports): State | string {
   if (state.documents[entity]) return "create: it exists already";
   const next = observe(state, entity, { fields: null, rev: 0 });
-  return { ...next, ops: [...next.ops, { ...created(next, entity, fields, {}, ports), creates: true }] };
+  return { ...next, ops: [...next.ops, { ...taking(created(next, entity, fields, {}, ports), along), creates: true }] };
 }
 
-function edit(state: State, entity: string, wanted: Fields, ports: Ports): State | string {
+function edit(state: State, entity: string, wanted: Fields, along: unknown, ports: Ports): State | string {
   const seen = view(state, entity)?.fields;
   if (!seen) return "edit: nothing to edit";
   const patch = keep(wanted, (field, value) => !same(value, seen[field]));
-  if (Object.keys(patch).length === 0) return state;
+  if (isEmpty(patch) && along === undefined) return state;
   // A new value for a field replaces an earlier draft of that field.
-  const ops = state.ops.flatMap(op => op.entity !== entity || isActive(op) ? [op] : without(op, patch));
+  const ops = state.ops.flatMap(op => op.entity !== entity || isActive(op) ? [op] : without(op, patch, along));
   const last = ops.findLast(op => op.entity === entity && isActive(op));
   if (!last || last.state !== "queued" || last.attempts > 0 || !last.patch) {
-    return { ...state, ops: [...ops, created(state, entity, patch, pick(seen, patch), ports)] };
+    return { ...state, ops: [...ops, taking(created(state, entity, patch, pick(seen, patch), ports), along)] };
   }
-  if (last.creates) return put({ ...state, ops }, { ...last, patch: { ...last.patch, ...patch } });
+  if (last.creates) return put({ ...state, ops }, { ...taking(last, along), patch: { ...last.patch, ...patch } });
   const was = { ...pick(seen, patch), ...last.was };
   // A value put back before it was ever sent is no longer a change.
   const merged = keep({ ...last.patch, ...patch }, (field, value) => !same(value, was[field]));
-  const joined = { ...last, patch: merged, was: pick(was, merged) };
+  const joined = { ...taking(last, along), patch: merged, was: pick(was, merged) };
   return {
     ...state,
-    ops: ops.flatMap(op => op !== last ? [op] : Object.keys(merged).length ? [joined] : []),
+    ops: ops.flatMap(op => op !== last ? [op] : isNothing(joined) ? [] : [joined]),
   };
 }
 
@@ -397,6 +402,7 @@ function rebase(state: State, op: Op, ports: Ports, reason: string | null): Stat
 /**
  * Take a change out of the view and keep it as a draft. Later unsent values of
  * the same fields were built on it, so they join the draft; the rest go on.
+ * What goes along stays with its own change, and only the newest is kept.
  * A delete gives back the edits it replaced, and they go on too. Nothing goes on
  * without the create it was built on.
  */
@@ -409,16 +415,18 @@ function fail(state: State, op: Op, into: "conflict" | "gone" | "refused", reaso
   if (!typedOver) return { ...state, ops: [...before, draft, ...op.replaced, ...after] };
   const join = (item: Op): Op[] => {
     if (item.entity !== op.entity || !isActive(item) || !item.patch) return [item];
+    const rest = op.creates ? [] : without(item, typedOver);
+    if (item.along !== undefined) draft = rest.length ? alone(draft) : taking(draft, item.along);
     draft = { ...draft, patch: { ...draft.patch, ...keep(item.patch, field => op.creates || field in typedOver) } };
-    return op.creates ? [] : without(item, typedOver);
+    return rest;
   };
   const later = after.flatMap(join);
   const removal = later.find(item => item.entity === op.entity && isActive(item) && !item.patch);
-  if (!removal) return { ...state, ops: [...before, draft, ...later] };
+  if (!removal) return { ...state, ops: [...before, ...(isNothing(draft) ? [] : [draft]), ...later] };
   // The person deleted the entity after this edit, so the draft has a use only
   // if the delete is not taken either.
   const replaced = removal.replaced.flatMap(join);
-  const joined = { ...removal, replaced: [draft, ...replaced], was: { ...removal.was, ...op.was } };
+  const joined = { ...removal, replaced: [...(isNothing(draft) ? [] : [draft]), ...replaced], was: { ...removal.was, ...op.was } };
   return put({ ...state, ops: [...before, ...later] }, joined);
 }
 
@@ -505,11 +513,25 @@ function drop(state: State, op: Op): State {
   return { ...state, ops: state.ops.filter(item => item.id !== op.id) };
 }
 
-/** The change without these fields, or nothing when none are left. */
-function without(op: Op, fields: Fields): Op[] {
+/** The change with this along; without a new one it keeps what it has. */
+function taking(op: Op, along: unknown): Op {
+  return along === undefined ? op : { ...op, along };
+}
+
+function alone({ along: _, ...op }: Op): Op {
+  return op;
+}
+
+function isNothing({ along, patch }: Op) {
+  return patch !== null && isEmpty(patch) && along === undefined;
+}
+
+/** The change without what is chosen anew, or nothing when that leaves none of it. */
+function without(op: Op, fields: Fields, along?: unknown): Op[] {
   if (!op.patch) return [];
   const patch = keep(op.patch, field => !(field in fields));
-  return Object.keys(patch).length ? [{ ...op, patch, was: pick(op.was, patch) }] : [];
+  const rest = { ...(along === undefined ? op : alone(op)), patch, was: pick(op.was, patch) };
+  return isNothing(rest) ? [] : [rest];
 }
 
 /** Did someone else change a field this change touches, to another value? */
@@ -523,6 +545,10 @@ function overlaps(op: Op, current: Fields) {
 export function contains(document: Document, patch: Fields | null) {
   if (!patch || !document.fields) return !patch && !document.fields;
   return Object.entries(patch).every(([field, value]) => same(value, document.fields![field]));
+}
+
+export function isEmpty(fields: Fields) {
+  return Object.keys(fields).length === 0;
 }
 
 function keep(fields: Fields, test: (field: string, value: unknown) => boolean): Fields {

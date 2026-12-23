@@ -10,10 +10,12 @@ import { confirm } from "@/lib/confirm";
 import { formatDateMedium, formatTime, type DateFormat, type TimeFormat } from "@/lib/datetimeFormat";
 import { maskedEmail } from "@/lib/maskedEmail";
 import { userFacingError } from "@/lib/network";
+import { reminderLabel } from "@/lib/reminderLabel";
 import { formatTaskDate, taskPriorityLabel } from "@/lib/taskPresentation";
 import { useApi } from "@/services/api";
-import { blockedChanges, changeCount, discardBlocked, discardKept, keptChanges, reasonOf, resumeChanges, type Blocked, type Item } from "@/services/changes";
+import { blockedChanges, changeCount, discardBlocked, discardKept, isReminderOnly, keptChanges, reasonOf, resumeChanges, type Blocked, type Failed, type Item } from "@/services/changes";
 import { eventChanges, recreateEvent } from "@/services/eventChanges";
+import { reminderOf } from "@/services/storedChanges";
 import { refreshTasks, taskCollectionScope } from "@/services/taskCollection";
 import { recreateTask, taskChanges } from "@/services/taskChanges";
 import { useSettingsStore } from "@/store/useSettingsStore";
@@ -75,6 +77,14 @@ function fieldsOf(op: Op, state: State, label: (name: string) => string, text: (
     }));
 }
 
+/** The reminder that is set only if this change is saved. */
+function reminderField({ item, op }: Failed<Event>): FieldText[] {
+  const rule = reminderOf(op);
+  if (rule === undefined) return [];
+  const { isAllDay } = withFields(item, op.patch ?? {});
+  return [{ label: "Reminder", mine: rule ? reminderLabel(rule, isAllDay ? "allDay" : "timed") : "As in its calendar", name: "reminder" }];
+}
+
 type Changes = Readonly<Record<"dismiss" | "insist" | "retry", (op: Op) => unknown>> & Readonly<{ name: "event" | "task" }>;
 
 function entryOf(changes: Changes, item: Item, op: Op, fields: FieldText[], recreate: () => Promise<unknown>): UnsavedEntry {
@@ -86,10 +96,14 @@ function entryOf(changes: Changes, item: Item, op: Op, fields: FieldText[], recr
   let drop = conflict ? "Keep theirs" : "Discard";
   if (!op.patch) drop = `Keep ${changes.name}`;
   const reason = reasonOf(op);
+  const quoted = `“${item.title}”`;
+  const isReminder = isReminderOnly(op);
+  let title = op.patch ? item.title : `Delete ${quoted}`;
+  if (isReminder) title = `Reminder of ${quoted}`;
   return {
     drop: { act: dismiss, label: drop },
-    fields, title: op.patch ? item.title : `Delete “${item.title}”`, keep, key: `${changes.name}:${op.id}`,
-    notice: `“${item.title}” ${op.creates ? "is not saved" : `was not ${op.patch ? "saved" : "deleted"}`}. ${reason}`, reason, since: op.since,
+    fields, title, keep, key: `${changes.name}:${op.id}`,
+    notice: `${isReminder ? "The reminder of " : ""}${quoted} ${op.creates ? "is not saved" : `was not ${op.patch ? "saved" : "deleted"}`}. ${reason}`, reason, since: op.since,
   };
 }
 
@@ -144,7 +158,7 @@ export function useUnsavedChanges() {
 
   const entries = [
     ...eventChanges.failed(events).map((change) => entryOf(eventChanges, change.item, change.op,
-      fieldsOf(change.op, events, (name) => EVENT_FIELD_LABELS[name as ShownField], (name, value) => eventText(change.item, name, value, formats)),
+      [...fieldsOf(change.op, events, (name) => EVENT_FIELD_LABELS[name as ShownField], (name, value) => eventText(change.item, name, value, formats)), ...reminderField(change)],
       () => recreateEvent(change, api))),
     ...taskChanges.failed(tasks).map((change) => entryOf(taskChanges, change.item, change.op,
       fieldsOf(change.op, tasks, (name) => TASK_FIELD_LABELS[name as TaskField], (name, value) => taskText(name, value, formats)),

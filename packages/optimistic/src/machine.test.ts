@@ -22,7 +22,7 @@ function world(fields: Fields = { color: "red", place: "Brno", title: "old" }) {
       }
       return self;
     },
-    edit: (patch: Fields) => self.does({ entity: "e", patch, type: "edit" }),
+    edit: (patch: Fields, along?: unknown) => self.does({ along, entity: "e", patch, type: "edit" }),
     observed: (rev: number, value: Fields | null) => self.does({ document: { fields: value, rev }, entity: "e", type: "observed" }),
     later: (ms: number) => (skipped += ms, self),
     ops: () => state.ops.map(({ patch, state: at }) => [at, patch]),
@@ -664,4 +664,74 @@ test("changes of one entity keep their order under a limit, and never go out tog
   assert.deepEqual(it.sent, ["a:k1", "b:k3"]);
   it.does({ key: "k1", rev: 2, type: "accepted" });
   assert.deepEqual(it.sent.slice(2), ["a:k2"]);
+});
+
+/** Each change with what goes along with it. */
+const alongs = (it: ReturnType<typeof world>) => it.state.ops.map(({ along, patch, state: at }) => [at, patch, along]);
+const refused = (key: string): Event => ({ key, reason: "no", type: "refused" });
+
+test("what only goes along makes a change of its own, and is not asked about when someone else changed the entity", () => {
+  const it = world().edit({}, "a");
+  assert.deepEqual(alongs(it), [["sending", {}, "a"]]);
+  assert.deepEqual(it.sent, [{ baseRev: 1, entity: "e", key: "k1", patch: {} }]);
+  it.observed(2, { ...server, title: "theirs" });
+  assert.deepEqual([it.sees()!.title, alongs(it)], ["theirs", [["sending", {}, "a"]]]);
+  it.does({ key: "k1", rev: 1, type: "accepted" });
+  assert.deepEqual([it.state.ops, unsaved(it.state)], [[], []]);
+});
+
+test("nothing new and nothing along is no change, and an entity that is gone takes nothing along", () => {
+  const it = world().edit({});
+  assert.deepEqual(it.state.ops, []);
+  it.observed(2, null);
+  assert.equal(reduce(it.state, { along: "a", entity: "e", patch: {}, type: "edit" }, it.ports).rejected, "edit: nothing to edit");
+});
+
+test("an unsent change takes the newest along, and one that was sent stays as it was", () => {
+  const it = world().edit({ title: "mine" }, "a").edit({}, "b").edit({}, null);
+  assert.deepEqual(alongs(it), [["sending", { title: "mine" }, "a"], ["queued", {}, null]]);
+  it.edit({ color: "blue" });
+  assert.deepEqual(alongs(it)[1], ["queued", { color: "blue" }, null]);
+  // The colour is put back; what goes along is still new.
+  it.edit({ color: "red" });
+  assert.deepEqual(alongs(it)[1], ["queued", {}, null]);
+});
+
+test("what goes along with a refused change does not go on with a later one", () => {
+  const it = world().edit({ color: "blue", title: "a" }, "a").edit({ place: "Praha", title: "b" }).does(refused("k1"));
+  assert.deepEqual(alongs(it), [["refused", { color: "blue", title: "b" }, "a"], ["sending", { place: "Praha" }, undefined]]);
+});
+
+test("a later change that goes on takes its own along, and the draft before it loses the older one", () => {
+  const it = world().edit({ title: "a" }, "a").edit({ title: "b" }, "b").does(refused("k1"));
+  assert.deepEqual(alongs(it), [["refused", { title: "b" }, undefined], ["sending", {}, "b"]]);
+  const only = world().edit({}, "a").edit({}, "b").does(refused("k1"));
+  assert.deepEqual(alongs(only), [["sending", {}, "b"]]);
+});
+
+test("something new that is refused keeps the newest along", () => {
+  const it = world().does({ along: "a", entity: "n", fields: { title: "new" }, type: "create" })
+    .does({ along: "b", entity: "n", patch: {}, type: "edit" }).does(refused("k1"));
+  assert.deepEqual(alongs(it), [["refused", { title: "new" }, "b"]]);
+});
+
+test("choosing anew replaces what goes along with a draft, and leaves its fields", () => {
+  const it = world().edit({ title: "mine" }, "a").does(refused("k1")).edit({}, "b");
+  assert.deepEqual(alongs(it), [["refused", { title: "mine" }, undefined], ["sending", {}, "b"]]);
+  const only = world().edit({}, "a").does(refused("k1")).edit({}, "b");
+  assert.deepEqual(alongs(only), [["sending", {}, "b"]]);
+});
+
+test("a change keeps what goes along when it is made again, tried again or insisted on", () => {
+  const theirs = (title: string, color = "red"): Event => ({ current: { fields: { ...server, color, title }, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual(alongs(world().edit({ title: "mine" }, "a").does(theirs("old", "blue"))), [["sending", { title: "mine" }, "a"]]);
+  assert.deepEqual(alongs(world().edit({ title: "mine" }, "a").does(refused("k1")).does({ id: "k1", type: "retry" })), [["sending", { title: "mine" }, "a"]]);
+  assert.deepEqual(alongs(world().edit({ title: "mine" }, "a").does(theirs("theirs")).does({ id: "k1", type: "insist" })), [["sending", { title: "mine" }, "a"]]);
+});
+
+test("a delete that is refused gives back what went along with the unsent edits", () => {
+  const it = world().edit({ title: "a" }).edit({}, "b").remove();
+  assert.deepEqual(it.state.ops.map(op => op.patch), [{ title: "a" }, null]);
+  it.does({ key: "k1", rev: 2, type: "accepted" }).does(refused(it.state.ops.at(-1)!.key));
+  assert.deepEqual(alongs(it).filter(([at]) => at !== "accepted" && at !== "refused"), [["sending", {}, "b"]]);
 });
