@@ -9,9 +9,16 @@ import { prepareCaldavSeries, prepareCaldavSeriesDelete, prepareCaldavSplit } fr
 import { ProviderEventWriteError } from "../sync/event_write";
 import { prepareGoogleOccurrence } from "../sync/google_scope";
 import { config } from "@musubi/config";
-import { eventMutationIdentity } from "./event_mutation";
+import {
+  EventRevisionConflict,
+  eventMutationIdentity,
+  runEventWrite,
+  sendEventConflict,
+  type EventWriteIdentity,
+} from "./event_mutation";
 import type { Request, Response } from "express";
 import { randomUUID } from "crypto";
+import type { z } from "zod";
 import {
   type AttendanceStatus,
   type NewEvent,
@@ -81,17 +88,6 @@ async function currentEvent(id: string) {
   const row = await getEventSnapshot(id);
   if (!row) throw new NotFoundError("Event not found.");
   return row;
-}
-
-function conflict(res: Response, current: Event) {
-  return res.status(409).json({
-    error:
-      "This event changed after editing began. Your draft was kept. Refresh and reconcile before saving again.",
-    code: "event-revision-conflict",
-    localCommitted: false,
-    current,
-    currentRevision: current.revision,
-  });
 }
 
 /** Authenticated actor metadata is additive; it never changes recipients. */
@@ -326,22 +322,32 @@ export async function handlerCreateEventTime(req: Request, res: Response) {
 
 export async function handlerUpdateEvent(req: Request, res: Response) {
   const request = EventPatchRequestSchema.parse(req.body);
+  return runEventWrite(req, res, { operation: "update", eventID: request.id, request }, (identity) =>
+    updateEvent(req, res, request, identity));
+}
 
+async function updateEvent(
+  req: Request,
+  res: Response,
+  request: EventPatchRequest,
+  identity: EventWriteIdentity,
+) {
   await assertEventContentAccess(req.user!.id, request.id);
   const previous = await currentEvent(request.id);
   if (previous.revision !== request.expectedRevision || previous.deletedAt)
-    return conflict(res, previous);
-  const deliver = await prepareUpdate(req.user!.id, request, previous, eventMutationIdentity(req));
+    throw new EventRevisionConflict(previous);
+  const deliver = await prepareUpdate(req.user!.id, request, previous, identity);
   const saved = await patchEventAndCalendarLinks(
     request.id,
     request.expectedRevision,
     request.patch,
     false,
     deliver.outbox,
+    identity.keyed,
   );
 
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");
-  if (saved.status === "conflict") return conflict(res, saved.current);
+  if (saved.status === "conflict") throw new EventRevisionConflict(saved.current);
   return sendCommitted(res, deliver, saved.event, saved.event, 200, async () => {
   if (saved.changed) {
     await notifyEvent(
@@ -361,11 +367,22 @@ export async function handlerEditEventTime(req: Request, res: Response) {
     throw new EventWriteError("event-write", "unsupported", "Explicit time editing is not enabled on this server. No changes were saved.");
   const eventID = requireUUID(req.params.eventId, "eventId");
   const request = EventTimeEditRequestSchema.parse(req.body);
+  return runEventWrite(req, res, { operation: "time", eventID, request }, (identity) =>
+    editEventTime(req, res, eventID, request, identity));
+}
+
+async function editEventTime(
+  req: Request,
+  res: Response,
+  eventID: string,
+  request: z.infer<typeof EventTimeEditRequestSchema>,
+  identity: EventWriteIdentity,
+) {
   await assertEventContentAccess(req.user!.id, eventID);
-  const deliver = await prepareEventWrites([], eventMutationIdentity(req));
-  const saved = await replaceLocalEventTimeAtRevision(eventID, request.expectedRevision, request.time, req.user!.id, request.patch);
+  const deliver = await prepareEventWrites([], identity);
+  const saved = await replaceLocalEventTimeAtRevision(eventID, request.expectedRevision, request.time, req.user!.id, request.patch, identity.keyed);
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");
-  if (saved.status === "conflict") return conflict(res, saved.current);
+  if (saved.status === "conflict") throw new EventRevisionConflict(saved.current);
   return sendCommitted(res, deliver, saved.event, saved.event, 200, async () => {
     if (!saved.changed) return;
     await notifyEvent(saved.event.calendars, "event_updated", saved.event, req.user!.id);
@@ -420,7 +437,7 @@ export async function handlerEventScope(req: Request, res: Response) {
   }
   if (result.status === "provider_required" || result.status === "caldav_required" || result.status === "graph_delete_required") throw new Error("Missing provider scope preparation.");
   if (result.status === "not_found") throw new NotFoundError("Event not found.");
-  if (result.status === "conflict") return conflict(res, result.current);
+  if (result.status === "conflict") return sendEventConflict(res, result.current);
   if (result.status === "replayed") return res.json({ ...result.outcome, localCommitted: true, replayed: true });
   try {
     const previous = new Map(result.previous.map(event => [event.id, event]));
@@ -445,6 +462,16 @@ export async function handlerRemoveEvent(req: Request, res: Response) {
     req.body?.unlinkCalendarID === undefined
       ? EventDeleteRequestSchema.parse(req.body)
       : EventUnlinkRequestSchema.parse(req.body);
+  return runEventWrite(req, res, { operation: "remove", eventID: request.id, request }, (identity) =>
+    removeEvent(req, res, request, identity));
+}
+
+async function removeEvent(
+  req: Request,
+  res: Response,
+  request: z.infer<typeof EventDeleteRequestSchema> | z.infer<typeof EventUnlinkRequestSchema>,
+  identity: EventWriteIdentity,
+) {
   const existing = await assertCanViewEvent(req.user!.id, request.id);
   const unlinkCalendarID =
     "unlinkCalendarID" in request
@@ -468,19 +495,20 @@ export async function handlerRemoveEvent(req: Request, res: Response) {
 
   const previous = await currentEvent(request.id);
   if (previous.revision !== request.expectedRevision || previous.deletedAt)
-    return conflict(res, previous);
+    throw new EventRevisionConflict(previous);
   const deliver = await prepareEventWrites([
     { event: previous, calendarIDs: targets, action: "delete" },
-  ], eventMutationIdentity(req));
+  ], identity);
   const saved = await patchEventAndCalendarLinks(
     request.id,
     request.expectedRevision,
     { calendars: existing.filter((id) => !targets.includes(id)) },
     true,
     deliver.outbox,
+    identity.keyed,
   );
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");
-  if (saved.status === "conflict") return conflict(res, saved.current);
+  if (saved.status === "conflict") throw new EventRevisionConflict(saved.current);
   const removed = saved.event.deletedAt !== null;
 
   const result = {
@@ -505,6 +533,17 @@ export async function handlerRemoveEvent(req: Request, res: Response) {
 export async function handlerLinkEvent(req: Request, res: Response) {
   const eventID = requireUUID(req.params.eventId, "eventId");
   const parsed = EventLinkRequestSchema.parse(req.body);
+  return runEventWrite(req, res, { operation: "link", eventID, request: parsed }, (identity) =>
+    linkEvent(req, res, eventID, parsed, identity));
+}
+
+async function linkEvent(
+  req: Request,
+  res: Response,
+  eventID: string,
+  parsed: z.infer<typeof EventLinkRequestSchema>,
+  identity: EventWriteIdentity,
+) {
   const calendarID = requireUUID(parsed.calendarID, "calendarID");
   const { expectedRevision } = parsed;
   const existing = await assertCanViewEvent(req.user!.id, eventID);
@@ -512,7 +551,7 @@ export async function handlerLinkEvent(req: Request, res: Response) {
   await assertEventCalendarAccess(req.user!.id, calendarID);
   const previous = await currentEvent(eventID);
   if (previous.revision !== expectedRevision || previous.deletedAt)
-    return conflict(res, previous);
+    throw new EventRevisionConflict(previous);
   const calendars = [...new Set([...existing, calendarID])];
   const deliver = await prepareEventWrites(
     existing.includes(calendarID)
@@ -524,13 +563,13 @@ export async function handlerLinkEvent(req: Request, res: Response) {
             action: "create",
           },
         ],
-    eventMutationIdentity(req),
+    identity,
   );
   const saved = await patchEventAndCalendarLinks(eventID, expectedRevision, {
     calendars,
-  }, false, deliver.outbox);
+  }, false, deliver.outbox, identity.keyed);
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");
-  if (saved.status === "conflict") return conflict(res, saved.current);
+  if (saved.status === "conflict") throw new EventRevisionConflict(saved.current);
   return sendCommitted(res, deliver, saved.event, saved.event, 200, async () => {
     if (saved.changed) await notifyEvent(calendars, "event_updated", saved.event, req.user!.id);
   });
@@ -539,6 +578,17 @@ export async function handlerLinkEvent(req: Request, res: Response) {
 export async function handlerForkEvent(req: Request, res: Response) {
   const eventID = requireUUID(req.params.eventId, "eventId");
   const parsed = EventForkRequestSchema.parse(req.body);
+  return runEventWrite(req, res, { operation: "fork", eventID, request: parsed }, (identity) =>
+    forkEvent(req, res, eventID, parsed, identity));
+}
+
+async function forkEvent(
+  req: Request,
+  res: Response,
+  eventID: string,
+  parsed: z.infer<typeof EventForkRequestSchema>,
+  identity: EventWriteIdentity,
+) {
   const calendarID = requireUUID(parsed.calendarID, "calendarID");
   const { expectedRevision } = parsed;
   const sourceCalendars = await assertCanViewEvent(req.user!.id, eventID);
@@ -547,15 +597,15 @@ export async function handlerForkEvent(req: Request, res: Response) {
     throw new BadRequestError("This event is already in that calendar.");
   const source = await currentEvent(eventID);
   if (source.revision !== expectedRevision || source.deletedAt)
-    return conflict(res, source);
+    throw new EventRevisionConflict(source);
 
   if (hasKnownEventTime(source)) {
     if (!config.api.eventTimeEditsEnabled)
       throw new EventWriteError("event-write", "unsupported", "Explicit time copying is not enabled on this server. No changes were saved.");
-    const deliver = await prepareEventWrites([], eventMutationIdentity(req));
-    const saved = await forkLocalEventWithTimeAtRevision(eventID, expectedRevision, calendarID, req.user!.id);
+    const deliver = await prepareEventWrites([], identity);
+    const saved = await forkLocalEventWithTimeAtRevision(eventID, expectedRevision, calendarID, req.user!.id, identity.keyed);
     if (saved.status === "not_found") throw new NotFoundError("Event not found.");
-    if (saved.status === "conflict") return conflict(res, saved.current);
+    if (saved.status === "conflict") throw new EventRevisionConflict(saved.current);
     return sendCommitted(res, deliver, saved.event, saved.event, 201, () =>
       notifyEvent(saved.event.calendars, "event_created", saved.event, req.user!.id));
   }
@@ -579,12 +629,12 @@ export async function handlerForkEvent(req: Request, res: Response) {
       calendarIDs: [calendarID],
       action: "create",
     },
-  ], eventMutationIdentity(req));
+  ], identity);
   const saved = await forkEventAtRevision(eventID, expectedRevision, newEvent, [
     calendarID,
-  ], deliver.outbox);
+  ], deliver.outbox, identity.keyed);
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");
-  if (saved.status === "conflict") return conflict(res, saved.current);
+  if (saved.status === "conflict") throw new EventRevisionConflict(saved.current);
   return sendCommitted(res, deliver, saved.event, saved.event, 201, () =>
     notifyEvent([calendarID], "event_created", saved.event, req.user!.id));
 }
