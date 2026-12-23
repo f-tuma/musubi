@@ -116,6 +116,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
   }
 
   const queue = createQueue({
+    elapsed: () => performance.now(),
     key: () => crypto.randomUUID(),
     now: () => Date.now(),
     random: Math.random,

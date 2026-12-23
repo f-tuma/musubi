@@ -111,6 +111,15 @@ it("does not reconnect with an old session that resolves after account reset", a
   unmount();
 });
 
+it("reads everything again when the stream is back, so a message a dead server never sent is not missed", async () => {
+  const unmount = mount(); await settle();
+  h.streams[0].emit("open", {}); await settle();
+  expect(h.refresh).not.toHaveBeenCalled();
+  h.streams[0].emit("error", {}); h.streams[0].emit("open", {}); await settle();
+  expect(h.refresh).toHaveBeenCalledExactlyOnceWith({ providerSync: false, full: true });
+  unmount();
+});
+
 it("ignores old network and SSE callbacks after reset", async () => {
   const unmount = mount(); await settle();
   useEventsStore.getState().resetEvents();

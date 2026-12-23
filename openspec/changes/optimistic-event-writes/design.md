@@ -44,6 +44,9 @@ Every other pair is refused and changes nothing.
   up to 5 min, with a random part. A read or a tab that is shown does not shorten the pause. A
   saved change, the person and a confirmed session start it anew; so does a network that was lost
   and is back, after up to 2 s and at most once in 30 s. Only the person sends before `Retry-After`.
+- **A clock that is set makes no pause longer.** The queue compares it with the time that ran and moves
+  the pauses along. After a restart that time is unknown, so a clock that shows less than when the
+  pause was set starts the same pause again. A clock set ahead may end a pause early.
 
 Alternatives not taken:
 
