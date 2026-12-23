@@ -1985,7 +1985,12 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
           const matchesOriginal = !!mapping && originalBaseline !== undefined && predecessor.matchingPredecessorSource && expected?.externalTaskId === row.externalTaskID &&
             sameTaskAcknowledgementRef(mappingRef, { externalTaskId: row.externalTaskID, etag: row.expectedEtag, icalUid: row.icalUid ?? (legacyUncapturedUid ? mapping.icalUid : null) }) &&
             isDeepStrictEqual(mapping.projectionBaseline ?? null, originalBaseline);
-          if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision ||
+          // A repair of the access moves the source's revision before the next
+          // read moves the mapping's. The change was then captured under the
+          // new access from the version it was made against, which delivery
+          // read and compared under that access; the ACK moves the mapping on.
+          const readBeforeRepair = !!mapping && mapping.providerAccessRevision < row.providerAccessRevision && matchesExpected;
+          if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision && !readBeforeRepair ||
               !matchesExpected && !isObservedEcho && !matchesOriginal)) return conflict();
           if (row.action === "delete") {
             if (mapping) await tx.delete(externalTasks).where(eq(externalTasks.id, mapping.id));

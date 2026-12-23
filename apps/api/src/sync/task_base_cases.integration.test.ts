@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import express from "express";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, TaskSchema } from "@musubi/types";
 import { db, user, account as authAccount, CALENDAR_SCOPE, TASK_SCOPE, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-  saveCaldavAccount, replaceMemberToken, upsertExternalTask } from "@musubi/db";
+  saveCaldavAccount, replaceMemberToken, upsertExternalTask, reconcileCaldavReadAccess } from "@musubi/db";
 import { issueMemberToken } from "../federation_tokens";
 import { registerTaskRoutes } from "../task_routes";
 import { requireAuth } from "../middleware/require_auth";
@@ -16,23 +17,29 @@ import { toGoogleTask, toNormalizedGoogleTask } from "./adapters/google";
 import { toGraphTask, toNormalizedMicrosoftTask } from "./adapters/microsoft";
 import { canonicalTaskProjection } from "./task_write";
 import { encryptSecret } from "./crypto";
+import { deliverTaskOutbox } from "./engine";
 
-// A task edited in Musubi and delivered, then changed in the calendar and
-// pulled (once or twice), then changed again in Musubi: the second change is
-// written against the pulled version, over HTTP through the task API, for a
-// CalDAV, a Google Tasks and a Microsoft To Do home.
+// Every order of the steps that decide what a task change is written
+// against, for a CalDAV, a Google Tasks and a Microsoft To Do home, over HTTP
+// through the task API: an edit or a delete in Musubi while the calendar is
+// out of reach, a change in the calendar, a pull of it, a repair of the
+// calendar access, and delivery. A small model of the rule (a change is sent
+// against the version the person last saw in Musubi) says how each order must
+// end; docs/testing/task-base-cases.md is that table, and the run compares it
+// with what the model and every provider give.
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Use a disposable test database");
   const owner = `task-base-after-pull-${randomUUID()}`;
   // Native items by path. Every write checks If-Match and mints a new version.
   const items = new Map<string, { body: string; etag: string }>();
-  let versions = 0;
+  let versions = 0, online = true;
   const xmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const next = (quoted: boolean) => quoted ? `"v${++versions}"` : `W/"v${++versions}"`;
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url!, "http://fixture.test"), method = req.method!;
       let body = ""; for await (const chunk of req) body += chunk;
+      if (!online) { res.writeHead(503); return res.end(); }
       const json = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
       const xml = (href: string, props: string) => { res.writeHead(207, { "content-type": "application/xml" }); res.end(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>${xmlEscape(href)}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`); };
       if (method === "PROPFIND") return xml(url.pathname, body.includes("current-user-principal") ? "<d:current-user-principal><d:href>/dav/principal/</d:href></d:current-user-principal>"
@@ -150,16 +157,6 @@ async function main() {
       body: provider === "caldav" ? body : JSON.stringify({ ...JSON.parse(body), ...(provider === "google" ? { etag } : { "@odata.etag": etag }) }) });
     const revision = async (taskID: string) => (await db.select({ revision: tasks.revision }).from(tasks).where(eq(tasks.id, taskID)))[0]!.revision;
     const rows = (taskID: string) => db.select().from(taskOutbox).where(eq(taskOutbox.taskID, taskID)).orderBy(asc(taskOutbox.createdAt), asc(taskOutbox.position));
-    const call = async (taskID: string, method: string, path: string, body: unknown) => {
-      const before = (await rows(taskID)).length;
-      const response = await fetch(apiOrigin + path, { method, headers, body: JSON.stringify(body) });
-      assert.ok(response.status < 300, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
-      for (let n = (await rows(taskID)).length - before; n > 0; n--) await delivered();
-    };
-    const patch = async (taskID: string, value: Record<string, unknown>) =>
-      call(taskID, "PATCH", `/api/v1/task-mutations/${taskID}`, { patch: value, expectedRevision: await revision(taskID) });
-    const remove = async (taskID: string) => call(taskID, "DELETE", `/api/v1/task-mutations/${taskID}`, { expectedRevision: await revision(taskID) });
-
     // An imported task as a pull leaves it.
     const seed = async (provider: Provider) => {
       const p = providers[provider], calendarID = randomUUID(), taskID = randomUUID(), externalCalendarID = p.collection(calendarID);
@@ -177,16 +174,10 @@ async function main() {
       return { provider, taskID, calendarID, externalTaskID, path, source: source! };
     };
     type Seeded = Awaited<ReturnType<typeof seed>>;
-    // A change made in the calendar, then a pull of it as the sync engine applies it.
-    const changeRemotely = async (seeded: Seeded, native: Native) => {
-      const p = providers[seeded.provider], etag = next(p.quoted), body = p.render(seeded.taskID, native);
-      store(seeded.provider, seeded.path, body, etag);
-      const { task, icalUid, projection } = p.read(seeded.externalTaskID, items.get(seeded.path)!.body, etag);
-      const values = { title: task.title, description: task.description, status: task.status, start: task.start, due: task.due, isAllDay: task.isAllDay, completedAt: task.completedAt,
-        percentComplete: task.percentComplete, priority: task.priority, recurrence: task.recurrence, relatedTo: task.relatedTo, sequence: task.sequence, url: task.url };
-      assert.equal(await upsertExternalTask(seeded.provider, owner, seeded.calendarID, seeded.source.externalCalendarID, seeded.externalTaskID, values, etag, icalUid, undefined,
-        { sourceID: seeded.source.id, accountID: seeded.source.accountID, providerAccessRevision: seeded.source.providerAccessRevision }, projection), true);
-      assert.equal((await db.select().from(tasks).where(eq(tasks.id, seeded.taskID)))[0]!.title, native.title, "the pull is applied");
+    // A change made in the calendar, outside Musubi.
+    const changeRemotely = (seeded: Seeded, title: string) => {
+      const p = providers[seeded.provider];
+      store(seeded.provider, seeded.path, p.render(seeded.taskID, { title, completed: false }), next(p.quoted));
     };
     const native = (seeded: Seeded) => {
       const item = items.get(seeded.path);
@@ -194,30 +185,164 @@ async function main() {
       if (seeded.provider !== "caldav") { const value = JSON.parse(item.body); return { title: value.title as string, completed: value.status === "completed" }; }
       return { title: /^SUMMARY:(.*)$/m.exec(item.body)![1]!, completed: /^STATUS:COMPLETED$/m.test(item.body) };
     };
-
-    for (const provider of Object.keys(providers) as Provider[]) for (const pulls of [1, 2]) for (const second of ["title", "complete", "delete"] as const) {
-      const label = `${provider}, ${pulls} pull(s), then ${second}`;
-      const seeded = await seed(provider);
-      await patch(seeded.taskID, { title: "Mine" });
-      assert.deepEqual(native(seeded), { title: "Mine", completed: false }, label);
-      for (let n = 1; n <= pulls; n++) await changeRemotely(seeded, { title: `Remote ${n}`, completed: false });
-      if (second === "title") await patch(seeded.taskID, { title: "Mine again" });
-      else if (second === "complete") await patch(seeded.taskID, { status: "completed" });
-      else await remove(seeded.taskID);
-      const last = (await rows(seeded.taskID)).pop()!;
-      assert.deepEqual([last.action, last.status, last.errorCode], [second === "delete" ? "delete" : "update", "completed", null], label);
-      assert.deepEqual(native(seeded), second === "title" ? { title: "Mine again", completed: false }
-        : second === "complete" ? { title: `Remote ${pulls}`, completed: true } : null, label);
-      // Musubi keeps what it wrote, and its mapping holds the version it wrote.
-      const [task] = await db.select().from(tasks).where(eq(tasks.id, seeded.taskID));
-      const [mapping] = await db.select().from(externalTasks).where(eq(externalTasks.taskID, seeded.taskID));
-      if (second === "delete") { assert.ok(task!.deletedAt, label); assert.equal(mapping, undefined, label); }
-      else {
-        assert.deepEqual([task!.title, task!.status, task!.deletedAt], [second === "title" ? "Mine again" : `Remote ${pulls}`, second === "complete" ? "completed" : "needs-action", null], label);
-        assert.equal(mapping!.etag, items.get(seeded.path)!.etag, label);
+    const scopeOf = async (seeded: Seeded) => {
+      const [source] = await db.select().from(externalCalendars).where(eq(externalCalendars.id, seeded.source.id));
+      return { sourceID: source!.id, accountID: source!.accountID, providerAccessRevision: source!.providerAccessRevision };
+    };
+    // A pull of the item as the sync engine applies it.
+    const pull = async (seeded: Seeded) => {
+      const p = providers[seeded.provider], item = items.get(seeded.path), scope = await scopeOf(seeded);
+      if (!item) return;
+      const { task, icalUid, projection } = p.read(seeded.externalTaskID, item.body, item.etag);
+      const values = { title: task.title, description: task.description, status: task.status, start: task.start, due: task.due, isAllDay: task.isAllDay, completedAt: task.completedAt,
+        percentComplete: task.percentComplete, priority: task.priority, recurrence: task.recurrence, relatedTo: task.relatedTo, sequence: task.sequence, url: task.url };
+      await upsertExternalTask(seeded.provider, owner, seeded.calendarID, seeded.source.externalCalendarID, seeded.externalTaskID, values, item.etag, icalUid, undefined, scope, projection);
+    };
+    // A repair of the calendar access: discovery records a new access role.
+    // Google Tasks and To Do lists have no discovery of their own, so their
+    // revision moves as the event discovery of the same account moves it.
+    let repairs = 0;
+    const repair = async (seeded: Seeded) => {
+      if (seeded.provider === "caldav") {
+        assert.notEqual(await reconcileCaldavReadAccess(owner, seeded.source.accountID, seeded.calendarID, { read: true, readFreeBusy: ++repairs % 2 === 0 }, false), false);
+        return;
       }
+      await db.update(externalCalendars).set({ providerAccessRevision: sql`${externalCalendars.providerAccessRevision} + 1`, sourceGeneration: sql`${externalCalendars.sourceGeneration} + 1`,
+        checkpointRevision: sql`${externalCalendars.checkpointRevision} + 1`, cursor: null, readCoverage: null }).where(eq(externalCalendars.id, seeded.source.id));
+    };
+    const settled = ["completed", "not-needed", "cancelled"];
+    // A change made in Musubi while the calendar is out of reach. Its own
+    // delivery runs once when nothing waits before it, and is not written.
+    const local = async (taskID: string, method: string, path: string, body: unknown) => {
+      online = false;
+      const before = new Set((await rows(taskID)).map(row => row.id));
+      const response = await fetch(apiOrigin + path, { method, headers, body: JSON.stringify(body) });
+      assert.ok(response.status < 300, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
+      const after = await rows(taskID);
+      for (const row of after.filter(row => !before.has(row.id))) {
+        const predecessor = after.find(previous => previous.id === row.predecessorID);
+        if (!predecessor || ["completed", "not-needed"].includes(predecessor.status)) await delivered();
+      }
+    };
+    // Delivery with the calendar in reach, until no waiting change can run.
+    const deliver = async (taskID: string) => {
+      online = true;
+      for (let pass = 0; pass < 8; pass++) {
+        const open = (await rows(taskID)).filter(row => row.status === "pending" || row.status === "retry");
+        if (!open.length) break;
+        await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(inArray(taskOutbox.id, open.map(row => row.id)));
+        let ran = false;
+        for (const row of open) if (await deliverTaskOutbox(row.id)) { ran = true; await delivered(); }
+        if (!ran) break;
+      }
+      online = false;
+    };
+
+    // The rule as the person sees it. Each change is sent against the version
+    // of the calendar's item the task showed when it was made: the version of
+    // the last pull the task took or of Musubi's own last write, or, behind a
+    // change still waiting, that change's result (or its own base when it
+    // ends without writing). A pull is held back from the task while a change
+    // waits. A delete makes the changes before it unnecessary.
+    type Step = "E" | "D" | "C" | "P" | "A" | "S";
+    type ModelRow = { kind: "E" | "D"; title: string; base: number | "follow"; status: "open" | "completed" | "not-needed" | "conflict"; result?: number };
+    const model = (steps: readonly Step[]) => {
+      let version = 1, cal: { version: number; title: string } | null = { version, title: "Water" }, seen = version;
+      const task = { title: "Water", deleted: false }, changes: ModelRow[] = [];
+      const waiting = () => changes.some(row => row.status === "open" || row.status === "conflict");
+      const baseOf = (index: number): number | undefined => {
+        const row = changes[index]!;
+        if (row.base !== "follow") return row.base;
+        const previous = changes[index - 1]!;
+        return previous.status === "completed" ? previous.result : baseOf(index - 1);
+      };
+      steps.forEach((step, n) => {
+        if (step === "E" || step === "D") {
+          const title = `Edit ${n}`;
+          if (step === "E") task.title = title; else task.deleted = true;
+          changes.push({ kind: step, title, base: waiting() ? "follow" : seen, status: "open" });
+        } else if (step === "C") { if (cal) cal = { version: ++version, title: `Calendar ${n}` }; }
+        else if (step === "P") { if (!waiting() && cal) { seen = cal.version; task.title = cal.title; } }
+        else if (step === "S") {
+          for (let index = 0; index < changes.length; index++) {
+            const row = changes[index]!;
+            if (row.status === "conflict") break;
+            if (row.status !== "open") continue;
+            if (row.kind === "E" && task.deleted) { row.status = "not-needed"; continue; }
+            if (!cal || baseOf(index) !== cal.version) { row.status = "conflict"; break; }
+            row.status = "completed";
+            if (row.kind === "D") cal = null;
+            else { cal = { version: ++version, title: row.title }; row.result = seen = version; }
+          }
+        }
+      });
+      return { cal, task, changes };
+    };
+    // Every order of up to four steps that can matter: a pull only after a
+    // change in the calendar or a repair, a repair only when nothing waits,
+    // delivery only when something waits, one delete and nothing after it in
+    // Musubi. Each runs on a task never delivered from Musubi and on one
+    // whose first edit was delivered, and ends with delivery.
+    const orders: Step[][] = [];
+    const extend = (steps: Step[], depth: number) => {
+      const order = [...steps, ...(steps[steps.length - 1] === "S" ? [] : ["S" as const])];
+      if (steps.slice(steps.length - depth).some(step => step === "E" || step === "D") && !orders.some(known => known.join(" ") === order.join(" "))) orders.push(order);
+      if (depth === 4) return;
+      let deleted = false, changed = false, open = false, repaired = false;
+      for (const step of steps) {
+        if (step === "D") deleted = open = true; else if (step === "E") open = true; else if (step === "S") open = false;
+        else if (step === "P") changed = false; else { changed = true; repaired ||= step === "A"; }
+      }
+      for (const step of ["E", "D", "C", "P", "A", "S"] as const) {
+        if ((step === "E" || step === "D") && deleted || step === "P" && !changed || step === "A" && (open || repaired) || step === "S" && !open) continue;
+        extend([...steps, step], depth + 1);
+      }
+    };
+    for (const prefix of [[], ["E", "S"]] as Step[][]) extend(prefix, 0);
+    const describe = (result: ReturnType<typeof model>) =>
+      result.changes.map(row => `${row.kind === "E" ? "edit" : "delete"} ${row.status === "open" ? "waits" : row.status}`).join(", ");
+    const table = orders.map(steps => `| ${steps.join(" ")} | ${describe(model(steps))} |`);
+    const docPath = new URL("../../../../docs/testing/task-base-cases.md", import.meta.url);
+    const current = readFileSync(docPath, "utf8"), head = current.slice(0, current.indexOf("| Order |"));
+    const written = `${head}| Order | End |\n| --- | --- |\n${table.join("\n")}\n`;
+    if (process.env.MUSUBI_WRITE_CASES === "1") writeFileSync(docPath, written);
+    const doc = readFileSync(docPath, "utf8");
+    assert.equal(doc, written, "docs/testing/task-base-cases.md is the table this run checks; regenerate it with MUSUBI_WRITE_CASES=1");
+
+    const failures: string[] = [];
+    const only = process.env.MUSUBI_CASES?.split(",");
+    for (const provider of Object.keys(providers) as Provider[]) for (const steps of orders) {
+      const label = `${provider}: ${steps.join(" ")}`;
+      if (only && !only.some(filter => label.includes(filter))) continue;
+      try {
+        const seeded = await seed(provider), expected = model(steps);
+        for (const [n, step] of steps.entries()) {
+          if (step === "E") await local(seeded.taskID, "PATCH", `/api/v1/task-mutations/${seeded.taskID}`, { patch: { title: `Edit ${n}` }, expectedRevision: await revision(seeded.taskID) });
+          else if (step === "D") await local(seeded.taskID, "DELETE", `/api/v1/task-mutations/${seeded.taskID}`, { expectedRevision: await revision(seeded.taskID) });
+          else if (step === "C") { if (items.has(seeded.path)) changeRemotely(seeded, `Calendar ${n}`); }
+          else if (step === "P") await pull(seeded);
+          else if (step === "A") await repair(seeded);
+          else await deliver(seeded.taskID);
+        }
+        const changes = await rows(seeded.taskID);
+        assert.equal(changes.map(row => `${row.action === "delete" ? "delete" : "edit"} ${settled.includes(row.status) || row.status === "conflict" ? row.status : "waits"}`).join(", "),
+          describe(expected), "how each change ended");
+        assert.deepEqual(native(seeded), expected.cal && { title: expected.cal.title, completed: false }, "the calendar");
+        const [task] = await db.select().from(tasks).where(eq(tasks.id, seeded.taskID));
+        assert.deepEqual([task!.title, task!.deletedAt !== null], [expected.task.deleted ? task!.title : expected.task.title, expected.task.deleted], "the task");
+        if (expected.changes.some(row => row.status === "open" || row.status === "conflict")) continue;
+        // Nothing waits: Musubi holds what the calendar holds, also after one more pull.
+        await pull(seeded);
+        const [after] = await db.select().from(tasks).where(eq(tasks.id, seeded.taskID));
+        const [mapping] = await db.select().from(externalTasks).where(eq(externalTasks.taskID, seeded.taskID));
+        assert.deepEqual([after!.title, after!.deletedAt !== null], [expected.task.deleted ? after!.title : expected.cal!.title, expected.task.deleted], "the task after one more pull");
+        assert.equal(mapping?.etag ?? null, items.get(seeded.path)?.etag ?? null, "the stored version after one more pull");
+        assert.equal((await rows(seeded.taskID)).filter(row => !settled.includes(row.status)).length, 0, "nothing waits after one more pull");
+      } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
+      finally { online = true; }
     }
-    console.log("task base after pull integration test: OK");
+    assert.deepEqual(failures.slice(0, 40), [], `${failures.length} order(s) failed`);
+    console.log("task base cases integration test: OK");
   } finally {
     await reader.cancel().catch(() => undefined);
     globalThis.fetch = originalFetch;
