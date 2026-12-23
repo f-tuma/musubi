@@ -2475,15 +2475,10 @@ test("keeps a timed multi-day event's start time when its middle is dragged acro
 test("moves an event with the keyboard", async ({ page }) => {
 	await mockAuthenticatedReads(page);
 	const writes: Array<{ end: string; start: string }> = [];
-	await page.route("**/api/v1/events", async (route) => {
-		if (route.request().method() === "PATCH") {
-			const body = route.request().postDataJSON().patch as {
-				end: string;
-				start: string;
-			};
-			writes.push({ end: body.end, start: body.start });
-		}
-		return route.fallback();
+	page.on("request", (request) => {
+		if (request.method() !== "PATCH" || !request.url().endsWith("/api/v1/events")) return;
+		const { end, start } = request.postDataJSON().patch as { end: string; start: string };
+		writes.push({ end, start });
 	});
 
 	await page.goto(`/app/p/${DEFAULT_PAGE_ID}/day?date=2026-07-23`);
