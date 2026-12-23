@@ -4,7 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { createTask, getTask, patchTask, removeTask, type WriteAttempt } from "~/api/resources";
 import { createChangeStore, revisionOf, storePerAccount, type Accepted, type Attempt, type ChangeSnapshot, type Failed } from "./change-store";
-import { agreeOn, changedFields, contentPatch, taskCreation, taskDocument, withFields } from "./task-fields";
+import { agreeOn, changedFields, contentPatch, taskCreation, taskDocument, withFields } from "@musubi/calendar/task-fields";
 
 export type TaskStore = ReturnType<typeof createTaskStore>;
 

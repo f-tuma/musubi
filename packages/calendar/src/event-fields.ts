@@ -1,5 +1,3 @@
-import { instantToCivil, resolveEventTimeEdit } from "@musubi/calendar";
-import type { Document, Fields } from "@musubi/optimistic";
 import {
   editedEvent,
   eventContentPatch,
@@ -10,6 +8,9 @@ import {
   type EventTimeModel,
   type EventWriteRequest,
 } from "@musubi/types";
+import type { Document, Fields } from "./fields";
+import { resolveEventTimeEdit } from "./time-edit";
+import { instantToCivil } from "./time-zone";
 
 /**
  * The parts of an event that may change on screen before the server confirms

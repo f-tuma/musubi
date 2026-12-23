@@ -8,7 +8,7 @@ import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
 import { serverChecksUser } from "~/api/user-check";
 import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
-import { movedEvent, timeEditOf } from "./event-fields";
+import { movedEvent, timeEditOf } from "@musubi/calendar/event-fields";
 import { getEventStore, stopEventStore, type EventStore } from "./event-store";
 import { isWaiting, useEventStore, useWaiting } from "./use-change-store";
 

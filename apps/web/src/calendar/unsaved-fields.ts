@@ -1,7 +1,7 @@
 import { hasKnownEventTime, type Event, type Settings } from "@musubi/types";
 import { getEventDateLabel, getEventRangeLabel } from "./calendar-math";
-import { withFields, type ShownField } from "./event-fields";
-import type { TaskField, TaskProgress, TaskTime } from "./task-fields";
+import { withFields, type ShownField } from "@musubi/calendar/event-fields";
+import type { TaskField, TaskProgress, TaskTime } from "@musubi/calendar/task-fields";
 import { formatTaskDate } from "./task-format";
 
 type Formats = Pick<Settings, "dateFormat" | "timeFormat">;

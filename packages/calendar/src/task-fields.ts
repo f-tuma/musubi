@@ -1,5 +1,5 @@
-import { taskHomeCalendarID } from "@musubi/calendar";
-import type { Document, Fields } from "@musubi/optimistic";
+import { taskHomeCalendarID } from "./task-sharing";
+import type { Document, Fields } from "./fields";
 import type { Task, TaskContentPatch, TaskCreate, TaskUpdate } from "@musubi/types";
 
 const CONTENT = ["title", "description", "priority", "relatedTo", "url"] as const;

@@ -8,7 +8,7 @@ import { eventDayKeys, getMonthGrid } from "@musubi/calendar/layout";
 import { getTimeGridDays } from "../time-grid-math";
 import { getAgendaGroups } from "../agenda-math";
 import { TaskLayoutSwitch } from "./TaskLayoutSwitch";
-import { movedEvent, timeEditOf } from "../event-fields";
+import { movedEvent, timeEditOf } from "@musubi/calendar/event-fields";
 import { useWaiting } from "../use-change-store";
 import { useUnsavedChanges } from "../use-unsaved-changes";
 import { useLeaveWarning } from "../use-leave-warning";
