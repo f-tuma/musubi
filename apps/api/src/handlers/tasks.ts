@@ -11,6 +11,7 @@ import {
   getTaskMutationOutboxIDs, getTaskMutationReceipt, getTaskSnapshot, getUserTask, getUserTasks, linkTask, rejectTaskFork, removeTask,
   taskOutboxSnapshot, TaskDiscardError, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
 } from "@musubi/db";
+import { taskDeliveryCanDiscard } from "@musubi/calendar";
 import { assertCan } from "../permissions";
 import { requireUUID } from "../request_validation";
 import { deliverTaskOutbox, discardTaskChangeFromCalendar, prepareTaskWrites } from "../sync/engine";
@@ -207,23 +208,32 @@ export async function handlerUpdateTask(req: Request, res: Response) {
     return task;
   }, async task => res.json(await mutationResponse(req, task)));
 }
-/** Discards a repetition change the task's home calendar refused: Musubi
- * takes back the rule and all-day flag that calendar last confirmed, so the task's
- * other changes can be delivered. The operation must be one the user sees as
- * refused by the home calendar; a linked calendar only blocks its own
- * delivery, so it never stops a discard. */
+/** Discards a change the task's home calendar refused or found in conflict:
+ * Musubi takes back the version that calendar holds, so the task's other
+ * changes can be delivered. The operation must be one the user sees so at
+ * the home calendar; a linked calendar only blocks its own delivery, so it
+ * never stops a discard. */
 export async function handlerDiscardTaskRecurrence(req: Request, res: Response) {
   // The revision the delivery state was shown for: a discard drops only the
   // changes the user saw, so it and a concurrent edit end in one order.
   const body = TaskDiscardRequestSchema.safeParse(req.body);
   if (!body.success) throw new BadRequestError("Discard needs the current expectedRevision and no changes.");
   const taskID = requireUUID(req.params.taskId, "taskId"), operationID = requireUUID(req.params.operationId, "operationId");
-  const { visible, snapshot } = await visibleSnapshot(req, taskID);
-  if (!visible.canEdit) throw new ForbiddenError("Only the task home permits changing shared content.");
+  // A deleted task whose delete waits behind a conflict can be brought back:
+  // its delivery status is the owner's alone, and they must still edit its home.
+  const snapshot = await getTaskSnapshot(taskID);
+  if (!snapshot) throw new NotFoundError("Task not found.");
+  if (!snapshot.deletedAt) {
+    if (!(await visibleSnapshot(req, taskID)).visible.canEdit) throw new ForbiddenError("Only the task home permits changing shared content.");
+  } else {
+    const home = snapshot.originCalendarID ?? snapshot.calendarID;
+    if (!home) throw new NotFoundError("Task not found.");
+    await assertCan(req.user!.id, home, "editTasks");
+  }
   if (snapshot.revision !== body.data.expectedRevision) return changed(req, res, taskID);
   const target = (await getTaskDeliveryStatus(req.user!.id, taskID)).targets.find(item => item.operationId === operationID);
   const unavailable = (error: string) => res.status(409).json({ error, code: "task-recurrence-discard-unavailable", localCommitted: false });
-  if (!target || target.reason !== "recurrence-unsupported") return unavailable("This change can no longer be discarded. Refresh its status.");
+  if (!target || !taskDeliveryCanDiscard(target) && !(target.reason === "recurrence-unsupported" && target.action === "create")) return unavailable("This change can no longer be discarded. Refresh its status.");
   // Nothing in the calendar to go back to: the user edits the task instead,
   // and that edit replaces the refused CREATE.
   const nothing = "The calendar never received this task, so there is nothing to go back to. Change or remove the repetition, or delete the task.";

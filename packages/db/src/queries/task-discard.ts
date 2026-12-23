@@ -10,32 +10,40 @@ export class TaskDiscardError extends Error {
   constructor(readonly code: "stale" | "no-calendar-version" | "gone" | "unavailable") { super(code); }
 }
 
+/** A change the person may discard: refused by the home calendar, or in
+ * conflict with it before anything was written. */
+export function discardableTaskChange(row: { status: string; errorCode: string | null; uncertain: boolean }) {
+  return !row.uncertain && (row.status === "blocked" && row.errorCode === "task-recurrence-projection-unsupported"
+    || row.status === "conflict" && row.errorCode === "task-provider-conflict");
+}
+
 /** The task's home calendar as it was just read, in the shape a pull applies. */
 export type TaskDiscardRead = { provider: string; userID: string; calendarID: string; externalCalendarID: string; externalTaskID: string;
   values: TaskValues; etag: string | null; icalUid: string | null; scope: TaskSyncScope; projection?: Record<string, unknown>;
   /** The task at `expected.revision`, projected as the calendar stores it. */
   local: Record<string, unknown> };
 
-/** Drops a change the home calendar refused, with every change still waiting
- * behind it, and takes the calendar's version through the pull's own path, in
- * one transaction: an edit committed in the meantime makes the discard stale,
- * and an edit after it starts from the calendar's version. Nothing is written
- * to the home calendar. Returns the deliveries it queued for linked calendars. */
+/** Drops a change the home calendar refused or found in conflict, with every
+ * change still waiting behind it, and takes the calendar's version through the
+ * pull's own path, in one transaction: an edit committed in the meantime makes
+ * the discard stale, and an edit after it starts from the calendar's version.
+ * A deleted task comes back as the calendar holds it, since its delete is one
+ * of the changes dropped. Nothing is written to the home calendar. Returns the
+ * deliveries it queued for linked calendars. */
 export async function discardRefusedTaskChange(taskID: string, operationID: string, expected: { revision: number; etag: string | null }, read: TaskDiscardRead) {
   return db.transaction(async tx => {
     const [task] = await tx.select({ revision: tasks.revision, home: sql<string | null>`coalesce(${tasks.originCalendarID}, ${tasks.calendarID})`, deletedAt: tasks.deletedAt })
       .from(tasks).where(eq(tasks.id, taskID)).for("update");
-    if (!task || task.deletedAt || task.revision !== expected.revision || task.home !== read.calendarID) throw new TaskDiscardError("stale");
+    if (!task || task.revision !== expected.revision || task.home !== read.calendarID) throw new TaskDiscardError("stale");
     const [refused] = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.id, operationID), eq(taskOutbox.taskID, taskID))).for("update");
-    if (!refused || refused.calendarID !== read.calendarID || refused.externalCalendarLinkID !== read.scope.sourceID || refused.status !== "blocked"
-      || refused.errorCode !== "task-recurrence-projection-unsupported") throw new TaskDiscardError("stale");
+    if (!refused || refused.calendarID !== read.calendarID || refused.externalCalendarLinkID !== read.scope.sourceID || !discardableTaskChange(refused)) throw new TaskDiscardError("stale");
     if (refused.action === "create") throw new TaskDiscardError("no-calendar-version");
     const open = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.taskID, taskID), eq(taskOutbox.externalCalendarLinkID, refused.externalCalendarLinkID),
       sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).for("update");
     // A change that may have reached the calendar, or is being sent, is not
     // ours to drop: its outcome decides first.
     if (open.some(row => row.uncertain || row.leaseToken || row.resultRef || row.remoteSnapshot || row.status === "attempting" || row.status === "unconfirmed")) throw new TaskDiscardError("stale");
-    await tx.update(taskOutbox).set({ status: "not-needed", errorCode: "recurrence-discarded", updatedAt: new Date() })
+    await tx.update(taskOutbox).set({ status: "not-needed", errorCode: refused.status === "conflict" ? "conflict-discarded" : "recurrence-discarded", updatedAt: new Date() })
       .where(and(eq(taskOutbox.taskID, taskID), eq(taskOutbox.externalCalendarLinkID, refused.externalCalendarLinkID),
         sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`));
     // A pull that took a newer version after this read wins over it.

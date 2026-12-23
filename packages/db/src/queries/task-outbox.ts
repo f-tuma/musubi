@@ -45,17 +45,21 @@ export function staleNotWrittenTaskOutbox(capture: { providerAccessRevision: num
  * carries the whole task, so a newer revision replaces them where nothing
  * the calendar holds must be compared with: a refused CREATE, a linked
  * calendar, which only copies the home, and every refused change at the home
- * when the newer operation is a delete, which merges nothing and keeps its
- * own etag check. An edit never replaces a refused UPDATE at the home
- * (`exceptUpdates`): the provider may have changed meanwhile, so only a
- * discard (which reads the provider) ends it. */
-export function replaceableRefusedTaskOutbox(taskID: string, externalCalendarLinkID: string, exceptUpdates: boolean) {
+ * when the newer operation is a delete. An edit never replaces a refused
+ * UPDATE at the home (`exceptUpdates`): the provider may have changed
+ * meanwhile, so only a discard (which reads the provider) ends it.
+ * `conflicts`: a delete at the home also replaces a change found in conflict
+ * before anything was written. Either way the delete is written against the
+ * version the replaced change was made against (`taskDeliveryBase`), so a
+ * calendar change the person has not seen makes it conflict too. */
+export function replaceableRefusedTaskOutbox(taskID: string, externalCalendarLinkID: string, exceptUpdates: boolean, conflicts = false) {
   const unwritten = (row: string) => sql.raw(`${row}.uncertain = false and ${row}.result_ref is null and ${row}.remote_snapshot is null and ${row}.lease_token is null${exceptUpdates ? ` and ${row}.action = 'create'` : ""}`);
+  const stopped = (row: string) => sql.raw(`(${row}.status = 'blocked' and ${row}.error_code = 'task-recurrence-projection-unsupported'${conflicts ? ` or ${row}.status = 'conflict' and ${row}.error_code = 'task-provider-conflict'` : ""})`);
   return sql`${taskOutbox.taskID} = ${taskID} and ${taskOutbox.externalCalendarLinkID} = ${externalCalendarLinkID} and ${unwritten("task_outbox")}
-    and (${taskOutbox.status} = 'blocked' and ${taskOutbox.errorCode} = 'task-recurrence-projection-unsupported'
+    and (${stopped("task_outbox")}
       or ${taskOutbox.status} = 'pending' and ${taskOutbox.attempts} = 0 and exists (
         select 1 from task_outbox refused where refused.task_id = ${taskID} and refused.external_calendar_link_id = ${externalCalendarLinkID}
-          and refused.status = 'blocked' and refused.error_code = 'task-recurrence-projection-unsupported' and ${unwritten("refused")}
+          and ${stopped("refused")} and ${unwritten("refused")}
           and (refused.revision, refused.created_at, refused.position) < (task_outbox.revision, task_outbox.created_at, task_outbox.position)))`;
 }
 
@@ -98,10 +102,11 @@ export async function prepareTaskOutboxInTransaction(
     await retireKnownUnwrittenOutboxInTransaction(tx, { ...source, calendarID, externalCalendarLinkID: source.id }, {
       kind: "task", id: task.id, privacyEpoch: `task:${task.providerReadRetiredGeneration ?? 0}`,
     });
+    const home = calendarID === (task.originCalendarID ?? task.calendarID);
     // Before the CREATE check below, so an edit or delete after a refused
     // CREATE replaces it instead of waiting behind it.
     await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
-      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && calendarID === (task.originCalendarID ?? task.calendarID)));
+      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" && home));
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,

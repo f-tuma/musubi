@@ -1544,6 +1544,11 @@ export async function upsertExternalTask(
     { provider, userID, calendarID, externalCalendarID, externalTaskID, values, etag, icalUid, accessContext, scope, projection }));
 }
 
+/** A delete of a task that still holds: every one but a delete the person
+ * discarded after a conflict, which brings the task back as the calendar
+ * has it. */
+const keptTaskDelete = () => sql`${taskOutbox.errorCode} is distinct from 'conflict-discarded'`;
+
 /** One read native task applied as a pull applies it. `reread`: a discard of
  * a change the calendar refused. The provider's version is taken even when
  * its etag is the one already accepted, field by field where it differs from
@@ -1558,7 +1563,7 @@ export async function upsertExternalTaskInTransaction(tx: DbTransaction, read: {
     await lockCalendarLifecycle(tx, [calendarID], "shared");
     await assertExternalCalendarAccess(tx, provider, calendarID, accessContext);
     await assertTaskSyncScope(tx, provider, calendarID, externalCalendarID, scope);
-    const [retainedDelete] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.provider, provider), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.externalCalendarID, externalCalendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.accountID, scope.accountID) : undefined, eq(taskOutbox.action, "delete"), sql`(${taskOutbox.externalTaskID} = ${externalTaskID} or ${taskOutbox.resultRef}->>'externalTaskId' = ${externalTaskID} or exists (
+    const [retainedDelete] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.provider, provider), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.externalCalendarID, externalCalendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.accountID, scope.accountID) : undefined, eq(taskOutbox.action, "delete"), keptTaskDelete(), sql`(${taskOutbox.externalTaskID} = ${externalTaskID} or ${taskOutbox.resultRef}->>'externalTaskId' = ${externalTaskID} or exists (
       with recursive previous as (
         select id, predecessor_id, external_task_id, result_ref from task_outbox where id = ${taskOutbox.predecessorID}
         union
@@ -1605,7 +1610,7 @@ export async function upsertExternalTaskInTransaction(tx: DbTransaction, read: {
         // change is being dropped.
         const patch = taskOriginPullPatch(provider, values, read.reread ? read.reread.local : accepted.projectionBaseline, projection);
         const [pending] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.providerAccessRevision, scope.providerAccessRevision) : undefined, eq(taskOutbox.retiredGeneration, current.providerReadRetiredGeneration ?? 0), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).limit(1);
-        const [localDeletion] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.action, "delete"))).limit(1);
+        const [localDeletion] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.action, "delete"), keptTaskDelete())).limit(1);
         if (!pending && !(current.deletedAt && localDeletion)) {
           acceptedOriginRevision = current.revision;
           const changed = Object.fromEntries(Object.entries(patch).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(current[key as keyof typeof current])));

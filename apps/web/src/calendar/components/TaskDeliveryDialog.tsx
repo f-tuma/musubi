@@ -38,7 +38,7 @@ export function TaskDeliveryDialog({ taskId, userId, returnFocus, onClose, onOpe
       if (result.delivery) client.setQueryData(key, result.delivery);
       await Promise.all([client.invalidateQueries({ queryKey: queryKeys.delivery(getServerOrigin(), userId) }), client.invalidateQueries({ queryKey: queryKeys.tasks(getServerOrigin(), userId) })]);
     }
-    catch (error) { setError(error instanceof Error ? error.message : "Could not discard the repetition change."); await delivery.refetch(); }
+    catch (error) { setError(error instanceof Error ? error.message : "Could not discard the change."); await delivery.refetch(); }
     finally { setPending(undefined); }
   }
   const targets = delivery.isError ? [] : delivery.data?.targets ?? [];

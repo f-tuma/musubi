@@ -66,3 +66,19 @@ it("offers no discard for a refused task the calendar never received", async () 
   expect(screen.queryByRole("button", { name: "Discard change" })).toBeNull();
   client.clear();
 });
+
+it("brings back a deleted task whose delete met a calendar change", async () => {
+  const conflict = { ...target, calendarId: "home", calendarName: "Home calendar", action: "delete" as const, status: "conflict" as const, issue: "conflict" as const, reason: null, discardDrops: [] };
+  expect(taskDeliveryCanRetry(conflict)).toBe(false);
+  const delivery = TaskDeliverySchema.parse({ taskId: "deleted-task", localRevision: 7, targets: [conflict] });
+  const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith("/discard-recurrence")
+    ? { task: null, localCommitted: true, delivery: { ...delivery, localRevision: 8, targets: [] } } : delivery), { status: 200, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TaskDeliveryDialog taskId={delivery.taskId} userId="me" onClose={vi.fn()} /></QueryClientProvider>);
+  expect(await screen.findByText("Discard brings the task back as the calendar has it")).toBeTruthy();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Discard change" }));
+  const call = fetch.mock.calls.find(([url]) => url.endsWith(`/task-mutations/deleted-task/delivery/${conflict.operationId}/discard-recurrence`)) as unknown as [string, RequestInit] | undefined;
+  await waitFor(() => expect(JSON.parse(String(call?.[1].body))).toEqual({ expectedRevision: 7 }));
+  client.clear();
+});

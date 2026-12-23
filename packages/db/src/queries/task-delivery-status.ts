@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { NotFoundError, isSyncOperationBlockCode, type TaskDelivery, type TaskDeliveryField, type TaskDeliveryInbox, type TaskDeliveryTarget } from "@musubi/types";
 import { db } from "..";
 import { calendars, calendarMembers, externalCalendars, taskOutbox, tasks } from "../schema";
@@ -37,8 +37,9 @@ const deliveryField: Record<string, TaskDeliveryField[]> = {
 export async function getTaskDeliveryStatus(userID: string, taskID: string): Promise<TaskDelivery> {
   return db.transaction(async (tx) => {
     const visible = taskReadableMembership(userID, tasks.id);
-    const [task] = await tx.select({ revision: tasks.revision }).from(tasks)
-      .where(and(eq(tasks.id, taskID), isNull(tasks.deletedAt), visible));
+    // A deleted task keeps its revision: a discard of its delete brings it back.
+    const [task] = await tx.select({ revision: tasks.revision, deletedAt: tasks.deletedAt }).from(tasks)
+      .where(and(eq(tasks.id, taskID), visible));
     const currentSource = and(eq(externalCalendars.id, taskOutbox.externalCalendarLinkID),
       eq(externalCalendars.calendarID, taskOutbox.calendarID), eq(externalCalendars.provider, taskOutbox.provider),
       eq(externalCalendars.userID, taskOutbox.userID), eq(externalCalendars.accountID, taskOutbox.accountID),
@@ -72,7 +73,7 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
         ? [asc(taskOutbox.revision), asc(taskOutbox.createdAt), asc(taskOutbox.position), asc(taskOutbox.id)]
         : [desc(taskOutbox.revision), desc(taskOutbox.createdAt), desc(taskOutbox.position), desc(taskOutbox.id)]));
     const latest = await receipts(false);
-    if (!task && !latest.length) throw new NotFoundError("Task not found.");
+    if ((!task || task.deletedAt) && !latest.length) throw new NotFoundError("Task not found.");
     const blockers = new Map((await receipts(true)).map((row) => [row.targetID, row]));
     return { taskId: taskID, localRevision: task?.revision ?? null,
       targets: latest.map((last) => {
@@ -84,7 +85,8 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
         // value a pull brought in meanwhile.
         const edited = last.editedKeys && new Set(last.editedKeys);
         const keys = (last.patchKeys ?? []).filter(key => !edited || edited.has(key)), known = keys.every(key => Object.prototype.hasOwnProperty.call(deliveryField, key));
-        const discardDrops = refused && !secondary && display.action !== "create"
+        const conflict = display.status === "conflict" && !uncertain && errorCode === "task-provider-conflict";
+        const discardDrops = (refused || conflict) && !secondary && display.action !== "create"
           ? known ? [...new Set(keys.flatMap(key => deliveryField[key]!))] : null : undefined;
         return { ...display, issue: deliveryIssue(display.status, errorCode, uncertain),
           reason: refused ? secondary ? "linked-recurrence-unsupported" as const : "recurrence-unsupported" as const : null,

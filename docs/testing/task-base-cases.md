@@ -48,19 +48,42 @@ Musubi after a delete.
 | E E S | edit completed, edit completed |
 | E E E S | edit completed, edit completed, edit completed |
 | E E E E S | edit completed, edit completed, edit completed, edit completed |
+| E E E R S | edit completed, edit completed, edit completed, edit refused |
 | E E E D S | edit not-needed, edit not-needed, edit not-needed, delete completed |
 | E E E C S | edit conflict, edit waits, edit waits |
+| E E R S | edit completed, edit completed, edit refused |
+| E E R E S | edit completed, edit completed, edit refused, edit waits |
+| E E R D S | edit not-needed, edit not-needed, edit cancelled, delete completed |
+| E E R C S | edit conflict, edit waits, edit refused |
 | E E D S | edit not-needed, edit not-needed, delete completed |
 | E E D C S | edit not-needed, edit not-needed, delete conflict |
 | E E C S | edit conflict, edit waits |
 | E E C E S | edit conflict, edit waits, edit waits |
+| E E C R S | edit conflict, edit waits, edit refused |
 | E E C D S | edit not-needed, edit not-needed, delete conflict |
 | E E C C S | edit conflict, edit waits |
 | E E C P S | edit conflict, edit waits |
 | E E S E S | edit completed, edit completed, edit completed |
+| E E S R S | edit completed, edit completed, edit refused |
 | E E S D S | edit completed, edit completed, delete completed |
 | E E S C S | edit completed, edit completed |
 | E E S A S | edit completed, edit completed |
+| E R S | edit completed, edit refused |
+| E R E S | edit completed, edit refused, edit waits |
+| E R E E S | edit completed, edit refused, edit waits, edit waits |
+| E R E D S | edit not-needed, edit cancelled, edit cancelled, delete completed |
+| E R E C S | edit conflict, edit refused, edit waits |
+| E R D S | edit not-needed, edit cancelled, delete completed |
+| E R D C S | edit not-needed, edit cancelled, delete conflict |
+| E R C S | edit conflict, edit refused |
+| E R C E S | edit conflict, edit refused, edit waits |
+| E R C D S | edit not-needed, edit cancelled, delete conflict |
+| E R C C S | edit conflict, edit refused |
+| E R C P S | edit conflict, edit refused |
+| E R S E S | edit completed, edit refused, edit waits |
+| E R S D S | edit completed, edit cancelled, delete completed |
+| E R S C S | edit completed, edit refused |
+| E R S A S | edit completed, edit refused |
 | E D S | edit not-needed, delete completed |
 | E D C S | edit not-needed, delete conflict |
 | E D C C S | edit not-needed, delete conflict |
@@ -70,43 +93,122 @@ Musubi after a delete.
 | E C S | edit conflict |
 | E C E S | edit conflict, edit waits |
 | E C E E S | edit conflict, edit waits, edit waits |
+| E C E R S | edit conflict, edit waits, edit refused |
 | E C E D S | edit not-needed, edit not-needed, delete conflict |
 | E C E C S | edit conflict, edit waits |
 | E C E P S | edit conflict, edit waits |
+| E C R S | edit conflict, edit refused |
+| E C R E S | edit conflict, edit refused, edit waits |
+| E C R D S | edit not-needed, edit cancelled, delete conflict |
+| E C R C S | edit conflict, edit refused |
+| E C R P S | edit conflict, edit refused |
 | E C D S | edit not-needed, delete conflict |
 | E C D C S | edit not-needed, delete conflict |
 | E C D P S | edit not-needed, delete conflict |
 | E C C S | edit conflict |
 | E C C E S | edit conflict, edit waits |
+| E C C R S | edit conflict, edit refused |
 | E C C D S | edit not-needed, delete conflict |
 | E C C C S | edit conflict |
 | E C C P S | edit conflict |
 | E C P S | edit conflict |
 | E C P E S | edit conflict, edit waits |
+| E C P R S | edit conflict, edit refused |
 | E C P D S | edit not-needed, delete conflict |
 | E C P C S | edit conflict |
 | E C S E S | edit conflict, edit waits |
-| E C S D S | edit conflict, delete waits |
+| E C S R S | edit conflict, edit refused |
+| E C S D S | edit cancelled, delete conflict |
 | E C S C S | edit conflict |
 | E C S P S | edit conflict |
 | E C S A S | edit conflict |
 | E S E S | edit completed, edit completed |
 | E S E E S | edit completed, edit completed, edit completed |
+| E S E R S | edit completed, edit completed, edit refused |
 | E S E D S | edit completed, edit not-needed, delete completed |
 | E S E C S | edit completed, edit conflict |
+| E S R S | edit completed, edit refused |
+| E S R E S | edit completed, edit refused, edit waits |
+| E S R D S | edit completed, edit cancelled, delete completed |
+| E S R C S | edit completed, edit refused |
 | E S D S | edit completed, delete completed |
 | E S D C S | edit completed, delete conflict |
 | E S C S | edit completed |
 | E S C E S | edit completed, edit conflict |
+| E S C R S | edit completed, edit refused |
 | E S C D S | edit completed, delete conflict |
 | E S C C S | edit completed |
 | E S C P S | edit completed |
 | E S C A S | edit completed |
 | E S A S | edit completed |
 | E S A E S | edit completed, edit completed |
+| E S A R S | edit completed, edit refused |
 | E S A D S | edit completed, delete completed |
 | E S A C S | edit completed |
 | E S A P S | edit completed |
+| R S | edit refused |
+| R E S | edit refused, edit waits |
+| R E E S | edit refused, edit waits, edit waits |
+| R E E E S | edit refused, edit waits, edit waits, edit waits |
+| R E E D S | edit cancelled, edit cancelled, edit cancelled, delete completed |
+| R E E C S | edit refused, edit waits, edit waits |
+| R E D S | edit cancelled, edit cancelled, delete completed |
+| R E D C S | edit cancelled, edit cancelled, delete conflict |
+| R E C S | edit refused, edit waits |
+| R E C E S | edit refused, edit waits, edit waits |
+| R E C D S | edit cancelled, edit cancelled, delete conflict |
+| R E C C S | edit refused, edit waits |
+| R E C P S | edit refused, edit waits |
+| R E S E S | edit refused, edit waits, edit waits |
+| R E S D S | edit cancelled, edit cancelled, delete completed |
+| R E S C S | edit refused, edit waits |
+| R E S A S | edit refused, edit waits |
+| R D S | edit cancelled, delete completed |
+| R D C S | edit cancelled, delete conflict |
+| R D C C S | edit cancelled, delete conflict |
+| R D C P S | edit cancelled, delete conflict |
+| R D S C S | edit cancelled, delete completed |
+| R D S A S | edit cancelled, delete completed |
+| R C S | edit refused |
+| R C E S | edit refused, edit waits |
+| R C E E S | edit refused, edit waits, edit waits |
+| R C E D S | edit cancelled, edit cancelled, delete conflict |
+| R C E C S | edit refused, edit waits |
+| R C E P S | edit refused, edit waits |
+| R C D S | edit cancelled, delete conflict |
+| R C D C S | edit cancelled, delete conflict |
+| R C D P S | edit cancelled, delete conflict |
+| R C C S | edit refused |
+| R C C E S | edit refused, edit waits |
+| R C C D S | edit cancelled, delete conflict |
+| R C C C S | edit refused |
+| R C C P S | edit refused |
+| R C P S | edit refused |
+| R C P E S | edit refused, edit waits |
+| R C P D S | edit cancelled, delete conflict |
+| R C P C S | edit refused |
+| R C S E S | edit refused, edit waits |
+| R C S D S | edit cancelled, delete conflict |
+| R C S C S | edit refused |
+| R C S P S | edit refused |
+| R C S A S | edit refused |
+| R S E S | edit refused, edit waits |
+| R S E E S | edit refused, edit waits, edit waits |
+| R S E D S | edit cancelled, edit cancelled, delete completed |
+| R S E C S | edit refused, edit waits |
+| R S D S | edit cancelled, delete completed |
+| R S D C S | edit cancelled, delete conflict |
+| R S C S | edit refused |
+| R S C E S | edit refused, edit waits |
+| R S C D S | edit cancelled, delete conflict |
+| R S C C S | edit refused |
+| R S C P S | edit refused |
+| R S C A S | edit refused |
+| R S A S | edit refused |
+| R S A E S | edit cancelled, edit completed |
+| R S A D S | edit cancelled, delete completed |
+| R S A C S | edit refused |
+| R S A P S | edit refused |
 | D S | delete completed |
 | D C S | delete conflict |
 | D C C S | delete conflict |
@@ -127,26 +229,58 @@ Musubi after a delete.
 | C E S | edit conflict |
 | C E E S | edit conflict, edit waits |
 | C E E E S | edit conflict, edit waits, edit waits |
+| C E E R S | edit conflict, edit waits, edit refused |
 | C E E D S | edit not-needed, edit not-needed, delete conflict |
 | C E E C S | edit conflict, edit waits |
 | C E E P S | edit conflict, edit waits |
+| C E R S | edit conflict, edit refused |
+| C E R E S | edit conflict, edit refused, edit waits |
+| C E R D S | edit not-needed, edit cancelled, delete conflict |
+| C E R C S | edit conflict, edit refused |
+| C E R P S | edit conflict, edit refused |
 | C E D S | edit not-needed, delete conflict |
 | C E D C S | edit not-needed, delete conflict |
 | C E D P S | edit not-needed, delete conflict |
 | C E C S | edit conflict |
 | C E C E S | edit conflict, edit waits |
+| C E C R S | edit conflict, edit refused |
 | C E C D S | edit not-needed, delete conflict |
 | C E C C S | edit conflict |
 | C E C P S | edit conflict |
 | C E P S | edit conflict |
 | C E P E S | edit conflict, edit waits |
+| C E P R S | edit conflict, edit refused |
 | C E P D S | edit not-needed, delete conflict |
 | C E P C S | edit conflict |
 | C E S E S | edit conflict, edit waits |
-| C E S D S | edit conflict, delete waits |
+| C E S R S | edit conflict, edit refused |
+| C E S D S | edit cancelled, delete conflict |
 | C E S C S | edit conflict |
 | C E S P S | edit conflict |
 | C E S A S | edit conflict |
+| C R S | edit refused |
+| C R E S | edit refused, edit waits |
+| C R E E S | edit refused, edit waits, edit waits |
+| C R E D S | edit cancelled, edit cancelled, delete conflict |
+| C R E C S | edit refused, edit waits |
+| C R E P S | edit refused, edit waits |
+| C R D S | edit cancelled, delete conflict |
+| C R D C S | edit cancelled, delete conflict |
+| C R D P S | edit cancelled, delete conflict |
+| C R C S | edit refused |
+| C R C E S | edit refused, edit waits |
+| C R C D S | edit cancelled, delete conflict |
+| C R C C S | edit refused |
+| C R C P S | edit refused |
+| C R P S | edit refused |
+| C R P E S | edit refused, edit waits |
+| C R P D S | edit cancelled, delete conflict |
+| C R P C S | edit refused |
+| C R S E S | edit refused, edit waits |
+| C R S D S | edit cancelled, delete conflict |
+| C R S C S | edit refused |
+| C R S P S | edit refused |
+| C R S A S | edit refused |
 | C D S | delete conflict |
 | C D C S | delete conflict |
 | C D C C S | delete conflict |
@@ -158,62 +292,117 @@ Musubi after a delete.
 | C D S A S | delete conflict |
 | C C E S | edit conflict |
 | C C E E S | edit conflict, edit waits |
+| C C E R S | edit conflict, edit refused |
 | C C E D S | edit not-needed, delete conflict |
 | C C E C S | edit conflict |
 | C C E P S | edit conflict |
+| C C R S | edit refused |
+| C C R E S | edit refused, edit waits |
+| C C R D S | edit cancelled, delete conflict |
+| C C R C S | edit refused |
+| C C R P S | edit refused |
 | C C D S | delete conflict |
 | C C D C S | delete conflict |
 | C C D P S | delete conflict |
 | C C C E S | edit conflict |
+| C C C R S | edit refused |
 | C C C D S | delete conflict |
 | C C P E S | edit completed |
+| C C P R S | edit refused |
 | C C P D S | delete completed |
 | C C A E S | edit conflict |
+| C C A R S | edit refused |
 | C C A D S | delete conflict |
 | C P E S | edit completed |
 | C P E E S | edit completed, edit completed |
+| C P E R S | edit completed, edit refused |
 | C P E D S | edit not-needed, delete completed |
 | C P E C S | edit conflict |
+| C P R S | edit refused |
+| C P R E S | edit refused, edit waits |
+| C P R D S | edit cancelled, delete completed |
+| C P R C S | edit refused |
 | C P D S | delete completed |
 | C P D C S | delete conflict |
 | C P C E S | edit conflict |
+| C P C R S | edit refused |
 | C P C D S | delete conflict |
 | C P A E S | edit completed |
+| C P A R S | edit refused |
 | C P A D S | delete completed |
 | C A E S | edit conflict |
 | C A E E S | edit conflict, edit waits |
+| C A E R S | edit conflict, edit refused |
 | C A E D S | edit not-needed, delete conflict |
 | C A E C S | edit conflict |
 | C A E P S | edit conflict |
+| C A R S | edit refused |
+| C A R E S | edit refused, edit waits |
+| C A R D S | edit cancelled, delete conflict |
+| C A R C S | edit refused |
+| C A R P S | edit refused |
 | C A D S | delete conflict |
 | C A D C S | delete conflict |
 | C A D P S | delete conflict |
 | C A C E S | edit conflict |
+| C A C R S | edit refused |
 | C A C D S | delete conflict |
 | C A P E S | edit completed |
+| C A P R S | edit refused |
 | C A P D S | delete completed |
 | A E S | edit completed |
 | A E E S | edit completed, edit completed |
 | A E E E S | edit completed, edit completed, edit completed |
+| A E E R S | edit completed, edit completed, edit refused |
 | A E E D S | edit not-needed, edit not-needed, delete completed |
 | A E E C S | edit conflict, edit waits |
 | A E E P S | edit completed, edit completed |
+| A E R S | edit completed, edit refused |
+| A E R E S | edit completed, edit refused, edit waits |
+| A E R D S | edit not-needed, edit cancelled, delete completed |
+| A E R C S | edit conflict, edit refused |
+| A E R P S | edit completed, edit refused |
 | A E D S | edit not-needed, delete completed |
 | A E D C S | edit not-needed, delete conflict |
 | A E D P S | edit not-needed, delete completed |
 | A E C S | edit conflict |
 | A E C E S | edit conflict, edit waits |
+| A E C R S | edit conflict, edit refused |
 | A E C D S | edit not-needed, delete conflict |
 | A E C C S | edit conflict |
 | A E C P S | edit conflict |
 | A E P S | edit completed |
 | A E P E S | edit completed, edit completed |
+| A E P R S | edit completed, edit refused |
 | A E P D S | edit not-needed, delete completed |
 | A E P C S | edit conflict |
 | A E S E S | edit completed, edit completed |
+| A E S R S | edit completed, edit refused |
 | A E S D S | edit completed, delete completed |
 | A E S C S | edit completed |
 | A E S P S | edit completed |
+| A R S | edit refused |
+| A R E S | edit refused, edit waits |
+| A R E E S | edit refused, edit waits, edit waits |
+| A R E D S | edit cancelled, edit cancelled, delete completed |
+| A R E C S | edit refused, edit waits |
+| A R E P S | edit refused, edit waits |
+| A R D S | edit cancelled, delete completed |
+| A R D C S | edit cancelled, delete conflict |
+| A R D P S | edit cancelled, delete completed |
+| A R C S | edit refused |
+| A R C E S | edit refused, edit waits |
+| A R C D S | edit cancelled, delete conflict |
+| A R C C S | edit refused |
+| A R C P S | edit refused |
+| A R P S | edit refused |
+| A R P E S | edit refused, edit waits |
+| A R P D S | edit cancelled, delete completed |
+| A R P C S | edit refused |
+| A R S E S | edit refused, edit waits |
+| A R S D S | edit cancelled, delete completed |
+| A R S C S | edit refused |
+| A R S P S | edit refused |
 | A D S | delete completed |
 | A D C S | delete conflict |
 | A D C C S | delete conflict |
@@ -224,39 +413,75 @@ Musubi after a delete.
 | A D S P S | delete completed |
 | A C E S | edit conflict |
 | A C E E S | edit conflict, edit waits |
+| A C E R S | edit conflict, edit refused |
 | A C E D S | edit not-needed, delete conflict |
 | A C E C S | edit conflict |
 | A C E P S | edit conflict |
+| A C R S | edit refused |
+| A C R E S | edit refused, edit waits |
+| A C R D S | edit cancelled, delete conflict |
+| A C R C S | edit refused |
+| A C R P S | edit refused |
 | A C D S | delete conflict |
 | A C D C S | delete conflict |
 | A C D P S | delete conflict |
 | A C C E S | edit conflict |
+| A C C R S | edit refused |
 | A C C D S | delete conflict |
 | A C P E S | edit completed |
+| A C P R S | edit refused |
 | A C P D S | delete completed |
 | A P E S | edit completed |
 | A P E E S | edit completed, edit completed |
+| A P E R S | edit completed, edit refused |
 | A P E D S | edit not-needed, delete completed |
 | A P E C S | edit conflict |
+| A P R S | edit refused |
+| A P R E S | edit refused, edit waits |
+| A P R D S | edit cancelled, delete completed |
+| A P R C S | edit refused |
 | A P D S | delete completed |
 | A P D C S | delete conflict |
 | A P C E S | edit conflict |
+| A P C R S | edit refused |
 | A P C D S | delete conflict |
 | E S E E E S | edit completed, edit completed, edit completed, edit completed |
 | E S E E E E S | edit completed, edit completed, edit completed, edit completed, edit completed |
+| E S E E E R S | edit completed, edit completed, edit completed, edit completed, edit refused |
 | E S E E E D S | edit completed, edit not-needed, edit not-needed, edit not-needed, delete completed |
 | E S E E E C S | edit completed, edit conflict, edit waits, edit waits |
+| E S E E R S | edit completed, edit completed, edit completed, edit refused |
+| E S E E R E S | edit completed, edit completed, edit completed, edit refused, edit waits |
+| E S E E R D S | edit completed, edit not-needed, edit not-needed, edit cancelled, delete completed |
+| E S E E R C S | edit completed, edit conflict, edit waits, edit refused |
 | E S E E D S | edit completed, edit not-needed, edit not-needed, delete completed |
 | E S E E D C S | edit completed, edit not-needed, edit not-needed, delete conflict |
 | E S E E C S | edit completed, edit conflict, edit waits |
 | E S E E C E S | edit completed, edit conflict, edit waits, edit waits |
+| E S E E C R S | edit completed, edit conflict, edit waits, edit refused |
 | E S E E C D S | edit completed, edit not-needed, edit not-needed, delete conflict |
 | E S E E C C S | edit completed, edit conflict, edit waits |
 | E S E E C P S | edit completed, edit conflict, edit waits |
 | E S E E S E S | edit completed, edit completed, edit completed, edit completed |
+| E S E E S R S | edit completed, edit completed, edit completed, edit refused |
 | E S E E S D S | edit completed, edit completed, edit completed, delete completed |
 | E S E E S C S | edit completed, edit completed, edit completed |
 | E S E E S A S | edit completed, edit completed, edit completed |
+| E S E R E S | edit completed, edit completed, edit refused, edit waits |
+| E S E R E E S | edit completed, edit completed, edit refused, edit waits, edit waits |
+| E S E R E D S | edit completed, edit not-needed, edit cancelled, edit cancelled, delete completed |
+| E S E R E C S | edit completed, edit conflict, edit refused, edit waits |
+| E S E R D S | edit completed, edit not-needed, edit cancelled, delete completed |
+| E S E R D C S | edit completed, edit not-needed, edit cancelled, delete conflict |
+| E S E R C S | edit completed, edit conflict, edit refused |
+| E S E R C E S | edit completed, edit conflict, edit refused, edit waits |
+| E S E R C D S | edit completed, edit not-needed, edit cancelled, delete conflict |
+| E S E R C C S | edit completed, edit conflict, edit refused |
+| E S E R C P S | edit completed, edit conflict, edit refused |
+| E S E R S E S | edit completed, edit completed, edit refused, edit waits |
+| E S E R S D S | edit completed, edit completed, edit cancelled, delete completed |
+| E S E R S C S | edit completed, edit completed, edit refused |
+| E S E R S A S | edit completed, edit completed, edit refused |
 | E S E D C S | edit completed, edit not-needed, delete conflict |
 | E S E D C C S | edit completed, edit not-needed, delete conflict |
 | E S E D C P S | edit completed, edit not-needed, delete conflict |
@@ -264,43 +489,118 @@ Musubi after a delete.
 | E S E D S A S | edit completed, edit not-needed, delete completed |
 | E S E C E S | edit completed, edit conflict, edit waits |
 | E S E C E E S | edit completed, edit conflict, edit waits, edit waits |
+| E S E C E R S | edit completed, edit conflict, edit waits, edit refused |
 | E S E C E D S | edit completed, edit not-needed, edit not-needed, delete conflict |
 | E S E C E C S | edit completed, edit conflict, edit waits |
 | E S E C E P S | edit completed, edit conflict, edit waits |
+| E S E C R S | edit completed, edit conflict, edit refused |
+| E S E C R E S | edit completed, edit conflict, edit refused, edit waits |
+| E S E C R D S | edit completed, edit not-needed, edit cancelled, delete conflict |
+| E S E C R C S | edit completed, edit conflict, edit refused |
+| E S E C R P S | edit completed, edit conflict, edit refused |
 | E S E C D S | edit completed, edit not-needed, delete conflict |
 | E S E C D C S | edit completed, edit not-needed, delete conflict |
 | E S E C D P S | edit completed, edit not-needed, delete conflict |
 | E S E C C S | edit completed, edit conflict |
 | E S E C C E S | edit completed, edit conflict, edit waits |
+| E S E C C R S | edit completed, edit conflict, edit refused |
 | E S E C C D S | edit completed, edit not-needed, delete conflict |
 | E S E C C C S | edit completed, edit conflict |
 | E S E C C P S | edit completed, edit conflict |
 | E S E C P S | edit completed, edit conflict |
 | E S E C P E S | edit completed, edit conflict, edit waits |
+| E S E C P R S | edit completed, edit conflict, edit refused |
 | E S E C P D S | edit completed, edit not-needed, delete conflict |
 | E S E C P C S | edit completed, edit conflict |
 | E S E C S E S | edit completed, edit conflict, edit waits |
-| E S E C S D S | edit completed, edit conflict, delete waits |
+| E S E C S R S | edit completed, edit conflict, edit refused |
+| E S E C S D S | edit completed, edit cancelled, delete conflict |
 | E S E C S C S | edit completed, edit conflict |
 | E S E C S P S | edit completed, edit conflict |
 | E S E C S A S | edit completed, edit conflict |
 | E S E S E S | edit completed, edit completed, edit completed |
 | E S E S E E S | edit completed, edit completed, edit completed, edit completed |
+| E S E S E R S | edit completed, edit completed, edit completed, edit refused |
 | E S E S E D S | edit completed, edit completed, edit not-needed, delete completed |
 | E S E S E C S | edit completed, edit completed, edit conflict |
+| E S E S R S | edit completed, edit completed, edit refused |
+| E S E S R E S | edit completed, edit completed, edit refused, edit waits |
+| E S E S R D S | edit completed, edit completed, edit cancelled, delete completed |
+| E S E S R C S | edit completed, edit completed, edit refused |
 | E S E S D S | edit completed, edit completed, delete completed |
 | E S E S D C S | edit completed, edit completed, delete conflict |
 | E S E S C S | edit completed, edit completed |
 | E S E S C E S | edit completed, edit completed, edit conflict |
+| E S E S C R S | edit completed, edit completed, edit refused |
 | E S E S C D S | edit completed, edit completed, delete conflict |
 | E S E S C C S | edit completed, edit completed |
 | E S E S C P S | edit completed, edit completed |
 | E S E S C A S | edit completed, edit completed |
 | E S E S A S | edit completed, edit completed |
 | E S E S A E S | edit completed, edit completed, edit completed |
+| E S E S A R S | edit completed, edit completed, edit refused |
 | E S E S A D S | edit completed, edit completed, delete completed |
 | E S E S A C S | edit completed, edit completed |
 | E S E S A P S | edit completed, edit completed |
+| E S R E E S | edit completed, edit refused, edit waits, edit waits |
+| E S R E E E S | edit completed, edit refused, edit waits, edit waits, edit waits |
+| E S R E E D S | edit completed, edit cancelled, edit cancelled, edit cancelled, delete completed |
+| E S R E E C S | edit completed, edit refused, edit waits, edit waits |
+| E S R E D S | edit completed, edit cancelled, edit cancelled, delete completed |
+| E S R E D C S | edit completed, edit cancelled, edit cancelled, delete conflict |
+| E S R E C S | edit completed, edit refused, edit waits |
+| E S R E C E S | edit completed, edit refused, edit waits, edit waits |
+| E S R E C D S | edit completed, edit cancelled, edit cancelled, delete conflict |
+| E S R E C C S | edit completed, edit refused, edit waits |
+| E S R E C P S | edit completed, edit refused, edit waits |
+| E S R E S E S | edit completed, edit refused, edit waits, edit waits |
+| E S R E S D S | edit completed, edit cancelled, edit cancelled, delete completed |
+| E S R E S C S | edit completed, edit refused, edit waits |
+| E S R E S A S | edit completed, edit refused, edit waits |
+| E S R D C S | edit completed, edit cancelled, delete conflict |
+| E S R D C C S | edit completed, edit cancelled, delete conflict |
+| E S R D C P S | edit completed, edit cancelled, delete conflict |
+| E S R D S C S | edit completed, edit cancelled, delete completed |
+| E S R D S A S | edit completed, edit cancelled, delete completed |
+| E S R C E S | edit completed, edit refused, edit waits |
+| E S R C E E S | edit completed, edit refused, edit waits, edit waits |
+| E S R C E D S | edit completed, edit cancelled, edit cancelled, delete conflict |
+| E S R C E C S | edit completed, edit refused, edit waits |
+| E S R C E P S | edit completed, edit refused, edit waits |
+| E S R C D S | edit completed, edit cancelled, delete conflict |
+| E S R C D C S | edit completed, edit cancelled, delete conflict |
+| E S R C D P S | edit completed, edit cancelled, delete conflict |
+| E S R C C S | edit completed, edit refused |
+| E S R C C E S | edit completed, edit refused, edit waits |
+| E S R C C D S | edit completed, edit cancelled, delete conflict |
+| E S R C C C S | edit completed, edit refused |
+| E S R C C P S | edit completed, edit refused |
+| E S R C P S | edit completed, edit refused |
+| E S R C P E S | edit completed, edit refused, edit waits |
+| E S R C P D S | edit completed, edit cancelled, delete conflict |
+| E S R C P C S | edit completed, edit refused |
+| E S R C S E S | edit completed, edit refused, edit waits |
+| E S R C S D S | edit completed, edit cancelled, delete conflict |
+| E S R C S C S | edit completed, edit refused |
+| E S R C S P S | edit completed, edit refused |
+| E S R C S A S | edit completed, edit refused |
+| E S R S E S | edit completed, edit refused, edit waits |
+| E S R S E E S | edit completed, edit refused, edit waits, edit waits |
+| E S R S E D S | edit completed, edit cancelled, edit cancelled, delete completed |
+| E S R S E C S | edit completed, edit refused, edit waits |
+| E S R S D S | edit completed, edit cancelled, delete completed |
+| E S R S D C S | edit completed, edit cancelled, delete conflict |
+| E S R S C S | edit completed, edit refused |
+| E S R S C E S | edit completed, edit refused, edit waits |
+| E S R S C D S | edit completed, edit cancelled, delete conflict |
+| E S R S C C S | edit completed, edit refused |
+| E S R S C P S | edit completed, edit refused |
+| E S R S C A S | edit completed, edit refused |
+| E S R S A S | edit completed, edit refused |
+| E S R S A E S | edit completed, edit cancelled, edit completed |
+| E S R S A D S | edit completed, edit cancelled, delete completed |
+| E S R S A C S | edit completed, edit refused |
+| E S R S A P S | edit completed, edit refused |
 | E S D C C S | edit completed, delete conflict |
 | E S D C C C S | edit completed, delete conflict |
 | E S D C C P S | edit completed, delete conflict |
@@ -318,26 +618,57 @@ Musubi after a delete.
 | E S D S A P S | edit completed, delete completed |
 | E S C E E S | edit completed, edit conflict, edit waits |
 | E S C E E E S | edit completed, edit conflict, edit waits, edit waits |
+| E S C E E R S | edit completed, edit conflict, edit waits, edit refused |
 | E S C E E D S | edit completed, edit not-needed, edit not-needed, delete conflict |
 | E S C E E C S | edit completed, edit conflict, edit waits |
 | E S C E E P S | edit completed, edit conflict, edit waits |
+| E S C E R S | edit completed, edit conflict, edit refused |
+| E S C E R E S | edit completed, edit conflict, edit refused, edit waits |
+| E S C E R D S | edit completed, edit not-needed, edit cancelled, delete conflict |
+| E S C E R C S | edit completed, edit conflict, edit refused |
+| E S C E R P S | edit completed, edit conflict, edit refused |
 | E S C E D S | edit completed, edit not-needed, delete conflict |
 | E S C E D C S | edit completed, edit not-needed, delete conflict |
 | E S C E D P S | edit completed, edit not-needed, delete conflict |
 | E S C E C S | edit completed, edit conflict |
 | E S C E C E S | edit completed, edit conflict, edit waits |
+| E S C E C R S | edit completed, edit conflict, edit refused |
 | E S C E C D S | edit completed, edit not-needed, delete conflict |
 | E S C E C C S | edit completed, edit conflict |
 | E S C E C P S | edit completed, edit conflict |
 | E S C E P S | edit completed, edit conflict |
 | E S C E P E S | edit completed, edit conflict, edit waits |
+| E S C E P R S | edit completed, edit conflict, edit refused |
 | E S C E P D S | edit completed, edit not-needed, delete conflict |
 | E S C E P C S | edit completed, edit conflict |
 | E S C E S E S | edit completed, edit conflict, edit waits |
-| E S C E S D S | edit completed, edit conflict, delete waits |
+| E S C E S R S | edit completed, edit conflict, edit refused |
+| E S C E S D S | edit completed, edit cancelled, delete conflict |
 | E S C E S C S | edit completed, edit conflict |
 | E S C E S P S | edit completed, edit conflict |
 | E S C E S A S | edit completed, edit conflict |
+| E S C R E S | edit completed, edit refused, edit waits |
+| E S C R E E S | edit completed, edit refused, edit waits, edit waits |
+| E S C R E D S | edit completed, edit cancelled, edit cancelled, delete conflict |
+| E S C R E C S | edit completed, edit refused, edit waits |
+| E S C R E P S | edit completed, edit refused, edit waits |
+| E S C R D S | edit completed, edit cancelled, delete conflict |
+| E S C R D C S | edit completed, edit cancelled, delete conflict |
+| E S C R D P S | edit completed, edit cancelled, delete conflict |
+| E S C R C S | edit completed, edit refused |
+| E S C R C E S | edit completed, edit refused, edit waits |
+| E S C R C D S | edit completed, edit cancelled, delete conflict |
+| E S C R C C S | edit completed, edit refused |
+| E S C R C P S | edit completed, edit refused |
+| E S C R P S | edit completed, edit refused |
+| E S C R P E S | edit completed, edit refused, edit waits |
+| E S C R P D S | edit completed, edit cancelled, delete conflict |
+| E S C R P C S | edit completed, edit refused |
+| E S C R S E S | edit completed, edit refused, edit waits |
+| E S C R S D S | edit completed, edit cancelled, delete conflict |
+| E S C R S C S | edit completed, edit refused |
+| E S C R S P S | edit completed, edit refused |
+| E S C R S A S | edit completed, edit refused |
 | E S C D C S | edit completed, delete conflict |
 | E S C D C C S | edit completed, delete conflict |
 | E S C D C P S | edit completed, delete conflict |
@@ -348,61 +679,115 @@ Musubi after a delete.
 | E S C D S A S | edit completed, delete conflict |
 | E S C C E S | edit completed, edit conflict |
 | E S C C E E S | edit completed, edit conflict, edit waits |
+| E S C C E R S | edit completed, edit conflict, edit refused |
 | E S C C E D S | edit completed, edit not-needed, delete conflict |
 | E S C C E C S | edit completed, edit conflict |
 | E S C C E P S | edit completed, edit conflict |
+| E S C C R S | edit completed, edit refused |
+| E S C C R E S | edit completed, edit refused, edit waits |
+| E S C C R D S | edit completed, edit cancelled, delete conflict |
+| E S C C R C S | edit completed, edit refused |
+| E S C C R P S | edit completed, edit refused |
 | E S C C D S | edit completed, delete conflict |
 | E S C C D C S | edit completed, delete conflict |
 | E S C C D P S | edit completed, delete conflict |
 | E S C C C E S | edit completed, edit conflict |
+| E S C C C R S | edit completed, edit refused |
 | E S C C C D S | edit completed, delete conflict |
 | E S C C P E S | edit completed, edit completed |
+| E S C C P R S | edit completed, edit refused |
 | E S C C P D S | edit completed, delete completed |
 | E S C C A E S | edit completed, edit conflict |
+| E S C C A R S | edit completed, edit refused |
 | E S C C A D S | edit completed, delete conflict |
 | E S C P E S | edit completed, edit completed |
 | E S C P E E S | edit completed, edit completed, edit completed |
+| E S C P E R S | edit completed, edit completed, edit refused |
 | E S C P E D S | edit completed, edit not-needed, delete completed |
 | E S C P E C S | edit completed, edit conflict |
+| E S C P R S | edit completed, edit refused |
+| E S C P R E S | edit completed, edit refused, edit waits |
+| E S C P R D S | edit completed, edit cancelled, delete completed |
+| E S C P R C S | edit completed, edit refused |
 | E S C P D S | edit completed, delete completed |
 | E S C P D C S | edit completed, delete conflict |
 | E S C P C E S | edit completed, edit conflict |
+| E S C P C R S | edit completed, edit refused |
 | E S C P C D S | edit completed, delete conflict |
 | E S C P A E S | edit completed, edit completed |
+| E S C P A R S | edit completed, edit refused |
 | E S C P A D S | edit completed, delete completed |
 | E S C A E S | edit completed, edit conflict |
 | E S C A E E S | edit completed, edit conflict, edit waits |
+| E S C A E R S | edit completed, edit conflict, edit refused |
 | E S C A E D S | edit completed, edit not-needed, delete conflict |
 | E S C A E C S | edit completed, edit conflict |
 | E S C A E P S | edit completed, edit conflict |
+| E S C A R S | edit completed, edit refused |
+| E S C A R E S | edit completed, edit refused, edit waits |
+| E S C A R D S | edit completed, edit cancelled, delete conflict |
+| E S C A R C S | edit completed, edit refused |
+| E S C A R P S | edit completed, edit refused |
 | E S C A D S | edit completed, delete conflict |
 | E S C A D C S | edit completed, delete conflict |
 | E S C A D P S | edit completed, delete conflict |
 | E S C A C E S | edit completed, edit conflict |
+| E S C A C R S | edit completed, edit refused |
 | E S C A C D S | edit completed, delete conflict |
 | E S C A P E S | edit completed, edit completed |
+| E S C A P R S | edit completed, edit refused |
 | E S C A P D S | edit completed, delete completed |
 | E S A E E S | edit completed, edit completed, edit completed |
 | E S A E E E S | edit completed, edit completed, edit completed, edit completed |
+| E S A E E R S | edit completed, edit completed, edit completed, edit refused |
 | E S A E E D S | edit completed, edit not-needed, edit not-needed, delete completed |
 | E S A E E C S | edit completed, edit conflict, edit waits |
 | E S A E E P S | edit completed, edit completed, edit completed |
+| E S A E R S | edit completed, edit completed, edit refused |
+| E S A E R E S | edit completed, edit completed, edit refused, edit waits |
+| E S A E R D S | edit completed, edit not-needed, edit cancelled, delete completed |
+| E S A E R C S | edit completed, edit conflict, edit refused |
+| E S A E R P S | edit completed, edit completed, edit refused |
 | E S A E D S | edit completed, edit not-needed, delete completed |
 | E S A E D C S | edit completed, edit not-needed, delete conflict |
 | E S A E D P S | edit completed, edit not-needed, delete completed |
 | E S A E C S | edit completed, edit conflict |
 | E S A E C E S | edit completed, edit conflict, edit waits |
+| E S A E C R S | edit completed, edit conflict, edit refused |
 | E S A E C D S | edit completed, edit not-needed, delete conflict |
 | E S A E C C S | edit completed, edit conflict |
 | E S A E C P S | edit completed, edit conflict |
 | E S A E P S | edit completed, edit completed |
 | E S A E P E S | edit completed, edit completed, edit completed |
+| E S A E P R S | edit completed, edit completed, edit refused |
 | E S A E P D S | edit completed, edit not-needed, delete completed |
 | E S A E P C S | edit completed, edit conflict |
 | E S A E S E S | edit completed, edit completed, edit completed |
+| E S A E S R S | edit completed, edit completed, edit refused |
 | E S A E S D S | edit completed, edit completed, delete completed |
 | E S A E S C S | edit completed, edit completed |
 | E S A E S P S | edit completed, edit completed |
+| E S A R E S | edit completed, edit refused, edit waits |
+| E S A R E E S | edit completed, edit refused, edit waits, edit waits |
+| E S A R E D S | edit completed, edit cancelled, edit cancelled, delete completed |
+| E S A R E C S | edit completed, edit refused, edit waits |
+| E S A R E P S | edit completed, edit refused, edit waits |
+| E S A R D S | edit completed, edit cancelled, delete completed |
+| E S A R D C S | edit completed, edit cancelled, delete conflict |
+| E S A R D P S | edit completed, edit cancelled, delete completed |
+| E S A R C S | edit completed, edit refused |
+| E S A R C E S | edit completed, edit refused, edit waits |
+| E S A R C D S | edit completed, edit cancelled, delete conflict |
+| E S A R C C S | edit completed, edit refused |
+| E S A R C P S | edit completed, edit refused |
+| E S A R P S | edit completed, edit refused |
+| E S A R P E S | edit completed, edit refused, edit waits |
+| E S A R P D S | edit completed, edit cancelled, delete completed |
+| E S A R P C S | edit completed, edit refused |
+| E S A R S E S | edit completed, edit refused, edit waits |
+| E S A R S D S | edit completed, edit cancelled, delete completed |
+| E S A R S C S | edit completed, edit refused |
+| E S A R S P S | edit completed, edit refused |
 | E S A D C S | edit completed, delete conflict |
 | E S A D C C S | edit completed, delete conflict |
 | E S A D C P S | edit completed, delete conflict |
@@ -412,21 +797,35 @@ Musubi after a delete.
 | E S A D S P S | edit completed, delete completed |
 | E S A C E S | edit completed, edit conflict |
 | E S A C E E S | edit completed, edit conflict, edit waits |
+| E S A C E R S | edit completed, edit conflict, edit refused |
 | E S A C E D S | edit completed, edit not-needed, delete conflict |
 | E S A C E C S | edit completed, edit conflict |
 | E S A C E P S | edit completed, edit conflict |
+| E S A C R S | edit completed, edit refused |
+| E S A C R E S | edit completed, edit refused, edit waits |
+| E S A C R D S | edit completed, edit cancelled, delete conflict |
+| E S A C R C S | edit completed, edit refused |
+| E S A C R P S | edit completed, edit refused |
 | E S A C D S | edit completed, delete conflict |
 | E S A C D C S | edit completed, delete conflict |
 | E S A C D P S | edit completed, delete conflict |
 | E S A C C E S | edit completed, edit conflict |
+| E S A C C R S | edit completed, edit refused |
 | E S A C C D S | edit completed, delete conflict |
 | E S A C P E S | edit completed, edit completed |
+| E S A C P R S | edit completed, edit refused |
 | E S A C P D S | edit completed, delete completed |
 | E S A P E S | edit completed, edit completed |
 | E S A P E E S | edit completed, edit completed, edit completed |
+| E S A P E R S | edit completed, edit completed, edit refused |
 | E S A P E D S | edit completed, edit not-needed, delete completed |
 | E S A P E C S | edit completed, edit conflict |
+| E S A P R S | edit completed, edit refused |
+| E S A P R E S | edit completed, edit refused, edit waits |
+| E S A P R D S | edit completed, edit cancelled, delete completed |
+| E S A P R C S | edit completed, edit refused |
 | E S A P D S | edit completed, delete completed |
 | E S A P D C S | edit completed, delete conflict |
 | E S A P C E S | edit completed, edit conflict |
+| E S A P C R S | edit completed, edit refused |
 | E S A P C D S | edit completed, delete conflict |

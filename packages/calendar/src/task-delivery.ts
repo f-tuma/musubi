@@ -13,11 +13,13 @@ export const taskDeliveryReason: Record<NonNullable<TaskDeliveryTarget["reason"]
   "recurrence-unsupported": "This calendar can't store the new repetition",
   "linked-recurrence-unsupported": "A shared calendar can't repeat this task",
 };
-/** A refused change to a task the home calendar holds can be discarded:
- * Musubi drops the changes waiting for that calendar and takes its version
- * back. A task it never received has no version to go back to. */
+/** A change to a task the home calendar holds can be discarded when that
+ * calendar refused it or holds a version the person has not seen (a
+ * conflict): Musubi drops the changes waiting for that calendar and takes its
+ * version back. A task it never received has no version to go back to. */
 export function taskDeliveryCanDiscard(target: TaskDeliveryTarget) {
-  return target.status === "blocked" && target.reason === "recurrence-unsupported" && target.discardDrops !== undefined;
+  return (target.status === "blocked" && target.reason === "recurrence-unsupported" || target.status === "conflict" && target.issue === "conflict")
+    && target.discardDrops !== undefined;
 }
 const fieldName: Record<NonNullable<TaskDeliveryTarget["discardDrops"]>[number], string> = {
   title: "title", notes: "notes", status: "status", start: "start", due: "due", "all-day": "all-day", priority: "priority",
@@ -25,6 +27,7 @@ const fieldName: Record<NonNullable<TaskDeliveryTarget["discardDrops"]>[number],
 };
 /** What a discard gives back to the calendar's version, by name when known. */
 export function taskDeliveryDiscardDetail(target: TaskDeliveryTarget) {
+  if (target.action === "delete") return "Discard brings the task back as the calendar has it";
   const fields = target.discardDrops;
   return fields?.length ? `Discard drops your ${fields.map(field => fieldName[field]).join(", ")} changes` : "Discard drops the changes waiting for this calendar";
 }
