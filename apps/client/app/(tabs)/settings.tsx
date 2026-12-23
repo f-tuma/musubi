@@ -41,7 +41,7 @@ import { success, warn } from "@/lib/haptics";
 import { Avatar } from "@/components/Avatar";
 import { pickAvatarBase64 } from "@/lib/avatar";
 import { Feather } from "@expo/vector-icons";
-import { signOutAndReset } from "@/lib/signOut";
+import { requestSignOut } from "@/lib/signOut";
 import { showToast } from "@/components/ui/Toast";
 import { fetchWithTimeout, userFacingError } from "@/lib/network";
 import Constants from "expo-constants";
@@ -380,7 +380,7 @@ export default function SettingsTab() {
     });
   };
 
-  const handleSignOut = () => signOutAndReset(authClient);
+  const handleSignOut = () => requestSignOut(authClient);
 
   const handleUserDelete = async () => {
     // Deletion is confirmed by email: this authenticated request only triggers

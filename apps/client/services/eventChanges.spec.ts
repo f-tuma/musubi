@@ -15,7 +15,7 @@ vi.mock("@/services/eventsCache", () => ({ cacheDeleteEvents: vi.fn(async () => 
 const { useApi } = await import("./api");
 const { cacheDeleteEvents, cacheUpsertEvents } = await import("./eventsCache");
 const { cancelEventNotification } = await import("./notifications");
-const { endChanges, resumeChanges, setChangeOwner } = await import("./changes");
+const { endChanges, resumeChanges, setChangeOwner, unsavedCount } = await import("./changes");
 const { addEvent, eventChanges, linkEvent, removeEvent, shownEvents, updateEvent } = await import("./eventChanges");
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
 const { confirmedEvents } = await import("@/store/unconfirmedEvents");
@@ -204,7 +204,7 @@ it("tells how many changes end with the session, and takes no late answer", asyn
   server.next = [gate.fault];
   const edited = outcome(edit({ title: "Mine" }));
   await vi.waitFor(() => expect(server.seen).toHaveLength(1));
-  expect(endChanges()).toBe(1);
+  expect([unsavedCount(), unsavedCount(), endChanges(), unsavedCount()]).toEqual([1, 1, 1, 0]);
   expect(await edited).toContain("The session ended");
   store().resetEvents();
   gate.release();

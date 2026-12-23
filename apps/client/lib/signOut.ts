@@ -9,7 +9,8 @@ import { resetOnboardingRoute } from "@/lib/onboardingState";
 import { clearAgendaWidget } from "@/services/agendaWidget";
 import { resetSettingsSync } from "@/services/settingsSync";
 import { showToast } from "@/components/ui/Toast";
-import { changeCount, endChanges } from "@/services/changes";
+import { confirm } from "@/lib/confirm";
+import { changeCount, endChanges, unsavedCount } from "@/services/changes";
 import { resetFederatedAccounts } from "@/services/federation";
 
 // THE sign-out sequence — Settings (user action), account delete and session
@@ -43,6 +44,21 @@ export async function signOutAndReset(authClient: {
   }
   await authClient.signOut(); // must finish before next sign-in, else B links onto A's session
   router.replace("/(auth)/welcome");
+}
+
+/** Sign-out that the person asked for: unsaved changes end only when they agree. */
+export function requestSignOut(authClient: Parameters<typeof signOutAndReset>[0]) {
+  const unsaved = unsavedCount();
+  if (!unsaved) return signOutAndReset(authClient);
+  const [are, them] = unsaved === 1 ? ["is", "it"] : ["are", "them"];
+  confirm({
+    title: "Sign out?",
+    message: `${changeCount(unsaved)} ${are} not saved yet. Signing out discards ${them}.`,
+    confirmLabel: "Sign out",
+  }, () => {
+    endChanges(); // Agreed to, so it is not told again.
+    void signOutAndReset(authClient);
+  });
 }
 
 // ── Session expiry hand-off ───────────────────────────────────────────────────

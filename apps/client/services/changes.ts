@@ -73,7 +73,7 @@ const revisionOf = (item: Item) => item.revision ?? 0;
 /** The account whose changes are sent, for servers that check it. */
 let owner: string | undefined;
 
-const queues = new Set<{ end: () => number; resume: () => void }>();
+const queues = new Set<{ end: () => number; resume: () => void; unsaved: () => number }>();
 
 /**
  * The person's unconfirmed changes to one kind of item, kept in memory only.
@@ -362,17 +362,19 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     return [...rows, ...created].flatMap(change);
   }
 
+  const unsaved = () => session.queue.getState().ops.filter((op) => op.state !== "accepted").length;
+
   /** The account ends here. Returns how many changes were not saved. */
   function end(): number {
     const ended = session;
-    const count = ended.queue.getState().ops.filter((op) => op.state !== "accepted").length;
+    const count = unsaved();
     session = open();
     ended.queue.stop();
     store.setState({ state: session.queue.getState() });
     return count;
   }
 
-  queues.add({ end, resume });
+  queues.add({ end, resume, unsaved });
   return {
     apply, create, edit, latestRevision, recordWrite, remove, resume, settled, store,
     name: kind.name,
@@ -393,6 +395,11 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
 /** The server can be reached: sends what waited for it. */
 export function resumeChanges() {
   for (const queue of queues) queue.resume();
+}
+
+/** How many changes the server does not have, whatever became of them. */
+export function unsavedCount(): number {
+  return [...queues].reduce((count, queue) => count + queue.unsaved(), 0);
 }
 
 /** The account ends here and nothing more is sent. Returns how many changes were not saved. */
