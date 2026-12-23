@@ -1,0 +1,154 @@
+import { unsaved, type State } from "@musubi/optimistic";
+import { useState, type RefObject } from "react";
+import { Button } from "~/components/ui/button";
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
+import { InlineError } from "~/components/ui/inline-error";
+import { Toast } from "~/components/ui/toast";
+import { changeCount } from "../unsaved-news";
+import type { UnsavedEntry } from "../use-unsaved-changes";
+
+/** The first repeat is automatic and quick; after it the person is told. */
+const QUIET_ATTEMPTS = 2;
+
+function reasonOf({ op }: UnsavedEntry) {
+  if (op.state === "gone") return "No longer available.";
+  if (op.state === "refused") return op.reason ?? "The server did not accept this change.";
+  return op.patch ? "Also changed elsewhere." : "Changed elsewhere before it was deleted.";
+}
+
+/** One sentence for everything that is not saved, or nothing. */
+function summary(entries: readonly UnsavedEntry[], states: readonly State[]) {
+  if (entries.length === 1) {
+    const [entry] = entries;
+    return { message: `“${entry!.title}” was not saved. ${reasonOf(entry!)}`, review: true };
+  }
+  if (entries.length > 1) return { message: `${changeCount(entries.length)} were not saved.`, review: true };
+  const waiting = states.flatMap((state) =>
+    unsaved(state).filter((op) => op.state === "unanswered" || op.attempts > QUIET_ATTEMPTS || state.paused));
+  if (waiting.length === 0) return undefined;
+  return { message: `Waiting for the server. ${changeCount(waiting.length)} not saved yet.`, review: false };
+}
+
+function ChangeFields({ entry }: { entry: UnsavedEntry }) {
+  if (entry.fields.length === 0) return null;
+  return (
+    <dl className="grid gap-2">
+      {entry.fields.map(({ label, mine, name, theirs }) => (
+        <div className="grid gap-0.5" key={name}>
+          <dt className="text-12 text-muted-foreground">{label}</dt>
+          <dd className="text-13 wrap-break-word whitespace-pre-wrap text-foreground select-text">
+            {entry.op.state === "conflict" ? <span className="text-muted-foreground">Yours: </span> : null}
+            {mine}
+          </dd>
+          {theirs === undefined ? null : (
+            <dd className="text-13 wrap-break-word whitespace-pre-wrap text-foreground select-text">
+              <span className="text-muted-foreground">Theirs: </span>
+              {theirs}
+            </dd>
+          )}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function ChangeActions({ entry }: { entry: UnsavedEntry }) {
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string>();
+  const { op, title } = entry;
+
+  async function createAgain() {
+    setCreating(true);
+    setError(undefined);
+    try {
+      await entry.createAgain();
+      entry.dismiss();
+    } catch (cause) {
+      setError(entry.errorText(cause));
+      setCreating(false);
+    }
+  }
+
+  const keep = op.state === "conflict"
+    ? { act: entry.insist, label: op.patch ? "Use mine" : "Delete anyway" }
+    : op.state === "gone"
+      ? { act: () => void createAgain(), label: "Create it again" }
+      : { act: entry.retry, label: "Try again" };
+  const drop = op.state === "conflict" ? (op.patch ? "Keep theirs" : `Keep ${entry.kind}`) : "Discard";
+
+  return (
+    <>
+      {error ? <InlineError>{error}</InlineError> : null}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button aria-label={`${drop}: ${title}`} disabled={creating} onClick={entry.dismiss} size="compact" variant="ghost">
+          {drop}
+        </Button>
+        <Button aria-label={`${keep.label}: ${title}`} loading={creating} onClick={keep.act} size="compact" variant="secondary">
+          {keep.label}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+type UnsavedChangesProps = {
+  entries: readonly UnsavedEntry[];
+  onResume: () => void;
+  /** Another notice has the one place on screen. */
+  quiet?: boolean;
+  returnFocus: RefObject<HTMLElement | null>;
+  states: readonly State[];
+};
+
+/**
+ * Changes that the server did not take. However many there are, they are one
+ * notice and one polite announcement; the dialog keeps what the person entered
+ * until they decide about it.
+ */
+export function UnsavedChanges({ entries, onResume, quiet = false, returnFocus, states }: UnsavedChangesProps) {
+  const [reviewing, setReviewing] = useState(false);
+  if (reviewing && entries.length === 0) setReviewing(false);
+  const notice = summary(entries, states);
+
+  return (
+    <>
+      {/* Mounted before there is news: a region that arrives with its text is
+          not read out by every screen reader. */}
+      <p aria-atomic="true" aria-live="polite" className="sr-only" data-unsaved-changes="">
+        {notice?.message}
+      </p>
+      {notice && !quiet && !reviewing ? (
+        <Toast
+          action={notice.review
+            ? { label: "Review", onClick: () => setReviewing(true) }
+            : { label: "Try now", onClick: onResume }}
+          announce={false}
+          message={notice.message}
+          placement="workspace"
+          tone="error"
+        />
+      ) : null}
+      <Dialog onOpenChange={setReviewing} open={reviewing && entries.length > 0}>
+        <DialogContent returnFocus={returnFocus} size="form">
+          <DialogHeader>
+            <DialogTitle>Unsaved changes</DialogTitle>
+          </DialogHeader>
+          <DialogBody>
+            <ul className="grid divide-y divide-border-subtle">
+              {entries.map((entry) => (
+                <li className="grid gap-3 py-4 first:pt-0 last:pb-0" key={entry.key}>
+                  <div className="grid gap-0.5">
+                    <h3 className="text-14 font-medium wrap-break-word text-foreground">{entry.title}</h3>
+                    <p className="text-13 text-muted-foreground">{reasonOf(entry)}</p>
+                  </div>
+                  <ChangeFields entry={entry} />
+                  <ChangeActions entry={entry} />
+                </li>
+              ))}
+            </ul>
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

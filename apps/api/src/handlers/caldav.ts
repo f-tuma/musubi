@@ -11,6 +11,7 @@ import { createCaldavClient } from "../sync/caldav_client";
 import { syncUser } from "../sync/engine";
 import { withPreconnectionBudgetScope } from "../sync/provider_budget";
 import { syncDeferral } from "../sync/sync_outcome";
+import { initialSyncError } from "../sync/read_access_lost";
 
 export async function handlerConnectCaldav(req: Request, res: Response) {
   // Trim: pasted app-specific passwords routinely carry a trailing space/newline
@@ -57,8 +58,7 @@ export async function handlerConnectCaldav(req: Request, res: Response) {
       serverOrigin: safeOrigin(serverUrl),
       error: err,
     });
-    const detail = err instanceof Error ? ` ${err.message}` : "";
-    throw new BadRequestError(`Credentials were accepted, but the initial calendar sync failed.${detail}`);
+    throw initialSyncError("Credentials were accepted, but the initial calendar sync failed.", err);
   }
 
   res.sendStatus(200);

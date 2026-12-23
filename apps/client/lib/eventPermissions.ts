@@ -1,6 +1,6 @@
 import { Calendar, Event, can } from "@musubi/types";
 
-// Same rule the server enforces (assertCanEditEvent): the origin calendar
+// Same rule the server enforces (assertEventContentAccess): the origin calendar
 // governs edits; with no origin, any linked calendar the user can edit in
 // counts. Mirrors EventDetailModal's gating.
 export function canEditEvent(event: Event, calendars: Calendar[]): boolean {
