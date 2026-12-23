@@ -6183,7 +6183,7 @@ for (const shift of [false, true]) {
 		await expect(page.getByRole("textbox", { name: "Event title" })).toHaveCount(
 			0,
 		);
-		expect(writes).toHaveLength(1);
+		await expect.poll(() => writes.length).toBe(1);
 		expect(writes[0]!.expectedRevision).toBe(1);
 		expect(writes[0]!.patch).toEqual({
 			title: "Master draft",
@@ -8271,7 +8271,7 @@ for (const [width, theme, target] of [[1280, "light", "zoned"], [390, "dark", "a
     await page.screenshot({ path: testInfo.outputPath("explicit-time-model.png"), fullPage: true });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Event title" })).toHaveCount(0);
-    expect(writes).toHaveLength(1);
+    await expect.poll(() => writes.length).toBe(1);
     expect(writes[0]).toEqual({ method: "PUT", body: { expectedRevision: 1, patch: { title: "Explicit complete draft" }, time: target === "zoned" ? {
       kind: "zoned", timeZone: "America/New_York", startLocal: "2026-07-25T09:30:17.123", endLocal: "2026-07-25T10:30:19.456",
     } : { kind: "all-day", startDate: "2026-07-25", endDate: "2026-07-25" } } });
@@ -8324,7 +8324,7 @@ for (const [width, theme, full] of [[390, "dark", false], [1280, "light", true]]
       expect(writes[2]).toEqual(writes[1]);
     } else {
       await expect(page.getByRole("textbox", { name: "Event title" })).toHaveCount(0);
-      expect(writes).toHaveLength(1);
+      await expect.poll(() => writes.length).toBe(1);
       await expectNoAccessibilityViolations(page);
       await page.screenshot({ path: testInfo.outputPath("series-time-full-saved.png"), fullPage: true });
     }
