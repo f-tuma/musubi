@@ -19,12 +19,15 @@ async function main() {
     caldavAccounts,
     externalCalendars,
     syncReadWork,
+    requestSyncReadWork,
+    getSyncReadWorkStatus,
     events,
   } = await import("@musubi/db");
   const previousPrivate = config.security.federationAllowPrivateHosts;
   config.security.federationAllowPrivateHosts = true;
-  const { initializeSyncEngine } = await import("./engine");
-  const { stopSyncWorkCoordinator } = await import("./work_coordinator");
+  const { awaitReadGeneration, initializeSyncEngine, SyncWorkDeferred } =
+    await import("./engine");
+  const { stopSyncWorkCoordinator, submitSyncWork } = await import("./work_coordinator");
   const { requestedDavHrefs } = await import("./caldav_properties");
   const { handlerConnectCaldav } = await import("../handlers/caldav");
   const { requireAuth } = await import("../middleware/require_auth");
@@ -296,6 +299,44 @@ async function main() {
       ),
       "Earlier batches cannot apply before the final batch succeeds",
     );
+
+    // A failure from before the request says nothing about the request.
+    const afterFailure = await connect();
+    assert.equal(
+      afterFailure.status,
+      202,
+      "An older failure is not the result of a new request",
+    );
+
+    // No background family runs here, so this order is exact: the read fails
+    // for another caller, and only then do the two requests ask for its result.
+    stopSyncWorkCoordinator();
+    initializeSyncEngine([]);
+    await db
+      .update(syncReadWork)
+      .set({ notBefore: sql`clock_timestamp()-interval '1 millisecond'` })
+      .where(eq(syncReadWork.id, broken!.id));
+    const { binding } = (await getSyncReadWorkStatus(broken!.id))!;
+    const earlier = await requestSyncReadWork(binding);
+    const covered = await requestSyncReadWork(binding);
+    const readError = await submitSyncWork({
+      family: "pull",
+      id: broken!.id,
+    }).then(
+      () => assert.fail("The broken calendar must fail"),
+      (error: unknown) => error,
+    );
+    for (const request of [earlier, covered])
+      await assert.rejects(
+        awaitReadGeneration(request),
+        (error) => error === readError,
+        "A failed read is the result of every request it covered",
+      );
+    await assert.rejects(
+      awaitReadGeneration(await requestSyncReadWork(binding)),
+      SyncWorkDeferred,
+      "A request made after the failure is still waiting",
+    );
     assert.equal(fixtureFailure, undefined);
     console.log(
       JSON.stringify({
@@ -308,6 +349,8 @@ async function main() {
         allTenWorkRowsAcknowledged: true,
         pendingStatus: 202,
         nativeFailureStatus: 400,
+        olderFailureStatus: 202,
+        failureReadByAnother: true,
         preservedNotes: true,
         providerWrites: false,
       }),
