@@ -29,11 +29,12 @@ async function main() {
   } = await import("@musubi/db");
   const previousPrivate = config.security.federationAllowPrivateHosts;
   config.security.federationAllowPrivateHosts = true;
-  const { awaitReadGeneration, initializeSyncEngine, SyncWorkDeferred } =
+  const { awaitReadGeneration, initializeSyncEngine, syncUser, SyncWorkDeferred } =
     await import("./engine");
   const { stopSyncWorkCoordinator, submitSyncWork } = await import("./work_coordinator");
   const { requestedDavHrefs } = await import("./caldav_properties");
   const { handlerConnectCaldav } = await import("../handlers/caldav");
+  const { handlerSyncConnections } = await import("../handlers/connections");
   const { requireAuth } = await import("../middleware/require_auth");
   const { middlewareErrorHandler } =
     await import("../middleware/error_handler");
@@ -167,6 +168,11 @@ async function main() {
     "/api/v1/users/connections/caldav",
     requireAuth,
     handlerConnectCaldav,
+  );
+  app.post(
+    "/api/v1/users/connections/sync",
+    requireAuth,
+    handlerSyncConnections,
   );
   app.use(middlewareErrorHandler);
   const api = app.listen(0, "127.0.0.1");
@@ -409,27 +415,33 @@ async function main() {
     // Read access is lost exactly between the claim and the read: the trigger
     // commits the new role together with the claim.
     const losing = await requestSyncReadWork(binding);
-    await db.execute(
-      sql.raw(`create function lose_read_access() returns trigger language plpgsql as $$
-        begin
-          update external_calendars set provider_access_role = 'caldav:read=no;freebusy=yes' where id = new.source_id;
-          return null;
-        end $$`),
-    );
-    await db.execute(
-      sql.raw(`create trigger lose_read_access after update on sync_read_work for each row
-        when (new.id = '${broken!.id}' and old.claim_token is null and new.claim_token is not null)
-        execute function lose_read_access()`),
-    );
-    try {
-      await assert.rejects(
+    const atClaim = async (change: string, run: () => Promise<void>) => {
+      await db.execute(
+        sql.raw(`create function lose_read_access() returns trigger language plpgsql as $$
+          begin
+            update external_calendars set ${change} where id = new.source_id;
+            return null;
+          end $$`),
+      );
+      await db.execute(
+        sql.raw(`create trigger lose_read_access after update on sync_read_work for each row
+          when (new.id = '${broken!.id}' and old.claim_token is null and new.claim_token is not null)
+          execute function lose_read_access()`),
+      );
+      try {
+        await run();
+      } finally {
+        await db.execute(sql.raw("drop function lose_read_access() cascade"));
+      }
+    };
+    const loseRead = "provider_access_role = 'caldav:read=no;freebusy=yes'";
+    await atClaim(loseRead, () =>
+      assert.rejects(
         awaitReadGeneration(losing),
         SyncReadWorkChanged,
         "Lost read access is an error, never a pending read",
-      );
-    } finally {
-      await db.execute(sql.raw("drop function lose_read_access() cascade"));
-    }
+      ),
+    );
     assert.equal(
       (await getSyncReadWorkStatus(broken!.id))!.retiredAt,
       null,
@@ -447,6 +459,59 @@ async function main() {
       (await getSyncReadWorkStatus(broken!.id))!.retiredAt,
       "The next claim retires the row, so nothing reads it again",
     );
+
+    // A person who connects or refreshes is told which calendar was lost. All
+    // others are read, also the ones after it. A scheduled sync just goes on.
+    const others = async () =>
+      (
+        await db
+          .select()
+          .from(syncReadWork)
+          .where(eq(syncReadWork.userID, owner))
+      ).filter((item) => item.stream !== "discovery" && item.id !== broken!.id);
+    const refresh = () =>
+      fetch(`${apiOrigin}/api/v1/users/connections/sync`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
+          authorization: `Bearer ${token.raw}`,
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(45_000),
+      });
+    const passesOver = async (change: string, sync: () => Promise<void>) => {
+      const before = new Map(
+        (await others()).map((item) => [item.id, item.completedGeneration]),
+      );
+      await makeDue();
+      stopSyncWorkCoordinator();
+      initializeSyncEngine([]);
+      await atClaim(change, sync);
+      const after = await others();
+      assert.equal(after.length, 8);
+      for (const item of after) {
+        assert.equal(item.completedGeneration, item.requestedGeneration);
+        assert.ok(item.completedGeneration > before.get(item.id)!);
+      }
+    };
+    const tellsThePerson = (request: () => Promise<Response>) => async () => {
+      const response = await request();
+      assert.equal(response.status, 400);
+      assert.equal(
+        ((await response.json()) as { error: string }).error,
+        "Musubi can no longer read the calendar “Calendar 0”. Your other calendars are connected. Check the sharing settings at your calendar provider.",
+      );
+    };
+    await passesOver(loseRead, tellsThePerson(() => connect()));
+    await passesOver(loseRead, tellsThePerson(refresh));
+    await passesOver(loseRead, async () => {
+      await syncUser(owner);
+    });
+    await passesOver(
+      "disabled = true, calendar_id = null",
+      tellsThePerson(() => connect()),
+    );
     assert.equal(fixtureFailure, undefined);
     console.log(
       JSON.stringify({
@@ -463,6 +528,7 @@ async function main() {
         failureReadByAnother: true,
         replacedFailuresStayPending: true,
         lostReadAccessIsTyped: true,
+        lostCalendarIsPassedOverAndNamed: true,
         preservedNotes: true,
         providerWrites: false,
       }),
