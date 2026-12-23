@@ -325,6 +325,12 @@ separate from merging this source and feed format.
 back the schema**. A release that drops a column cannot be undone by redeploying
 the previous one.
 
+The migrations of one start wait for locks 5 seconds in total at most, so an open
+transaction cannot make every reader queue behind them. When the limit passes,
+nothing is changed, the API logs `database.migration.blocked` with the process
+id, application and age of what held the lock, and exits with code 1; the
+restart policy of the container starts the next attempt.
+
 Normally split a destructive change across two releases:
 
 - **Expand** — add the nullable column, backfill it, write to both. Ships with

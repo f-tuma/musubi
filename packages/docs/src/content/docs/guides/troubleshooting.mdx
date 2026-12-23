@@ -122,6 +122,20 @@ pnpm db:migrate
 
 See [Migration workflow](/docs/architecture/data-model/#migration-workflow).
 
+### The API restarts and logs `database.migration.blocked`
+
+An upgrade changes the database at start and waits for other connections 5
+seconds in total at most. Then the API changes nothing, exits and is started
+again by the container's restart policy. The log line lists what is in the way in
+`blockers`: the process id (`pid`), the `application` and how long its transaction
+has been open (`openForSeconds`), usually a backup or a forgotten `psql`.
+
+Let it finish, or end it yourself; the next start then upgrades the database:
+
+```sh
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT pg_terminate_backend(<pid>)"'
+```
+
 ## API and environment
 
 ### API exits with `Missing value from ENV`
