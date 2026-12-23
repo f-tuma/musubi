@@ -42,7 +42,8 @@ const SAVE_FAILURES = 5;
 /**
  * Two clocks never run quite alike: time sync slows one down a little, all the
  * time. Only when they are this far apart was one set back, which moves every
- * change. Until then a pause can be off by less than this.
+ * change. Until then a pause can be off by less than this, except that a time
+ * the server named never comes early by it.
  */
 const DRIFT_MS = 1_000;
 
@@ -63,7 +64,11 @@ export function createQueue(ports: QueuePorts): Queue {
     // A clock set back is told before anything else. One that jumps ahead, or a sleep, only ends pauses.
     const seen = ports.now() - ports.elapsed();
     const by = Math.floor(ahead - seen);
-    const isSetBack = by >= DRIFT_MS;
+    // A time that the server names is only right on the clock as it is now, and what
+    // the machine would move by itself must not be counted here again later.
+    const isExact = events.some(event => event.type === "lost" && event.retryAt !== undefined)
+      || from.ops.some(op => op.restsFrom > ports.now());
+    const isSetBack = by >= (isExact ? 1 : DRIFT_MS);
     const told: Event[] = isSetBack ? [{ by, type: "clock-set-back" }] : [];
     const requests: Request[] = [];
     const wakes: number[] = [];

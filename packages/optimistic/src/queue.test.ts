@@ -230,6 +230,26 @@ test("a clock that runs a little slow moves no change until it is a second behin
   assert.ok(tick(-1).every((op, index) => op === moved[index]));
 });
 
+test("a clock that runs slow never brings the time the server named forward", async () => {
+  // How far it is behind before the answer, right after it, and later.
+  for (const [before, after, later] of [[0, 0, 1_100], [500, 0, 0], [0, 0, 900], [900, 0, 200], [999, 0, 1], [0, 500, 600], [900, 300, 800]] as const) {
+    const { answers, queue, reach, setClock } = setup();
+    const look = () => queue.dispatch({ type: "signal" });
+    queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
+    setClock(-before);
+    answers[0]!.resolve({ retryAt: START - before + 10_000, type: "lost" });
+    await answered();
+    setClock(-after);
+    look();
+    reach(1_000);
+    setClock(-later);
+    look();
+    const now = START + 1_000 - before - after - later;
+    const dueAt = 1_000 + queue.getState().ops[0]!.retryAt - now;
+    assert.ok(dueAt >= 10_000 && dueAt < 11_000, `${[before, after, later]}: ${dueAt}`);
+  }
+});
+
 test("a clock set back while nothing can be saved is told again", async () => {
   let full = false;
   const { answers, queue, reach, setClock } = setup({ save: () => { if (full) throw new Error("full"); } });
