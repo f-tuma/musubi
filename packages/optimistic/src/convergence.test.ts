@@ -33,7 +33,8 @@ class World {
   open: Request[] = [];
   /** Documents on their way to the client, delivered in any order. */
   mail: { document: Document; entity: string }[] = [];
-  removed = new Set<string>();
+  /** Values whose draft the person dropped. */
+  readonly dismissed = new Set<unknown>();
   private counter = 0;
   private readonly ports = { key: () => `k${++this.counter}`, now: () => ++this.counter };
   private readonly server = new Map<string, Document>();
@@ -69,7 +70,7 @@ class World {
   person() {
     const entity = this.random.pick(["a", "b"]);
     if (this.random.chance(0.06)) {
-      if (this.dispatch({ entity, type: "remove" }) === null) this.removed.add(entity);
+      this.dispatch({ entity, type: "remove" });
       return;
     }
     if (!view(this.state, entity)?.fields) return;
@@ -141,8 +142,12 @@ class World {
 
   choose() {
     const op = this.state.ops.find(item => !isActive(item));
-    if (!op || op.state !== "conflict") return;
-    this.dispatch({ id: op.id, type: "insist" });
+    if (!op) return;
+    if (this.random.chance(0.2)) {
+      for (const value of Object.values(op.patch ?? {})) this.dismissed.add(value);
+      return void this.expect({ id: op.id, type: "dismiss" });
+    }
+    if (op.state !== "gone") this.dispatch({ id: op.id, type: op.state === "conflict" ? "insist" : "retry" });
   }
 
   /** After every step: the person never sees a value go back in time. */
@@ -185,13 +190,14 @@ class World {
     assert.deepEqual(this.state.ops.filter(isActive), []);
     for (const [entity, document] of this.server) {
       assert.deepEqual(view(this.state, entity), document, `${entity}: the view is not the server's state`);
-      if (this.removed.has(entity)) continue;
+      // Unsaved edits of something that is deleted went with it.
+      if (!document.fields) continue;
       for (const field of FIELDS) {
         const last = [...this.typed].findLast(([, item]) => item.by === "person" && item.entity === entity && item.field === field);
         if (!last) continue;
         const [value, { savedAt }] = last;
         const kept = this.state.ops.some(op => op.entity === entity && op.patch?.[field] === value);
-        assert.ok(savedAt !== null || kept, `${entity}.${field}: the last typed value was neither saved nor kept as a draft`);
+        assert.ok(savedAt !== null || kept || this.dismissed.has(value), `${entity}.${field}: the last typed value was neither saved nor kept as a draft`);
       }
     }
   }

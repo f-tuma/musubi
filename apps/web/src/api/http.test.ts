@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
+import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, SESSION_USER_CHANGED_CODE } from "@musubi/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUTH_EXPIRED_EVENT } from "~/auth/auth-client";
 import { ApiError, ApiResponseError, apiRawBodyRequest, apiRequest, apiTextRequest } from "./http";
@@ -118,6 +118,17 @@ describe("apiRequest", () => {
       requestId: "request-401",
       status: 401,
     });
+    expect(onExpired).toHaveBeenCalledOnce();
+    window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+  });
+
+  it("has the session read again when it belongs to somebody else", async () => {
+    const onExpired = vi.fn();
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: SESSION_USER_CHANGED_CODE, error: "You are signed in to another account. No changes were saved.", localCommitted: false,
+    }), { status: 412 })));
+    await expect(apiRequest("/api/v1/events", { responseSchema: z.unknown() })).rejects.toMatchObject({ code: SESSION_USER_CHANGED_CODE, status: 412 });
     expect(onExpired).toHaveBeenCalledOnce();
     window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
   });

@@ -31,4 +31,11 @@ describe("Toast", () => {
     expect(screen.getByRole("alert").textContent).toContain("Could not save event.");
     expect(screen.queryByRole("status")).toBeNull();
   });
+
+  it("stays silent when another region announces the news", () => {
+    render(<Toast announce={false} message="Event was not saved." tone="error" />);
+    expect(screen.getByText("Event was not saved.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 });

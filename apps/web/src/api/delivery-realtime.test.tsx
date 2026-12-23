@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { USER_CHECKED_HEADER } from "@musubi/types";
 import { afterEach, expect, it, vi } from "vitest";
 import { refreshServerData, useServerStream } from "./realtime";
 import { getServerOrigin, queryKeys } from "./query-keys";
+import { expectUserCheck, serverChecksUser } from "./user-check";
 
 vi.mock("~/auth/auth-client", () => ({
-  authClient: { getSession: vi.fn() },
+  authClient: { getSession: vi.fn(async () => ({ data: null, error: null })) },
   notifyAuthExpired: vi.fn(),
 }));
 afterEach(() => {
@@ -69,6 +71,24 @@ it("refreshes delivery after reconnect and external sync only for the current ow
   }
   unmount();
   expect(streams[0].close).toHaveBeenCalled();
+  client.clear();
+});
+
+it("a lost stream may mean another server, which has to say again that it checks the user", () => {
+  const streams: { onerror?: () => void }[] = [];
+  vi.stubGlobal("EventSource", class {
+    onerror?: () => void;
+    close = vi.fn();
+    constructor() { streams.push(this); }
+  });
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { unmount } = renderHook(() => useServerStream("owner"), { wrapper });
+  expectUserCheck("one")(new Response("{}", { headers: { [USER_CHECKED_HEADER]: "one" } }));
+  expect(serverChecksUser()).toBe(true);
+  act(() => streams[0].onerror?.());
+  expect(serverChecksUser()).toBe(false);
+  unmount();
   client.clear();
 });
 

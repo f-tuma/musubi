@@ -8,8 +8,14 @@ import { eventDayKeys, getMonthGrid } from "@musubi/calendar/layout";
 import { getTimeGridDays } from "../time-grid-math";
 import { getAgendaGroups } from "../agenda-math";
 import { TaskLayoutSwitch } from "./TaskLayoutSwitch";
+import { unsaved } from "@musubi/optimistic";
+import { movedEvent, timeEditOf } from "../event-fields";
+import { useEventStore, useWaitingEvents } from "../use-event-store";
+import { useLeaveWarning } from "../use-leave-warning";
+import { useReturnMotion } from "../use-return-motion";
+import { UnsavedChanges } from "./UnsavedChanges";
 import { useGridAvailability } from "../use-grid-availability";
-import { type EventScopeRequest, editedEvent, EventMutationError } from "@musubi/types";
+import { type EventScopeRequest, type EventWriteRequest, editedEvent, EventMutationError, hasKnownEventTime } from "@musubi/types";
 import type {
   Calendar,
   CreatePageRequest,
@@ -27,6 +33,7 @@ import type {
 } from "@musubi/types";
 import {
   calendarCoverageNotice,
+  eventScopeRequest,
   seriesEditWrites,
   withSeriesEditIntent,
   type EditScope,
@@ -471,6 +478,27 @@ export function Workspace({
       scope = chosen;
     }
 
+    const acknowledgement = start.getTime() === event.start.getTime() ? "Event resized." : "Event moved.";
+
+    if (hasKnownEventTime(master)) {
+      const moved = movedEvent(event, start, end, Intl.DateTimeFormat().resolvedOptions().timeZone);
+      setBusyEventId(master.id);
+      try {
+        if (master.recurrence) {
+          if (!onApplyEventScope) throw new Error("Scope editing is unavailable. Refresh before saving.");
+          await onApplyEventScope(master, eventScopeRequest(master, event, scope, moved));
+          notify(acknowledgement);
+          return;
+        }
+        const saved = await onUpdateEvent(moved);
+        const back: EventWriteRequest = { ...editedEvent(saved, master), timeEdit: timeEditOf(master) };
+        notify(acknowledgement, { undo: () => onUpdateEvent(back) });
+      } finally {
+        setBusyEventId(undefined);
+      }
+      return;
+    }
+
     const created: Event[] = [];
     const { creates, updates } = withSeriesEditIntent(
       seriesEditWrites({
@@ -505,9 +533,7 @@ export function Workspace({
     }
 
     notify(
-      start.getTime() === event.start.getTime()
-        ? "Event resized."
-        : "Event moved.",
+      acknowledgement,
       {
         undo: async () => {
           for (const event of created) {
@@ -572,8 +598,30 @@ export function Workspace({
     sidebarSettingsOrigin.current = returnFocus;
   }
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  // The event a time write is in flight for. One gesture at a time, so one id.
+  // The event whose new time waits for the server. One gesture at a time, so one id.
   const [busyEventId, setBusyEventId] = useState<string>();
+  const { snapshot: changes, store: changeStore } = useEventStore(user.id);
+  const busyEventIds = useWaitingEvents(changes, busyEventId);
+  const failedChanges = useMemo(() => changeStore?.failed(changes) ?? [], [changeStore, changes]);
+  useReturnMotion(changeStore);
+  // News of a failure takes the place of the acknowledgement it contradicts.
+  const newestFailure = failedChanges.at(-1)?.op.id;
+  const [seenFailure, setSeenFailure] = useState<string>();
+  if (newestFailure !== seenFailure) {
+    setSeenFailure(newestFailure);
+    if (newestFailure) setNotice(undefined);
+  }
+  const { news } = changes;
+  const [seenNews, setSeenNews] = useState<typeof news>();
+  if (news !== seenNews) {
+    setSeenNews(news);
+    if (news) notify(news.message, { tone: "error" });
+  }
+  useEffect(() => {
+    if (news) changeStore?.told();
+  }, [changeStore, news]);
+  const unsavedCount = unsaved(changes.state).length + failedChanges.length;
+  const [signOutOpen, setSignOutOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const sidebarTriggerRef = useRef<HTMLButtonElement>(null);
@@ -958,15 +1006,7 @@ export function Workspace({
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  useEffect(() => {
-    if (pageDrafts.size === 0) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [pageDrafts.size]);
+  useLeaveWarning(pageDrafts.size > 0 || unsavedCount > 0);
 
   /**
    * A new Page takes its name and icon from the dialog and everything else from
@@ -1024,7 +1064,7 @@ export function Workspace({
             throw error;
           })
         }
-        onSignOut={onSignOut}
+        onSignOut={() => (unsavedCount > 0 ? setSignOutOpen(true) : onSignOut())}
         onRefreshServer={onRefreshServer ? handleRefreshServer : undefined}
         refreshingServer={refreshingServer}
         returnFocusRef={sidebarTriggerRef}
@@ -1221,7 +1261,7 @@ export function Workspace({
             <TimeGridView
               availabilityIntervals={gridAvailability.intervals}
               anchor={anchor}
-              busyEventId={busyEventId}
+              busyEventIds={busyEventIds}
               calendars={calendars}
               events={visibleEvents}
               geometry={geometry}
@@ -1271,7 +1311,7 @@ export function Workspace({
             />
           ) : multiWeek ? (
             <MultiWeekCalendar
-              busyEventId={busyEventId}
+              busyEventIds={busyEventIds}
               calendars={calendars}
               events={visibleEvents}
               getEventMaster={getEventMaster}
@@ -1293,7 +1333,7 @@ export function Workspace({
           ) : (
             <MonthCalendar
               anchor={anchor}
-              busyEventId={busyEventId}
+              busyEventIds={busyEventIds}
               calendars={calendars}
               events={visibleEvents}
               showAdjacentDays={showAdjacentDays}
@@ -1432,6 +1472,26 @@ export function Workspace({
             message={notice.message}
             placement="workspace"
             tone={notice.tone}
+          />
+        ) : null}
+        <ConfirmationDialog
+          confirmLabel="Sign out"
+          description={unsavedCount === 1 ? "1 change is not saved and will be lost." : `${unsavedCount} changes are not saved and will be lost.`}
+          onConfirm={onSignOut}
+          onOpenChange={setSignOutOpen}
+          open={signOutOpen}
+          returnFocus={sidebarTriggerRef}
+          title="Sign out without saving?"
+        />
+        {changeStore ? (
+          <UnsavedChanges
+            changes={changes}
+            failed={failedChanges}
+            onCreateEvent={onCreateEvent}
+            quiet={notice !== undefined}
+            returnFocus={mainRef}
+            store={changeStore}
+            timeFormat={settings.timeFormat}
           />
         ) : null}
       </main>
