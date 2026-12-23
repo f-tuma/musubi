@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTH_EXPIRED_EVENT } from "./auth-client";
 import { SessionGate } from "./SessionGate";
+import { onSessionConfirmed } from "./session-signal";
 
 const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -9,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   queryClient: {},
   refetch: vi.fn(),
+  session: { user: { id: "signed-in-user" } } as object | null,
+  sessionState: {} as { error?: object | null; isRefetching?: boolean },
   signOutAndReset: vi.fn(),
+  stopEventStore: vi.fn(),
 }));
 
 vi.mock("./auth-client", () => ({
@@ -17,9 +21,10 @@ vi.mock("./auth-client", () => ({
   authClient: {
     getSession: mocks.getSession,
     useSession: () => ({
-      data: { user: { id: "signed-in-user" } },
+      data: mocks.session,
       isPending: false,
       refetch: mocks.refetch,
+      ...mocks.sessionState,
     }),
   },
 }));
@@ -38,11 +43,18 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("~/calendar/components/AnnouncementDialog", () => ({
   AnnouncementGate: () => null,
 }));
+vi.mock("~/calendar/event-store", () => ({ stopEventStore: mocks.stopEventStore }));
+vi.mock("~/components/route-state", () => ({ RouteState: ({ title }: { title: string }) => <p>{title}</p> }));
 vi.mock("~/offline/sign-out", () => ({
   signOutAndReset: mocks.signOutAndReset,
 }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.session = { user: { id: "signed-in-user" } };
+  mocks.sessionState = {};
+  mocks.stopEventStore.mockReturnValue(0);
+});
 
 async function checkSession() {
   render(<SessionGate />);
@@ -92,5 +104,34 @@ describe("SessionGate auth-expired confirmation", () => {
     await checkSession();
     expect(mocks.refetch).toHaveBeenCalledTimes(1);
     expect(mocks.signOutAndReset).not.toHaveBeenCalled();
+  });
+
+  it("says who is signed in each time a read of the session ends well", async () => {
+    const heard = vi.fn();
+    const stop = onSessionConfirmed(heard);
+    const view = render(<SessionGate />);
+    expect(heard).toHaveBeenLastCalledWith("signed-in-user", expect.any(Boolean));
+    heard.mockClear();
+    for (const [state, times] of [[{ isRefetching: true }, 0], [{ error: { status: 503 } }, 0], [{ isRefetching: true }, 0], [{ error: null }, 1]] as const) {
+      mocks.sessionState = state;
+      view.rerender(<SessionGate />);
+      expect(heard).toHaveBeenCalledTimes(times);
+    }
+    expect(heard).toHaveBeenCalledWith("signed-in-user", true);
+    stop();
+  });
+
+  it.each([[2, 2], [0, undefined]])("tells the login page that %i changes were left", async (left, unsaved) => {
+    mocks.getSession.mockResolvedValue({ data: null, error: { status: 401 } });
+    mocks.stopEventStore.mockReturnValueOnce(left);
+    mocks.signOutAndReset.mockImplementationOnce(async () => {
+      expect(mocks.stopEventStore).toHaveBeenCalledTimes(1);
+      mocks.session = null;
+    });
+    const view = render(<SessionGate />);
+    act(() => window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT)));
+    await waitFor(() => expect(mocks.invalidate).toHaveBeenCalledTimes(1));
+    view.rerender(<SessionGate />);
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({ replace: true, search: { redirect: "/app", unsaved }, to: "/login" });
   });
 });

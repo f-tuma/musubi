@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { authClient, notifyAuthExpired } from "~/auth/auth-client";
 import { reconnectDelay } from "./backoff";
 import { getServerOrigin, queryKeys } from "./query-keys";
+import { forgetUserCheck } from "./user-check";
 import { acceptEventNotice, eventNoticeKey, type EventChangeNotice, taskNoticeKey, acceptTaskNotice, type TaskChangeNotice } from "~/notifications/model";
 
 // Merge a realtime Page into the cached list, keeping it idempotent: a strictly
@@ -189,6 +190,8 @@ export function useServerStream(userId: string) {
       };
 
       source.onerror = () => {
+        // A server that is replaced ends its streams.
+        forgetUserCheck();
         // `EventSource` retries by itself, but on its own schedule and without
         // ever refreshing. Taking the socket over means one policy: our backoff,
         // and a refresh every time it comes back.

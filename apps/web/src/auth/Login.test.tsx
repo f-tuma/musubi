@@ -6,7 +6,7 @@ import { Route } from "~/routes/login";
 
 const mocks = vi.hoisted(() => ({
   social: vi.fn(),
-  search: {} as { redirect?: string; error?: string | string[] },
+  search: {} as { redirect?: string; error?: string | string[]; unsaved?: number },
   capabilities: {} as { signUp?: boolean },
   sessionError: null as { status: number } | null,
 }));
@@ -61,6 +61,12 @@ it("says why a provider sign-up was refused", async () => {
   mocks.search = { error: ["oauth", "This_server_does_not_accept_new_accounts."] };
   render(<QueryClientProvider client={client}><LoginRoute /></QueryClientProvider>);
   expect(await screen.findByText("This server does not accept new accounts.")).toBeTruthy();
+});
+
+it("says how many changes a session that ended may have left unsaved", async () => {
+  mocks.search = { unsaved: 2 };
+  render(<QueryClientProvider client={client}><LoginRoute /></QueryClientProvider>);
+  expect(await screen.findByText("Your session ended. 2 changes may not have been saved.")).toBeTruthy();
 });
 
 it("says what to do when a provider did not verify the address", async () => {

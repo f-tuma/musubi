@@ -20,6 +20,9 @@ vi.mock("./persister", () => ({
     return Promise.resolve();
   },
 }));
+vi.mock("~/calendar/event-store", () => ({
+  stopEventStore: () => order.push("stop-changes"),
+}));
 vi.mock("./session-marker", () => ({
   clearSessionMarker: () => order.push("clear-marker"),
 }));
@@ -43,6 +46,7 @@ describe("signOutAndReset", () => {
     // the login screen cannot paint over data that is still in memory.
     expect(order).toEqual([
       "close-stream",
+      "stop-changes",
       "clear-snapshot",
       "clear-marker",
       "sign-out",

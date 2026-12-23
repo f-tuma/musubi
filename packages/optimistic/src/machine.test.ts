@@ -54,13 +54,14 @@ const reach: Record<OpState, () => ReturnType<typeof world>> = {
   unanswered: () => world().edit({ title: "mine" }).does({ key: "k1", type: "lost" }).does({ key: "k1", type: "lost" }),
 };
 
-const about: Record<"accepted" | "conflicted" | "dismiss" | "insist" | "lost" | "refused", (id: string, key: string) => Event> = {
+const about: Record<"accepted" | "conflicted" | "dismiss" | "insist" | "lost" | "refused" | "retry", (id: string, key: string) => Event> = {
   accepted: (_, key) => ({ key, rev: 2, type: "accepted" }),
   conflicted: (_, key) => ({ current: { fields: { ...server, title: "theirs" }, rev: 3 }, key, type: "conflicted" }),
   dismiss: id => ({ id, type: "dismiss" }),
   insist: id => ({ id, type: "insist" }),
   lost: (_, key) => ({ key, type: "lost" }),
   refused: (_, key) => ({ key, reason: "no", type: "refused" }),
+  retry: id => ({ id, type: "retry" }),
 };
 
 /** The whole table. A pair that is not here must be refused. */
@@ -69,6 +70,7 @@ const listed: Record<string, OpState | "left"> = {
   "conflict insist": "sending",
   "gone dismiss": "left",
   "refused dismiss": "left",
+  "refused retry": "left",
   "sending accepted": "accepted",
   "sending conflicted": "conflict",
   "sending lost": "sending",
@@ -255,11 +257,11 @@ test("deleting something that someone just changed asks first", () => {
 
 test("deleting asks first when an unsent edit covered someone else's newer value", () => {
   const it = world().edit({ title: "a" }).edit({ color: "blue" }).observed(2, { ...server, color: "green", title: "a" }).remove();
-  assert.deepEqual(it.does({ key: "k1", rev: 2, type: "accepted" }).ops(), [["conflict", null]]);
+  assert.deepEqual(it.does({ key: "k1", rev: 2, type: "accepted" }).ops(), [["conflict", null], ["conflict", { color: "blue" }]]);
   assert.equal(it.sees()!.color, "green");
 });
 
-test("deleting drops unsent edits, and a refused edit before it is not a draft", () => {
+test("deleting replaces unsent edits, and a refused edit before it is not asked about", () => {
   const it = world().edit({ title: "a" }).edit({ color: "blue" }).remove();
   assert.deepEqual(it.ops(), [["sending", { title: "a" }], ["queued", null]]);
   it.does({ key: "k1", reason: "no", type: "refused" });
@@ -267,6 +269,79 @@ test("deleting drops unsent edits, and a refused edit before it is not a draft",
   assert.equal(it.does({ key: "k3", rev: 2, type: "accepted" }).sees(), null);
   assert.deepEqual(it.observed(2, null).ops(), []);
   assert.equal(it.sees({ fields: server, rev: 1 }), null);
+});
+
+test("a refused delete gives back the unsent edits it replaced, and they are sent", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue" }).remove().does({ key: "k1", rev: 2, type: "accepted" });
+  it.does({ key: "k3", reason: "forbidden", type: "refused" });
+  assert.deepEqual(it.sees(), { ...server, color: "blue", title: "a" });
+  assert.deepEqual(it.sent.at(-1), { baseRev: 2, entity: "e", key: "k2", patch: { color: "blue" } });
+  assert.deepEqual(it.ops().filter(([at]) => at !== "accepted"), [["refused", null], ["sending", { color: "blue" }]]);
+});
+
+test("a delete that meets someone else's change gives the edits back too", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue" }).remove().does({ key: "k1", rev: 2, type: "accepted" });
+  it.does({ current: { fields: { ...server, place: "Praha", title: "a" }, rev: 3 }, key: "k3", type: "conflicted" });
+  assert.deepEqual(it.sees(), { color: "blue", place: "Praha", title: "a" });
+  assert.deepEqual(it.sent.at(-1), { baseRev: 3, entity: "e", key: "k2", patch: { color: "blue" } });
+  // "Delete anyway" while the edit is on its way deletes after it, unasked.
+  it.does({ id: "k3", type: "insist" }).does({ key: "k2", rev: 4, type: "accepted" });
+  assert.equal(it.sees(), null);
+  assert.deepEqual([it.sent.at(-1)!.baseRev, it.sent.at(-1)!.patch], [4, null]);
+});
+
+test("a refused edit that a delete replaced comes back as a draft with what was typed over it", () => {
+  const it = world().edit({ title: "a" }).edit({ color: "blue", title: "b" }).remove();
+  it.does({ key: "k1", reason: "too-long", type: "refused" }).does({ key: "k3", reason: "forbidden", type: "refused" });
+  assert.deepEqual(it.ops(), [["refused", null], ["refused", { title: "b" }], ["sending", { color: "blue" }]]);
+  assert.equal(it.state.ops[1]!.reason, "too-long");
+  assert.deepEqual(it.sees(), { ...server, color: "blue" });
+});
+
+test("a draft is replaced by a delete, and comes back when that is refused", () => {
+  const it = reach.refused().remove();
+  assert.deepEqual(it.ops(), [["sending", null]]);
+  it.does({ key: "k2", reason: "forbidden", type: "refused" });
+  assert.deepEqual(it.ops(), [["refused", null], ["refused", { title: "mine" }]]);
+});
+
+test("a refused change is tried again as a new one", () => {
+  const it = reach.refused().does({ id: "k1", type: "retry" });
+  assert.deepEqual(it.ops(), [["sending", { title: "mine" }]]);
+  assert.deepEqual(it.sent[1], { baseRev: 1, entity: "e", key: "k2", patch: { title: "mine" } });
+  const removal = world().remove().does({ key: "k1", reason: "no", type: "refused" }).does({ id: "k1", type: "retry" });
+  assert.deepEqual([removal.sees(), removal.sent[1]!.key], [null, "k2"]);
+});
+
+test("trying again after someone deleted the entity keeps an edit, and has nothing left to delete", () => {
+  const it = reach.refused().observed(2, null).does({ id: "k1", type: "retry" });
+  assert.deepEqual([it.ops(), it.sent.length], [[["gone", { title: "mine" }]], 1]);
+  const removal = world().remove().does({ key: "k1", reason: "no", type: "refused" }).observed(2, null);
+  assert.deepEqual(removal.does({ id: "k1", type: "retry" }).ops(), []);
+});
+
+test("a queued change to the value that someone else has just set is not a conflict", () => {
+  const it = world().edit({ title: "mine" }).edit({ color: "blue" });
+  it.does({ current: { fields: { ...server, color: "blue" }, rev: 4 }, key: "k1", type: "conflicted" });
+  it.does({ key: "k3", rev: 5, type: "accepted" });
+  assert.deepEqual(it.sent.at(-1), { baseRev: 5, entity: "e", key: "k2", patch: { color: "blue" } });
+});
+
+test("a document of the same revision replaces the one before it", () => {
+  assert.equal(world().observed(1, { ...server, title: "normalized" }).sees()!.title, "normalized");
+});
+
+test("a copy of the revision that was deleted does not bring it back", () => {
+  const it = world().observed(1, null).observed(1, server);
+  assert.deepEqual([it.sees(), view(it.state, "e", { fields: server, rev: 1 })!.fields], [null, null]);
+  assert.equal(it.observed(2, server).sees()!.title, server.title);
+});
+
+test("a document is forgotten only when no change stands on it", () => {
+  const it = world().edit({ title: "mine" });
+  assert.ok(reduce(it.state, { entity: "e", type: "forget" }, it.ports).rejected);
+  it.does({ key: "k1", rev: 2, type: "accepted" }).observed(2, { ...server, title: "mine" }).does({ entity: "e", type: "forget" });
+  assert.deepEqual(it.state.documents, {});
 });
 
 test("editing something that was deleted keeps the draft", () => {

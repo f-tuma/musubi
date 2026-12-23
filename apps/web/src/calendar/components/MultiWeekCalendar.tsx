@@ -1,3 +1,4 @@
+import { isWaiting } from "../use-event-store";
 import { bucketEventsByDay, getDaySegments } from "@musubi/calendar/layout";
 import type { Calendar, Event, Settings } from "@musubi/types";
 import {
@@ -56,7 +57,7 @@ const BLOCK_GRID_STYLE = {
 } as CSSProperties;
 
 type MultiWeekCalendarProps = EventActionHandlers & {
-  busyEventId?: string;
+  busyEventIds?: ReadonlySet<string>;
   calendars: Calendar[];
   events: Event[];
   /** Whole weeks, in order. Each block is one of them. */
@@ -76,7 +77,7 @@ type MultiWeekCalendarProps = EventActionHandlers & {
  * popover as everywhere else.
  */
 export function MultiWeekCalendar({
-  busyEventId,
+  busyEventIds,
   calendars,
   events,
   timeFormat,
@@ -128,7 +129,7 @@ export function MultiWeekCalendar({
     >
       {weeks.map((week) => (
         <WeekBlock
-          busyEventId={busyEventId}
+          busyEventIds={busyEventIds}
           calendars={calendars}
           days={week}
           eventsByDay={byDay}
@@ -144,7 +145,7 @@ export function MultiWeekCalendar({
 }
 
 function WeekBlock({
-  busyEventId,
+  busyEventIds,
   calendars,
   days,
   eventsByDay,
@@ -153,7 +154,7 @@ function WeekBlock({
   weekStartsOn,
   ...eventActions
 }: EventActionHandlers & {
-  busyEventId?: string;
+  busyEventIds?: ReadonlySet<string>;
   calendars: Calendar[];
   days: Date[];
   eventsByDay: Map<string, Event[]>;
@@ -261,7 +262,7 @@ function WeekBlock({
             >
               {visibleLaneSpans.map((span) => (
                 <BlockEvent
-                  busyEventId={busyEventId}
+                  busyEventIds={busyEventIds}
                   calendars={calendars}
                   event={span.event}
                   geometry={{
@@ -341,7 +342,7 @@ function WeekBlock({
 
                 return (
                   <BlockEvent
-                    busyEventId={busyEventId}
+                    busyEventIds={busyEventIds}
                     calendars={calendars}
                     event={segment.event}
                     geometry={{
@@ -366,7 +367,7 @@ function WeekBlock({
 }
 
 function BlockEvent({
-  busyEventId,
+  busyEventIds,
   calendars,
   event,
   geometry,
@@ -375,7 +376,7 @@ function BlockEvent({
   weekStartsOn,
   ...eventActions
 }: EventActionHandlers & {
-  busyEventId?: string;
+  busyEventIds?: ReadonlySet<string>;
   calendars: Calendar[];
   event: Event;
   geometry: { height: string; left: string; top: string; width: string };
@@ -397,7 +398,7 @@ function BlockEvent({
       {...eventActions}
     >
       <button
-        aria-busy={busyEventId === event.id || undefined}
+        aria-busy={isWaiting(busyEventIds, event) || undefined}
         aria-label={`${event.title}, ${getEventDateLabel(event)}, ${getEventRangeLabel(
           event,
           timeFormat,

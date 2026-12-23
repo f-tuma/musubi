@@ -131,7 +131,7 @@ it("reports a reminder resolution error, cancels old timers, and recovers on ret
   }
 });
 
-it("keeps home expansion failures in the query error channel and recovers with fresh definitions", async () => {
+it("reports home expansion failures and recovers with fresh definitions", async () => {
   fixture.getEvents.mockResolvedValue(response([invalid]));
   const { wrapper } = environment();
   const hook = renderHook(
@@ -140,7 +140,7 @@ it("keeps home expansion failures in the query error channel and recovers with f
   );
   try {
     await waitFor(() =>
-      expect(hook.result.current.events.error).toBeInstanceOf(
+      expect(hook.result.current.expansionError).toBeInstanceOf(
         CalendarTimeError,
       ),
     );
@@ -151,7 +151,7 @@ it("keeps home expansion failures in the query error channel and recovers with f
     await waitFor(() =>
       expect(hook.result.current.mergedEvents?.events).toHaveLength(2),
     );
-    expect(hook.result.current.events.error).toBeNull();
+    expect(hook.result.current.expansionError).toBeUndefined();
   } finally {
     hook.unmount();
   }
@@ -171,7 +171,7 @@ it("returns a federated expansion failure instead of throwing during render or r
       ),
     );
     expect(hook.result.current.mergedEvents).toBeUndefined();
-    expect(hook.result.current.events.data?.events).toHaveLength(2);
+    expect(hook.result.current.events.data?.events).toHaveLength(1);
     fixture.remote = { calendars: [], events: [], servers: [] };
     hook.rerender();
     expect(hook.result.current.expansionError).toBeUndefined();

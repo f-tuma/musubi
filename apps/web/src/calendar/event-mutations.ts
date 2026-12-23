@@ -3,18 +3,10 @@ import {
   requireEventRevision,
   type Event,
   type EventScopeRequest,
+  type EventWriteRequest,
 } from "@musubi/types";
-import {
-  useMutation,
-  useQueryClient,
-  type QueryClient,
-  type Query,
-} from "@tanstack/react-query";
-import type {
-  Attendee,
-  EventsResponse,
-  RemoveEventResponse,
-} from "~/api/contracts";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { Attendee } from "~/api/contracts";
 import {
   applyEventScope,
   createEvent,
@@ -27,6 +19,15 @@ import {
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { useMemo } from "react";
 import type { AttendanceChoice } from "./attendance";
+import {
+  applyCurrent,
+  applyRemoval,
+  captureReceipt,
+  eventQueryPrefix,
+  upsertEvent,
+  type ReceiptGuard,
+} from "./event-cache";
+import { getEventStore } from "./event-store";
 import { useFederatedWorkspace } from "./federated-workspace";
 import {
   connectionForCalendar,
@@ -34,83 +35,17 @@ import {
   federatedConnectionMap,
 } from "./federation-routing";
 
-function eventQueryPrefix(userId: string) {
-  return ["events", getServerOrigin(), userId] as const;
-}
-
-type ReceiptGuard = (query: Query) => boolean;
-
-function upsertEvent(
-  queryClient: QueryClient,
-  userId: string,
-  event: Event,
-  guard: ReceiptGuard,
-) {
-  queryClient.setQueriesData<EventsResponse>(
-    { queryKey: eventQueryPrefix(userId), predicate: guard },
-    (current) =>
-      current
-        ? current.events.some(
-            (saved) =>
-              saved.id === event.id &&
-              (saved.revision ?? 0) > (event.revision ?? 0),
-          )
-          ? current
-          : {
-              ...current,
-              deletedIds: current.deletedIds.filter(
-                (eventId) => eventId !== event.id,
-              ),
-              events: [
-                ...current.events.filter(
-                  (currentEvent) => currentEvent.id !== event.id,
-                ),
-                event,
-              ],
-            }
-        : current,
-  );
-}
-
-function applyRemoval(
-  queryClient: QueryClient,
-  userId: string,
-  event: Event,
-  result: RemoveEventResponse,
-  guard: ReceiptGuard,
-) {
-  queryClient.setQueriesData<EventsResponse>(
-    { queryKey: eventQueryPrefix(userId), predicate: guard },
-    (current) => {
-      if (!current) return current;
-      const cached = current.events.find((item) => item.id === result.id);
-      if ((cached?.revision ?? 0) > (result.revision ?? event.revision ?? 0))
-        return current;
-
-      if (result.removed) {
-        return {
-          ...current,
-          deletedIds: Array.from(new Set([...current.deletedIds, result.id])),
-          events: current.events.filter(
-            (currentEvent) => currentEvent.id !== result.id,
-          ),
-        };
-      }
-
-      return {
-        ...current,
-        events: current.events.map((currentEvent) =>
-          currentEvent.id === result.id
-            ? (result.event ?? {
-                ...event,
-                revision: result.revision,
-                calendars: result.calendars,
-              })
-            : currentEvent,
-        ),
-      };
-    },
-  );
+/** The same write, made on the revision the server holds after earlier changes. */
+function atRevision(event: EventWriteRequest, revision: number): EventWriteRequest {
+  if (event.revision === revision) return event;
+  const { scopeEdit } = event;
+  return {
+    ...event,
+    revision,
+    ...(scopeEdit && {
+      scopeEdit: { ...scopeEdit, updates: scopeEdit.updates.map((update) => ({ ...update, revision })) },
+    }),
+  };
 }
 
 export function useEventMutations(userId: string) {
@@ -124,6 +59,13 @@ export function useEventMutations(userId: string) {
     [federated.data],
   );
   const federatedKey = queryKeys.federated(getServerOrigin(), userId);
+
+  // Writes that need the server's word first line up behind the changes to the
+  // same event that are already on screen.
+  const settled = (event: Pick<Event, "id" | "revision">, connectionId?: string) =>
+    connectionId || event.revision === undefined
+      ? Promise.resolve(event.revision)
+      : getEventStore(queryClient, userId).settled(event.id, event.revision);
 
   const refreshEvents = () =>
     queryClient.invalidateQueries({ queryKey: prefix });
@@ -150,40 +92,13 @@ export function useEventMutations(userId: string) {
     guard: ReceiptGuard,
     connectionId?: string,
   ) => {
-    if (error instanceof EventMutationError && error.current && !connectionId) {
-      const current = error.current;
-      if (current.deletedAt)
-        applyRemoval(
-          queryClient,
-          userId,
-          current,
-          {
-            id: current.id,
-            removed: true,
-            calendars: [],
-            revision: current.revision,
-          },
-          guard,
-        );
-      else upsertEvent(queryClient, userId, current, guard);
-    }
+    if (error instanceof EventMutationError && error.current && !connectionId)
+      applyCurrent(queryClient, userId, error.current, guard);
     void refreshEvents();
     void refreshFederated();
   };
 
-  // Apply only to the exact query instances/data observed at request start.
-  // Navigation may populate another range while this request is pending; that
-  // newer snapshot (including absence) must never receive the old receipt.
-  const captureReceiptGuard = (): ReceiptGuard => {
-    const snapshots = new Map(
-      queryClient
-        .getQueryCache()
-        .findAll({ queryKey: prefix })
-        .map((query) => [query, query.state.data]),
-    );
-    return (query) =>
-      snapshots.has(query) && snapshots.get(query) === query.state.data;
-  };
+  const captureReceiptGuard = () => captureReceipt(queryClient, userId);
   const rejectReceipt: ReceiptGuard = () => false;
 
   const create = useMutation({
@@ -206,8 +121,11 @@ export function useEventMutations(userId: string) {
   });
   const update = useMutation({
     onMutate: captureReceiptGuard,
-    mutationFn: (event: Event) =>
-      updateEvent(event, connectionForEvent(connections, event)),
+    mutationFn: async (event: Event) => {
+      const connectionId = connectionForEvent(connections, event);
+      const revision = await settled(event, connectionId);
+      return updateEvent(revision === undefined ? event : atRevision(event, revision), connectionId);
+    },
     onError: (error, input, guard) =>
       reconcileMutationFailure(
         error,
@@ -224,8 +142,10 @@ export function useEventMutations(userId: string) {
   });
   const remove = useMutation({
     onMutate: captureReceiptGuard,
-    mutationFn: (event: Event) =>
-      removeEvent(event, connectionForEvent(connections, event)),
+    mutationFn: async (event: Event) => {
+      const connectionId = connectionForEvent(connections, event);
+      return removeEvent({ ...event, revision: await settled(event, connectionId) }, connectionId);
+    },
     onError: (error, input, guard) =>
       reconcileMutationFailure(
         error,
@@ -244,7 +164,7 @@ export function useEventMutations(userId: string) {
   });
   const link = useMutation({
     onMutate: captureReceiptGuard,
-    mutationFn: ({
+    mutationFn: async ({
       calendarId,
       eventId,
       expectedRevision,
@@ -252,13 +172,11 @@ export function useEventMutations(userId: string) {
       calendarId: string;
       eventId: string;
       expectedRevision?: number;
-    }) =>
-      linkEvent(
-        eventId,
-        requireEventRevision({ revision: expectedRevision }),
-        calendarId,
-        connectionForCalendar(connections, calendarId),
-      ),
+    }) => {
+      const connectionId = connectionForCalendar(connections, calendarId);
+      const revision = await settled({ id: eventId, revision: expectedRevision }, connectionId);
+      return linkEvent(eventId, requireEventRevision({ revision }), calendarId, connectionId);
+    },
     onError: (error, input, guard) =>
       reconcileMutationFailure(
         error,
@@ -275,7 +193,7 @@ export function useEventMutations(userId: string) {
   });
   const fork = useMutation({
     onMutate: captureReceiptGuard,
-    mutationFn: ({
+    mutationFn: async ({
       calendarId,
       eventId,
       expectedRevision,
@@ -283,13 +201,11 @@ export function useEventMutations(userId: string) {
       calendarId: string;
       eventId: string;
       expectedRevision?: number;
-    }) =>
-      forkEvent(
-        eventId,
-        requireEventRevision({ revision: expectedRevision }),
-        calendarId,
-        connectionForCalendar(connections, calendarId),
-      ),
+    }) => {
+      const connectionId = connectionForCalendar(connections, calendarId);
+      const revision = await settled({ id: eventId, revision: expectedRevision }, connectionId);
+      return forkEvent(eventId, requireEventRevision({ revision }), calendarId, connectionId);
+    },
     onError: (error, input, guard) =>
       reconcileMutationFailure(
         error,
@@ -330,20 +246,26 @@ export function useEventMutations(userId: string) {
   const scope = useMutation({
     mutationFn: async ({ event, request }: { event: Event; request: EventScopeRequest }) => {
       const connectionId = connectionForEvent(connections, event);
-      const receipt = await applyEventScope(event, request, connectionId);
+      const expectedRevision = (await settled({ id: event.id, revision: request.expectedRevision }, connectionId))!;
+      const receipt = await applyEventScope(event, { ...request, expectedRevision }, connectionId);
       try { await (connectionId ? refreshFederated() : refreshEvents()); }
       catch { throw new EventMutationError("Saved locally. Refresh to load the changed series.", true); }
       return receipt;
     },
     onError: (error, { event }) => reconcileMutationFailure(error, rejectReceipt, connectionForEvent(connections, event)),
   });
+  // The person sees a change to an event of this server at once. A change that
+  // reaches further, or cannot be compared here, waits for the server.
+  const local = (event: Event) => connectionForEvent(connections, event) ? undefined : getEventStore(queryClient, userId);
   return {
-    applyEventScope: (event: Event, request: EventScopeRequest) => scope.mutateAsync({ event, request }),
+    applyEventScope: async (event: Event, request: EventScopeRequest): Promise<void> => {
+      if (!local(event)?.scope(event, request)) await scope.mutateAsync({ event, request });
+    },
     createEvent: create.mutateAsync,
     forkEvent: fork.mutateAsync,
     linkEvent: link.mutateAsync,
-    removeEvent: remove.mutateAsync,
+    removeEvent: async (event: Event) => local(event)?.remove(event) ?? remove.mutateAsync(event),
     setAttendance: attendance.mutateAsync,
-    updateEvent: update.mutateAsync,
+    updateEvent: async (event: Event) => local(event)?.update(event) ?? update.mutateAsync(event),
   };
 }

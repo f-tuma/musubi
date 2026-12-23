@@ -272,7 +272,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       onSearchActiveChange={setSearchActive}
       searchAccount={{
         data: {
-          events: (snapshot.offline ? workspace.events.data?.baseEvents ?? [] : searchEvents.isError ? [] : searchEvents.data?.events ?? []).filter(event => !event.isCanceled),
+          events: (snapshot.offline ? workspace.mergedEvents?.baseEvents ?? [] : searchEvents.isError ? [] : workspace.overlayEvents(searchEvents.data?.events ?? [])).filter(event => !event.isCanceled),
           tasks: tasksQuery.isError ? [] : tasksQuery.data?.tasks ?? [],
           calendars: workspace.calendars.isError ? [] : workspace.calendars.data ?? [],
         },

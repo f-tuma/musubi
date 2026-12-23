@@ -41,6 +41,8 @@ export type Op = Readonly<{
   patch: Fields | null;
   reason: string | null;
   rebases: number;
+  /** Edits that never were saved and that this delete took off the list. */
+  replaced: readonly Op[];
   since: number;
   state: OpState;
   /** What the person saw in the fields they changed (all, for a delete). */
@@ -68,8 +70,12 @@ export type Event =
   | Readonly<{ type: "resume" }>
   /** "Use mine". */
   | Readonly<{ id: string; type: "insist" }>
+  /** "Try again": a refused change is made once more, as a new one. */
+  | Readonly<{ id: string; type: "retry" }>
   /** "Keep theirs", or the draft was dropped. */
-  | Readonly<{ id: string; type: "dismiss" }>;
+  | Readonly<{ id: string; type: "dismiss" }>
+  /** No list the person can see is older than this document any more. */
+  | Readonly<{ entity: string; type: "forget" }>;
 
 export type Request = Pick<Op, "baseRev" | "entity" | "key" | "patch">;
 
@@ -96,6 +102,7 @@ const APPLIES = {
   insist: ["conflict"],
   lost: ["sending"],
   refused: ["sending"],
+  retry: ["refused"],
 } as const satisfies Partial<Record<Event["type"], readonly OpState[]>>;
 
 /** Is this change part of what the person sees? */
@@ -115,7 +122,7 @@ export function unsaved(state: State) {
  */
 export function view(state: State, entity: string, held?: Document): Document | undefined {
   const known = state.documents[entity];
-  const base = held && (!known || held.rev >= known.rev) ? held : known;
+  const base = held && (!known || replaces(held, known)) ? held : known;
   if (!base) return undefined;
   let fields = base.fields;
   for (const op of state.ops) {
@@ -124,6 +131,14 @@ export function view(state: State, entity: string, held?: Document): Document | 
     fields = op.patch && { ...fields, ...op.patch };
   }
   return { fields, rev: base.rev };
+}
+
+/**
+ * Who learns of a deletion without its revision names the last one they knew,
+ * so a live copy of that same revision is the older of the two.
+ */
+function replaces(next: Document, known: Document) {
+  return next.rev > known.rev || (next.rev === known.rev && (!next.fields || known.fields !== null));
 }
 
 export function reduce(state: State, event: Event, ports: Ports): Step {
@@ -142,6 +157,11 @@ function apply(state: State, event: Event, ports: Ports): State | string {
       return remove(state, event.entity, ports);
     case "observed":
       return observe(state, event.entity, event.document);
+    case "forget": {
+      if (state.ops.some(op => op.entity === event.entity)) return "forget: it has a change";
+      const { [event.entity]: _, ...documents } = state.documents;
+      return { ...state, documents };
+    }
     case "resume":
       return {
         ...state,
@@ -164,14 +184,23 @@ function apply(state: State, event: Event, ports: Ports): State | string {
       return put(state, { ...op, state: op.attempts < ATTEMPTS_BEFORE_WAITING ? "queued" : "unanswered" });
     case "dismiss":
       return drop(state, op);
+    case "retry": {
+      const rest = drop(state, op);
+      if (view(state, op.entity)?.fields) return again(rest, op, ports);
+      return op.patch ? fail(state, op, "gone", null) : rest;
+    }
     case "insist": {
       if (!view(state, op.entity)?.fields) return "insist: the entity is deleted";
-      const under = saved(state, op.entity).fields;
-      const mine = { ...renewed(op, ports), rebases: 0, was: op.patch ? pick(under!, op.patch) : under! };
+      if (!op.patch) return again(drop(state, op), op, ports);
+      const mine = { ...renewed(op, ports), rebases: 0, was: pick(saved(state, op.entity).fields!, op.patch) };
       // It is sent after everything already on its way, so it goes last.
       return { ...state, ops: [...drop(state, op).ops, mine] };
     }
   }
+}
+
+function again(state: State, { entity, patch }: Op, ports: Ports) {
+  return patch ? edit(state, entity, patch, ports) : remove(state, entity, ports);
 }
 
 function edit(state: State, entity: string, wanted: Fields, ports: Ports): State | string {
@@ -195,7 +224,10 @@ function edit(state: State, entity: string, wanted: Fields, ports: Ports): State
   };
 }
 
-/** Deleting replaces the person's own drafts and edits that were never sent. */
+/**
+ * Deleting takes the person's own drafts and edits that were never sent off the
+ * list. It keeps them, because they come back when the delete is not taken.
+ */
 function remove(state: State, entity: string, ports: Ports): State | string {
   const seen = view(state, entity)?.fields;
   if (!seen) return "remove: nothing to delete";
@@ -204,7 +236,8 @@ function remove(state: State, entity: string, ports: Ports): State | string {
   // An unsent edit may cover a newer value that the person has not seen.
   const covered = replaced.filter(isActive).map(op => op.was);
   const was: Fields = Object.assign({}, view(sent, entity)!.fields, ...covered);
-  return { ...state, ops: [...sent.ops, created(state, entity, null, was, ports)] };
+  const op = { ...created(state, entity, null, was, ports), replaced: replaced.filter(item => item.patch) };
+  return { ...state, ops: [...sent.ops, op] };
 }
 
 function isSent(op: Op) {
@@ -213,7 +246,7 @@ function isSent(op: Op) {
 
 function observe(state: State, entity: string, document: Document): State {
   const known = state.documents[entity];
-  if (known && known.rev > document.rev) return state;
+  if (known && !replaces(document, known)) return state;
   return { ...state, documents: { ...state.documents, [entity]: document } };
 }
 
@@ -234,24 +267,28 @@ function rebase(state: State, op: Op, ports: Ports): State {
 /**
  * Take a change out of the view and keep it as a draft. Later unsent values of
  * the same fields were built on it, so they join the draft; the rest go on.
+ * A delete gives back the edits it replaced, and they go on too.
  */
 function fail(state: State, op: Op, into: "conflict" | "gone" | "refused", reason: string | null): State {
   const at = state.ops.indexOf(op);
-  let draft: Op = { ...op, reason, state: into };
-  let replaced = false;
-  const later = state.ops.slice(at + 1).flatMap((item): Op[] => {
-    if (item.entity !== op.entity || !isActive(item)) return [item];
-    if (!op.patch) return [item];
-    if (!item.patch) {
-      replaced = true;
-      return [{ ...item, was: { ...item.was, ...op.was } }];
-    }
-    const typedOver = op.patch;
+  const before = state.ops.slice(0, at);
+  const after = state.ops.slice(at + 1);
+  let draft: Op = { ...op, reason, replaced: [], state: into };
+  const typedOver = op.patch;
+  if (!typedOver) return { ...state, ops: [...before, draft, ...op.replaced, ...after] };
+  const join = (item: Op): Op[] => {
+    if (item.entity !== op.entity || !isActive(item) || !item.patch) return [item];
     draft = { ...draft, patch: { ...draft.patch, ...keep(item.patch, field => field in typedOver) } };
-    return without(item, op.patch);
-  });
-  // The person deleted the entity after this edit, so the edit has no use.
-  return { ...state, ops: [...state.ops.slice(0, at), ...(replaced ? [] : [draft]), ...later] };
+    return without(item, typedOver);
+  };
+  const later = after.flatMap(join);
+  const removal = later.find(item => item.entity === op.entity && isActive(item) && !item.patch);
+  if (!removal) return { ...state, ops: [...before, draft, ...later] };
+  // The person deleted the entity after this edit, so the draft has a use only
+  // if the delete is not taken either.
+  const replaced = removal.replaced.flatMap(join);
+  const joined = { ...removal, replaced: [draft, ...replaced], was: { ...removal.was, ...op.was } };
+  return put({ ...state, ops: [...before, ...later] }, joined);
 }
 
 /** Drop what a document already shows. */
@@ -311,6 +348,7 @@ function created(state: State, entity: string, patch: Fields | null, was: Fields
     patch,
     reason: null,
     rebases: 0,
+    replaced: [],
     since: ports.now(),
     state: "queued",
     was,
