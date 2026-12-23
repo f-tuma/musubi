@@ -1911,7 +1911,7 @@ test("moves and resizes an event by dragging it", async ({ page }) => {
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText(
 		"Event moved.",
 	);
-	expect(writes).toHaveLength(1);
+	await expect.poll(() => writes.length).toBe(1);
 	// Moved later in the day, and the duration is preserved.
 	const moved = writes[0]!;
 	expect(new Date(moved.start).getTime()).toBeGreaterThan(
@@ -1938,7 +1938,7 @@ test("moves and resizes an event by dragging it", async ({ page }) => {
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText(
 		"Event resized.",
 	);
-	expect(writes).toHaveLength(2);
+	await expect.poll(() => writes.length).toBe(2);
 	const resized = writes[1]!;
 	expect(resized.start).toBeUndefined(); // PATCH must omit the unchanged start.
 	expect(new Date(resized.end).getTime()).toBeGreaterThan(
@@ -2268,7 +2268,7 @@ test("moves an event to another day in the month grid", async ({ page }) => {
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText(
 		"Event moved.",
 	);
-	expect(writes).toHaveLength(1);
+	await expect.poll(() => writes.length).toBe(1);
 	// The date moved by a day and the time of day is preserved.
 	const moved = writes[0]!;
 	expect(new Date(moved.start).toISOString()).toContain("2026-07-27");
@@ -2426,7 +2426,7 @@ test("moves a timed multi-day event grabbed by its middle without collapsing the
 
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText("Event moved.");
 	// No clock change lies between these weeks; this proves the day shift only.
-	expect(writes.map(write => [new Date(write.start).toISOString(), new Date(write.end).toISOString()])).toEqual([["2026-11-16T09:00:00.000Z", "2026-11-22T15:00:00.000Z"]]);
+	await expect.poll(() => writes.map(write => [new Date(write.start).toISOString(), new Date(write.end).toISOString()])).toEqual([["2026-11-16T09:00:00.000Z", "2026-11-22T15:00:00.000Z"]]);
 });
 
 test("keeps a timed multi-day event's start time when its middle is dragged across a clock change", async ({ page }) => {
@@ -2456,7 +2456,7 @@ test("keeps a timed multi-day event's start time when its middle is dragged acro
 	await page.mouse.up();
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText("Event moved.");
 	// Two days later at the same wall-clock times: 10:00 CEST to 16:00 CET.
-	expect(writes.map(write => [new Date(write.start).toISOString(), new Date(write.end).toISOString()])).toEqual([["2026-10-22T08:00:00.000Z", "2026-10-30T15:00:00.000Z"]]);
+	await expect.poll(() => writes.map(write => [new Date(write.start).toISOString(), new Date(write.end).toISOString()])).toEqual([["2026-10-22T08:00:00.000Z", "2026-10-30T15:00:00.000Z"]]);
 });
 
 test("moves an event with the keyboard", async ({ page }) => {
@@ -5255,7 +5255,7 @@ for (const reload of [false, true]) {
 				expect(writes).toEqual([]);
 				return;
 			}
-			expect(writes).toHaveLength(1);
+			await expect.poll(() => writes.length).toBe(1);
 			await expect(page).toHaveURL(/\/month\?date=2026-07-26/);
 			await expect(
 				page.getByRole("button", { name: /Client call revised/ }).first(),
@@ -5905,7 +5905,7 @@ test("moves a bar grabbed by its middle to where the preview drew it", async ({
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText(
 		"Event moved.",
 	);
-	expect(writes).toHaveLength(1);
+	await expect.poll(() => writes.length).toBe(1);
 	expect(writes[0]!.start).toContain("2026-07-19");
 	expect(writes[0]!.end).toContain("2026-07-24");
 });
