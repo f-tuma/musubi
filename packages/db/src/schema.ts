@@ -56,15 +56,25 @@ export const user = pgTable("user", {
   // Federation: a "shadow account" for a member whose real account lives on
   // another Musubi server. isExternal users have no password/session — they
   // authenticate with a member token (member_tokens) issued on invite accept.
-  // homeServer is their origin server's URL (null for local users).
+  // homeServer is their origin server's URL. It is null for local users, except
+  // one that migration 0088 made local and finishMemberConversions has yet to finish.
   isExternal: boolean("is_external").default(false).notNull(),
   homeServer: text("home_server"),
+  // The address a shadow account claimed when it accepted its invite. Nobody
+  // verified it, so it only labels the member and receives event mail; `email`
+  // is the sign-in identity and never holds it. Null for local users and when
+  // the claim is the address of a local account.
+  contactEmail: text("contact_email"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at")
     .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
-});
+}, (t) => [
+  // A shadow account can only hold a generated address in the sign-in column,
+  // whichever version of the API writes the row.
+  check("user_external_email_check", sql`not ${t.isExternal} or (starts_with(${t.email}, ${t.id}) and ${t.email} like '%@federated.invalid')`),
+]);
 
 export const session = pgTable(
   "session",
@@ -583,6 +593,8 @@ export const calendarInvites = pgTable("calendar_invites", {
   expiresAt: timestamp("expires_at"), // null = never expires
   maxUses: integer("max_uses"), // null = unlimited
   uses: integer("uses").notNull().default(0), // bumped on join/accept, checked against maxUses
+  // Null for invites made before the column existed, or once that person is gone.
+  createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
 });
 
 export type NewCalendarInvite = typeof calendarInvites.$inferInsert;
@@ -917,6 +929,7 @@ export const externalEvents = pgTable(
   (t) => [
     unique().on(t.provider, t.calendarID, t.externalEventID),
     check("external_events_occurrence_series_check", sql`${t.originalStart} is null or ${t.externalSeriesID} is not null`),
+    index("external_events_event_idx").on(t.eventID),
     index("external_events_series_idx").on(t.provider, t.calendarID, t.externalSeriesID).where(sql`${t.externalSeriesID} is not null`),
   ],
 );

@@ -55,7 +55,7 @@ async function main() {
       mode = "normal"; patches = 0; expectedPatchEtag = '"child"'; onRead = undefined; onPatch = undefined;
       config.api.providerReminderEditsEnabled = true;
       const owner = `reminder-worker-${randomUUID()}`;
-      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@federated.invalid`, isExternal: true });
       try {
         const calendar = await createCalendar({ creatorID: owner, name: "Instance fixture", color: "red" });
         await db.insert(externalCalendars).values({ provider: "google", userID: owner, accountID: "fixture", calendarID: calendar.id, externalCalendarID: "guest@example.test" }).returning();

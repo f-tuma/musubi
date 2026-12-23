@@ -91,7 +91,11 @@ export async function getDuePendingNotifications(now: Date, ids?: string[]) {
                     else false end)))
       )`,
       dueAt: pendingNotifications.dueAt,
-      email: user.email,
+      // A shadow account's `email` cannot receive mail, and it may have no contact
+      // address. One that a local account verified is that person's, not its own.
+      email: sql<string | null>`case when not ${user.isExternal} then ${user.email}
+        when not exists (select 1 from "user" local where not local.is_external and local.email_verified
+          and lower(local.email) = lower(${user.contactEmail})) then ${user.contactEmail} end`,
       id: pendingNotifications.id,
       kind: pendingNotifications.kind,
       name: user.name,

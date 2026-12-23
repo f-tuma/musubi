@@ -38,10 +38,14 @@ The alternative — teaching `calendar_members`, event attribution and every per
 - `calendar_members` points at the shadow user; the owner promotes/demotes/kicks them with the **existing** member management UI and endpoints.
 - `events.creatorID` / `organizer` attribute to the shadow user — edits show who made them.
 - `assertCan` / `assertCanEditEvent` run unchanged; the origin server enforces its own permissions on every request.
-- `getCalendarMembers` returns them like anyone else (name and avatar; member
-  lists deliberately omit email).
+- The member list returns them like anyone else (name and avatar; it
+  deliberately omits email). The calendar list and detail also carry an address:
+  the shadow's `contactEmail`, or the fixed value `unknown@federated.invalid`
+  when it has none.
 
-The `user` table gains two columns: `isExternal` (this row is a shadow account — no password, no session) and `homeServer` (their origin). That is the entire data-model footprint besides the token table.
+The `user` table gains three columns: `isExternal` (this row is a shadow account — no password, no session), `homeServer` (their origin) and `contactEmail` (the unverified address from their profile, used only as a label and for event mail). That is the entire data-model footprint besides the token table.
+
+Migration 0088 makes a shadow row that has a confirmed address, a provider account or a session local. A local row that still has a `homeServer` waits to be finished: `finishMemberConversions` (`packages/db/src/queries/address-proof.ts`) runs in the background once the API listens. It first ends the sharing of every waiting row, then removes each row's connections and member token, one transaction per account and step. Until then the account is locked: every sign-in and session answers `423` with the code `ACCOUNT_NOT_READY`, a reset link or emailed code used meanwhile stays valid, and nothing queued is sent to its providers. A failed account stays locked, is logged as `auth.member_conversion.failed` and is tried again every 10 minutes (`apps/api/src/member_conversions.ts`).
 
 ## The pieces
 
@@ -97,7 +101,7 @@ Be precise about what protects what:
   member token therefore creates a new isolated shadow and never looks up an
   existing identity by submitted email/home server. Reusing an existing shadow
   requires that shadow's valid bearer token.
-- **Shadow accounts can never collide into local accounts.** `createExternalUser` never binds to an existing local user; an email collision falls back to a synthetic unique email. An unverified email claim must not impersonate a local account — this is an invariant, keep it.
+- **Shadow accounts can never collide into local accounts.** `createExternalUser` never binds to an existing local user and never stores the profile address in `user.email`, the sign-in identity. A shadow gets a generated address on `federated.invalid` there, enforced by the database check `user_external_email_check`, and no local account can sign up with or change to an address on that domain. The profile address goes to `contactEmail`, unless it is the address of a local account or on the reserved domain; when a local account later verifies it, the shadow gives it up. `sendEmail` skips recipients on the reserved domain. This is an invariant, keep it.
 - **Invite semantics are unchanged** — same expiry/purge behaviour as a native join, same "token required, calendar id is not enough" rule. Preview possession reveals names/avatars and a minimal 30-day agenda, not email or full event records; treat invite links as private capabilities.
 - **Client-side routing is routing, not authorization.** `remoteForCalendar()` in the app only decides *which server to call with which credential*. It grants nothing: a client that "skips" it just sends the request to the wrong server, where `assertCan` (and the [server-side shape guards](/docs/architecture/api/#the-server-must-trust-nothing-from-the-client)) reject it. The same goes for the composer's same-server guard — it's a friendly error, the server enforces the rule regardless.
 

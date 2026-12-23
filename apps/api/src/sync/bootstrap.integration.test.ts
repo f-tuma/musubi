@@ -60,7 +60,7 @@ async function main() {
     body: JSON.stringify(body),
   });
   const calendars = (userID: string, accountID: string) => getUserExternalCalendars("microsoft", userID, accountID);
-  await db.insert(user).values(ids.map((id) => ({ id, name: id, email: `${id}@example.test`, isExternal: true })));
+  await db.insert(user).values(ids.map((id) => ({ id, name: id, email: `${id}@federated.invalid`, isExternal: true })));
   try {
     await db.insert(memberTokens).values({ userID: owner, tokenHash: token.tokenHash });
     await db.insert(account).values([

@@ -43,7 +43,7 @@ async function main() {
       const token = issueMemberToken();
       await db
         .insert(user)
-        .values({ id, name, email: `${id}@example.test`, isExternal: true });
+        .values({ id, name, email: `${id}@federated.invalid`, isExternal: true });
       await replaceMemberToken(id, token.tokenHash);
       return { id, token: token.raw };
     }),

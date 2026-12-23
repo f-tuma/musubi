@@ -22,7 +22,7 @@ async function main() {
   process.env.SMTP_PASS = "";
   process.env.ENVIRONMENT = "dev";
 
-  const { canSendEmail, initializeEmailCapability, smtpTransportOptions } =
+  const { canSendEmail, initializeEmailCapability, sendEmail, smtpTransportOptions } =
     await import("./index");
   assert.equal(
     smtpTransportOptions({
@@ -52,6 +52,10 @@ async function main() {
     server.close((error) => (error ? reject(error) : resolve())),
   );
   assert.equal(canSendEmail(), false);
+
+  // The server is gone, so any attempt to deliver fails.
+  await assert.rejects(sendEmail("person@example.test", "Fixture", ""));
+  await sendEmail("fed_fixture@Federated.Invalid", "Fixture", "");
 
   // The mark has to actually be on disk. A missing file is not fatal at
   // runtime — the alt text still says Musubi — but it would mean every email

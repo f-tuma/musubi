@@ -16,6 +16,7 @@ import {
   purgeDeletedEvents,
 } from "@musubi/db";
 import { migrateDatabase } from "@musubi/db/migrate";
+import { runMemberConversions } from "./member_conversions";
 import { toNodeHandler } from "better-auth/node";
 import express from "express";
 import { createJsonBodyParser } from "./middleware/json_body";
@@ -719,6 +720,8 @@ async function start() {
       syncOperationProfileVersion: "sync-profile-v1",
     });
   });
+
+  void runMemberConversions();
 
   if (config.api.metricsPort > 0) {
     startMetricsServer(config.api.metricsPort);

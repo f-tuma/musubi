@@ -8,9 +8,10 @@ const mocks = vi.hoisted(() => ({
   social: vi.fn(),
   search: {} as { redirect?: string; error?: string | string[] },
   capabilities: {} as { signUp?: boolean },
+  sessionError: null as { status: number } | null,
 }));
 vi.mock("~/auth/auth-client", () => ({
-  authClient: { useSession: () => ({ data: null, isPending: false }), signIn: { social: mocks.social } },
+  authClient: { useSession: () => ({ data: null, error: mocks.sessionError, isPending: false }), signIn: { social: mocks.social } },
 }));
 vi.mock("~/api/resources", () => ({
   getServerCapabilities: async () => ({ socialsWeb: ["google"], ...mocks.capabilities }),
@@ -26,6 +27,7 @@ beforeEach(() => {
   mocks.social.mockReset().mockResolvedValue({});
   mocks.capabilities = {};
   mocks.search = {};
+  mocks.sessionError = null;
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 afterEach(() => { cleanup(); client.clear(); });
@@ -71,4 +73,22 @@ it("says when to come back after the address was confirmed meanwhile", async () 
   mocks.search = { error: ["oauth", "SIGN_IN_AGAIN"] };
   render(<QueryClientProvider client={client}><LoginRoute /></QueryClientProvider>);
   expect(await screen.findByText("Your address was just confirmed. Sign in again in a minute.")).toBeTruthy();
+});
+
+const NOT_READY = "Your account is being updated after a server upgrade. Try again in a few minutes.";
+
+it("says that a provider sign-in has to wait for the server upgrade", async () => {
+  mocks.search = { error: ["oauth", "ACCOUNT_NOT_READY"] };
+  render(<QueryClientProvider client={client}><LoginRoute /></QueryClientProvider>);
+  expect(await screen.findByText(NOT_READY)).toBeTruthy();
+});
+
+it("says that a stored session has to wait for the server upgrade, and only then", async () => {
+  mocks.sessionError = { status: 500 };
+  const { rerender } = render(<QueryClientProvider client={client}><LoginRoute /></QueryClientProvider>);
+  await screen.findByRole("button", { name: "Continue with Google" });
+  expect(screen.queryByText(NOT_READY)).toBeNull();
+  mocks.sessionError = { status: 423 };
+  rerender(<QueryClientProvider client={client}><LoginRoute /></QueryClientProvider>);
+  expect(await screen.findByText(NOT_READY)).toBeTruthy();
 });

@@ -18,7 +18,7 @@ import type { CalendarAdapter } from "../sync/adapter";
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Use only a disposable test database.");
   const actor = `task-link-qa-${randomUUID()}`, token = issueMemberToken();
-  await db.insert(user).values({ id: actor, name: "Task link QA", email: `${actor}@example.test`, isExternal: true });
+  await db.insert(user).values({ id: actor, name: "Task link QA", email: `${actor}@federated.invalid`, isExternal: true });
   await replaceMemberToken(actor, token.tokenHash);
   const app = express(); app.use(express.json()); registerTaskRoutes(app);
   app.get("/api/v1/calendars", requireAuth, handlerGetCalendars); app.use(middlewareErrorHandler);

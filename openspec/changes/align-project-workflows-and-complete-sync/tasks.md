@@ -121,8 +121,8 @@ Požadavky: SR-01 až SR-06, PB-03 pro shutdown. Stop jednotlivého slice: pravd
 
 Požadavky: ID-01 až ID-05, SC-03. Stop reprodukce: doložený výsledek, ne automatická změna policy. Stop policy slice: zvlášť přijaté rozhodnutí a příslušné důkazy.
 
-- [ ] 8.1 Prioritně ověřit shadow email E→skutečný Better Auth OTP/social fixture→původní member token a nové lokální zdroje; ověřit oba výsledky a reprodukci případné chyby bez skutečných credentials.
-- [ ] 8.2 Rozhodnout minimální opravu pouze podle 8.1 a vynutit přijatý identity/principal scope; ověřit route×session/member-token matici, existing federation acceptance a odmítnutí neověřeného sloučení identity.
+- [x] 8.1 Prioritně ověřit shadow email E→skutečný Better Auth OTP/social fixture→původní member token a nové lokální zdroje; ověřit oba výsledky a reprodukci případné chyby bez skutečných credentials. Evidence: [CP08 shadow e-mail](checkpoints/CP08-shadow-email.md); review, Quality a merge nese PR.
+- [x] 8.2 Rozhodnout minimální opravu pouze podle 8.1 a vynutit přijatý identity/principal scope; ověřit route×session/member-token matici, existing federation acceptance a odmítnutí neověřeného sloučení identity. Evidence: [CP08 shadow e-mail](checkpoints/CP08-shadow-email.md); review, Quality a merge nese PR.
 - [ ] 8.3 Zrekonstruovat current removal výsledek pro event/task × calendar/account × home/secondary; ověřit skutečný DB/pull/ACK včetně createIdentityVersion a retained observation, ne odvozenou resurrekci.
 - [ ] 8.4 Získat a zaznamenat owner decision D1 před změnou removal policy; ověřit úplnou očekávanou matici a negativní scénáře cizích kalendářů. Bez D1 tento policy task zůstává blocked.
 - [ ] 8.5 Implementovat pouze přijaté odchylky lifecycle a jejich fanout/tombstone kroky; ověřit transaction/fence races, pozdní ACK, provider kopie a atomické invalidace na skutečné PG hranici.

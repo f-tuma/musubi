@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, ne, notExists, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, notExists, or, sql } from "drizzle-orm";
 import {
   account,
   calendarEvents,
@@ -18,6 +18,7 @@ import {
 import { lockUserLifecycle } from "./calendar-lifecycle";
 import { type DbTransaction, isAnyOf } from "./calendars";
 import { removeExternalAccountsInTransaction } from "./external";
+import { awaitsConversion, releaseContactAddress } from "./federation";
 
 const proofIdentifier = (userID: string) => `address-proof:${userID}`;
 /** Longer than a proof can take to commit, short enough to wait out. */
@@ -39,12 +40,13 @@ export async function getDatabaseTime(tx: Pick<DbTransaction, "execute"> = db) {
  * Records that the user controls the account's address, once. Whoever used the
  * account until then may be someone else, so in the same transaction it loses
  * every way in and out: provider accounts, sessions, connected calendars and
- * servers, devices, share links, invites and other members of its calendars.
- * Own calendars, events and memberships stay. So does the password, unless
- * somebody signed up again with this address and another one: then nobody knows
- * which of the two the mailbox's holder chose, and a reset sets a new one. An
- * account whose address is already proved, and a member from another server, is
- * not changed.
+ * servers, devices, share links, invites to its calendars, invites it made
+ * elsewhere, and other members of its calendars. No member from another server
+ * keeps the address as contact data. Own calendars, events and memberships stay.
+ * So does the password, unless somebody signed up again with this address and
+ * another one: then nobody knows which of the two the mailbox's holder chose,
+ * and a reset sets a new one. An account whose address is already proved, and a
+ * member from another server, is not changed.
  *
  * `linkLifetimeSeconds` is how long an emailed link stays valid: links issued
  * before the proof are recognisable for that long. With `clearPassword` the old
@@ -57,12 +59,7 @@ export async function proveUserAddress(userID: string, linkLifetimeSeconds: numb
     const [current] = await tx.select({ email: user.email, emailVerified: user.emailVerified, isExternal: user.isExternal })
       .from(user).where(eq(user.id, userID)).for("update");
     if (!current || current.emailVerified || current.isExternal) return { proved: false, passwordEnded: false };
-    await removeExternalAccountsInTransaction(tx, userID);
-    await tx.delete(account).where(and(eq(account.userId, userID), ne(account.providerId, "credential")));
-    await tx.delete(session).where(eq(session.userId, userID));
-    await tx.delete(musubiAccounts).where(eq(musubiAccounts.userID, userID));
-    await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userID, userID));
-    await withdrawSharing(tx, userID);
+    await endEarlierAccess(tx, userID, { keepSignIn: false });
 
     const now = (await getDatabaseTime(tx)).getTime();
     const [second] = await tx.delete(verification).where(eq(verification.identifier, secondSignUpIdentifier(userID)))
@@ -82,6 +79,7 @@ export async function proveUserAddress(userID: string, linkLifetimeSeconds: numb
       expiresAt: new Date(now + linkLifetimeSeconds * 1000),
     });
     await tx.update(user).set({ emailVerified: true }).where(eq(user.id, userID));
+    await releaseContactAddress(userID, tx);
     return { proved: true, passwordEnded: ended.length > 0 };
   });
   if (result.proved) {
@@ -89,6 +87,53 @@ export async function proveUserAddress(userID: string, linkLifetimeSeconds: numb
       .where(eq(verification.identifier, proofIdentifier(userID)));
   }
   return result;
+}
+
+/**
+ * Finishes the accounts that migration 0088 made local: each loses the same
+ * access as at a proof of the address, but keeps its provider accounts and
+ * sessions, because they are how the person signs in. Runs while the server
+ * serves; an account stays locked until its turn is over. The quick part comes
+ * first for all of them, so that other people's access ends without waiting for
+ * a large account or one that fails later. Each part of an account is one
+ * transaction, so a stop at any moment leaves the rest for the next run, and a
+ * converted account is never converted again. One that fails stays locked, is
+ * given to `onFailure` and does not hold up the others.
+ */
+export async function finishMemberConversions(onFailure: (userID: string, error: unknown) => void) {
+  const waiting = await db.select({ id: user.id }).from(user).where(awaitsConversion());
+  let failed = 0;
+  /** The accounts whose `step` was done. */
+  const each = async (ids: string[], step: (tx: DbTransaction, id: string) => Promise<void>) => {
+    const done: string[] = [];
+    for (const id of ids) {
+      try {
+        if (await convertWaiting(id, step)) done.push(id);
+      } catch (error) {
+        failed += 1;
+        onFailure(id, error);
+      }
+    }
+    return done;
+  };
+  const closed = await each(waiting.map(({ id }) => id), withdrawSharing);
+  const finished = await each(closed, async (tx, id) => {
+    await endEarlierAccess(tx, id, { keepSignIn: true });
+    await tx.delete(memberTokens).where(eq(memberTokens.userID, id));
+    await tx.update(user).set({ homeServer: null }).where(eq(user.id, id));
+  });
+  return { finished: finished.length, failed };
+}
+
+/** False when the account no longer waits: it was deleted meanwhile. */
+function convertWaiting(id: string, step: (tx: DbTransaction, id: string) => Promise<void>) {
+  return db.transaction(async (tx) => {
+    await lockUserLifecycle(tx, [id], "exclusive");
+    const [current] = await tx.select({ id: user.id }).from(user).where(and(eq(user.id, id), awaitsConversion())).for("update");
+    if (!current) return false;
+    await step(tx, id);
+    return true;
+  });
 }
 
 /**
@@ -145,6 +190,18 @@ export async function forgetSecondSignUp(tx: DbTransaction, userID: string) {
   await tx.delete(verification).where(eq(verification.identifier, secondSignUpIdentifier(userID)));
 }
 
+/** Everything an account was given or gave out before its address was proved. */
+async function endEarlierAccess(tx: DbTransaction, userID: string, { keepSignIn }: { keepSignIn: boolean }) {
+  await removeExternalAccountsInTransaction(tx, userID);
+  if (!keepSignIn) {
+    await tx.delete(account).where(and(eq(account.userId, userID), ne(account.providerId, "credential")));
+    await tx.delete(session).where(eq(session.userId, userID));
+  }
+  await tx.delete(musubiAccounts).where(eq(musubiAccounts.userID, userID));
+  await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userID, userID));
+  await withdrawSharing(tx, userID);
+}
+
 async function withdrawSharing(tx: DbTransaction, userID: string) {
   const ownCalendars = tx.select({ id: calendars.id }).from(calendars).where(eq(calendars.creatorID, userID));
   await tx.delete(eventShares).where(eq(eventShares.createdBy, userID));
@@ -152,7 +209,8 @@ async function withdrawSharing(tx: DbTransaction, userID: string) {
     tx.select({ id: calendarEvents.eventID }).from(calendarEvents).where(inArray(calendarEvents.calendarID, ownCalendars))));
   // Invites go before members: accepting one holds its row until the new member
   // is stored, so no member can appear after the members are removed.
-  await tx.delete(calendarInvites).where(inArray(calendarInvites.calendarID, ownCalendars));
+  await tx.delete(calendarInvites).where(or(
+    inArray(calendarInvites.calendarID, ownCalendars), eq(calendarInvites.createdBy, userID)));
   const removed = await tx.delete(calendarMembers)
     .where(and(inArray(calendarMembers.calendarID, ownCalendars), ne(calendarMembers.userID, userID)))
     .returning({ userID: calendarMembers.userID });

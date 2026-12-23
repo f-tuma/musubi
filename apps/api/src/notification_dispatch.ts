@@ -109,8 +109,9 @@ export function wants(
 /**
  * Group by person, because the whole point is one email each.
  *
- * Rows the reader does not want are still returned — they have to be deleted
- * either way, or they sit in the table being re-read on every pass forever.
+ * Rows the reader does not want, or has no address for, are still returned —
+ * they have to be deleted either way, or they sit in the table being re-read on
+ * every pass forever.
  */
 export function planDeliveries(rows: DueRow[]) {
   const byUser = new Map<
@@ -120,7 +121,7 @@ export function planDeliveries(rows: DueRow[]) {
   const discard: string[] = [];
 
   for (const row of rows) {
-    if (!row.eligible || !wants(row.notificationEmails, row.kind)) {
+    if (!row.email || !row.eligible || !wants(row.notificationEmails, row.kind)) {
       discard.push(row.id);
       continue;
     }

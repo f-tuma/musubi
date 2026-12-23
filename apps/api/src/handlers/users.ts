@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
-import { deleteUserAvatar, getUserAvatar, userExists } from "@musubi/db";
+import { deleteUserAvatar, getUserAvatar, isAwaitingConversion, userExists } from "@musubi/db";
 import { config, logger } from "@musubi/config";
-import { auth } from "@musubi/auth";
+import { auth, refuseUnfinished } from "@musubi/auth";
 import { BadRequestError, NotFoundError } from "@musubi/types";
 import {
   deleteMedia,
@@ -42,6 +42,8 @@ export async function handlerConfirmDeleteUser(req: Request, res: Response) {
   if (!pending || new Date(pending.expiresAt).getTime() < Date.now()) {
     throw new BadRequestError("This deletion link is invalid or has expired.");
   }
+  // Before the token is used up, so the same link works afterwards.
+  refuseUnfinished(await isAwaitingConversion(pending.value));
 
   await withMediaLock(avatarKey(pending.value), async () => {
     const record =
