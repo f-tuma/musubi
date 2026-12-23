@@ -22,7 +22,8 @@ vi.mock("~/api/resources", async (original) => ({
   applyEventScope: vi.fn(), createEvent: vi.fn(), createTask: vi.fn(), patchTask: vi.fn(), removeEvent: vi.fn(), removeTask: vi.fn(), updateEvent: vi.fn(),
 }));
 vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: async () => true, isSessionOwner: () => true }));
-vi.mock("../federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: undefined }) }));
+const federated = vi.hoisted((): { data?: { calendars: object[] } } => ({}));
+vi.mock("../federated-workspace", () => ({ useFederatedWorkspace: () => federated }));
 
 const USER = "alex";
 const listKey = ["events", getServerOrigin(), USER, "range"];
@@ -84,7 +85,11 @@ beforeEach(() => {
   onSignOut.mockReset();
   for (const write of [applyEventScope, createEvent, createTask, patchTask, removeEvent, removeTask, updateEvent]) vi.mocked(write).mockReset().mockReturnValue(new Promise<never>(() => {}));
 });
-afterEach(() => stopChangeStores(client));
+afterEach(() => {
+  vi.useRealTimers();
+  delete federated.data;
+  stopChangeStores(client);
+});
 
 describe("a change that was not saved", () => {
   it("is explained once, keeps what was entered and can be sent again", async () => {
@@ -397,6 +402,18 @@ describe("moving one occurrence out of a series", () => {
     expect(held.event.revision).toBe(2);
     await resolve({ ...sent(2), revision: 1 });
     expect(await screen.findByText(done)).toBeTruthy();
+  });
+
+  it("keeps the offer to try again until it is taken, on a server that is not this one", async () => {
+    federated.data = { calendars: series.calendars.map((id) => ({ accountId: "connection", id, provider: "musubi" })) };
+    const { reject } = await move();
+    vi.useFakeTimers();
+    await reject(new TypeError("Failed to fetch"));
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(60_000));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(createEvent).toHaveBeenCalledTimes(2);
   });
 });
 

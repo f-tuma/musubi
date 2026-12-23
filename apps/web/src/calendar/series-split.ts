@@ -31,6 +31,8 @@ export function createSeriesSplit(request: SplitRequest, send: (event: EventWrit
   let state: "cut" | "mending" | "whole" = "whole";
   /** An answer to the cut was lost, so it may have been made. */
   let unsure = false;
+  /** Why the part is being put back. */
+  let refusal = "";
   /** One key for one body, until its answer is known. */
   let key: string | undefined;
 
@@ -71,14 +73,14 @@ export function createSeriesSplit(request: SplitRequest, send: (event: EventWrit
     },
     rule,
     whole,
-    /** Take the part out of the series. Safe to repeat. */
+    /**
+     * Take the part out of the series. Safe to repeat. While the return of a
+     * refused part is unfinished, the part stays refused: a new cut would only
+     * be taken back again.
+     */
     async cut() {
       if (state === "cut") return;
-      // A half-made repair is finished first, or its late answer would undo this cut.
-      if (state === "mending") {
-        await setRule(whole);
-        state = "whole";
-      }
+      if (state === "mending") throw new EventMutationError(refusal, false);
       try {
         await setRule(rule);
         state = "cut";
@@ -92,9 +94,10 @@ export function createSeriesSplit(request: SplitRequest, send: (event: EventWrit
      * Put the part back after it was refused. Says what the series is now;
      * rejects when the server did not answer, and is then safe to repeat.
      */
-    async mend(): Promise<"cut" | "never cut" | "whole"> {
+    async mend(reason: string): Promise<"cut" | "never cut" | "whole"> {
       if (state === "whole") return "never cut";
       state = "mending";
+      refusal = reason;
       try {
         await setRule(whole);
         state = "whole";
@@ -116,7 +119,7 @@ export function restoredSeries(saved: Event, before: Event): EventWriteRequest {
 
 /** A refused part, with what became of the series. */
 export async function refusedPart(split: SeriesSplit, reason: string) {
-  const series = await split.mend();
+  const series = await split.mend(reason);
   if (series === "never cut") return reason;
   return series === "whole"
     ? `${reason} The series is as it was.`
