@@ -732,6 +732,12 @@ importers:
         specifier: ^4.23.12
         version: 4.23.12
 
+  packages/optimistic:
+    devDependencies:
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.12
+
   packages/provider-caldav:
     dependencies:
       '@musubi/sync-codec':
