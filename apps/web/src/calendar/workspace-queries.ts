@@ -3,7 +3,7 @@ import { expandRecurringEvents } from "@musubi/calendar";
 import type { Event } from "@musubi/types";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
-import { useEventStore } from "./use-event-store";
+import { useEventStore } from "./use-change-store";
 import { useFederatedWorkspace } from "./federated-workspace";
 import { parseDateKey } from "./calendar-math";
 import { viewDefinition, type CalendarViewId } from "./view-registry";

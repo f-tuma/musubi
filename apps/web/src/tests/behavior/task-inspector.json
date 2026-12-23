@@ -30,10 +30,7 @@
       ],
       "exchanges": [{
         "method": "PATCH",
-        "body": { "expectedRevision": 7, "expectedProviderReadRetiredGeneration": 2, "patch": {
-          "title": "Ready to ship", "description": "Keep these notes", "recurrence": "FREQ=WEEKLY;COUNT=3",
-          "percentComplete": 50, "priority": 1, "status": "in-process", "url": "https://example.invalid/checklist"
-        } },
+        "body": { "expectedRevision": 7, "expectedProviderReadRetiredGeneration": 2, "patch": { "title": "Ready to ship" } },
         "response": { "kind": "saved", "title": "Ready to ship", "revision": 8 }
       }]
     },
@@ -44,13 +41,18 @@
         { "action": "click", "role": "button", "name": "Edit" },
         { "action": "fill", "name": "Title", "value": "My unsaved draft" },
         { "action": "click", "role": "button", "name": "Save task" },
-        { "action": "expect", "role": "alert", "name": "", "state": "visible" },
-        { "action": "expect-value", "name": "Title", "value": "My unsaved draft" },
-        { "action": "expect", "role": "button", "name": "Save task", "state": "enabled" }
+        { "action": "expect", "role": "dialog", "name": "Release checklist", "state": "visible" },
+        { "action": "click", "role": "button", "name": "Review" },
+        { "action": "expect", "role": "dialog", "name": "Unsaved changes", "state": "visible" },
+        { "action": "click", "role": "button", "name": "Try again: Release checklist" },
+        { "action": "expect", "role": "dialog", "name": "Unsaved changes", "state": "absent" }
       ],
       "exchanges": [{
         "method": "PATCH", "body": { "expectedRevision": 7, "patch": { "title": "My unsaved draft" } },
         "response": { "kind": "rejected", "status": 409, "error": "This task changed. Refresh before saving again." }
+      }, {
+        "method": "PATCH", "body": { "expectedRevision": 7, "patch": { "title": "My unsaved draft" } },
+        "response": { "kind": "saved", "title": "My unsaved draft", "revision": 8 }
       }]
     },
     {

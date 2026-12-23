@@ -7,7 +7,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { AnnouncementGate } from "~/calendar/components/AnnouncementDialog";
-import { stopEventStore } from "~/calendar/event-store";
+import { stopChangeStores } from "~/calendar/change-stores";
 import { signOutAndReset } from "~/offline/sign-out";
 import { RouteState } from "~/components/route-state";
 import { AUTH_EXPIRED_EVENT, authClient } from "./auth-client";
@@ -44,7 +44,7 @@ export function SessionGate() {
           // the session is gone; a failed check must not erase local state.
           if (result.error && result.error.status !== 401) return;
           if (result.data) return session.refetch();
-          unsaved.current += stopEventStore(queryClient);
+          unsaved.current += stopChangeStores(queryClient);
           return signOutAndReset({ queryClient });
         })
         .catch(() => undefined)
@@ -66,7 +66,7 @@ export function SessionGate() {
     }
 
     redirecting.current = true;
-    unsaved.current += stopEventStore(queryClient);
+    unsaved.current += stopChangeStores(queryClient);
     void navigate({
       replace: true,
       search: {

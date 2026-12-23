@@ -10,7 +10,7 @@ import { serverChecksUser } from "~/api/user-check";
 import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
 import { movedEvent, timeEditOf } from "./event-fields";
 import { getEventStore, stopEventStore, type EventStore } from "./event-store";
-import { isWaiting, useEventStore, useWaitingEvents } from "./use-event-store";
+import { isWaiting, useEventStore, useWaiting } from "./use-change-store";
 
 vi.mock("~/api/query-keys", async (original) => {
   const actual = await original<typeof keys>();
@@ -264,7 +264,7 @@ it("marks a change only after a second", () => {
   vi.useFakeTimers();
   function Probe() {
     const { snapshot } = useEventStore(USER);
-    return <p>{String(isWaiting(useWaitingEvents(snapshot), { id: "event_3" }))}</p>;
+    return <p>{String(isWaiting(useWaiting(snapshot), { id: "event_3" }))}</p>;
   }
   render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
   act(() => void store.update(rename("Planning")));

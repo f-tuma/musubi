@@ -8,9 +8,9 @@ import { eventDayKeys, getMonthGrid } from "@musubi/calendar/layout";
 import { getTimeGridDays } from "../time-grid-math";
 import { getAgendaGroups } from "../agenda-math";
 import { TaskLayoutSwitch } from "./TaskLayoutSwitch";
-import { unsaved } from "@musubi/optimistic";
 import { movedEvent, timeEditOf } from "../event-fields";
-import { useEventStore, useWaitingEvents } from "../use-event-store";
+import { useWaiting } from "../use-change-store";
+import { useUnsavedChanges } from "../use-unsaved-changes";
 import { useLeaveWarning } from "../use-leave-warning";
 import { useReturnMotion } from "../use-return-motion";
 import { UnsavedChanges } from "./UnsavedChanges";
@@ -131,7 +131,7 @@ type WorkspaceProps = {
   stale?: boolean;
   onCreateEvent: (event: Event) => Promise<Event>;
   onCreateTask?: (task: TaskCreate) => Promise<Task | null>;
-  onUpdateTask?: (id: string, task: TaskUpdate) => Promise<Task | null>;
+  onUpdateTask?: (seen: Task, task: TaskUpdate) => Promise<Task | null>;
   onRemoveTask?: (task: Task, unlinkCalendarID?: string) => Promise<void>;
   onLinkTask?: (task: Task, calendarID: string) => Promise<Task | null>;
   onForkTask?: (task: Task, calendarID: string) => Promise<Task | null>;
@@ -600,27 +600,27 @@ export function Workspace({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // The event whose new time waits for the server. One gesture at a time, so one id.
   const [busyEventId, setBusyEventId] = useState<string>();
-  const { snapshot: changes, store: changeStore } = useEventStore(user.id);
-  const busyEventIds = useWaitingEvents(changes, busyEventId);
-  const failedChanges = useMemo(() => changeStore?.failed(changes) ?? [], [changeStore, changes]);
-  useReturnMotion(changeStore);
+  const changes = useUnsavedChanges({ onCreateEvent, onCreateTask, settings, userId: user.id });
+  const busyEventIds = useWaiting(changes.events.snapshot, busyEventId);
+  const busyTaskIds = useWaiting(changes.tasks.snapshot);
+  useReturnMotion(changes.events.store);
   // News of a failure takes the place of the acknowledgement it contradicts.
-  const newestFailure = failedChanges.at(-1)?.op.id;
+  const newestFailure = changes.entries.at(-1)?.key;
   const [seenFailure, setSeenFailure] = useState<string>();
   if (newestFailure !== seenFailure) {
     setSeenFailure(newestFailure);
     if (newestFailure) setNotice(undefined);
   }
-  const { news } = changes;
+  const { news, told } = changes;
   const [seenNews, setSeenNews] = useState<typeof news>();
-  if (news !== seenNews) {
+  if (news !== seenNews && !(news && notice?.tone === "error")) {
     setSeenNews(news);
     if (news) notify(news.message, { tone: "error" });
   }
   useEffect(() => {
-    if (news) changeStore?.told();
-  }, [changeStore, news]);
-  const unsavedCount = unsaved(changes.state).length + failedChanges.length;
+    if (news && news === seenNews) told();
+  });
+  const unsavedCount = changes.count;
   const [signOutOpen, setSignOutOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -1232,6 +1232,7 @@ export function Workspace({
               onCreateRequestHandled={consumeTaskCreateRequest}
               settings={settings}
               tasks={visibleTasks}
+              waitingIds={busyTaskIds}
               onCreate={onCreateTask}
               onOpenTask={task => { taskReturnFocus.current = document.activeElement as HTMLElement; requestInspectorTransition(() => setSearchTaskId(task.id)); }}
               onRemove={onRemoveTask}
@@ -1483,17 +1484,13 @@ export function Workspace({
           returnFocus={sidebarTriggerRef}
           title="Sign out without saving?"
         />
-        {changeStore ? (
-          <UnsavedChanges
-            changes={changes}
-            failed={failedChanges}
-            onCreateEvent={onCreateEvent}
-            quiet={notice !== undefined}
-            returnFocus={mainRef}
-            store={changeStore}
-            timeFormat={settings.timeFormat}
-          />
-        ) : null}
+        <UnsavedChanges
+          entries={changes.entries}
+          onResume={changes.resume}
+          quiet={notice !== undefined}
+          returnFocus={mainRef}
+          states={changes.states}
+        />
       </main>
       {createIntent ? (
         <QuickCreate

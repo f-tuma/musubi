@@ -1,5 +1,7 @@
-import { taskCanEdit, taskDisplayCalendar, taskHomeCalendarID } from "@musubi/calendar";
+import { taskDisplayCalendar, taskHomeCalendarID } from "@musubi/calendar";
+import { changedFields, contentPatch } from "../task-fields";
 import { formatTaskDate } from "../task-format";
+import { canEditTask } from "../task-permissions";
 import { X, ChevronDown, CalendarDays, GripVertical, Circle, CircleCheck, Clock3, CircleX, Flag, FlagOff, Plus, Repeat2, Trash2 } from "lucide-react";
 import {
   describeAdvanced,
@@ -55,13 +57,15 @@ type TaskListProps = {
   onCreateRequestHandled: () => void;
   onCreate: (task: TaskCreate) => Promise<Task | null>;
   onRemove: (task: Task) => Promise<void>;
-  onUpdate: (id: string, task: TaskUpdate) => Promise<Task | null>;
+  onUpdate: (seen: Task, task: TaskUpdate) => Promise<Task | null>;
   settings: Pick<Settings, "timeFormat" | "weekStartsOn"> & Partial<Pick<Settings, "dateFormat">>;
   tasks: Task[];
   sourceTasks?: Task[];
   sourceCalendars?: Calendar[];
   calendarsResolved?: boolean;
   tasksResolved?: boolean;
+  /** Tasks whose change has not been answered for a while. */
+  waitingIds?: ReadonlySet<string>;
 };
 
 export const TASK_STATUSES = [
@@ -190,14 +194,13 @@ export function TaskList({
   onRemove,
   onUpdate,
   settings,
-  tasks: serverTasks,
-  sourceTasks = serverTasks,
+  tasks,
+  sourceTasks = tasks,
   sourceCalendars = calendars,
   calendarsResolved = false,
   tasksResolved = false,
+  waitingIds,
 }: TaskListProps) {
-  const [optimisticTask, setOptimisticTask] = useState<Task>();
-  const tasks = useMemo(() => optimisticTask ? serverTasks.map(task => task.id === optimisticTask.id ? { ...task, status: optimisticTask.status, priority: optimisticTask.priority, completedAt: optimisticTask.completedAt, percentComplete: optimisticTask.percentComplete } : task) : serverTasks, [serverTasks, optimisticTask]);
   const [localLayout, setLocalLayout] = useState<"list" | "kanban">("list");
   const layout = controlledLayout ?? localLayout;
   const drag = useKanbanDrag(async (task, status) => {
@@ -239,16 +242,15 @@ export function TaskList({
   const [removedTaskID, setRemovedTaskID] = useState<string>();
   const [ownedFields, setOwnedFields] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [inlineBusy, setInlineBusy] = useState(false);
-  const inlineLock = useRef(false);
   const inlineControls = useRef(new Map<string, HTMLButtonElement>());
   const restoreInlineFocus = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (inlineBusy || !restoreInlineFocus.current) return;
+    // The row moved to another group, and its control with it.
+    if (!restoreInlineFocus.current) return;
     const control = inlineControls.current.get(restoreInlineFocus.current);
     if (control && document.activeElement === document.body) control.focus();
     restoreInlineFocus.current = undefined;
-  }, [inlineBusy, tasks]);
+  }, [tasks]);
   const [error, setError] = useState("");
   const titleRef = useRef<HTMLInputElement>(null);
   const calendarById = useMemo(
@@ -272,9 +274,10 @@ export function TaskList({
   // Restoration retains the retirement counter. Refresh copied fields from the
   // newly authorized baseline even when retirement arrived in a separate read.
   if (editing && draft && liveTask && (liveRetirement > editingRetirement || restoredContent)) {
-    const refreshed = { ...draft, expectedProviderReadRetiredGeneration: liveTask.providerReadRetiredGeneration ?? 0, expectedRevision: liveTask.revision };
+    // Only what the person changed is theirs; the rest follows the task.
+    const refreshed: Draft = { ...taskUpdate(liveTask), id: draft.id, ...contentPatch(changedFields(editing, draft)) };
     for (const field of ["title", "description", "url", "relatedTo"] as const) {
-      if (!ownedFields.includes(field) && (draft[field] ?? "") === (editing[field] ?? "")) Object.assign(refreshed, { [field]: liveTask[field] });
+      if (ownedFields.includes(field)) Object.assign(refreshed, { [field]: draft[field] });
     }
     setEditing(liveTask); setDraft(refreshed);
   }
@@ -313,7 +316,7 @@ export function TaskList({
   }
 
   function openEdit(task: Task) {
-    if (!taskCanEdit(task, editableCalendarIds)) return;
+    if (!canEditTask(task, editableCalendarIds)) return;
     setEditing(task);
     setOwnedFields([]);
     setRemovedTaskID(undefined);
@@ -323,13 +326,13 @@ export function TaskList({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!draft || !draft.title.trim() || busy || editing && !taskCanEdit(liveTask ?? editing, editableCalendarIds) || removedTaskID === editing?.id && !!editing) return;
+    if (!draft || !draft.title.trim() || busy || editing && !canEditTask(liveTask ?? editing, editableCalendarIds) || removedTaskID === editing?.id && !!editing) return;
     setBusy(true);
     setError("");
     try {
       const calendar = calendars.find(calendar => calendar.id === draft.calendarID);
       const input = { ...withTaskAllDay(draft, calendar?.provider === "google" || draft.isAllDay), title: draft.title.trim() };
-      if (editing) await onUpdate(editing.id, input);
+      if (editing) await onUpdate(editing, input);
       else await onCreate({ ...input, id: draft.id });
       resetEditor();
     } catch {
@@ -358,10 +361,8 @@ export function TaskList({
   }
 
   async function updateInline(task: Task, patch: Partial<Pick<TaskUpdate, "status" | "priority">>) {
-    if (!taskCanEdit(task, editableCalendarIds) || offline || inlineLock.current || busy) return false;
+    if (!canEditTask(task, editableCalendarIds) || offline || busy) return false;
     restoreInlineFocus.current = `${task.id}:${patch.status ? "status" : "priority"}`;
-    inlineLock.current = true;
-    setInlineBusy(true);
     const input = {
         ...taskUpdate(task),
         ...patch,
@@ -370,18 +371,13 @@ export function TaskList({
           percentComplete: patch.status === "completed" ? 100 : task.status === "completed" ? 0 : task.percentComplete,
         } : {}),
       };
-    setOptimisticTask({ ...task, ...input });
     try {
-      await onUpdate(task.id, input);
+      await onUpdate(task, input);
       return true;
     } catch {
       openEdit(task);
       setError("This task could not be updated. It is still unchanged — try again.");
       return false;
-    } finally {
-      setOptimisticTask(undefined);
-      inlineLock.current = false;
-      setInlineBusy(false);
     }
   }
 
@@ -389,7 +385,7 @@ export function TaskList({
         <TaskEditor
           inspectorPresentation={inspectorPresentation}
           busy={busy}
-          unavailable={Boolean(editing && (removedTaskID === editing.id || !taskCanEdit(liveTask ?? editing, editableCalendarIds)))}
+          unavailable={Boolean(editing && (removedTaskID === editing.id || !canEditTask(liveTask ?? editing, editableCalendarIds)))}
           calendars={calendars}
           draft={draft}
           editableCalendarIds={editableCalendarIds}
@@ -450,9 +446,8 @@ export function TaskList({
             onEdit={onOpenTask ?? openEdit}
             readableDetail={Boolean(onOpenTask)}
             onUpdateInline={updateInline}
-            busy={inlineBusy || busy}
-            saving={inlineBusy}
-            pendingTaskId={optimisticTask?.id}
+            busy={busy}
+            waitingIds={waitingIds}
             controls={inlineControls}
             timeFormat={settings.timeFormat}
             dateFormat={settings.dateFormat ?? "dmy"}
@@ -483,8 +478,7 @@ function TaskGroup({
   onUpdateInline,
   busy,
   controls,
-  saving,
-  pendingTaskId,
+  waitingIds,
   timeFormat,
   dateFormat,
   tasks,
@@ -504,8 +498,7 @@ function TaskGroup({
   readableDetail: boolean;
   onUpdateInline: (task: Task, patch: Partial<Pick<TaskUpdate, "status" | "priority">>) => Promise<boolean>;
   busy: boolean;
-  saving: boolean;
-  pendingTaskId?: string;
+  waitingIds?: ReadonlySet<string>;
   controls: React.RefObject<Map<string, HTMLButtonElement>>;
   timeFormat: Settings["timeFormat"];
   dateFormat: Settings["dateFormat"];
@@ -523,7 +516,6 @@ function TaskGroup({
         : "mb-7 grid gap-3"}
       aria-label={label}
       data-drop-active={dropActive || undefined}
-      data-saving={saving || undefined}
       data-kanban-status={kanban ? statusValue : undefined}
     >
       <div className={kanban ? "flex flex-none items-center justify-between gap-2" : undefined}>
@@ -536,7 +528,7 @@ function TaskGroup({
               {heading}
             </button>}
         </SectionLabel>
-        {kanban && onCreate ? <Button variant="ghost" size="compact" disabled={busy} aria-busy={saving || undefined} onClick={onCreate}><Plus aria-hidden="true" />Add task</Button> : null}
+        {kanban && onCreate ? <Button variant="ghost" size="compact" disabled={busy} onClick={onCreate}><Plus aria-hidden="true" />Add task</Button> : null}
       </div>
       <div id={bodyId} hidden={!kanban && collapsed} className={kanban ? "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain pb-4 focus-inset" : undefined} data-kanban-column-scroll={kanban ? "" : undefined} tabIndex={kanban ? 0 : undefined} role={kanban ? "region" : undefined} aria-label={kanban ? `${label} tasks` : undefined}>
       {kanban && !tasks.length && !dropActive ? <p className="p-5 text-center text-13 text-foreground-secondary">No tasks</p> : null}
@@ -546,7 +538,8 @@ function TaskGroup({
         {tasks.map((task) => {
           const calendar = taskDisplayCalendar(task, [...calendarById.values()]);
           const complete = task.status === "completed";
-          const editable = taskCanEdit(task, editableCalendarIds);
+          const editable = canEditTask(task, editableCalendarIds);
+          const waiting = waitingIds?.has(task.id) ?? false;
           const due = task.due ? formatTaskDate(task.due, task.isAllDay, { timeFormat, dateFormat }) : undefined;
           const status = task.status === "in-process"
             ? "In progress"
@@ -567,7 +560,7 @@ function TaskGroup({
             {dropActive && placeholderBeforeId === task.id ? placeholder : null}
             <li
               className="flex min-w-0 flex-col gap-3 rounded-card border border-border-subtle bg-panel p-4 transition-shadow duration-standard data-dragging:not-data-drag-preview:opacity-25 data-drag-preview:border-foreground-secondary data-drag-preview:shadow-overlay data-draggable:cursor-grab data-draggable:select-none data-draggable:active:cursor-grabbing data-draggable:**:touch-manipulation motion-reduce:transition-none"
-              key={task.id} data-task-id={task.id} data-editable={editable || undefined} data-dragging={draggingId === task.id || undefined}
+              key={task.id} aria-busy={waiting || undefined} data-pending={waiting ? "" : undefined} data-task-id={task.id} data-editable={editable || undefined} data-dragging={draggingId === task.id || undefined}
               data-draggable={editable && !busy || undefined}
               onPointerDown={event => {
                 if (!editable || busy || event.pointerType === "touch" || !(event.target instanceof Element)) return;
@@ -582,8 +575,6 @@ function TaskGroup({
                   className="absolute top-1/2 right-0 -translate-y-1/2 cursor-grab touch-none active:cursor-grabbing"
                   aria-label={`Drag ${task.title} to another status; press Enter to open task details`}
                   title="Drag to another status"
-                  aria-busy={saving || undefined}
-                  loading={saving && task.id === pendingTaskId}
                   disabled={busy}
                   onPointerDown={event => onDragTask(task, event)}
                   onClick={event => { if (event.detail === 0) onEdit(task); }}><GripVertical aria-hidden="true" /></Button> : <span className="truncate">Read only</span>}
@@ -599,7 +590,7 @@ function TaskGroup({
             </Fragment>
           );
           return (
-            <li className="flex min-h-row items-center" key={task.id}>
+            <li aria-busy={waiting || undefined} className="flex min-h-row items-center" data-pending={waiting ? "" : undefined} key={task.id}>
               <div className="flex-none py-4 pl-4 max-sm:pl-3">
                 <Select
                   className="w-9"
