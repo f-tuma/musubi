@@ -11,6 +11,7 @@ import { useAttendeesStore } from "@/store/useAttendeesStore";
 import { useServer } from "@/contexts/ServerContext";
 import { useRefreshData } from "@/hooks/useRefreshData";
 import { serializeEventRefresh } from "@/lib/eventSync";
+import { notifySessionExpired } from "@/lib/signOut";
 
 export function useConnectToEventStream() {
   // apiUrl comes from ServerContext (SecureStore-backed, self-host aware) — the
@@ -160,7 +161,7 @@ export function useConnectToEventStream() {
       }
     };
 
-    const subscribe = (url: string, token: string) => {
+    const subscribe = (url: string, token: string, disconnected = false) => {
       const sse = new EventSource(`${url}/api/stream`, {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -171,15 +172,29 @@ export function useConnectToEventStream() {
       // clean stream end. Every open after the first catches up lost frames.
       // ponytail: full home snapshot; add link tombstones if this becomes costly.
       let opened = false;
-      let disconnected = false;
+      let asking = false;
       // Written into the same ring buffer the request log reads. A stream that
       // opens and never delivers looks exactly like a quiet calendar, and the
       // diagnostics screen had no way to tell those apart.
-      sse.addEventListener("error", () => {
+      sse.addEventListener("error", (event) => {
         if (!isCurrent()) return;
         if (!disconnected) recordServerDiagnostic("× SSE /api/stream");
         disconnected = true;
+        if (event.type === "error" && event.xhrStatus === 401 && !asking) {
+          asking = true;
+          void followSession().finally(() => { asking = false; });
+        }
       });
+      // The server refuses this token, and the library would offer it forever.
+      const followSession = async () => {
+        const { data, error } = await authClient.getSession();
+        // Without an answer the library's next try asks again.
+        if (!isCurrent() || error) return;
+        if (!data) return notifySessionExpired();
+        if (data.session.token === token) return;
+        sse.close();
+        subscribe(url, data.session.token, true);
+      };
       sse.addEventListener("open", () => {
         if (!isCurrent()) return;
         recordServerDiagnostic("← SSE /api/stream");

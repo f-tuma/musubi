@@ -20,7 +20,8 @@ const hub = import("./handlers/stream");
 const REMOTE_USER = "remote-user";
 
 async function serve(port: number, userOf: (req: IncomingMessage) => { id: string; isExternal: boolean }) {
-  const { handlerStream } = await hub;
+  // The users here are not signed in; session_ends.integration.test.ts covers that.
+  const handlerStream = (await hub).createStreamHandler(async () => true);
   const app = express().use(express.json());
   app.get("/api/v1/server", (_req, res) => void res.json({ version: PRODUCT_VERSION }));
   app.get("/api/stream", (req, res) => handlerStream(Object.assign(req, { user: userOf(req) }) as Request, res));

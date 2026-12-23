@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import type { Request, Response } from "express";
-import { handlerStream, notifyCalendarMembers, sseStats } from "./stream";
+import { createStreamHandler, notifyCalendarMembers, recheckStreams, sseStats } from "./stream";
+
+let signedIn: () => Promise<boolean> = async () => true;
+const handlerStream = createStreamHandler(() => signedIn());
 
 class FakeResponse extends EventEmitter {
   destroyed = false;
@@ -70,7 +73,14 @@ async function main() {
     notifyCalendarMembers([req.user.id], "event_updated", { id: "event-1", revision: 2, actorID: "actor" });
     assert.equal(res.writes[res.writes.length - 1], 'data: {"type":"event_updated","payload":{"id":"event-1","revision":2,"actorID":"actor"}}\n\n');
 
-    req.emit("aborted");
+    // Not being able to ask does not end a stream.
+    signedIn = async () => { throw new Error("no database"); };
+    await recheckStreams(req.user.id);
+    assert.equal(res.writableEnded, false);
+    signedIn = async () => false;
+    await recheckStreams("another-user");
+    assert.equal(res.writableEnded, false);
+    await recheckStreams(req.user.id);
     assert.equal(cleared, true);
     assert.equal(res.writableEnded, true);
     assert.deepEqual(sseStats(), { connections: 0, federatedUpstream: 0, users: 0 });
