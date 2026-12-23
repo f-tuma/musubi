@@ -86,7 +86,8 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
     }
 
     async function sendCreation() {
-      await splits.get(event.id)?.cut();
+      const split = splits.get(event.id);
+      if (split) await split.cut();
       return accept(await createEvent(withFields(entered.get(event.id)!, op.patch!), undefined, sent));
     }
 
