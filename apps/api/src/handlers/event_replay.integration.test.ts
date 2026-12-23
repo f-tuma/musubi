@@ -24,7 +24,6 @@ const CRASH = "crash-before-answer";
  * at the moment a successful answer would leave: the change is committed and
  * nobody hears about it. */
 async function serve(crash = false) {
-  config.api.eventTimeEditsEnabled = true;
   const app = express();
   app.use(express.json());
   if (crash) app.use((_req, res, next) => {
@@ -57,6 +56,7 @@ type Person = Awaited<ReturnType<typeof person>>;
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Requires a disposable test database");
+  assert.equal(config.api.eventTimeEditsEnabled, false, "Run with the production flags");
   const { origin, server } = await serve();
   const owner = await person("replay-owner");
   const other = await person("replay-other");
@@ -114,7 +114,22 @@ async function main() {
     return answers;
   }
 
+  /** Production runs without explicit time edits. Only a case about them turns
+   * them on, and only for itself. */
+  async function withTimeEdits(run: () => Promise<void>) {
+    config.api.eventTimeEditsEnabled = true;
+    try { await run(); } finally { config.api.eventTimeEditsEnabled = false; }
+  }
+
   const cases: Record<string, () => Promise<void>> = {
+    async "a move replays with the production flags"() {
+      const { id } = await event(), key = randomUUID();
+      const moved = { start: "2026-09-02T09:00:00.000Z", end: "2026-09-02T10:00:00.000Z" };
+      const first = await send("PATCH", "/events", { id, expectedRevision: 1, patch: moved }, { key });
+      assert.deepEqual([first.status, first.body.start, first.body.timeModel ?? null], [200, moved.start, null]);
+      assert.deepEqual(await send("PATCH", "/events", { id, expectedRevision: 1, patch: moved }, { key }), first);
+      assert.equal(await revision(id), 2);
+    },
     async "the same edit twice is saved once and answered the same"() {
       const { id } = await event(), key = randomUUID();
       const first = await send("PATCH", "/events", rename(id, "Once"), { key });
@@ -204,7 +219,7 @@ async function main() {
       assert.equal(again.status, 404);
       assert.equal(JSON.stringify(again.body).includes("Guest"), false);
     },
-    async "time edits, links and copies replay"() {
+    "time edits, links and copies replay": () => withTimeEdits(async () => {
       const { id } = await event();
       const time = { kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-09-02T09:00:00", endLocal: "2026-09-02T10:00:00" };
       const twice = async (method: string, path: string, body: unknown) => {
@@ -222,8 +237,8 @@ async function main() {
       await twice("POST", `/events/${id}/fork`, { calendarID: copy.id, expectedRevision: 2 });
       assert.equal(await db.$count(events, eq(events.creatorID, owner.id)), count + 2, "each copy exists once");
       assert.equal((await twice("POST", `/events/${id}/link`, { calendarID: copy.id, expectedRevision: 2 })).revision, 3);
-    },
-    async "two identical requests at once save one change"() {
+    }),
+    "two identical requests at once save one change": () => withTimeEdits(async () => {
       const { id } = await event();
       const time = { kind: "floating", startLocal: "2026-09-02T09:00:00", endLocal: "2026-09-02T10:00:00" };
       const doomed = await event(), timed = await event();
@@ -239,7 +254,7 @@ async function main() {
         assert.equal(await revision(target), 2);
         assert.equal((await receipts(key)).length, 1);
       }
-    },
+    }),
     async "a crash after saving and before answering loses nothing"() {
       const { id } = await event(), doomed = await event();
       for (const [target, method, body] of [
