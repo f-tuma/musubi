@@ -4,6 +4,8 @@ import {
   PRODUCT_VERSION,
   EventMutationFailureSchema,
   EventMutationError,
+  TaskMutationError,
+  TaskMutationFailureSchema,
   SESSION_USER_CHANGED_CODE,
   type EventWriteReason,
 } from "@musubi/types";
@@ -139,6 +141,8 @@ function retryAt(response: Response) {
 }
 
 function throwApiError(response: Response, payload: unknown): never {
+  const task = TaskMutationFailureSchema.safeParse(payload);
+  if (task.success) throw new TaskMutationError(task.data, response.status, retryAt(response));
   const mutation = EventMutationFailureSchema.safeParse(payload);
   // Another tab signed in somebody else: this one has to read the session again.
   if (mutation.success && mutation.data.code === SESSION_USER_CHANGED_CODE) notifyAuthExpired();

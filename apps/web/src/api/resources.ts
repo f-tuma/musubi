@@ -1,5 +1,5 @@
 import type { TaskForkAttempt } from "@musubi/calendar";
-import { TaskCreateSchema, TaskUpdateSchema, TaskPatchRequestSchema, TaskMutationResponseSchema, TaskDeleteResponseSchema, TaskDeliverySchema, TaskDeliveryInboxSchema, requireTaskRevision, type Task } from "@musubi/types";
+import { TaskSchema, TaskCreateSchema, TaskUpdateSchema, TaskPatchRequestSchema, TaskMutationResponseSchema, TaskDeleteResponseSchema, TaskDeliverySchema, TaskDeliveryInboxSchema, requireTaskRevision, type Task, type TaskPatchRequest } from "@musubi/types";
 import { ProviderOrganizerCalendarSchema, ProviderRsvpReceiptSchema, type ProviderRsvpEdit, type ProviderOrganizerRequest } from "@musubi/types";
 import { ProviderEventStateResponseSchema, ProviderReminderReceiptSchema, type AnyProviderReminderEdit } from "@musubi/types";
 import {
@@ -52,7 +52,7 @@ import {
 } from "@musubi/types";
 import type { AttendanceChoice } from "~/calendar/attendance";
 import { z } from "zod";
-import { apiRawJsonRequest, apiRequest, apiTextRequest } from "./http";
+import { ApiError, apiRawJsonRequest, apiRequest, apiTextRequest } from "./http";
 
 /**
  * Route a request at a connected Musubi server instead of the home one.
@@ -98,21 +98,35 @@ export function getTasks(signal?: AbortSignal) {
   });
 }
 
-export async function createTask(task: TaskCreate) {
-  const result = await apiRequest("/api/v1/task-mutations", { body: TaskCreateSchema.parse(task), method: "POST", responseSchema: TaskMutationResponseSchema });
+/** One task as it is now, or null when it does not exist for this person. */
+export async function getTask(id: string) {
+  try {
+    return await apiRequest(`/api/v1/tasks/${encodeURIComponent(id)}`, { responseSchema: TaskSchema });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function createTask(task: TaskCreate, attempt?: WriteAttempt) {
+  const result = await apiRequest("/api/v1/task-mutations", { ...attemptHeaders(attempt), body: TaskCreateSchema.parse(task), method: "POST", responseSchema: TaskMutationResponseSchema });
   return result.task;
 }
 
 export async function updateTask(id: string, task: TaskUpdate) {
   const { expectedRevision, expectedProviderReadRetiredGeneration } = TaskUpdateSchema.parse(task);
   const patch = TaskCreateSchema.omit({ calendarID: true, id: true }).parse(task);
-  const body = TaskPatchRequestSchema.parse({ patch, expectedRevision: requireTaskRevision({ revision: expectedRevision }), expectedProviderReadRetiredGeneration });
-  const result = await apiRequest(`/api/v1/task-mutations/${encodeURIComponent(id)}`, { body, method: "PATCH", responseSchema: TaskMutationResponseSchema });
+  return patchTask(id, { patch, expectedRevision: requireTaskRevision({ revision: expectedRevision }), expectedProviderReadRetiredGeneration });
+}
+
+/** Changes only the named fields. */
+export async function patchTask(id: string, request: TaskPatchRequest, attempt?: WriteAttempt) {
+  const result = await apiRequest(`/api/v1/task-mutations/${encodeURIComponent(id)}`, { ...attemptHeaders(attempt), body: TaskPatchRequestSchema.parse(request), method: "PATCH", responseSchema: TaskMutationResponseSchema });
   return result.task;
 }
 
-export function removeTask(task: Task, unlinkCalendarID?: string) {
-  return apiRequest(`/api/v1/task-mutations/${encodeURIComponent(task.id)}`, { body: { expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0, unlinkCalendarID }, method: "DELETE", responseSchema: TaskDeleteResponseSchema });
+export function removeTask(task: Task, unlinkCalendarID?: string, attempt?: WriteAttempt) {
+  return apiRequest(`/api/v1/task-mutations/${encodeURIComponent(task.id)}`, { ...attemptHeaders(attempt), body: { expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0, unlinkCalendarID }, method: "DELETE", responseSchema: TaskDeleteResponseSchema });
 }
 
 export async function linkTask(task: Task, calendarID: string) {

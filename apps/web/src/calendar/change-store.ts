@@ -1,0 +1,446 @@
+import {
+  createQueue,
+  isActive,
+  unsaved,
+  view,
+  type Answer,
+  type Document,
+  type Fields,
+  type Op,
+  type Request,
+  type State,
+} from "@musubi/optimistic";
+import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
+import type { QueryClient } from "@tanstack/react-query";
+import { ApiError, ApiResponseError } from "~/api/http";
+import { getServerOrigin } from "~/api/query-keys";
+import type { WriteAttempt } from "~/api/resources";
+import { serverChecksUser } from "~/api/user-check";
+import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
+import { onSessionConfirmed } from "~/auth/session-signal";
+import { unsavedNews } from "./unsaved-news";
+
+/** Everything a render needs; replaced as a whole on every change. */
+export type ChangeSnapshot = Readonly<{
+  /** Something the person must be told that is not about a change in `state`. */
+  news: Readonly<{ message: string }> | undefined;
+  /** Shown even where a cached answer does not list them yet. */
+  held: ReadonlySet<string>;
+  state: State;
+}>;
+
+export const idleSnapshot: ChangeSnapshot = { news: undefined, held: new Set(), state: { documents: {}, ops: [], paused: false } };
+
+/** What can be changed here: an event or a task. */
+export type Item = Readonly<{ id: string; revision?: number; title: string }>;
+
+/** A change that the server did not take, with what is needed to explain it. */
+export type Failed<K extends string, T extends Item> = Readonly<{ item: T; kind: K; op: Op }>;
+
+export type Accepted = Extract<Answer, { type: "accepted" }>;
+
+/** One request for a change, and what its failure says about the item. */
+export type Attempt = Readonly<{
+  /** A failure of this kind of item, or nothing when any request may fail so. */
+  read: (error: unknown) => Answer | undefined;
+  save: () => Promise<Accepted>;
+}>;
+
+export type Kind<K extends string, T extends Item> = Readonly<{
+  attempt: (item: T, op: Op, sent: WriteAttempt) => Attempt;
+  document: (item: T, rev: number) => Document;
+  /** The code of a refusal that means "this key was used for something else". */
+  duplicate: string;
+  /** Asks the server for the item again; nothing when it is not there. */
+  find: (item: T, request: Request) => Promise<T | null | undefined>;
+  forgotten?: (id: string) => void;
+  /** The items of one cached answer. */
+  itemsOf: (data: unknown) => readonly T[];
+  /** Also the word for it in messages. */
+  name: K;
+  prefix: readonly unknown[];
+  reason: (error: unknown, op: Op) => string;
+  /** Read again what a saved change may have altered. */
+  refresh: () => void;
+  withFields: (item: T, fields: Fields) => T;
+}>;
+
+export function revisionOf(item: Item) {
+  return item.revision ?? 0;
+}
+
+/**
+ * The person's unconfirmed changes on this server and account, laid over the
+ * cached answers when they are read. The query cache, and with it the copy on
+ * disk, only ever holds what the server sent.
+ *
+ * `left` is how many changes the account before this one did not save here.
+ */
+export function createChangeStore<K extends string, T extends Item>(queryClient: QueryClient, userId: string, left: number, kind: Kind<K, T>) {
+  const origin = getServerOrigin();
+  const { prefix } = kind;
+  const listeners = new Set<() => void>();
+  /** The whole item behind each document; the machine holds only its fields. */
+  const items = new Map<string, T>();
+  /** `id@revision` -> the revision this queue's own write made of it. */
+  const written = new Map<string, number>();
+  let stopped = false;
+  let untold = left;
+  let snapshot: ChangeSnapshot = left
+    ? { ...idleSnapshot, news: { message: unsavedNews(left, "You are signed in to another account.") } }
+    : idleSnapshot;
+
+  function notifyListeners() {
+    for (const listener of listeners) listener();
+  }
+
+  function publish(change: Partial<ChangeSnapshot>) {
+    if (stopped) return;
+    snapshot = { ...snapshot, ...change };
+    notifyListeners();
+  }
+
+  const queue = createQueue({
+    key: () => crypto.randomUUID(),
+    now: Date.now,
+    report: (error) => console.error(error),
+    send,
+    wake(at, run) {
+      const timer = setTimeout(run, Math.max(0, at - Date.now()));
+      return () => clearTimeout(timer);
+    },
+  });
+  const unsubscribeQueue = queue.subscribe(() => publish({ state: queue.getState() }));
+
+  function hold(id: string) {
+    if (!snapshot.held.has(id)) publish({ held: new Set([...snapshot.held, id]) });
+  }
+
+  function observe(item: T) {
+    items.set(item.id, item);
+    queue.dispatch({ document: kind.document(item, revisionOf(item)), entity: item.id, type: "observed" });
+  }
+
+  /** The newest saved copy this client has. */
+  function savedItem(id: string): T | undefined {
+    let newest = items.get(id);
+    for (const [, data] of queryClient.getQueriesData({ queryKey: prefix })) {
+      const found = kind.itemsOf(data).find((item) => item.id === id);
+      if (found && (!newest || revisionOf(found) > revisionOf(newest))) newest = found;
+    }
+    return newest;
+  }
+
+  /** Follow this queue's own writes; someone else's change ends the chain. */
+  function latestRevision(id: string, revision: number) {
+    let latest = revision;
+    for (let next = written.get(`${id}@${latest}`); next !== undefined; next = written.get(`${id}@${latest}`)) latest = next;
+    return latest;
+  }
+
+  /**
+   * The saved item a change may go on top of at once. A draft that was opened
+   * before someone else's change must be compared by the server instead.
+   */
+  function ready(item: T): T | undefined {
+    if (item.revision === undefined || !navigator.onLine) return undefined;
+    const saved = savedItem(item.id);
+    if (!saved || latestRevision(item.id, item.revision) !== revisionOf(saved)) return undefined;
+    return saved;
+  }
+
+  function shown(id: string) {
+    return overlayOne(items.get(id)!, snapshot.state)!;
+  }
+
+  function create(item: T): T {
+    items.set(item.id, item);
+    hold(item.id);
+    const rejected = queue.dispatch({ entity: item.id, fields: kind.document(item, 0).fields!, type: "create" });
+    if (rejected) throw new Error(`This ${kind.name} is already being created.`);
+    return shown(item.id);
+  }
+
+  function edit(saved: T, patch: Fields): T {
+    observe(saved);
+    hold(saved.id);
+    const rejected = queue.dispatch({ entity: saved.id, patch, type: "edit" });
+    if (rejected) throw new Error(`This ${kind.name} was deleted. Refresh the calendar.`);
+    return shown(saved.id);
+  }
+
+  function remove(saved: T) {
+    observe(saved);
+    hold(saved.id);
+    const rejected = queue.dispatch({ entity: saved.id, type: "remove" });
+    if (rejected) throw new Error(`This ${kind.name} is already deleted.`);
+  }
+
+  /**
+   * A change belongs to the account and server it was made for. A server that
+   * does not check the account is asked whose session it is; before a repeat
+   * always, because losing the answer may have been the end of the session.
+   */
+  function mayBeSent(attempts: number): boolean | Promise<boolean> {
+    if (getServerOrigin() !== origin) return false;
+    if (serverChecksUser() || (attempts === 1 && isSessionOwner(userId))) return true;
+    return checkSessionOwner(userId);
+  }
+
+  async function send(request: Request): Promise<Answer> {
+    const op = queue.getState().ops.find(({ key }) => key === request.key)!;
+    const allowed = mayBeSent(op.attempts);
+    // Waiting for a known answer would put every request off for nothing.
+    if (!(typeof allowed === "boolean" ? allowed : await allowed) || stopped) return { type: "lost" };
+    const item = items.get(request.entity)!;
+    const attempt = kind.attempt(item, op, { key: request.key, userId });
+    try {
+      const answer = await attempt.save();
+      if (answer.rev > request.baseRev) written.set(`${request.entity}@${request.baseRev}`, answer.rev);
+      kind.refresh();
+      return answer;
+    } catch (error) {
+      const duplicate = error instanceof EventMutationError && error.code === kind.duplicate;
+      let answer = failure(error, op, attempt);
+      if (answer.type === "refused" && (op.attempts > 1 || duplicate)) answer = await readAgain(item, request, answer);
+      if (answer.type === "conflicted" && !answer.current.fields) tellEditsWentToo(request);
+      // A read that works would only restart a write that does not.
+      if (answer.type !== "lost") kind.refresh();
+      return answer;
+    }
+  }
+
+  /**
+   * An earlier attempt may have been saved although this one is refused: not
+   * every server remembers what it saved under a key. The item itself tells.
+   */
+  async function readAgain(item: T, request: Request, refused: Answer): Promise<Answer> {
+    let current: T | null | undefined;
+    try {
+      current = await kind.find(item, request);
+    } catch {
+      return { type: "lost" };
+    }
+    if (!current) return request.patch ? refused : { current: { fields: null, rev: request.baseRev }, type: "conflicted" };
+    if (revisionOf(current) <= request.baseRev) return refused;
+    items.set(current.id, current);
+    return { current: kind.document(current, revisionOf(current)), type: "conflicted" };
+  }
+
+  /** Someone else deleted it before the person's own delete and last edits. */
+  function tellEditsWentToo(request: Request) {
+    const removal = queue.getState().ops.find((op) => op.entity === request.entity && isActive(op) && !op.patch);
+    // A repeated delete may only meet its own earlier success.
+    if (!removal || (removal.key === request.key && removal.attempts > 1)) return;
+    if (!request.patch && !removal.replaced.some(isActive)) return;
+    publish({ news: { message: `“${items.get(request.entity)!.title}” was already deleted elsewhere. Your last changes to it were not saved.` } });
+  }
+
+  function failure(error: unknown, op: Op, attempt: Attempt): Answer {
+    // Nothing was decided about the change; the session is being read again.
+    if (error instanceof EventMutationError && error.code === SESSION_USER_CHANGED_CODE) return { type: "lost" };
+    const read = attempt.read(error);
+    if (read) return read;
+    if (error instanceof ApiError && error.status === 404) {
+      return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
+    }
+    if (error instanceof ApiResponseError || error instanceof TypeError || error instanceof DOMException) return { type: "lost" };
+    if (error instanceof ApiError || error instanceof EventMutationError) {
+      const { retryAt, status } = error;
+      if (status !== undefined && (status >= 500 || [401, 408, 425, 429].includes(status))) return { retryAt, type: "lost" };
+    }
+    return { reason: kind.reason(error, op), type: "refused" };
+  }
+
+  // Every server answer is a chance to settle; an answer also proves that the
+  // server is reachable again. A pause the server asked for still runs its time.
+  const unsubscribeCache = queryClient.getQueryCache().subscribe(({ query, type, ...event }) => {
+    if (type !== "updated" || !("action" in event) || event.action.type !== "success") return;
+    if (!prefix.every((part, index) => query.queryKey[index] === part)) return;
+    const { documents, ops, paused } = queue.getState();
+    const listed = kind.itemsOf(query.state.data);
+    for (const item of listed) {
+      const known = documents[item.id];
+      if (known && revisionOf(item) > known.rev) observe(item);
+    }
+    if (event.action.manual) return;
+    if (!paused && ops.some((op) => op.state === "unanswered")) queue.dispatch({ type: "resume" });
+    if (Object.keys(documents).length && queryClient.isFetching({ queryKey: prefix }) === 0) release(listed);
+  });
+
+  /** Fresh answers list what was saved, so only unsaved items stay held. */
+  function release(fresh: readonly T[]) {
+    const waiting = new Set(unsaved(queue.getState()).map((op) => op.entity));
+    const held = new Set([...snapshot.held].filter((id) => waiting.has(id)));
+    if (held.size !== snapshot.held.size) publish({ held });
+    forget(fresh);
+  }
+
+  /**
+   * Let go of items that no change and no older cached answer refers to. An
+   * item that was not found but is listed again was only out of reach.
+   */
+  function forget(fresh: readonly T[]) {
+    const { documents, ops } = queue.getState();
+    const lists = queryClient.getQueriesData({ queryKey: prefix }).map(([, data]) => kind.itemsOf(data));
+    const settled = Object.entries(documents).filter(([id, { fields, rev }]) =>
+      !snapshot.held.has(id) && !ops.some((op) => op.entity === id) &&
+      ((!fields && fresh.some((item) => item.id === id && revisionOf(item) >= rev)) ||
+      !lists.some((list) => list.some((item) => item.id === id && (!fields || revisionOf(item) < rev)))));
+    if (settled.length === 0) return;
+    queue.dispatch(...settled.map(([entity]) => ({ entity, type: "forget" }) as const));
+    for (const [id] of settled) {
+      items.delete(id);
+      kind.forgotten?.(id);
+    }
+  }
+
+  // Coming back to the tab says nothing about a server that asked for time.
+  const resume = () => {
+    if (!queue.getState().paused && navigator.onLine) queue.dispatch({ type: "resume" });
+  };
+  const resumeSeen = () => {
+    if (document.visibilityState === "visible") resume();
+  };
+  window.addEventListener("online", resume);
+  document.addEventListener("visibilitychange", resumeSeen);
+
+  /** Sent once more because the session was confirmed right after a refusal. */
+  const askedAgain = new Set<string>();
+  // The person is signed in again. A server that says so and refuses the
+  // change all the same is not asked in a circle: once for each change, until
+  // a check got no answer in between.
+  const unsubscribeSession = onSessionConfirmed((owner, wasUnknown) => {
+    if (owner !== userId) return;
+    if (wasUnknown) askedAgain.clear();
+    const waiting = queue.getState().ops.filter((op) => op.state === "unanswered" && !askedAgain.has(op.key));
+    if (waiting.length === 0) return;
+    for (const { key } of waiting) askedAgain.add(key);
+    resume();
+  });
+
+  /**
+   * A write that waits for the server goes after the changes already on
+   * their way. Resolves with the revision it has to name.
+   */
+  async function settled(id: string, revision: number): Promise<number> {
+    const open = () => unsaved(queue.getState()).filter((op) => op.entity === id);
+    await new Promise<void>((resolve, reject) => {
+      const check = () => {
+        if (stopped) {
+          reject(new Error("The session ended before this change was sent."));
+          return;
+        }
+        const ops = open();
+        if (ops.length && !ops.some((op) => op.state === "unanswered")) return;
+        listeners.delete(check);
+        if (ops.length) reject(new Error(`An earlier change to this ${kind.name} is still waiting for the server.`));
+        else resolve();
+      };
+      listeners.add(check);
+      check();
+    });
+    return latestRevision(id, revision);
+  }
+
+  /**
+   * Nothing more is sent or shown. Returns how many changes were not saved
+   * and are not told yet. Listeners hear of it later: the next account's
+   * store may be asked for in the middle of a render.
+   */
+  function stop() {
+    const { ops } = queue.getState();
+    const count = untold + ops.filter((op) => op.state !== "accepted").length;
+    stopped = true;
+    queue.stop();
+    unsubscribeQueue();
+    unsubscribeCache();
+    window.removeEventListener("online", resume);
+    document.removeEventListener("visibilitychange", resumeSeen);
+    unsubscribeSession();
+    snapshot = idleSnapshot;
+    queueMicrotask(() => {
+      notifyListeners();
+      listeners.clear();
+    });
+    return count;
+  }
+
+  /** What the person should see instead of a cached list, and what is gone from it. */
+  function overlay(list: T[], { held, state }: ChangeSnapshot): { deleted: ReadonlySet<string>; seen: T[] } {
+    if (!Object.keys(state.documents).length) return { deleted: new Set(), seen: list };
+    const listed = new Set(list.map((item) => item.id));
+    const missing = [...held].filter((id) => !listed.has(id)).map((id) => items.get(id)!);
+    const deleted = new Set<string>();
+    const seen = [...list, ...missing].flatMap((item) => {
+      const next = overlayOne(item, state);
+      if (!next) deleted.add(item.id);
+      return next ?? [];
+    });
+    return { deleted, seen };
+  }
+
+  function overlayOne(item: T, state: State): T | undefined {
+    if (!state.documents[item.id]) return item;
+    const own = kind.document(item, revisionOf(item));
+    const next = view(state, item.id, own)!;
+    if (!next.fields) return undefined;
+    if (next.rev === own.rev && next.fields === own.fields) return item;
+    const newest = items.get(item.id);
+    const base = newest && revisionOf(newest) === next.rev ? newest : item;
+    return { ...kind.withFields(base, next.fields), revision: next.rev };
+  }
+
+  return {
+    /** For the store of one kind of item. */
+    core: { create, edit, items, overlay, publish, ready, remove },
+    shared: {
+      dismiss: (op: Op) => queue.dispatch({ id: op.id, type: "dismiss" }),
+      failed: ({ state }: ChangeSnapshot): Failed<K, T>[] =>
+        state.ops.filter((op) => !isActive(op)).map((op) => ({ item: items.get(op.entity)!, kind: kind.name, op })),
+      getSnapshot: () => snapshot,
+      insist: (op: Op) => queue.dispatch({ id: op.id, type: "insist" }),
+      resume: () => queue.dispatch({ type: "resume" }),
+      /** Send a refused change again, as a new one. */
+      retry: ({ op }: Readonly<{ op: Op }>) => queue.dispatch({ id: op.id, type: "retry" }),
+      settled,
+      stop,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      /** The person has seen the news. */
+      told() {
+        untold = 0;
+        if (snapshot.news) publish({ news: undefined });
+      },
+    },
+  };
+}
+
+/**
+ * One queue per tab, for the account and server it shows now. Asking for
+ * another account ends the one before: its changes cannot be sent under the new
+ * session, so the new store says how many were not saved, and not what they were.
+ */
+export function storePerAccount<S extends { stop: () => number }>(create: (queryClient: QueryClient, userId: string, left: number) => S) {
+  const stores = new WeakMap<QueryClient, { name: string; store: S }>();
+  return {
+    get(queryClient: QueryClient, userId: string): S {
+      const name = JSON.stringify([getServerOrigin(), userId]);
+      const current = stores.get(queryClient);
+      if (current?.name === name) return current.store;
+      const store = create(queryClient, userId, current?.store.stop() ?? 0);
+      stores.set(queryClient, { name, store });
+      return store;
+    },
+    /** The session is over. Returns how many changes were not saved. */
+    stop(queryClient: QueryClient): number {
+      const count = stores.get(queryClient)?.store.stop() ?? 0;
+      stores.delete(queryClient);
+      return count;
+    },
+  };
+}
