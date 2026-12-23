@@ -19,6 +19,11 @@ export const PRODUCT_VERSION = "0.2.24";
 export const MIN_CLIENT_VERSION = "0.2.0";
 export const CLIENT_VERSION_HEADER = "x-musubi-client-version";
 
+/** Optional: the ID of the user a request was made for. The server refuses the
+ * request with 412 and this code when the session belongs to somebody else. */
+export const EXPECTED_USER_HEADER = "x-musubi-expected-user";
+export const SESSION_USER_CHANGED_CODE = "session-user-changed" as const;
+
 export function isCompatibleVersion(value: unknown, minimum: string): value is string {
  return typeof value === "string" && /^\d+\.\d+\.\d+$/.test(value) &&
   value.split(".").every((part) => Number.isSafeInteger(Number(part))) &&

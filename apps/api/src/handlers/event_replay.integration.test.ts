@@ -10,7 +10,7 @@ import {
   calendarMembers, createCalendar, createEvent, db, eventMutations, events, getEventSnapshot,
   patchEventAndCalendarLinks, purgeEventMutations, replaceMemberToken, user,
 } from "@musubi/db";
-import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
+import { CLIENT_VERSION_HEADER, EXPECTED_USER_HEADER, PRODUCT_VERSION } from "@musubi/types";
 import { issueMemberToken } from "../federation_tokens";
 import { middlewareErrorHandler } from "../middleware/error_handler";
 import { requireAuth } from "../middleware/require_auth";
@@ -69,13 +69,14 @@ async function main() {
 
   const send = async (
     method: string, path: string, body: unknown,
-    { key, as = owner, to = origin }: { key?: string; as?: Person; to?: string } = {},
+    { key, as = owner, to = origin, expected }: { key?: string; as?: Person; to?: string; expected?: string } = {},
   ) => {
     const response = await fetch(to + path, {
       method,
       headers: {
         authorization: `Bearer ${as.token}`, "content-type": "application/json",
         [CLIENT_VERSION_HEADER]: PRODUCT_VERSION, ...(key ? { "Idempotency-Key": key } : {}),
+        ...(expected === undefined ? {} : { [EXPECTED_USER_HEADER]: expected }),
       },
       body: JSON.stringify(body),
     });
@@ -135,6 +136,21 @@ async function main() {
       assert.deepEqual([first.status, first.body.start, first.body.timeModel ?? null], [200, moved.start, null]);
       assert.deepEqual(await send("PATCH", "/events", { id, expectedRevision: 1, patch: moved }, { key }), first);
       assert.equal(await revision(id), 2);
+    },
+    async "a change made for another user is refused before anything is written"() {
+      const { id } = await event([shared.id]), key = randomUUID();
+      const refusal = { error: "You are signed in to another account. No changes were saved.", code: "session-user-changed", localCommitted: false };
+      // `other` may edit this event too: only the header stops the change.
+      for (const expected of [other.id, "", `${owner.id}, ${other.id}`, owner.id.toUpperCase()]) {
+        assert.deepEqual(await send("PATCH", "/events", rename(id, "Wrong person"), { key, expected }), { status: 412, body: refusal });
+        assert.deepEqual(await send("DELETE", "/events", { id, expectedRevision: 1 }, { key, expected }), { status: 412, body: refusal });
+      }
+      assert.equal(await revision(id), 1);
+      assert.equal((await receipts(key)).length, 0);
+      // The refused key is still free for the person it was made for.
+      assert.equal((await send("PATCH", "/events", rename(id, "Right person"), { key, expected: owner.id })).status, 200);
+      assert.equal((await send("PATCH", "/events", rename(id, "Right person"), { key, expected: other.id })).status, 412, "a repeat too");
+      assert.equal((await send("PATCH", "/events", rename(id, "No header", 2), { as: other })).status, 200);
     },
     async "the same edit twice is saved once and answered the same"() {
       const { id } = await event(), key = randomUUID();
