@@ -265,6 +265,15 @@ test("a network that comes and goes starts the pauses anew once in 30 s", () => 
   assert.equal(it.sent.length, 10);
 });
 
+test("the 30 s until a network that came back starts the pauses anew again keep their length when the clock is set back", () => {
+  const it = longResting().does(back).does(lostAgain);
+  const cameBack = it.state.reconnectedAt!;
+  it.later(-10_000).does({ by: 10_000, type: "clock-set-back" });
+  assert.equal(it.state.reconnectedAt, cameBack - 10_000);
+  assert.equal(it.later(29_000).does(back).state.reconnectedAt, cameBack - 10_000);
+  assert.ok(it.later(1_000).does(lostAgain).does(back).state.reconnectedAt! >= cameBack + 20_000);
+});
+
 test("a try whose answer is lost after the network came back rests only shortly", () => {
   const it = longResting().later(300_000).does(signal).does(back).does(lostAgain);
   assert.equal(it.sent.length, 7);
