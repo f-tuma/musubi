@@ -135,3 +135,24 @@ test("settings and a former admin bookmark have no announcement editor", async (
   expect(state.writes).toEqual([]);
   expect(state.violations).toEqual([]);
 });
+
+test("what a sign-in ended is said once, before the news", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const state = await fixture(page, { announcements: [news], isAdmin: false });
+  // The page a sign-in returns to; it redirects to the calendar's own address.
+  await page.goto("/app?signInsEnded=password");
+  const notice = page.getByRole("dialog", { name: "Your passphrase was removed" });
+  await expect(notice).toBeVisible();
+  await expect(page).toHaveURL(url => url.pathname === `/app/p/${pageId}/month` && url.searchParams.get("signInsEnded") === "password");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await notice.getByRole("button", { name: "Continue" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "News and updates" })).toBeVisible();
+  await expect(page).toHaveURL(url => !url.searchParams.has("signInsEnded"));
+
+  await page.goto("/app?signInsEnded=unknown");
+  await expect(page.getByRole("dialog", { name: "News and updates" })).toBeVisible();
+  expect(errors).toEqual([]);
+  expect(state.violations).toEqual([]);
+});

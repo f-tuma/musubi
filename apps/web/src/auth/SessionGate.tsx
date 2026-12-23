@@ -3,6 +3,7 @@ import {
   useLocation,
   useNavigate,
   useRouter,
+  useSearch,
 } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
@@ -16,6 +17,7 @@ export function SessionGate() {
   const session = authClient.useSession();
   const location = useLocation();
   const navigate = useNavigate();
+  const { signInsEnded } = useSearch({ strict: false });
   const router = useRouter();
   const queryClient = useQueryClient();
   const redirecting = useRef(false);
@@ -97,7 +99,8 @@ export function SessionGate() {
 
   return (
     <>
-      <AnnouncementGate />
+      {/* One dialog at a time: the news waits until the sign-in notice is closed. */}
+      {signInsEnded ? null : <AnnouncementGate />}
       <Outlet />
     </>
   );

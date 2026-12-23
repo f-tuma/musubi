@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import type { QueryClient } from "@tanstack/react-query";
+import { signInsEndedSchema } from "@musubi/types";
 import { Agentation } from "agentation";
 import { BRAND_ASSETS } from "~/brand";
 import {
@@ -9,10 +10,12 @@ import {
   Outlet,
   Scripts,
   createRootRouteWithContext,
+  retainSearchParams,
 } from "@tanstack/react-router";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { AppErrorBoundary } from "~/components/AppErrorBoundary";
 import { NotFound } from "~/components/NotFound";
+import { SignInsEndedDialog } from "~/components/sign-ins-ended-dialog";
 import { useFocusMode } from "~/design/focus-mode";
 import "~/design/app.css";
 import {
@@ -25,6 +28,9 @@ import {
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
 }>()({
+  validateSearch: signInsEndedSchema,
+  // Pages redirect right after a sign-in; the notice stays until it is closed.
+  search: { middlewares: [retainSearchParams(["signInsEnded"])] },
   head: () => ({
     links: [
       {
@@ -70,6 +76,7 @@ function RootComponent() {
   return (
     <RootDocument>
       <Outlet />
+      <SignInsEndedDialog />
     </RootDocument>
   );
 }

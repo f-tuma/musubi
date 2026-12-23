@@ -4,6 +4,7 @@ import { setSessionCookie } from "better-auth/cookies";
 import { verifyJWT } from "better-auth/crypto";
 import { forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, isAwaitingConversion, noteSecondSignUp, proveUserAddress } from "@musubi/db";
 import { getUnconfirmedAccountHtml, sendEmail } from "@musubi/emails";
+import type { SignInsEnded } from "@musubi/types";
 import { isStartingSession, LINK_NOT_YOURS } from "./link-return";
 import { ACCOUNT_NOT_READY, refuseUnfinished } from "./unfinished-account";
 import { accountDeletionObserver } from "./provider-access-observer";
@@ -60,6 +61,8 @@ type RequestNotes = {
   signInAccount?: { id: string; userId: string };
   /** It proved the address itself, so its own session is newer than the proof. */
   proved?: boolean;
+  /** What its proof by a provider ended, for the app that signs in to tell. */
+  signInsEnded?: SignInsEnded;
 };
 const begun = new WeakMap<Request, RequestNotes>();
 
@@ -96,7 +99,8 @@ export const finishRequest = createAuthMiddleware(async (ctx) => {
     return noticeSecondSignUp(ctx, returned);
   }
   if (ctx.path === "/verify-email") await signInWhereSignedUp(ctx);
-  if (!isAPIError(returned)) return;
+  const signInsEnded = ctx.request && begun.get(ctx.request)?.signInsEnded;
+  if (!isAPIError(returned)) return signInsEnded ? ctx.json({ ...(returned as object), signInsEnded }) : undefined;
   const spent = ctx.request && begun.get(ctx.request)?.spent;
   if (spent && returned.body?.code === ACCOUNT_NOT_READY.code) await giveBack(ctx, spent);
   // A thrown error replaces the body and the address but keeps the first answer's
@@ -110,6 +114,7 @@ export const finishRequest = createAuthMiddleware(async (ctx) => {
   // A browser that was sent here would show the JSON of a refusal as the page. It
   // goes where a refused sign-in or link goes, with the same code.
   const code = returned.body?.code;
+  if (ctx.path === "/callback/:id" && location && signInsEnded) throw ctx.redirect(withQuery(location, `signInsEnded=${signInsEnded}`));
   if (ctx.path === "/callback/:id" && code === SIGN_IN_AGAIN.code) {
     const errorURL = (await getOAuthState())?.errorURL ?? `${ctx.context.baseURL}/error`;
     return new Response(null, { status: 302, headers: { location: withQuery(errorURL, `error=${code}`) } });
@@ -330,10 +335,12 @@ export function noteProviderAccount({ id, userId }: { id: string; userId: string
 async function proveByProvider(ctx: GenericEndpointContext) {
   const notes = ctx.request && begun.get(ctx.request);
   const used = notes?.signInAccount;
-  const proved = used && (await proveAndWithdraw(used.userId, { clearPassword: true, keepAccountId: used.id })).proved;
+  const result = used && await proveAndWithdraw(used.userId, { clearPassword: true, keepAccountId: used.id });
   // Another proof came first and may have taken this provider account away.
-  if (!proved) throw new APIError("UNAUTHORIZED", SIGN_IN_AGAIN);
+  if (!notes || !result?.proved) throw new APIError("UNAUTHORIZED", SIGN_IN_AGAIN);
   notes.proved = true;
+  if (result.passwordEnded) notes.signInsEnded = "password";
+  else if (result.sessionsEnded || result.removedAccounts.length) notes.signInsEnded = "other";
 }
 
 /**
