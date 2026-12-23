@@ -19,11 +19,13 @@ export * from "./permissions";
 export * from "./federation";
 export {
   CLIENT_VERSION_HEADER,
+  EXPECTED_USER_HEADER,
   isCompatibleVersion,
   compareVersions,
   MIN_CLIENT_VERSION,
   MIN_PEER_VERSION,
   PRODUCT_VERSION,
+  SESSION_USER_CHANGED_CODE,
 } from "./version";
 export * from "./event-scope";
 export * from "./provider-event-state";

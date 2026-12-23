@@ -144,15 +144,22 @@ test("a repeat that an older server refuses does not hide that the change was sa
   await expect(block(page)).toContainText("Planning");
 });
 
-test("another account in the same browser neither sends nor sees a waiting change", async ({ page }) => {
-  let writes = 0;
+test("another account in the same browser neither saves nor sees a waiting change", async ({ page }) => {
+  let session = user;
+  let saves = 0;
+  const askedFor: (string | undefined)[] = [];
   await open(page, (route) => {
-    writes += 1;
+    const expected = route.request().headers()["x-musubi-expected-user"];
+    askedFor.push(expected);
+    if (expected !== session) {
+      return route.fulfill({ json: { code: "session-user-changed", error: "You are signed in to another account. No changes were saved.", localCommitted: false }, status: 412 });
+    }
+    if (session !== user) saves += 1;
     return route.abort("connectionreset");
   });
   await rename(page, "Planning");
   await expect(news(page)).toHaveText("Waiting for the server. 1 change not saved yet.");
-  const sent = writes;
+  session = "other-user";
   await page.route("**/api/auth/get-session", (route) => route.fulfill({ json: {
     session: { id: "other-session", userId: "other-user", createdAt: stamp, updatedAt: stamp, expiresAt: "2030-01-01T00:00:00Z", token: "fixture" },
     user: { id: "other-user", name: "Other", email: "other@example.invalid", emailVerified: true, createdAt: stamp, updatedAt: stamp, image: null },
@@ -161,5 +168,6 @@ test("another account in the same browser neither sends nor sees a waiting chang
   await expect(page.getByText("You are signed in to another account. 1 change may not have been saved.")).toBeVisible();
   await expect(block(page)).toContainText("Design review");
   await expect(page.getByText("Planning")).toHaveCount(0);
-  expect(writes).toBe(sent);
+  expect(saves).toBe(0);
+  expect(new Set(askedFor)).toEqual(new Set([user]));
 });

@@ -12,6 +12,7 @@ import {
 import {
   can,
   EventMutationError,
+  SESSION_USER_CHANGED_CODE,
   type Calendar,
   type Event,
   type EventScopeRequest,
@@ -22,7 +23,6 @@ import type { EventsResponse, RemoveEventResponse } from "~/api/contracts";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
-import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
 import { applyCurrent, applyRemoval, captureReceipt, eventQueryPrefix, upsertEvent } from "./event-cache";
 import { eventDocument, eventSpan, eventWrite, shownPatch, shownScopePatch, timeEditOf, withFields } from "./event-fields";
 import { getEventMutationError } from "./event-permissions";
@@ -156,20 +156,10 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
     return event.calendars.every((id) => can(calendars.find((calendar) => calendar.id === id)?.role, "editEvents"));
   }
 
-  /**
-   * A change belongs to the account and server it was made for. A repeat always
-   * asks, because losing the answer may have been the end of the session.
-   */
-  function mayBeSent(attempts: number): boolean | Promise<boolean> {
-    if (getServerOrigin() !== origin) return false;
-    return attempts === 1 && isSessionOwner(userId) ? true : checkSessionOwner(userId);
-  }
-
   async function send(request: Request): Promise<Answer> {
     const { attempts } = opOf(request);
-    const allowed = mayBeSent(attempts);
-    // Waiting for a known answer would put every request off for nothing.
-    if (!(typeof allowed === "boolean" ? allowed : await allowed) || stopped) return { type: "lost" };
+    // The server checks the account; which server it is only this tab can tell.
+    if (getServerOrigin() !== origin) return { type: "lost" };
     const guard = captureReceipt(queryClient, userId);
     const event = events.get(request.entity)!;
     try {
@@ -225,13 +215,17 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
     publish({ news: { message: `“${events.get(request.entity)!.title}” was already deleted elsewhere. Your last changes to it were not saved.` } });
   }
 
+  function attemptOf({ key }: Request) {
+    return { key, userId };
+  }
+
   type Accepted = Extract<Answer, { type: "accepted" }>;
   type Guard = ReturnType<typeof captureReceipt>;
 
   async function sendScope(event: Event, request: Request, change: object) {
     const outcome = await applyEventScope(event, {
       ...change, expectedRevision: request.baseRev, operationID: request.key, scope: "series",
-    } as EventScopeRequest);
+    } as EventScopeRequest, undefined, attemptOf(request));
     const row = [...outcome.events, ...outcome.deleted].find((item) => item.id === event.id);
     return row?.revision ?? request.baseRev;
   }
@@ -242,7 +236,7 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
     if (scoped.has(event.id)) {
       return { rev: await sendScope(event, request, { action: "update", patch: request.patch }), type: "accepted" };
     }
-    const saved = await updateEvent(eventWrite(event, was, request.patch!, request.baseRev), undefined, request.key);
+    const saved = await updateEvent(eventWrite(event, was, request.patch!, request.baseRev), undefined, attemptOf(request));
     return accept(saved, request.baseRev, guard);
   }
 
@@ -251,7 +245,7 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
       const rev = await sendScope(event, request, { action: "delete" });
       return { document: { fields: null, rev }, rev, type: "accepted" };
     }
-    const result = await removeEvent({ ...event, revision: request.baseRev }, undefined, request.key);
+    const result = await removeEvent({ ...event, revision: request.baseRev }, undefined, attemptOf(request));
     if (!result.removed && result.event) return accept(result.event, request.baseRev, guard);
     applyRemoval(queryClient, userId, event, result, guard);
     const rev = result.revision ?? request.baseRev;
@@ -267,6 +261,8 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
 
   function failure(error: unknown, request: Request, guard: Guard): Answer {
     if (error instanceof EventMutationError) {
+      // Nothing was decided about the change; the session is being read again.
+      if (error.code === SESSION_USER_CHANGED_CODE) return { type: "lost" };
       const current = error.current?.id === request.entity ? error.current : undefined;
       const document: Document | undefined = current && eventDocument(current, current.revision ?? request.baseRev);
       if (current) {

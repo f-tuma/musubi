@@ -6,6 +6,7 @@ import {
   EventScopeResponseSchema,
   EventScopeRequestSchema,
   type EventScopeRequest,
+  EXPECTED_USER_HEADER,
   EventDeliverySchema,
   EventDeliveryInboxSchema,
   EventDeliveryConflictSchema,
@@ -559,24 +560,30 @@ export function createEvent(event: EventWriteRequest, connectionId?: string) {
   });
 }
 
-/** The same key with the same request is applied once, however often it is sent. */
-function idempotent(key?: string) {
-  return key ? { headers: { "idempotency-key": key } } : {};
+/**
+ * Who a change was made for, and its key. The server applies the same key with
+ * the same request once, and refuses a change that arrives under the session of
+ * somebody else.
+ */
+export type WriteAttempt = Readonly<{ key: string; userId: string }>;
+
+function attemptHeaders(attempt?: WriteAttempt) {
+  return attempt ? { headers: { [EXPECTED_USER_HEADER]: attempt.userId, "idempotency-key": attempt.key } } : {};
 }
 
-export function updateEvent(event: Event, connectionId?: string, key?: string) {
+export function updateEvent(event: Event, connectionId?: string, attempt?: WriteAttempt) {
   const operation = eventUpdateOperation(event);
   return apiRequest(route(connectionId, `/api/v1${operation.path}`), {
-    ...idempotent(key),
+    ...attemptHeaders(attempt),
     body: operation.body,
     method: operation.method,
     responseSchema: EventSchema,
   });
 }
 
-export function removeEvent(event: Event, connectionId?: string, key?: string) {
+export function removeEvent(event: Event, connectionId?: string, attempt?: WriteAttempt) {
   return apiRequest(route(connectionId, "/api/v1/events"), {
-    ...idempotent(key),
+    ...attemptHeaders(attempt),
     body: { id: event.id, expectedRevision: requireEventRevision(event) },
     method: "DELETE",
     responseSchema: RemoveEventResponseSchema,
@@ -674,8 +681,8 @@ export function resolveEventDelivery(eventId: string, operationId: string, body:
   });
 }
 
-export function applyEventScope(event: Event, request: EventScopeRequest, connectionId?: string) {
-  return apiRequest(route(connectionId, `/api/v1/events/${encodeURIComponent(event.id)}/scope`), { body: EventScopeRequestSchema.parse(request), method: "POST", responseSchema: EventScopeResponseSchema });
+export function applyEventScope(event: Event, request: EventScopeRequest, connectionId?: string, attempt?: WriteAttempt) {
+  return apiRequest(route(connectionId, `/api/v1/events/${encodeURIComponent(event.id)}/scope`), { ...attemptHeaders(attempt), body: EventScopeRequestSchema.parse(request), method: "POST", responseSchema: EventScopeResponseSchema });
 }
 
 export function getProviderEventState(eventId: string, signal?: AbortSignal, connectionId?: string) {

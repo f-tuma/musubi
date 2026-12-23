@@ -1,12 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
-import { EventMutationError, editedEvent, type Calendar, type Event, type EventWriteRequest } from "@musubi/types";
+import { EventMutationError, SESSION_USER_CHANGED_CODE, editedEvent, type Calendar, type Event, type EventWriteRequest } from "@musubi/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "~/api/http";
 import type * as keys from "~/api/query-keys";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
-import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
 import { movedEvent, timeEditOf } from "./event-fields";
 import { getEventStore, stopEventStore, type EventStore } from "./event-store";
 import { isWaiting, useEventStore, useWaitingEvents } from "./use-event-store";
@@ -15,7 +14,6 @@ vi.mock("~/api/query-keys", async (original) => {
   const actual = await original<typeof keys>();
   return { ...actual, getServerOrigin: vi.fn(actual.getServerOrigin) };
 });
-vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: vi.fn(), isSessionOwner: vi.fn() }));
 vi.mock("~/api/resources", () => ({ applyEventScope: vi.fn(), getEvents: vi.fn(), removeEvent: vi.fn(), updateEvent: vi.fn() }));
 
 const USER = "user";
@@ -30,7 +28,6 @@ type Call = { args: unknown[]; reject: (cause: unknown) => void; resolve: (value
 let calls: Call[];
 let client: QueryClient;
 let store: EventStore;
-let signedIn: string;
 
 const pending = (...args: unknown[]) => new Promise<never>((resolve, reject) => {
   calls.push({ args, reject, resolve: resolve as (value: unknown) => void });
@@ -60,9 +57,6 @@ beforeEach(() => {
   seed();
   for (const write of [applyEventScope, removeEvent, updateEvent]) vi.mocked(write).mockReset().mockImplementation(pending);
   vi.mocked(getEvents).mockReset().mockRejectedValue(new TypeError("Failed to fetch"));
-  signedIn = USER;
-  vi.mocked(isSessionOwner).mockReset().mockImplementation((userId) => userId === signedIn);
-  vi.mocked(checkSessionOwner).mockReset().mockImplementation(async (userId) => userId === signedIn);
   store = getEventStore(client, USER);
 });
 afterEach(() => {
@@ -76,7 +70,7 @@ describe("a change of an event", () => {
     expect(seen()[0]!.title).toBe("Planning");
     expect(cached()[0]!.title).toBe("Standup");
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.args[2]).toEqual(expect.any(String));
+    expect(calls[0]!.args[2]).toEqual({ key: expect.any(String), userId: USER });
   });
 
   it("changes places with the saved event without an older frame between", async () => {
@@ -301,21 +295,43 @@ describe("the account a change was made for", () => {
     expect(seen()[0]!.title).toBe("Standup");
   });
 
-  it("does not send when the session is somebody else's by now", async () => {
-    signedIn = "someone-else";
+  it("is named in every way of sending", async () => {
     store.update(rename("Planning"));
+    const attempt = { key: expect.any(String) as string, userId: USER };
+    expect(updateEvent).toHaveBeenLastCalledWith(expect.anything(), undefined, attempt);
+    calls[0]!.resolve({ ...saved, revision: 2, title: "Planning" });
     await settle();
-    expect(calls).toHaveLength(0);
+    store.scope({ ...saved, revision: 2 }, {
+      action: "update", expectedRevision: 2, operationID: "00000000-0000-4000-8000-000000000001", patch: { title: "Daily" }, scope: "series",
+    });
+    expect(applyEventScope).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), undefined, attempt);
+    calls[1]!.resolve({ deleted: [], events: [{ id: "event", revision: 3 }] });
+    await settle();
+    seed([{ ...saved, revision: 3 }]);
+    store.remove({ ...saved, revision: 3 });
+    expect(removeEvent).toHaveBeenLastCalledWith(expect.anything(), undefined, attempt);
   });
 
-  it("asks again before every repeat", async () => {
+  it("is not told that the server refused when the session is somebody else's", async () => {
+    const elsewhere = new EventMutationError("You are signed in to another account.", false, undefined, SESSION_USER_CHANGED_CODE, 412);
     store.update(rename("Planning"));
-    signedIn = "someone-else";
-    vi.mocked(isSessionOwner).mockReturnValue(true);
+    calls[0]!.reject(elsewhere);
+    await settle();
+    calls[1]!.reject(elsewhere);
+    await settle();
+    expect(calls).toHaveLength(2);
+    expect(getEvents).not.toHaveBeenCalled();
+    expect(failed()).toEqual([]);
+    expect(store.getSnapshot().state.ops).toMatchObject([{ state: "unanswered" }]);
+  });
+
+  it("keeps waiting when the session has ended", async () => {
+    store.update(rename("Planning"));
     calls[0]!.reject(new ApiError("Unauthorized", 401));
     await settle();
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(failed()).toEqual([]);
+    expect(seen()[0]!.title).toBe("Planning");
   });
 
   it("does not send a change to another server", async () => {
@@ -326,14 +342,6 @@ describe("the account a change was made for", () => {
     await settle();
     vi.mocked(getServerOrigin).mockReturnValue(actual);
     expect(calls).toHaveLength(2);
-  });
-
-  it("does not send a change whose session ended while it was being checked", async () => {
-    vi.mocked(isSessionOwner).mockReturnValue(false);
-    store.update(rename("Planning"));
-    stopEventStore(client);
-    await settle();
-    expect(calls).toHaveLength(0);
   });
 
   it("tells the next account how many were not saved, and not what they were", () => {
@@ -415,7 +423,7 @@ describe("asking again", () => {
     calls[0]!.reject(new EventMutationError("Google did not confirm the change.", true, undefined, "provider", 409));
     await settle();
     expect(failed()).toEqual([]);
-    expect(calls[1]!.args[2]).toBe(calls[0]!.args[2]);
+    expect(calls[1]!.args[2]).toEqual(calls[0]!.args[2]);
   });
 });
 

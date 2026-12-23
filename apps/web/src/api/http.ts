@@ -4,6 +4,7 @@ import {
   PRODUCT_VERSION,
   EventMutationFailureSchema,
   EventMutationError,
+  SESSION_USER_CHANGED_CODE,
   type EventWriteReason,
 } from "@musubi/types";
 import { notifyAuthExpired } from "~/auth/auth-client";
@@ -116,6 +117,8 @@ function retryAt(response: Response) {
 
 function throwApiError(response: Response, payload: unknown): never {
   const mutation = EventMutationFailureSchema.safeParse(payload);
+  // Another tab signed in somebody else: this one has to read the session again.
+  if (mutation.success && mutation.data.code === SESSION_USER_CHANGED_CODE) notifyAuthExpired();
   if (mutation.success) throw EventMutationError.from(mutation.data, response.status, retryAt(response));
   const correlationId = responseRequestId(response, payload);
   const envelope = ApiErrorEnvelopeSchema.safeParse(payload);
