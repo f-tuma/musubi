@@ -599,6 +599,12 @@ for (const [suite, id] of representatives) {
   });
 }
 
+test("dav-response passes on a bare environment: its driver brings the config the production client reads", async () => {
+  const report = await runBehavior(["--suite", "dav-response"], { env: { PATH: process.env.PATH } });
+  const scenarios = (await realManifest("dav-response")).scenarios;
+  assert.deepEqual([report.passed, report.failed, report.errors], [scenarios.length, 0, 0], JSON.stringify(report.suites[0]?.error));
+});
+
 for (const [suite, id] of [["google-delete", "already-absent"], ["task-delivery", "ack-signal-forwarded"]]) {
   test(`T-C ${suite}: a real child's unknown-scenario error reaches the root as a bounded code without child text`, async () => {
     const expected = await realScenario(suite, id);

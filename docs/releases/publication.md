@@ -40,7 +40,7 @@ The gate finds one unambiguous Quality push run for the exact source and main
 branch. It checks workflow identity/path, execution and head repository, run
 identity/attempt, completion and success. It then reads that run's
 [attempt-specific jobs endpoint](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)
-and requires the exact 21 unique expected job names and IDs. Every job must have
+and requires the exact 22 unique expected job names and IDs. Every job must have
 the same source, run and attempt and a completed successful result. The Android
 job must additionally contain successful native build and shipped DEX steps.
 Every required Quality job and each required native verification step must
