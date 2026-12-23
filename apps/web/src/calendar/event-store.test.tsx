@@ -441,6 +441,17 @@ describe("asking again", () => {
     expect(failed()).toEqual([]);
     expect(calls[1]!.args[2]).toEqual(calls[0]!.args[2]);
   });
+
+  it("ends when the change was saved and the event is no longer there for this person", async () => {
+    store.update(rename("Planning"));
+    calls[0]!.reject(lost);
+    await settle();
+    calls[1]!.reject(new EventMutationError("Saved, but gone.", true, undefined, "event-mutation-no-longer-active", 409));
+    await settle();
+    expect(calls).toHaveLength(2);
+    expect([seen(), failed()]).toEqual([[], []]);
+    expect(store.getSnapshot().news!.message).toBe("Saved, but gone.");
+  });
 });
 
 /** A server without write replay refuses the repeat of a change it saved. */

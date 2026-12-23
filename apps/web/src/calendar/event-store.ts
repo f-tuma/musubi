@@ -286,6 +286,10 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
       }
       if (error.localCommitted) {
         publish({ news: { message: error.message } });
+        if (error.code === "event-mutation-no-longer-active") {
+          const rev = request.baseRev + 1;
+          return { document: { fields: null, rev }, rev, type: "accepted" };
+        }
         // Asking again with the same key returns the saved change.
         return document ? { document, rev: document.rev, type: "accepted" } : { type: "lost" };
       }
