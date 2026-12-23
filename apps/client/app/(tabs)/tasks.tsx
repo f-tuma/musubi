@@ -142,7 +142,7 @@ function TasksTabScreen({ userId }: { userId: string }) {
     <CalendarFilterBar calendars={taskCalendars} activeCals={activeCals} soloCalId={soloCalId} onToggle={toggleCal} onSolo={soloCalendar} />
     <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", paddingHorizontal: spacing[2], backgroundColor: colors.bg1, borderBottomWidth: 1, borderBottomColor: colors.line }}>
       {phases.map(phase => <Tap key={phase.value} accessibilityRole="tab" accessibilityLabel={`${phase.label}, ${counted(filtered.filter(task => task.status === phase.value).length, "task")}`} accessibilityState={{ selected: phaseFilter === phase.value }}
-        onPress={() => setPhaseFilter(phase.value)} scaleTo={1} style={{ flexGrow: 1, minWidth: `${100 / phases.length}%`, minHeight: 52, padding: spacing[2], alignItems: "center", justifyContent: "center", gap: spacing[1], borderBottomWidth: 2, borderBottomColor: phaseFilter === phase.value ? colors.fg3 : "transparent" }}>
+        onPress={() => setPhaseFilter(phase.value)} scaleTo={1} style={{ flexGrow: 1, minWidth: "22%", minHeight: 52, padding: spacing[2], alignItems: "center", justifyContent: "center", gap: spacing[1], borderBottomWidth: 2, borderBottomColor: phaseFilter === phase.value ? colors.fg3 : "transparent" }}>
         <Feather name={phase.icon} size={16} color={phaseFilter === phase.value ? colors.fg : colors.fg3} />
         <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[11], color: phaseFilter === phase.value ? colors.fg : colors.fg3 }}>{phase.label}</Text>
       </Tap>)}
