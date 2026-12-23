@@ -151,7 +151,7 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
         error instanceof EventMutationError &&
         (error.localCommitted || error.current)
       ) {
-        if (!error.current) await cacheCommitted(event);
+        if (!error.current) await keepCommitted(event);
         if (
           error.current &&
           error.current.id !== event.id &&
@@ -356,7 +356,7 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
         error instanceof EventMutationError &&
         (error.localCommitted || error.current)
       ) {
-        if (!error.current) await cacheCommitted(event);
+        if (!error.current) await keepCommitted(event);
         await acceptMutationFailure(error, fence, api);
         throw error;
       }
@@ -445,12 +445,11 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
   },
 }));
 
-/** The server saved this row without sending it back, so the shown one is kept. */
-async function cacheCommitted(event: Event) {
-  if (!useEventsStore.getState().events.includes(event)) return;
-  await cacheUpsertEvents([event]).catch((e) =>
-    console.warn("Event cache write failed:", e),
-  );
+/** The server saved this row without sending it back, so the shown one is kept.
+ * The cache, reminders and the widget take it like any other saved row. */
+async function keepCommitted(event: Event) {
+  const { events, localUpdateEvent } = useEventsStore.getState();
+  if (events.includes(event)) await localUpdateEvent(event);
 }
 
 async function reconcileReceipt(api: ReturnType<typeof useApi>) {

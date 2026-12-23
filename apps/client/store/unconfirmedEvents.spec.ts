@@ -20,6 +20,7 @@ const { eventsTable } = await import("@/db/schema");
 const { db } = await import("@/services/db");
 const { cacheGetAllEvents, cacheReplaceAllEvents } = await import("@/services/eventsCache");
 const { refreshEventData } = await import("@/hooks/useRefreshData");
+const { syncScheduledReminders } = await import("@/services/notifications");
 const { useCalendarsStore } = await import("./useCalendarsStore");
 const { useEventsStore } = await import("./useEventsStore");
 const { confirmedEvents } = await import("./unconfirmedEvents");
@@ -153,6 +154,19 @@ it("keeps a change the server saved without sending it back", async () => {
   for (const request of [edit, create]) await request.refuse(new EventMutationError("Saved locally", true));
   const both = ["Edited", "New"];
   expect([onScreen(), confirmed(), await onDisk()]).toEqual([both, both, both]);
+});
+
+it("tells the widget and the reminders about such a change", async () => {
+  const requests = [write("edit", { ...saved, title: "Edited" }), write("create", created)];
+  const widget = vi.fn();
+  const stop = useEventsStore.subscribe(({ events }) => widget(titles(confirmedEvents(events))));
+  vi.mocked(syncScheduledReminders).mockClear();
+  for (const request of requests) await request.refuse(new EventMutationError("Saved locally", true));
+  stop();
+  expect(widget).toHaveBeenLastCalledWith(["Edited", "New"]);
+  expect(vi.mocked(syncScheduledReminders).mock.calls.map(([, options]) => options)).toEqual([
+    { onlyEventIDs: ["e"] }, { onlyEventIDs: ["n"] },
+  ]);
 });
 
 it("is the same array while nothing is unanswered", () => {
