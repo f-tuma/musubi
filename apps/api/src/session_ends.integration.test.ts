@@ -191,6 +191,18 @@ async function main() {
     await staysOpen(id, after);
     await staysOpen(bystander.id, other);
   });
+  await check("the ping ends a stream whose credential now stands for somebody else", async () => {
+    const [first, second] = [await makeUser(), await makeUser()];
+    for (const { id } of [first, second]) await db.update(t.user).set({ isExternal: true, email: `${id}@federated.invalid` }).where(eq(t.user.id, id));
+    const [moved, next] = [issueMemberToken(), issueMemberToken()];
+    await t.replaceMemberToken(first.id, moved.tokenHash);
+    const before = await stream(moved.raw);
+    await t.replaceMemberToken(first.id, next.tokenHash);
+    await t.replaceMemberToken(second.id, moved.tokenHash);
+    pings.forEach((ping) => ping());
+    await before.end;
+    await staysOpen(second.id, await stream(moved.raw));
+  });
   await check("nobody else's stream was touched", async () => {
     await staysOpen(bystander.id, bystander.streams[0]!);
   });
