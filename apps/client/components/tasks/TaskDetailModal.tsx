@@ -117,9 +117,10 @@ export function TaskDetailModal({ task, calendar, calendars = calendar ? [calend
               </View>)}
             </View>
           ) : null}
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            <Tap disabled={!editable || busy} onPress={() => setPicker("status")} accessibilityLabel={`Task status: ${status}`} style={{ flex: 1, minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3 }}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><TaskStatusIcon status={task.status} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{status}</Text></View></Tap>
-            <Tap disabled={!editable || busy} onPress={() => setPicker("priority")} accessibilityLabel={`Task priority: ${taskPriorityLabel(task.priority)}`} style={{ flex: 1, minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3, flexDirection: "row", alignItems: "center", gap: 8 }}><Feather name="flag" size={15} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{taskPriorityLabel(task.priority)}</Text></Tap>
+          {/* Side by side while the words fit; one below the other when the text is large. */}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            <Tap disabled={!editable || busy} onPress={() => setPicker("status")} accessibilityLabel={`Task status: ${status}`} style={{ flexGrow: 1, minWidth: "45%", maxWidth: "100%", minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3 }}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><TaskStatusIcon status={task.status} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{status}</Text></View></Tap>
+            <Tap disabled={!editable || busy} onPress={() => setPicker("priority")} accessibilityLabel={`Task priority: ${taskPriorityLabel(task.priority)}`} style={{ flexGrow: 1, minWidth: "45%", maxWidth: "100%", minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3, flexDirection: "row", alignItems: "center", gap: 8 }}><Feather name="flag" size={15} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{taskPriorityLabel(task.priority)}</Text></Tap>
           </View>
           {busy ? <ActivityIndicator color={colors.fg3} /> : null}
           {task.description ? <View style={{ gap: 8 }}>
