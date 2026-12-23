@@ -40,4 +40,4 @@ export * from "./outlook-move";
 export * from "./provider-access";
 export * from "./sign-ins-ended";
 export { scrubBreadcrumb, scrubTelemetry, scrubTelemetryString, TELEMETRY_DATA_COLLECTION } from "./telemetry";
-export { isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, withoutUndefinedParts } from "./recurrence-rule";
+export { isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, unreadTaskDates, withoutUndefinedParts } from "./recurrence-rule";

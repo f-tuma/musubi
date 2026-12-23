@@ -718,7 +718,7 @@ async function main() {
     const migration = readFileSync(new URL("../../../../packages/db/drizzle/0091_caldav_task_dates_reread.sql", import.meta.url), "utf8");
     const rolledBack = new Error("roll back");
     await assert.rejects(() => db.transaction(async tx => {
-      const cursors = async () => (await tx.select().from(externalCalendars).where(inArray(externalCalendars.calendarID, [reset.calendarID, google.calendarID, eventsOnly.calendarID])))
+      const cursors = async () => (await tx.select().from(externalCalendars).where(inArray(externalCalendars.calendarID, [reset.calendarID, google.calendarID, eventsOnly.calendarID])).orderBy(asc(externalCalendars.calendarID)))
         .map(row => [row.calendarID, row.cursor, row.checkpointRevision]);
       const before = await cursors();
       await tx.execute(sql.raw(migration));

@@ -3,7 +3,7 @@ import { deliverEventOutbox } from "./event_delivery";
 import { deliverTaskOutbox as executeTaskOutbox } from "./task_delivery";
 import { diffTaskProjection, jsonTaskProjection, ProviderTaskWriteError } from "./task_write";
 import { randomUUID } from "node:crypto";
-import { SYNC_PROFILE_V1, SyncCoverageSchema, hasKnownEventTime, EventWriteError, type Event, type Task } from "@musubi/types";
+import { SYNC_PROFILE_V1, SyncCoverageSchema, hasKnownEventTime, EventWriteError, unreadTaskDates, type Event, type Task } from "@musubi/types";
 import { config, logger } from "@musubi/config";
 import {
   type SyncReadWorkExecution,
@@ -49,7 +49,6 @@ import {
   discardRefusedTaskChange,
   TaskDiscardError,
   TaskSourceChangedError,
-  unreadTaskDates,
 } from "@musubi/db";
 import { notifyCalendarMembers } from "../handlers/stream";
 import type {
@@ -138,7 +137,7 @@ export async function prepareTaskWrites(task: Task, actions: readonly { calendar
       if (action !== "delete" || external) {
         const checked = await withDeliveryDeadline(signal => adapter.assertTaskWrite!(source.userID, source.accountID, source.externalCalendarID, { task, action: action === "update" && !external ? "create" : action, external: external ?? undefined, projection, secondary, signal }));
         legacyRecurrence = checked?.legacyRecurrence === true;
-        if (checked?.read && external && source.provider === "caldav" && unreadTaskDates(baseline, checked.read.projection)) heal = { read: checked.read, externalTaskId: external.externalTaskId };
+        if (checked?.read && external && !secondary && source.provider === "caldav" && unreadTaskDates(baseline, checked.read.projection)) heal = { read: checked.read, externalTaskId: external.externalTaskId };
       }
     } catch (error) {
       if (options.refuseRecurrence && action !== "delete" && !secondaryOf(task, calendarID) && error instanceof ProviderTaskWriteError && error.code === "task-recurrence-projection-unsupported")

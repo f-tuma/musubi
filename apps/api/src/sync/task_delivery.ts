@@ -1,7 +1,7 @@
 import { withDeliveryBudgetScope, providerDeferral } from "./provider_budget";
 import { currentSyncWorkParking } from "./work_coordinator";
 import * as budgetPersistence from "@musubi/db";
-import { TaskSchema } from "@musubi/types";
+import { TaskSchema, unreadTaskDates } from "@musubi/types";
 import { claimTaskOutbox, decodeTaskOutboxOperation, assertPinnedOutboxSource, getTaskOutbox, getTaskOutboxPredecessorEvidence, renewTaskOutboxLease, assertTaskOutboxDeliverySource, setTaskOutboxProjection, finishTaskOutbox, acceptTaskOutboxDelivery, TaskOutboxPredecessorError, type TaskOutboxRow } from "@musubi/db";
 import type { CalendarAdapter } from "./adapter";
 import { deliveryNextAttemptAt, validateDeliveryAttemptOptions, type DeliveryAttemptOptions } from "./delivery_policy";
@@ -66,6 +66,21 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
   // provider-package portability or proof of To Do conditionality.
   let adapter: CalendarAdapter | null = null;
   const native = () => adapter!;
+  // Dates a CalDAV task holds that the stored state of an old import never
+  // read (`unreadTaskDates`): not known when the change was made, so a read
+  // differing only in them is no conflict, and a change that leaves the
+  // repetition alone keeps them. The read is otherwise compared and the
+  // write sent against its etag as always. `datesSeen` holds the dates once
+  // a read had them.
+  let unknownDates: { baseline: unknown; target: unknown } | null = null, datesSeen: string | null = null;
+  const readTask = async (ref: Parameters<NonNullable<CalendarAdapter["readTask"]>>[3], signal: AbortSignal) => {
+    const read = await native().readTask!(row.userID, row.accountID, row.externalCalendarID, ref, signal);
+    const dates = read?.projection.recurrence;
+    if (!read || !unknownDates || typeof dates !== "string" || dates === (unknownDates.target as { recurrence?: unknown }).recurrence
+      || !unreadTaskDates(unknownDates.baseline as Record<string, unknown> | null, read.projection)) return read;
+    datesSeen = dates;
+    return { ...read, projection: { ...read.projection, recurrence: null } };
+  };
   const classifyError = (error: unknown) => error instanceof TaskOutboxPredecessorError
     ? new ProviderTaskWriteError("task-provider-conflict") : error instanceof ProviderTaskWriteError ? error : error instanceof ProviderEventWriteError
       ? new ProviderTaskWriteError("task-write-failed", error.outcome, error.providerStatus, error.retryAfterMs) : undefined;
@@ -132,6 +147,8 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
         representation: pinned ? "pinned-v1" : "retained-v0" });
       // The original envelope/NULL address stays unchanged. Only deterministic
       // DAV task UUID resources or a fully returned response address recover CREATE.
+      if (row.provider === "caldav") unknownDates = { target,
+        baseline: saved?.baseline ?? (row.predecessorID ? predecessor.projectionBaseline ?? row.payload.projectionBaseline : row.payload.projectionBaseline) ?? null };
       const recoveryRef = row.resultRef ?? (row.provider === "caldav" ? {
         externalTaskId: `${row.externalCalendarID.replace(/\/?$/, "/")}${task.id}.ics`, icalUid: task.id,
       } : undefined);
@@ -151,11 +168,11 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     classifyError,
     finish,
   }, {
-    read: (ref, signal) => native().readTask!(row.userID, row.accountID, row.externalCalendarID, ref, signal),
+    read: readTask,
     preflight: async (request, signal) => { await native().assertTaskWrite!(row.userID, row.accountID, row.externalCalendarID, { ...request, signal, nativePlan }); },
     create: (task, mark, signal) => native().pushTaskCreate!(row.userID, row.accountID, row.externalCalendarID, task, mark, signal, nativePlan),
     update: (task, ref, patch, mark, signal) => native().pushTaskUpdate!(row.userID, row.accountID, row.externalCalendarID,
-      ref.externalTaskId, task, { ...ref, beforeMutation: mark }, patch, signal, nativePlan),
+      ref.externalTaskId, datesSeen !== null && !("recurrence" in patch) ? { ...task, recurrence: datesSeen } : task, { ...ref, beforeMutation: mark }, patch, signal, nativePlan),
     delete: (ref, mark, signal) => native().pushTaskDelete!(row.userID, row.accountID, row.externalCalendarID,
       ref.externalTaskId, { ...ref, beforeMutation: mark }, signal),
   }, options));
