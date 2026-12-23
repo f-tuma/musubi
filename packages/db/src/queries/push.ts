@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, not, notExists } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, not, notExists } from "drizzle-orm";
 import { db, dispatchCursors, pushSubscriptions, session, user } from "..";
 import { awaitsConversion } from "./federation";
 
@@ -15,10 +15,6 @@ export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
  * The endpoint moves to whoever last proved they hold it — a shared computer
  * where a second person signs in and subscribes should push to them, not go on
  * announcing the first person's meetings.
- *
- * False, and nothing stored, when the session has ended meanwhile. The locks
- * make its end wait for this row, so whoever ends it also finds the row. The
- * user goes first, as everywhere else that locks both.
  */
 export async function savePushSubscription(input: {
   auth: string;
@@ -28,46 +24,49 @@ export async function savePushSubscription(input: {
   sessionID: string | null;
   userID: string;
 }) {
-  return db.transaction(async (tx) => {
-    if (input.sessionID) {
-      await tx.select({ id: user.id }).from(user).where(eq(user.id, input.userID)).for("key share");
-      const [current] = await tx.select({ id: session.id }).from(session)
-        .where(and(eq(session.id, input.sessionID), eq(session.userId, input.userID))).for("key share");
-      if (!current) return false;
-    }
-    await tx
-      .insert(pushSubscriptions)
-      .values(input)
-      .onConflictDoUpdate({
-        target: pushSubscriptions.endpoint,
-        set: {
-          auth: input.auth,
-          lastSeenAt: new Date(),
-          p256dh: input.p256dh,
-          sessionID: input.sessionID,
-          userID: input.userID,
-        },
-      });
-    return true;
-  });
-}
-
-/** What a session registered, once it was ended on purpose. */
-export async function deletePushSubscriptionsOfSession(userID: string, sessionID: string) {
-  await db.delete(pushSubscriptions)
-    .where(and(eq(pushSubscriptions.userID, userID), eq(pushSubscriptions.sessionID, sessionID)));
+  await db
+    .insert(pushSubscriptions)
+    .values(input)
+    .onConflictDoUpdate({
+      target: pushSubscriptions.endpoint,
+      set: {
+        auth: input.auth,
+        lastSeenAt: new Date(),
+        p256dh: input.p256dh,
+        sessionID: input.sessionID,
+        userID: input.userID,
+      },
+    });
 }
 
 /**
- * Everything of the user that no valid session stands behind: what ended or
- * expired sessions registered, and the rows that name no session.
+ * What sessions that were ended on purpose had registered: they are gone while
+ * the subscription still names them. That is part of ending the session, so it
+ * holds after any failure or restart. Goes before every dispatch.
+ */
+export async function deletePushSubscriptionsOfEndedSessions() {
+  await db.delete(pushSubscriptions).where(and(
+    isNotNull(pushSubscriptions.sessionID),
+    notExists(db.select({ id: session.id }).from(session).where(eq(session.id, pushSubscriptions.sessionID))),
+  ));
+}
+
+/**
+ * Everything of the user that no valid session stands behind, including what
+ * expired sessions left. Goes before a change that ends every other session, so
+ * that a failure here stops the change instead of leaving them behind.
  */
 export async function deletePushSubscriptionsWithoutSession(userID: string) {
   await db.delete(pushSubscriptions).where(and(
     eq(pushSubscriptions.userID, userID),
     notExists(db.select({ id: session.id }).from(session).where(and(
-      eq(session.id, pushSubscriptions.sessionID), eq(session.userId, userID), gt(session.expiresAt, new Date())))),
+      eq(session.id, pushSubscriptions.sessionID), gt(session.expiresAt, new Date())))),
   ));
+}
+
+/** Goes before an expired session is deleted: its reminders go on without it. */
+export async function keepPushSubscriptionsOfExpiredSession(sessionID: string) {
+  await db.update(pushSubscriptions).set({ sessionID: null }).where(eq(pushSubscriptions.sessionID, sessionID));
 }
 
 /** Unsubscribe. Scoped to the caller so one account cannot drop another's. */

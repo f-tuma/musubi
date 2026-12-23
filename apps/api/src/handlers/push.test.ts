@@ -43,7 +43,7 @@ async function run() {
   {
     const saved: unknown[] = [];
     const handlers = createPushHandlers({
-      save: async (input) => { saved.push(input); return true; },
+      save: async (input) => void saved.push(input),
     });
 
     const { ended, response, statusCode } = recorder();
@@ -64,16 +64,7 @@ async function run() {
   }
 
   {
-    const handlers = createPushHandlers({ save: async () => false });
-    await assert.rejects(
-      handlers.subscribe(request({ endpoint: ENDPOINT, keys: KEYS }), recorder().response),
-      /Unauthorized/,
-      "a session that ended meanwhile registered its browser",
-    );
-  }
-
-  {
-    const handlers = createPushHandlers({ save: async () => true });
+    const handlers = createPushHandlers({ save: async () => undefined });
     const rejected = [
       { body: {}, why: "nothing at all" },
       { body: { endpoint: ENDPOINT }, why: "no keys" },

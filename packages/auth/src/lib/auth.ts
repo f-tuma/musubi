@@ -4,7 +4,7 @@ import { refreshAccessToken } from "better-auth/oauth2";
 import { bearer, emailOTP } from "better-auth/plugins";
 import { expo } from "@better-auth/expo";
 import { accountDeletionObserver } from "./provider-access-observer";
-import { sessionDeleted } from "./session-end-observer";
+import { sessionEndObserver } from "./session-end-observer";
 import { calendarAwareAdapter } from "./calendar-aware-adapter";
 import {
   createCalendar,
@@ -33,7 +33,7 @@ import {
   finishRequest,
   guardAccounts,
   guardNewSession,
-  guardRemoval,
+  guardSessionRemoval,
   guardUserUpdate,
   noteProviderAccount,
   noteRequestStart,
@@ -69,7 +69,7 @@ export function appleRevocationClient() {
 }
 
 export { observeAddressProof } from "./address-proof-observer";
-export { observeSessionEnd, type SessionEnd } from "./session-end-observer";
+export { observeSessionEnd } from "./session-end-observer";
 export { observeAccountDeletion, type AccountDeletionObserver, type RemovedProviderAccount } from "./provider-access-observer";
 
 function refuseFederatedAddress(email: string) {
@@ -409,7 +409,7 @@ export const auth = betterAuth({
       },
     },
     session: {
-      delete: { before: guardRemoval, after: sessionDeleted },
+      delete: { before: guardSessionRemoval, after: async ({ userId }) => sessionEndObserver()?.(userId) },
       create: {
         // Shadow users stand in for accounts on another server and authenticate
         // with member tokens only. Their own address cannot receive mail, so no

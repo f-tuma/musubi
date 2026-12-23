@@ -3,7 +3,7 @@ import {
   listPushSubscriptions,
   savePushSubscription,
 } from "@musubi/db";
-import { BadRequestError, UnauthorizedError } from "@musubi/types";
+import { BadRequestError } from "@musubi/types";
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -64,14 +64,13 @@ export function createPushHandlers(
         );
       }
 
-      const saved = await save({
+      await save({
         auth: parsed.data.keys.auth,
         endpoint: parsed.data.endpoint,
         p256dh: parsed.data.keys.p256dh,
         sessionID: req.sessionID ?? null,
         userID: req.user!.id,
       });
-      if (!saved) throw new UnauthorizedError("Unauthorized");
 
       res.status(204).end();
     },

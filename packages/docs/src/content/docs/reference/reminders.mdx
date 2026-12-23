@@ -103,7 +103,8 @@ revoked, storage cleared, browser reinstalled) and the subscription is deleted.
 That is counted as `gone`, not `failed`: it is the system working.
 
 The subscription also belongs to the session that registered it. Signing out,
-here or from another device, deletes it. Signing out everywhere or on the other
+here or from another device, ends it: the dispatcher deletes every subscription
+whose session is gone before it sends anything. Signing out everywhere or on the other
 devices, a new password and the proof of an address also delete every
 subscription without a valid session. A session that only expires keeps its
 reminders until the person signs out. A browser that is still signed in
