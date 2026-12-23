@@ -51,11 +51,12 @@ Google verification should only be submitted when the review build, public websi
 - [x] Musubi can create, update, and delete events.
 - [x] Users can disconnect a connected calendar account.
 - [x] Users can delete their Musubi account in the application.
+- [x] Deleting an account revokes its Google grants after the data is deleted.
 - [x] Musubi can create a Google calendar resource.
 - [x] Musubi can update Google calendar properties (name and color only — not description or time zone).
 - [x] Musubi can delete an owned secondary Google calendar.
 - [x] Musubi can modify a supported `calendarList` setting (per-user calendar color).
-- [x] The normal disconnect flow revokes the Google token before deleting local credentials.
+- [x] The normal disconnect flow removes local credentials and then revokes the Google token.
 - [x] Google OAuth refresh tokens have verified encryption at rest appropriate for long-lived credentials.
 
 ## Submission gate
@@ -120,7 +121,7 @@ Do not mention ACL management as an implemented feature until all relevant contr
 
 - [x] Access and refresh tokens are never written to logs or returned in error responses.
 - [x] Long-lived Google credentials are encrypted at rest using a documented, production-appropriate mechanism.
-- [x] Disconnect attempts Google token revocation and always removes local credentials afterward.
+- [x] Disconnect always removes local credentials and then attempts Google token revocation.
 - [x] Every server-side Google operation verifies ownership of the Musubi user, connected account, and calendar mapping. (`assertCan` role gate + `pushExternal` checks `link.userID === userID` and operates only on that mapping's accountID/externalCalendarID.)
 - [~] Re-audit destructive confirmations in the review build. Do not reuse the
   removed CalendarSettingsModal evidence; current web account disconnect does
@@ -216,7 +217,7 @@ build. This file does not record a submitted or approved verification request.
 | E-04 | Google calendar property update | Partial — name + color only | `adapter.updateCalendar`; no description/time zone |
 | E-05 | Google calendar deletion | Implemented (verify in review build) | `adapter.deleteCalendar` (handlers/calendars.ts) |
 | E-06 | Calendar-list write operation | Implemented (verify in review build) | Per-user color via `patchCalendarColor` |
-| E-07 | Token revocation during disconnect | Done | Per-account revoke before local cleanup (handlers/connections.ts) |
+| E-07 | Token revocation during disconnect and on account deletion | Done | `apps/api/src/provider_access.ts`: one revoke per Google account after local cleanup; a grant another user on the server still uses is kept |
 | E-08 | Encryption of long-lived Google credentials | Done | Better Auth `encryptOAuthTokens`; key outside DB; decrypt at sync boundary |
 | E-09 | Homepage, Privacy Policy, and Terms alignment | In progress | Public Musubi website |
 | E-10 | Google Play listing alignment | In progress | Production store listing |

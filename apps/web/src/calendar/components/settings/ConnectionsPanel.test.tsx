@@ -6,11 +6,11 @@ import { TooltipProvider } from "~/components/ui/tooltip";
 import type * as Connections from "~/calendar/connections";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 
-const { linkSocial, refreshConnectedCalendars } = vi.hoisted(() => ({ linkSocial: vi.fn(), refreshConnectedCalendars: vi.fn() }));
+const { disconnectAccount, linkSocial, refreshConnectedCalendars } = vi.hoisted(() => ({ disconnectAccount: vi.fn(), linkSocial: vi.fn(), refreshConnectedCalendars: vi.fn() }));
 vi.mock("~/auth/auth-client", () => ({ authClient: { linkSocial } }));
 vi.mock("~/calendar/connections", async (original) => ({
   ...await original<typeof Connections>(),
-  useConnections: () => ({ refreshConnectedCalendars, refreshing: false, capabilities: { data: { syncProviders: ["google", "microsoft"] } } }),
+  useConnections: () => ({ disconnectAccount, refreshConnectedCalendars, refreshing: false, capabilities: { data: { syncProviders: ["google", "microsoft"] } } }),
 }));
 vi.mock("~/calendar/federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: { servers: [] } }) }));
 beforeEach(() => { linkSocial.mockReset().mockResolvedValue({}); refreshConnectedCalendars.mockReset().mockResolvedValue(undefined); window.sessionStorage.clear(); });
@@ -53,4 +53,24 @@ it("refresh remains reachable without event mirrors and reports a failed discove
   refreshConnectedCalendars.mockResolvedValue(undefined);
   fireEvent.click(refresh);
   await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Connected calendars refreshed."));
+});
+
+it.each([
+  [{ providers: [{ provider: "google", outcome: "failed" }] }, "Musubi still has access at Google", ["https://myaccount.google.com/permissions"]],
+  [{ providers: [{ provider: "google", outcome: "shared" }] }, "Musubi still has access at Google", ["https://myaccount.google.com/permissions"]],
+  [{ providers: [{ provider: "google", outcome: "withdrawn" }] }, undefined, []],
+  [{ providers: [{ provider: "google", outcome: "reconnected" }] }, undefined, []],
+  // An older server answers with plain text.
+  ["OK", undefined, []],
+] as const)("a disconnect says when the access stayed at the provider: %j", async (answer, status, hrefs) => {
+  disconnectAccount.mockReset().mockResolvedValue(answer);
+  const onNotice = vi.fn();
+  const calendar = { id: "work", name: "Work", color: "#7A8BA3", creatorID: "owner", role: "owner", members: [], accountId: "account-1", accountLabel: "me@example.test", provider: "google" };
+  mount(<ConnectionsPanel calendars={[calendar] as never} onNotice={onNotice} userId="owner" />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect me@example.test" }));
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("me@example.test disconnected."));
+  expect(disconnectAccount).toHaveBeenCalledWith({ accountId: "account-1", provider: "google" });
+  const row = screen.queryByText(/Musubi still has access/);
+  expect(row?.textContent).toBe(status);
+  expect(screen.queryAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(hrefs);
 });

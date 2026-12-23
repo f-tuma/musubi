@@ -13,14 +13,16 @@ permissions:
 # Jobs are split by the question they answer, not by how fast they are. A red
 # tick that says "Old client compatibility" names the problem; one that says
 # "verify" means reading a log to find out what broke.
+#
+# The commands live in scripts/ci/steps.sh, which a local run (scripts/ci.sh)
+# uses too. scripts/ci/plan.test.mjs fails when this file and the local plan
+# stop agreeing on the jobs and their steps.
 
 jobs:
   android-system-bars:
     name: Android system bars
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      EXPO_NO_DOTENV: "1"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996
@@ -28,16 +30,11 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: scripts/ci.sh step install
       - name: Verify artifact scanner and native cutout compatibility
-        run: |
-          python3 -m unittest discover -s scripts -p test_android_system_bars.py
-          python3 -m unittest discover -s scripts -p test_android_ci_report.py
-          python3 -m unittest discover -s scripts -p test_android_ci_workflow_metadata.py
-          python3 -m unittest discover -s scripts -p test_android_ci_toolchain.py
-          python3 -m unittest discover -s scripts -p test_android_ci_toolchain_observer.py
+        run: scripts/ci.sh step android-scanner
       - name: Generate Android project
-        run: pnpm --filter @musubi/client exec expo prebuild --platform android --no-install
+        run: scripts/ci.sh step android-prebuild
       # Hash only public source/native configuration after prebuild. Do not hash
       # .env, signing files, local.properties, or the whole generated directory.
       - name: Prepare Gradle cache key and timing evidence
@@ -85,24 +82,10 @@ jobs:
         run: date +%s%3N > "$RUNNER_TEMP/android-ci/restore.end"
       - name: Build native APK and AAB with system bar verification
         id: android-build
-        shell: bash
-        working-directory: apps/client/android
-        env:
-          MUSUBI_ANDROID_TOOLCHAIN_INPUT: ${{ runner.temp }}/android-toolchain-input.json
-        # Exercise device and emulator ABIs within the runner's memory budget.
-        # Store builds retain the full production ABI set.
-        run: |
-          date +%s%3N > "$RUNNER_TEMP/android-ci/build.start"
-          trap 'date +%s%3N > "$RUNNER_TEMP/android-ci/build.end"' EXIT
-          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:assembleRelease :app:bundleRelease \
-            -PreactNativeArchitectures=arm64-v8a,x86_64 --max-workers=2 --no-daemon --console=plain \
-            --build-cache --profile --init-script "$GITHUB_WORKSPACE/scripts/android-ci-toolchain.init.gradle" \
-            2>&1 | tee "$RUNNER_TEMP/android-ci/gradle.log"
+        run: scripts/ci.sh step android-build
       - name: Verify shipped DEX
         id: android-dex
-        run: |
-          python3 scripts/verify-android-system-bars.py apps/client/android/app/build/outputs/apk/release/app-release.apk --dexdump "$ANDROID_HOME/build-tools/36.0.0/dexdump"
-          python3 scripts/verify-android-system-bars.py apps/client/android/app/build/outputs/bundle/release/app-release.aab --dexdump "$ANDROID_HOME/build-tools/36.0.0/dexdump"
+        run: scripts/ci.sh step android-dex
       # PRs only restore. GitHub also isolates PR merge-ref caches from main.
       # A successful trusted main build may seed the next immutable entry only
       # after both real APK/AAB DEX scans have passed. Publication verifies the
@@ -189,34 +172,14 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - run: scripts/ci.sh step install
 
-      # Three checks, one question: can a phone build that shipped months ago
-      # still talk to this server? It cannot be patched — there is no OTA
-      # channel — so a break here is permanent for everyone who has not updated.
-      #
-      # They run inside `pnpm check` too. Duplicated here on purpose: they take
-      # seconds, and a job with this name turns "something is red" into "you
-      # broke the released app" without anyone opening a log.
-
-      # The shape of every document that crosses the wire, against the shape
-      # promised in packages/types/contracts/wire.json.
       - name: Wire contract
-        run: pnpm --filter @musubi/types test
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/musubi
-          ENVIRONMENT: test
-          BETTER_AUTH_URL: http://localhost:7531
-
-      # The addresses those documents travel to. A renamed route is invisible to
-      # every schema check and to the type system, and is a 404 on every phone.
+        run: scripts/ci.sh step compat-wire
       - name: Route contract
-        run: node scripts/check-routes.mjs
-
-      # And the live-update frames. `type` is a bare string on both ends, so a
-      # rename compiles, deploys, and silently stops the calendar updating.
+        run: scripts/ci.sh step compat-routes
       - name: Realtime frame contract
-        run: node scripts/check-realtime.mjs
+        run: scripts/ci.sh step compat-realtime
 
   observability:
     name: Observability
@@ -231,50 +194,16 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - run: scripts/ci.sh step install
 
-      # Observability fails quietly by nature: a dashboard whose metric was
-      # renamed draws an empty graph that looks like a healthy system, and an
-      # alert whose metric was renamed simply never fires. Both are discovered
-      # during the incident they existed to catch.
-
-      # Every series ops/grafana and ops/prometheus read still exists, and the
-      # HTTP labels stay bounded and free of tokens.
       - name: Metrics read by dashboards and alerts still exist
-        run: pnpm --filter @musubi/api exec tsx src/metrics.test.ts
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/musubi
-          ENVIRONMENT: test
-          BETTER_AUTH_URL: http://localhost:7531
-
-      # Structured logs are the other half. Redaction is the property that makes
-      # `logger.error("failed", { error })` safe to write without inspecting
-      # what the object carries.
+        run: scripts/ci.sh step metrics
       - name: Logs stay parseable and redact credentials
-        run: pnpm --filter @musubi/config exec tsx src/logger.test.ts
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/musubi
-          ENVIRONMENT: test
-          BETTER_AUTH_URL: http://localhost:7531
-
-      # A rule Prometheus refuses to load pages nobody, and the only place that
-      # would surface is the reload log on a server nobody is reading either.
-      #
-      # `--entrypoint`: the image runs the prometheus binary by default, which
-      # takes `promtool` as an argument it does not recognise.
+        run: scripts/ci.sh step logs
       - name: Alert rules load
-        run: >-
-          docker run --rm -v "$PWD/ops/prometheus:/rules:ro"
-          --entrypoint /bin/promtool
-          prom/prometheus:v3.7.3
-          check rules /rules/musubi-alerts.yml
-
+        run: scripts/ci.sh step alert-rules
       - name: Prometheus configuration loads
-        run: >-
-          docker run --rm -v "$PWD/ops/prometheus:/etc/prometheus:ro"
-          --entrypoint /bin/promtool
-          prom/prometheus:v3.7.3
-          check config /etc/prometheus/prometheus.yml
+        run: scripts/ci.sh step prometheus-config
 
   verify:
     name: Typecheck, test, lint, docs, and migrations
@@ -289,29 +218,11 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - run: scripts/ci.sh step install
 
-      # @musubi/config reads the root .env at import time, which CI does not
-      # have; any package test that imports it needs these three from the
-      # environment instead.
-      - run: pnpm check
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/musubi
-          ENVIRONMENT: test
-          BETTER_AUTH_URL: http://localhost:7531
-
+      - run: scripts/ci.sh step check
       - name: Verify generated migrations are committed
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/musubi
-          ENVIRONMENT: test
-          BETTER_AUTH_URL: http://localhost:7531
-        run: |
-          pnpm db:generate
-          if [ -n "$(git status --porcelain -- packages/db/drizzle)" ]; then
-            git status --short -- packages/db/drizzle
-            echo "::error::Schema and committed Drizzle migrations differ"
-            exit 1
-          fi
+        run: scripts/ci.sh step migrations-committed
 
   integration:
     name: Database integration (${{ matrix.shard }}/4)
@@ -344,22 +255,6 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
-    env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/musubi
-      ENVIRONMENT: test
-      BETTER_AUTH_URL: http://localhost:7531
-      # A throwaway key for the CalDAV password encryption the federation
-      # gateway suite exercises. Never a real one — this database is deleted
-      # with the runner.
-      #
-      # Quoted, and not all zeroes, because YAML reads a bare run of digits as a
-      # number: `0000…0` reaches the process as the string "0" and the 64-hex
-      # check refuses it.
-      CALDAV_ENC_KEY: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-      # The gateway suite stands up a fake peer on 127.0.0.1, which the SSRF
-      # guard refuses by default. Opting in is what the guard is designed for.
-      FEDERATION_ALLOW_PRIVATE_HOSTS: "true"
-
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -370,33 +265,18 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - run: scripts/ci.sh step install
 
-      # Applying every committed migration to an empty database is itself the
-      # check the release notes ask for: it is the only place the whole chain
-      # runs forward from nothing.
       - name: Apply migrations to an empty database
-        run: pnpm db:migrate
+        run: scripts/ci.sh step db-migrate
 
-      # Each matrix job owns its Postgres; suites stay sequential within it.
-      # Expand test:db so new integration suites are included automatically.
-      - run: node --test scripts/ci-shards.test.mjs
-      - run: node scripts/ci-shards.mjs db ${{ matrix.shard }}/4
-        env:
-          CI_SHARD_OUTPUT_DIR: ${{ runner.temp }}/ci-db
+      # Each matrix job owns its Postgres.
+      - run: scripts/ci.sh step shard-planner
+      - run: scripts/ci.sh step db-shard ${{ matrix.shard }}/4
 
       - name: Frozen standalone candidate and installed conformance
         if: matrix.shard == 1
-        env:
-          REFERENCE_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-          REFERENCE_CREDENTIAL_KEY: "6666666666666666666666666666666666666666666666666666666666666666"
-        run: |
-          candidate_dir="$RUNNER_TEMP/sync-alpha"
-          node scripts/package-sync-alpha.mjs --ref "$GITHUB_SHA" --output "$candidate_dir"
-          node "$candidate_dir/candidate/scripts/verify-sync-alpha.mjs" --candidate "$candidate_dir/candidate" --mode deterministic --report "$RUNNER_TEMP/sync-alpha-deterministic.json"
-          node "$candidate_dir/candidate/scripts/verify-sync-alpha.mjs" --candidate "$candidate_dir/candidate" --mode reference-db --report "$RUNNER_TEMP/sync-alpha-reference-db.json"
-          node scripts/sync-conformance.mjs --mode host-compat --json --report "$RUNNER_TEMP/sync-alpha-host-compat.json"
-          pnpm test:sync-alpha:cleanup-db
+        run: scripts/ci.sh step conformance
 
       # Receipts only: the private candidate archive is not published by CI.
       - name: Standalone conformance evidence
@@ -437,30 +317,15 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
-
-      # Balance individual tests using recorded durations, rather than adjacent
-      # quarters of the large Month suite. New tests receive a default weight.
-      - name: Prepare Playwright system package sources
-        # Playwright downloads its own pinned Chromium. Runner-provided Chrome
-        # feeds can have inconsistent indexes and are not OS dependency sources.
-        # Keep signed Ubuntu packages; avoid the observed stalled Azure route
-        # and bound acquisition retries on this disposable runner.
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/google-chrome*.list \
-            /etc/apt/sources.list.d/google-chrome*.sources
-          sudo "$(command -v node)" scripts/prepare-playwright-apt.mjs
+      - run: scripts/ci.sh step install
 
       - name: Install Playwright system dependencies
-        run: >-
-          pnpm --filter @musubi/web exec playwright install-deps chromium
+        run: scripts/ci.sh step browser-system
       - name: Install pinned Playwright Chromium
-        run: pnpm --filter @musubi/web exec playwright install chromium
+        run: scripts/ci.sh step browser
 
-      - run: node --test scripts/ci-shards.test.mjs
-      - run: node scripts/ci-shards.mjs web ${{ matrix.shard }}/4
-        env:
-          CI_SHARD_OUTPUT_DIR: ${{ runner.temp }}/ci-web
+      - run: scripts/ci.sh step shard-planner
+      - run: scripts/ci.sh step web-shard ${{ matrix.shard }}/4
 
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -477,6 +342,49 @@ jobs:
           path: apps/web/test-results
           retention-days: 7
 
+  radicale:
+    name: Task round trip through Radicale
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: musubi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d musubi"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: scripts/ci.sh step install
+      - name: Install Playwright system dependencies
+        run: scripts/ci.sh step browser-system
+      - name: Install pinned Playwright Chromium
+        run: scripts/ci.sh step browser
+      - name: Start Radicale
+        run: scripts/ci.sh step radicale-start
+      - name: Wait for Radicale to report healthy
+        run: scripts/ci.sh step radicale-healthy
+      - name: Edit a task through the app, the API and CalDAV
+        run: scripts/ci.sh step radicale-round-trip
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: playwright-radicale-report
+          path: apps/web/test-results
+          retention-days: 7
+
   storybook:
     name: Component interaction and accessibility
     runs-on: ubuntu-latest
@@ -490,29 +398,13 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
-
-      - name: Prepare Playwright system package sources
-        # Keep OS package signatures/checksums and all browser tests unchanged.
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/google-chrome*.list \
-            /etc/apt/sources.list.d/google-chrome*.sources
-          sudo "$(command -v node)" scripts/prepare-playwright-apt.mjs
+      - run: scripts/ci.sh step install
 
       - name: Install Playwright system dependencies
-        run: >-
-          pnpm --filter @musubi/web exec playwright install-deps chromium
+        run: scripts/ci.sh step browser-system
       - name: Install pinned Playwright Chromium
-        run: pnpm --filter @musubi/web exec playwright install chromium
-
-      # Every story rendered in a real browser, with its play function run and
-      # the a11y addon asserting against it. CLAUDE.md requires keyboard
-      # behaviour, focus return, accessible names and contrast to survive every
-      # change; this is the only place that is checked automatically.
-      #
-      # The runner exits 0 when it cannot launch a browser, so the step above is
-      # what makes this job mean anything.
-      - run: pnpm storybook:web:test
+        run: scripts/ci.sh step browser
+      - run: scripts/ci.sh step storybook
 
   bundle:
     name: Client bundle secret scan
@@ -527,12 +419,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - run: scripts/ci.sh step install
 
-      # Builds the client with canaries in server-only variables and fails if
-      # any reaches a file the browser can fetch. Its own job because it
-      # needs a production build, which `pnpm check` deliberately does not do.
-      - run: node scripts/scan-client-bundle.mjs
+      - run: scripts/ci.sh step bundle-scan
 
   docker:
     name: Build ${{ matrix.name }} image
@@ -598,16 +487,11 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Prepare Playwright system package sources
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/google-chrome*.list \
-            /etc/apt/sources.list.d/google-chrome*.sources
-          sudo "$(command -v node)" scripts/prepare-playwright-apt.mjs
+      - run: scripts/ci.sh step install
       - name: Install Playwright system dependencies
-        run: pnpm --filter @musubi/web exec playwright install-deps chromium
+        run: scripts/ci.sh step browser-system
       - name: Install pinned Playwright Chromium
-        run: pnpm --filter @musubi/web exec playwright install chromium
+        run: scripts/ci.sh step browser
       - uses: >-
           docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
       - uses: >-
@@ -620,27 +504,10 @@ jobs:
           tags: musubi-web:smoke
           cache-from: type=gha,scope=web-amd64
       - name: Start the production web container
-        run: docker run -d --name musubi-web-smoke -p 127.0.0.1:4330:3000 musubi-web:smoke
+        run: scripts/ci.sh step web-start
       - name: Wait for the container to report healthy
-        run: |
-          for _ in $(seq 1 30); do
-            if [ "$(docker inspect -f '{{.State.Health.Status}}' musubi-web-smoke)" = healthy ]; then
-              exit 0
-            fi
-            if [ "$(docker inspect -f '{{.State.Running}}' musubi-web-smoke)" != true ]; then
-              docker logs musubi-web-smoke
-              exit 1
-            fi
-            sleep 2
-          done
-          echo "::error::The production web container never became healthy"
-          docker logs musubi-web-smoke
-          exit 1
-      # HTTP health alone cannot detect a crash while browser chunks initialize.
-      # Mock API responses; exercise real production JS, not the Vite dev server.
-      - run: pnpm --filter @musubi/web test:e2e:production
-      - if: failure()
-        run: docker logs musubi-web-smoke
+        run: scripts/ci.sh step web-healthy
+      - run: scripts/ci.sh step web-production
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -691,55 +558,11 @@ jobs:
           tags: musubi-api:smoke
           cache-from: type=gha,scope=api-amd64
 
-      # ENVIRONMENT=prod on purpose: it is the mode real installs run, and the
-      # one that enforces the auth secret. The secret is generated here and dies
-      # with the runner — nothing committed, nothing that could be mistaken for
-      # a real one.
       - name: Start the API
-        run: |
-          docker run -d --name musubi-api --network host \
-            -e DATABASE_URL=postgresql://postgres:postgres@localhost:5432/musubi \
-            -e ENVIRONMENT=prod \
-            -e BETTER_AUTH_URL=http://localhost:7531 \
-            -e BETTER_AUTH_SECRET="$(openssl rand -hex 32)" \
-            -e API_SERVER_PORT=7531 \
-            musubi-api:smoke
-
-      # The image declares its own HEALTHCHECK, so wait on that rather than
-      # inventing a second definition of "ready" that could disagree with it.
+        run: scripts/ci.sh step api-start
       - name: Wait for the container to report healthy
-        run: |
-          for _ in $(seq 1 60); do
-            if [ "$(docker inspect -f '{{.State.Health.Status}}' musubi-api)" = healthy ]; then
-              exit 0
-            fi
-            if [ "$(docker inspect -f '{{.State.Running}}' musubi-api)" != true ]; then
-              echo "::error::The API container exited during startup"
-              docker logs musubi-api
-              exit 1
-            fi
-            sleep 2
-          done
-          echo "::error::The API container never became healthy"
-          docker logs musubi-api
-          exit 1
-
-      # The document every client reads first. A phone decides whether it is too
-      # old from `minClientVersion` here, and a browser tab decides whether to
-      # offer a reload from `version` — so an install that answers this wrongly
-      # is one that locks people out or nags them forever.
+        run: scripts/ci.sh step api-healthy
       - name: Serves its identity to clients
-        run: |
-          body=$(curl -fsS --max-time 10 http://localhost:7531/api/v1/server)
-          echo "$body"
-          echo "$body" | jq -e '.version and .minClientVersion' >/dev/null
-
-      # Its own port, its own HTTP server, started separately from the API — so
-      # a scrape target that silently never came up is a real failure mode.
+        run: scripts/ci.sh step api-identity
       - name: Exposes metrics on the scrape port
-        run: |
-          curl -fsS --max-time 10 http://localhost:9464/metrics \
-            | grep -q '^musubi_http_requests_total'
-
-      - if: failure()
-        run: docker logs musubi-api
+        run: scripts/ci.sh step api-metrics

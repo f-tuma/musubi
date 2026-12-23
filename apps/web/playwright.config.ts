@@ -6,20 +6,15 @@ const origin = process.env.PLAYWRIGHT_ORIGIN ?? "http://127.0.0.1:3000";
 
 export default defineConfig({
   expect: {
-    // CI traces show successful route hydration just beyond five seconds on
-    // shared runners, even after retry. Keep the assertions, with room for the
-    // initial client module graph to load before measuring the rendered UI.
+    // Room for a shared runner. Loading the app is not measured here: the
+    // navigation waits for it (e2e/external-brand.ts).
     timeout: process.env.CI ? 10_000 : 5_000,
   },
   fullyParallel: true,
+  globalSetup: "./e2e/warm-server.ts",
   outputDir: "test-results",
   reporter: "list",
-  // The first test on each worker can also be interrupted: the `/login` probe below
-  // answers before Vite has transformed the route graph or optimized client
-  // deps, so that first navigation is slow and can be cut short by the reload
-  // Vite triggers once it discovers a new dependency. One retry covers that
-  // interrupted navigation; an incorrect UI still fails the same assertions.
-  retries: process.env.CI ? 1 : 0,
+  retries: 0,
   testDir: "./e2e",
   use: {
     baseURL: origin,
@@ -33,7 +28,9 @@ export default defineConfig({
   webServer: {
     command: "pnpm dev --host 127.0.0.1",
     reuseExistingServer: true,
-    timeout: 60_000,
+    // A limit for a server that hangs: a cold one takes seconds, and over a
+    // minute on a machine without a free core.
+    timeout: 120_000,
     // A real page, not /healthz: that route answers before Vite has finished
     // optimizing client deps, so tests would start against a server that still
     // 504s the client entry ("Outdated Optimize Dep").

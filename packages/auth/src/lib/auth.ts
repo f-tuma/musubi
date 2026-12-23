@@ -52,6 +52,31 @@ const appleWeb: AppleWebCredentials = {
 };
 export const appleWebSignInEnabled = appleWebConfigured(appleWeb);
 
+/**
+ * What Apple's revocation endpoint needs to end a grant issued to the browser
+ * flow: the Services ID and a freshly signed client secret. Null when the
+ * browser flow is not configured, in which case no row holds an Apple token.
+ */
+export function appleRevocationClient() {
+  return appleWebSignInEnabled
+    ? { clientId: appleWeb.servicesId, clientSecret: appleClientSecret(appleWeb) }
+    : null;
+}
+
+/**
+ * Lets the API act around an account deletion without this package depending
+ * on it: `before` runs while the account's rows still exist, `after` once
+ * they are gone. Both must settle without throwing.
+ */
+export type AccountDeletionObserver = {
+  before(userID: string): Promise<void>;
+  after(userID: string): Promise<void>;
+};
+let accountDeletionObserver: AccountDeletionObserver | undefined;
+export function observeAccountDeletion(observer: AccountDeletionObserver) {
+  accountDeletionObserver = observer;
+}
+
 function refuseFederatedAddress(email: string) {
   if (!isFederatedAddress(email)) return;
   throw new APIError("BAD_REQUEST", {
@@ -261,6 +286,14 @@ export const auth = betterAuth({
       // stale-session 500 no longer applies. The emailed link lands on the
       // website, which completes deletion token-only via /users/delete/confirm.
       deleteTokenExpiresIn: 60 * 60, // 1 hour, same as password reset
+      // Better Auth's own deletion route; the API's confirm handler calls the
+      // same observer itself. Neither may stop a deletion.
+      beforeDelete: async (user) => {
+        await accountDeletionObserver?.before(user.id);
+      },
+      afterDelete: async (user) => {
+        await accountDeletionObserver?.after(user.id);
+      },
       sendDeleteAccountVerification: async ({ user, token }) => {
         // Served by this API on its own origin (apps/api handlers/pages.ts).
         const url = `${config.api.url}/delete-account?token=${token}`;

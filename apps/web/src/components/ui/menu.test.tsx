@@ -1,6 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { Dialog, DialogContent, DialogTitle } from "~/components/ui/dialog";
 import {
   Menu,
   MenuContent,
@@ -109,5 +111,41 @@ describe("Menu", () => {
 
     expect(onChoose).toHaveBeenCalledWith("delete");
     expect(onChoose).not.toHaveBeenCalledWith("export");
+  });
+
+  it("leaves focus in the dialog its command opened", async () => {
+    const user = userEvent.setup();
+    let returned = 0;
+    const closed: boolean[] = [];
+    function Replaced() {
+      const [editing, setEditing] = useState(false);
+      return (
+        <>
+          <Menu>
+            <MenuTrigger onFocus={() => returned++}>Open page actions</MenuTrigger>
+            <MenuContent label="Page actions" onCloseAutoFocus={(event) => closed.push(event.defaultPrevented)}>
+              <MenuItem onSelect={() => setEditing(true)}>Rename</MenuItem>
+            </MenuContent>
+          </Menu>
+          <Dialog open={editing} onOpenChange={setEditing}>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>Rename page</DialogTitle>
+              <button type="button">Save</button>
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+    render(<Replaced />);
+
+    await user.click(screen.getByRole("button", { name: "Open page actions" }));
+    returned = 0;
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    // Radix returns focus in a timer queued when the old surface unmounts.
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(returned).toBe(0);
+    expect(closed).toEqual([true]);
+    expect(screen.getByRole("dialog", { name: "Rename page" }).contains(document.activeElement)).toBe(true);
   });
 });
