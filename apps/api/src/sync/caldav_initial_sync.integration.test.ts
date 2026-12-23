@@ -415,7 +415,14 @@ async function main() {
     // Read access is lost exactly between the claim and the read: the trigger
     // commits the new role together with the claim.
     const losing = await requestSyncReadWork(binding);
-    const atClaim = async (change: string, run: () => Promise<void>) => {
+    const claimed =
+      "old.claim_token is null and new.claim_token is not null";
+    const requested = "new.requested_generation > old.requested_generation";
+    const changing = async (
+      change: string,
+      run: () => Promise<void>,
+      moment = claimed,
+    ) => {
       await db.execute(
         sql.raw(`create function lose_read_access() returns trigger language plpgsql as $$
           begin
@@ -425,7 +432,7 @@ async function main() {
       );
       await db.execute(
         sql.raw(`create trigger lose_read_access after update on sync_read_work for each row
-          when (new.id = '${broken!.id}' and old.claim_token is null and new.claim_token is not null)
+          when (new.id = '${broken!.id}' and ${moment})
           execute function lose_read_access()`),
       );
       try {
@@ -435,7 +442,7 @@ async function main() {
       }
     };
     const loseRead = "provider_access_role = 'caldav:read=no;freebusy=yes'";
-    await atClaim(loseRead, () =>
+    await changing(loseRead, () =>
       assert.rejects(
         awaitReadGeneration(losing),
         SyncReadWorkChanged,
@@ -480,14 +487,18 @@ async function main() {
         body: "{}",
         signal: AbortSignal.timeout(45_000),
       });
-    const passesOver = async (change: string, sync: () => Promise<void>) => {
+    const passesOver = async (
+      change: string,
+      sync: () => Promise<void>,
+      moment = claimed,
+    ) => {
       const before = new Map(
         (await others()).map((item) => [item.id, item.completedGeneration]),
       );
       await makeDue();
       stopSyncWorkCoordinator();
       initializeSyncEngine([]);
-      await atClaim(change, sync);
+      await changing(change, sync, moment);
       const after = await others();
       assert.equal(after.length, 8);
       for (const item of after) {
@@ -495,19 +506,31 @@ async function main() {
         assert.ok(item.completedGeneration > before.get(item.id)!);
       }
     };
-    const tellsThePerson = (request: () => Promise<Response>) => async () => {
+    const answers = (request: () => Promise<Response>, error: string) => async () => {
       const response = await request();
       assert.equal(response.status, 400);
-      assert.equal(
-        ((await response.json()) as { error: string }).error,
+      assert.equal(((await response.json()) as { error: string }).error, error);
+    };
+    const tellsThePerson = (request: () => Promise<Response>) =>
+      answers(
+        request,
         "Musubi can no longer read the calendar “Calendar 0”. Your other calendars are connected. Check the sharing settings at your calendar provider.",
       );
-    };
     await passesOver(loseRead, tellsThePerson(() => connect()));
     await passesOver(loseRead, tellsThePerson(refresh));
     await passesOver(loseRead, async () => {
       await syncUser(owner);
     });
+    // The source changed after the read was requested, so the claim retires the
+    // row. The calendar can still be read, so nobody is told that it is lost.
+    await passesOver(
+      "source_generation = source_generation + 1",
+      answers(
+        () => connect(),
+        "Credentials were accepted, but the initial calendar sync failed. Please try again.",
+      ),
+      requested,
+    );
     await passesOver(
       "disabled = true, calendar_id = null",
       tellsThePerson(() => connect()),
