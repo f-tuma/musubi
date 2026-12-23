@@ -89,7 +89,7 @@ export function createEvent(event: NewEvent, calendars: string[], outbox: readon
 }
 
 // Who governs editing this event's shared content: its home calendar (+ creator
-// as legacy fallback when origin is null). Used by assertCanEditEvent.
+// as legacy fallback when origin is null).
 export async function getEventOrigin(
 	eventID: string,
 ): Promise<{ originCalendarID: string | null; creatorID: string } | undefined> {

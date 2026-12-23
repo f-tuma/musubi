@@ -1,4 +1,4 @@
-import { getEventCalendars, getEventCalendarsSeenBy, getEventOrigin, getUserRoleForCalendar } from "@musubi/db";
+import { getEventCalendarsSeenBy, getUserRoleForCalendar } from "@musubi/db";
 import { CalendarAction, ForbiddenError, NotFoundError, can } from "@musubi/types";
 
 // Server-side authorization gate. Throws 403 if the user's role on the calendar
@@ -25,24 +25,4 @@ export async function assertCanViewEvent(userID: string, eventID: string): Promi
   const eventCalendars = await getEventCalendarsSeenBy(userID, eventID);
   if (!eventCalendars) throw new NotFoundError("Event not found...");
   return eventCalendars;
-}
-
-// Event-scoped gate for editing an event's SHARED content. A shared event lives
-// in many calendars, so editing is governed by its home (origin) calendar — not
-// whichever calendar the user is looking at. See ownership model.
-export async function assertCanEditEvent(userID: string, eventID: string) {
-  const origin = await getEventOrigin(eventID);
-  if (!origin) throw new NotFoundError("Event not found...");
-
-  if (origin.originCalendarID) {
-    await assertCan(userID, origin.originCalendarID, "editEvents");
-    return;
-  }
-  // No home calendar (legacy event, or origin was deleted → SET NULL): the creator
-  // or an editor of any calendar it still lives in may edit.
-  if (userID === origin.creatorID) return;
-  for (const cal of await getEventCalendars(eventID)) {
-    if (await canDo(userID, cal, "editEvents")) return;
-  }
-  throw new ForbiddenError("You don't have permission to edit this event.");
 }

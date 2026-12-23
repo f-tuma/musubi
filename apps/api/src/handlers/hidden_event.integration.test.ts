@@ -56,8 +56,8 @@ async function main() {
   const google = await connected("google");
   const microsoft = await connected("microsoft");
   const time = { kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-03-28T09:00:00", endLocal: "2026-03-28T10:00:00" } as const;
-  const newEvent = (calendars = [shared.id]) => createEvent({
-    id: randomUUID(), creatorID: id("owner"), organizer: id("owner"), title: "Hidden", color: "red",
+  const newEvent = (calendars = [shared.id], creator: keyof typeof people = "owner") => createEvent({
+    id: randomUUID(), creatorID: id(creator), organizer: id("owner"), title: "Hidden", color: "red",
     recurrence: "RRULE:FREQ=DAILY;COUNT=4", ...resolveEventTimeEdit(time),
   }, calendars);
   const event = await newEvent();
@@ -221,6 +221,21 @@ async function main() {
         assert.equal(refused.status, 403, `${call.method} ${call.path}: ${JSON.stringify(refused)}`);
       }
       assert.equal((await getEventSnapshot(seen))!.revision, 1, "nobody changed the event");
+    }
+    // The home calendar decides, also for the person who created the event: made
+    // a viewer there, removed from it, and removed but still seeing the event.
+    for (const [creator, calendars, status] of [
+      ["viewer", [shared.id], 403], ["stranger", [shared.id], 404], ["stranger", [shared.id, own.id], 403],
+    ] as const) {
+      const created = await newEvent([...calendars], creator);
+      assert.equal((await getEventSnapshot(created.id))!.originCalendarID, shared.id);
+      for (const call of edits(created.id, shared.id)) {
+        // They may still take it out of their own calendar.
+        if (call.method === "delete" && calendars.length > 1) continue;
+        const refused = await send(creator, call);
+        assert.equal(refused.status, status, `creator, ${call.method} ${call.path}: ${JSON.stringify(refused)}`);
+      }
+      assert.equal((await getEventSnapshot(created.id))!.revision, 1, "the creator changed nothing");
     }
     assert.equal((await send("viewer", { method: "get", path: `/events/${event.id}/attendees` })).status, 200);
     assert.equal((await send("viewer", { method: "post", path: `/events/${event.id}/fork`, body: { calendarID: viewerOwn.id, expectedRevision } })).status, 201, "who sees an event may still copy it");
