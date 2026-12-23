@@ -102,3 +102,10 @@ it("refuses an unconfirmed production create, update or delete instead of report
     await expect(useApi().removeTask(task)).rejects.toThrow("The server did not confirm the change");
   } finally { log.mockRestore(); vi.unstubAllGlobals(); }
 });
+
+it("passes on why the server refused, never the name of the HTTP status", async () => {
+  h.fetch.mockResolvedValueOnce({ error: { status: 403, statusText: "Forbidden", error: "You can only read this calendar." } });
+  await expect(useApi().createTask(task)).rejects.toThrow("403: You can only read this calendar.");
+  h.fetch.mockResolvedValueOnce({ error: { status: 400, statusText: "Bad Request" } });
+  await expect(useApi().createTask(task)).rejects.toThrow("400: The server did not say why.");
+});

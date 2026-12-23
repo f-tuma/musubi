@@ -84,7 +84,6 @@ function throwOnError(
   error: {
     status?: number | string;
     message?: string;
-    statusText?: string;
     error?: unknown;
     reason?: unknown;
     localCommitted?: unknown;
@@ -109,7 +108,10 @@ function throwOnError(
     ) {
       throw new Error(error.error); // same server reason as web; keep the draft open
     }
-    throw new Error(`${error.status}: ${error.message ?? error.statusText}`);
+    // The API explains a refusal in `error`; `statusText` only names the HTTP
+    // layer and says nothing to the person who reads it.
+    const why = error.message ?? (typeof error.error === "string" ? error.error : "The server did not say why.");
+    throw new Error(`${error.status}: ${why}`);
   }
 }
 
