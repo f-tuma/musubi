@@ -257,6 +257,34 @@ async function main() {
       assert.equal(await db.$count(events, eq(events.creatorID, owner.id)), count + 2, "each copy exists once");
       assert.equal((await twice("POST", `/events/${id}/link`, { calendarID: copy.id, expectedRevision: 2 })).revision, 3);
     }),
+    "a time edit that changed nothing replays after someone else's change": () => withTimeEdits(async () => {
+      const { id } = await event(), key = randomUUID();
+      const time = { kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-09-02T09:00:00", endLocal: "2026-09-02T10:00:00" };
+      assert.equal((await send("PUT", `/events/${id}/time`, { expectedRevision: 1, time })).body.revision, 2);
+      const same = { expectedRevision: 2, time };
+      assert.equal((await send("PUT", `/events/${id}/time`, same, { key })).body.revision, 2);
+      await send("PATCH", "/events", rename(id, "Newer", 2), { as: other });
+      const again = await send("PUT", `/events/${id}/time`, same, { key });
+      assert.deepEqual([again.status, again.body.revision, again.body.title], [200, 3, "Newer"]);
+    }),
+    "a key and body meant for one event do not answer for another": () => withTimeEdits(async () => {
+      const one = await event(), two = await event();
+      const time = { kind: "floating", startLocal: "2026-09-02T09:00:00", endLocal: "2026-09-02T10:00:00" };
+      for (const [method, path, body] of [
+        ["PUT", "time", { expectedRevision: 1, time }],
+        ["POST", "fork", { calendarID: copy.id, expectedRevision: 2 }],
+        ["POST", "link", { calendarID: copy.id, expectedRevision: 2 }],
+      ] as const) {
+        const key = randomUUID(), before = await revision(two.id);
+        const first = await send(method, `/events/${one.id}/${path}`, body, { key });
+        assert(first.status < 300, JSON.stringify(first.body));
+        const count = await db.$count(events, eq(events.creatorID, owner.id));
+        const reused = await send(method, `/events/${two.id}/${path}`, body, { key });
+        assert.deepEqual([reused.status, reused.body.code], [409, "event-mutation-duplicate"]);
+        assert.equal(await revision(two.id), before);
+        assert.equal(await db.$count(events, eq(events.creatorID, owner.id)), count);
+      }
+    }),
     "two identical requests at once save one change": () => withTimeEdits(async () => {
       const { id } = await event();
       const time = { kind: "floating", startLocal: "2026-09-02T09:00:00", endLocal: "2026-09-02T10:00:00" };
