@@ -21,15 +21,20 @@ async function main() {
     syncReadWork,
     requestSyncReadWork,
     getSyncReadWorkStatus,
+    claimSyncReadWork,
+    deferSyncReadWork,
+    ackSyncReadWorkInTransaction,
+    SyncReadWorkChanged,
     events,
   } = await import("@musubi/db");
   const previousPrivate = config.security.federationAllowPrivateHosts;
   config.security.federationAllowPrivateHosts = true;
-  const { awaitReadGeneration, initializeSyncEngine, SyncWorkDeferred } =
+  const { awaitReadGeneration, initializeSyncEngine, syncUser, SyncWorkDeferred } =
     await import("./engine");
   const { stopSyncWorkCoordinator, submitSyncWork } = await import("./work_coordinator");
   const { requestedDavHrefs } = await import("./caldav_properties");
   const { handlerConnectCaldav } = await import("../handlers/caldav");
+  const { handlerSyncConnections } = await import("../handlers/connections");
   const { requireAuth } = await import("../middleware/require_auth");
   const { middlewareErrorHandler } =
     await import("../middleware/error_handler");
@@ -163,6 +168,11 @@ async function main() {
     "/api/v1/users/connections/caldav",
     requireAuth,
     handlerConnectCaldav,
+  );
+  app.post(
+    "/api/v1/users/connections/sync",
+    requireAuth,
+    handlerSyncConnections,
   );
   app.use(middlewareErrorHandler);
   const api = app.listen(0, "127.0.0.1");
@@ -337,6 +347,194 @@ async function main() {
       SyncWorkDeferred,
       "A request made after the failure is still waiting",
     );
+
+    // From here the stored failure still covers both requests. The test plays
+    // another API process, which shares the database but not the memory.
+    const makeDue = () =>
+      db
+        .update(syncReadWork)
+        .set({ notBefore: sql`clock_timestamp()-interval '1 millisecond'` })
+        .where(eq(syncReadWork.id, broken!.id));
+    const claimElsewhere = async () => {
+      await makeDue();
+      const claim = await claimSyncReadWork(broken!.id);
+      assert.ok(claim.kind === "claimed");
+      return claim.capture;
+    };
+    const failElsewhere = async () =>
+      assert.ok(
+        await deferSyncReadWork(await claimElsewhere(), Date.now() + 15_000),
+      );
+    const staysPending = (message: string) =>
+      assert.rejects(awaitReadGeneration(covered), SyncWorkDeferred, message);
+
+    const retry = await claimElsewhere();
+    await staysPending("A running retry has replaced the failure");
+    assert.ok(
+      await deferSyncReadWork(retry, Date.now() + 15_000, { reason: "budget" }),
+    );
+    await staysPending("A retry waiting for budget has not failed");
+
+    // The same row under another binding fails: not the failure stored here.
+    await requestSyncReadWork({ ...binding, policyFingerprint: "rebound" });
+    await failElsewhere();
+    await staysPending("A failure under another binding is not the result");
+
+    // Back under the first binding the row gets a new token as well, so store
+    // a fresh failure before another process succeeds and then fails.
+    const beforeSuccess = await requestSyncReadWork(binding);
+    await makeDue();
+    stopSyncWorkCoordinator();
+    initializeSyncEngine([]);
+    await assert.rejects(
+      awaitReadGeneration(beforeSuccess),
+      (error) => !(error instanceof SyncWorkDeferred),
+      "The fresh failure is the result until a read succeeds",
+    );
+    const success = await claimElsewhere();
+    await db.transaction((tx) => ackSyncReadWorkInTransaction(tx, success));
+    await requestSyncReadWork(binding);
+    await failElsewhere();
+    await assert.rejects(
+      awaitReadGeneration(beforeSuccess),
+      SyncWorkDeferred,
+      "A failure older than the last success is not the result",
+    );
+
+    // The repaired calendar is read here and settles the request.
+    invalidResource = false;
+    await makeDue();
+    stopSyncWorkCoordinator();
+    initializeSyncEngine([]);
+    const repaired = await requestSyncReadWork(binding);
+    const receipt = await awaitReadGeneration(repaired);
+    assert.ok(
+      BigInt(receipt.generation) >= BigInt(repaired.requestedGeneration),
+    );
+
+    // Read access is lost exactly between the claim and the read: the trigger
+    // commits the new role together with the claim.
+    const losing = await requestSyncReadWork(binding);
+    const claimed =
+      "old.claim_token is null and new.claim_token is not null";
+    const requested = "new.requested_generation > old.requested_generation";
+    const changing = async (
+      change: string,
+      run: () => Promise<void>,
+      moment = claimed,
+    ) => {
+      await db.execute(
+        sql.raw(`create function lose_read_access() returns trigger language plpgsql as $$
+          begin
+            update external_calendars set ${change} where id = new.source_id;
+            return null;
+          end $$`),
+      );
+      await db.execute(
+        sql.raw(`create trigger lose_read_access after update on sync_read_work for each row
+          when (new.id = '${broken!.id}' and ${moment})
+          execute function lose_read_access()`),
+      );
+      try {
+        await run();
+      } finally {
+        await db.execute(sql.raw("drop function lose_read_access() cascade"));
+      }
+    };
+    const loseRead = "provider_access_role = 'caldav:read=no;freebusy=yes'";
+    await changing(loseRead, () =>
+      assert.rejects(
+        awaitReadGeneration(losing),
+        SyncReadWorkChanged,
+        "Lost read access is an error, never a pending read",
+      ),
+    );
+    assert.equal(
+      (await getSyncReadWorkStatus(broken!.id))!.retiredAt,
+      null,
+      "The read had claimed the row before access was lost",
+    );
+    await makeDue();
+    stopSyncWorkCoordinator();
+    initializeSyncEngine([]);
+    await assert.rejects(
+      awaitReadGeneration(losing),
+      SyncReadWorkChanged,
+      "The next claim keeps the same error",
+    );
+    assert.ok(
+      (await getSyncReadWorkStatus(broken!.id))!.retiredAt,
+      "The next claim retires the row, so nothing reads it again",
+    );
+
+    // A person who connects or refreshes is told which calendar was lost. All
+    // others are read, also the ones after it. A scheduled sync just goes on.
+    const others = async () =>
+      (
+        await db
+          .select()
+          .from(syncReadWork)
+          .where(eq(syncReadWork.userID, owner))
+      ).filter((item) => item.stream !== "discovery" && item.id !== broken!.id);
+    const refresh = () =>
+      fetch(`${apiOrigin}/api/v1/users/connections/sync`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
+          authorization: `Bearer ${token.raw}`,
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(45_000),
+      });
+    const passesOver = async (
+      change: string,
+      sync: () => Promise<void>,
+      moment = claimed,
+    ) => {
+      const before = new Map(
+        (await others()).map((item) => [item.id, item.completedGeneration]),
+      );
+      await makeDue();
+      stopSyncWorkCoordinator();
+      initializeSyncEngine([]);
+      await changing(change, sync, moment);
+      const after = await others();
+      assert.equal(after.length, 8);
+      for (const item of after) {
+        assert.equal(item.completedGeneration, item.requestedGeneration);
+        assert.ok(item.completedGeneration > before.get(item.id)!);
+      }
+    };
+    const answers = (request: () => Promise<Response>, error: string) => async () => {
+      const response = await request();
+      assert.equal(response.status, 400);
+      assert.equal(((await response.json()) as { error: string }).error, error);
+    };
+    const tellsThePerson = (request: () => Promise<Response>) =>
+      answers(
+        request,
+        "Musubi can no longer read the calendar “Calendar 0”. Your other calendars are connected. Check the sharing settings at your calendar provider.",
+      );
+    await passesOver(loseRead, tellsThePerson(() => connect()));
+    await passesOver(loseRead, tellsThePerson(refresh));
+    await passesOver(loseRead, async () => {
+      await syncUser(owner);
+    });
+    // The source changed after the read was requested, so the claim retires the
+    // row. The calendar can still be read, so nobody is told that it is lost.
+    await passesOver(
+      "source_generation = source_generation + 1",
+      answers(
+        () => connect(),
+        "Credentials were accepted, but the initial calendar sync failed. Please try again.",
+      ),
+      requested,
+    );
+    await passesOver(
+      "disabled = true, calendar_id = null",
+      tellsThePerson(() => connect()),
+    );
     assert.equal(fixtureFailure, undefined);
     console.log(
       JSON.stringify({
@@ -351,6 +549,9 @@ async function main() {
         nativeFailureStatus: 400,
         olderFailureStatus: 202,
         failureReadByAnother: true,
+        replacedFailuresStayPending: true,
+        lostReadAccessIsTyped: true,
+        lostCalendarIsPassedOverAndNamed: true,
         preservedNotes: true,
         providerWrites: false,
       }),

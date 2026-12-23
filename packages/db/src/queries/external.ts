@@ -116,6 +116,7 @@ export async function getUserExternalCalendars(
       supportsTasks: externalCalendars.supportsTasks,
       providerDefaultCalendar: externalCalendars.providerDefaultCalendar,
       calColor: calendars.color,
+      name: calendars.name,
     })
     .from(externalCalendars)
     .innerJoin(calendars, eq(externalCalendars.calendarID, calendars.id))
