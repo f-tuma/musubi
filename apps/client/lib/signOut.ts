@@ -9,6 +9,7 @@ import { resetOnboardingRoute } from "@/lib/onboardingState";
 import { clearAgendaWidget } from "@/services/agendaWidget";
 import { resetSettingsSync } from "@/services/settingsSync";
 import { showToast } from "@/components/ui/Toast";
+import { mayBeSaved } from "@musubi/calendar/text";
 import { chooseOption } from "@/lib/confirm";
 import { changeCount, endChanges, sendChanges, setChangeOwner, unsavedChanges } from "@/services/changes";
 import { resetFederatedAccounts } from "@/services/federation";
@@ -29,7 +30,26 @@ export async function resetLocalAccountState(options: { requireNotificationCance
   await clearAllEventNotifications({ requireCancellation: options.requireNotificationCancellation });
 }
 
-type AuthClient = { signOut: () => Promise<unknown> };
+type AuthClient = {
+  /** Empty when this phone holds no session. */
+  getCookie: () => Promise<string> | string;
+  signOut: () => Promise<{ error: unknown }>;
+};
+
+/**
+ * The phone forgets its session before it tells the server, so without a
+ * network the person is signed out here all the same.
+ */
+async function endSession(authClient: AuthClient): Promise<"everywhere" | "here" | "not"> {
+  try {
+    const { error } = await authClient.signOut();
+    if (!error) return "everywhere";
+    console.warn("The server did not end the session:", error);
+  } catch (error) {
+    console.warn("The server was not told about the sign-out:", error);
+  }
+  return await authClient.getCookie() ? "not" : "here";
+}
 
 async function signOutAndReset(authClient: AuthClient) {
   await resetLocalAccountState();
@@ -40,14 +60,15 @@ async function signOutAndReset(authClient: AuthClient) {
   } catch {
     /* not signed in via Google */
   }
-  await authClient.signOut(); // must finish before next sign-in, else B links onto A's session
-  router.replace("/(auth)/welcome");
+  const ended = await endSession(authClient); // must finish before next sign-in, else B links onto A's session
+  if (ended !== "not") router.replace("/(auth)/welcome");
+  return ended;
 }
 
 /** Nobody decided to leave, so what is not saved stays for the same person. */
 export async function recoverExpiredSession(authClient: AuthClient) {
   setChangeOwner(null);
-  await signOutAndReset(authClient);
+  if (await signOutAndReset(authClient) === "not") throw new Error("The phone still holds the expired session.");
 }
 
 const LISTED_TITLES = 5;
@@ -56,11 +77,7 @@ function unsavedText({ asked, count, titles }: ReturnType<typeof unsavedChanges>
   const more = titles.length - LISTED_TITLES;
   const listed = titles.slice(0, LISTED_TITLES).map((title) => `“${title}”`).join(", ");
   const which = listed && `: ${listed}${more > 0 ? ` and ${more} more` : ""}`;
-  const what = `${changeCount(count)} ${count === 1 ? "is" : "are"} not ${asked ? "confirmed" : "saved"} yet${which}.`;
-  // Discarding does not take back what was sent.
-  if (!asked) return what;
-  if (asked < count) return `${what} The server may already have ${asked} of them.`;
-  return `${what} The server may already have ${count === 1 ? "it" : "them"}.`;
+  return `${changeCount(count)} ${count === 1 ? "is" : "are"} not ${asked ? "confirmed" : "saved"} yet${which}.${mayBeSaved(asked, count)}`;
 }
 
 let asking = false;
@@ -97,7 +114,10 @@ export async function confirmLeaving(title: string, leave: string): Promise<bool
 
 /** Sign-out that the person asked for. */
 export async function requestSignOut(authClient: AuthClient) {
-  if (await confirmLeaving("Sign out?", "Sign out and discard")) await signOutAndReset(authClient);
+  if (!await confirmLeaving("Sign out?", "Sign out and discard")) return;
+  const ended = await signOutAndReset(authClient);
+  if (ended === "here") showToast({ message: "You are signed out on this phone. The server could not be told, so the session there ends later." });
+  if (ended === "not") showToast({ message: "This phone could not sign you out. Restart the app and try again." });
 }
 
 // ── Session expiry hand-off ───────────────────────────────────────────────────

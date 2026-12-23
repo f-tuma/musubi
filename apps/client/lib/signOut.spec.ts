@@ -39,7 +39,9 @@ const [lunch, report] = [event(10, "Lunch"), event(11, "Report")];
 const me = { email: "me@example.test", id: "me@home", userId: "me" };
 const server = changesServer("event");
 const api = useApi();
-const signOut = vi.fn(async () => {});
+let cookie = "";
+const signOut = vi.fn(async (): Promise<{ error: unknown }> => ({ error: null }));
+const authClient = { getCookie: async () => cookie, signOut };
 const rename = (seen: Event, title: string) => updateEvent(editedEvent(seen, { ...seen, title }), api, { keep: true }).catch(() => {});
 const turn = () => new Promise((resolve) => setTimeout(resolve));
 const dialog = async (count: number) => { await vi.waitFor(() => expect(h.dialogs).toHaveLength(count)); return h.dialogs[count - 1]; };
@@ -57,7 +59,7 @@ async function waitingChange() {
 }
 
 beforeEach(() => {
-  setChangeOwner(me); endChanges(); server.reset(); h.dialogs = []; vi.clearAllMocks();
+  setChangeOwner(me); endChanges(); server.reset(); h.dialogs = []; cookie = ""; vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   h.fetch.mockImplementation(server.fetch);
   for (const row of [lunch, report]) server.rows.set(row.id, JSON.parse(JSON.stringify(row)));
@@ -65,7 +67,7 @@ beforeEach(() => {
 });
 
 it("signs out at once when everything is saved", async () => {
-  await requestSignOut({ signOut });
+  await requestSignOut(authClient);
   expect([h.dialogs, signOut.mock.calls.length, h.replace.mock.calls]).toEqual([[], 1, [["/(auth)/welcome"]]]);
 });
 
@@ -73,7 +75,7 @@ it("asks with the count and the titles, and changes nothing when the person stay
   server.next = [refuse(422, { message: "Too long." })];
   await rename(report, "Long report");
   await waitingChange();
-  const asked = requestSignOut({ signOut });
+  const asked = requestSignOut(authClient);
   const { cancel, message, title } = await dialog(1);
   expect([title, message, labels(h.dialogs[0])]).toEqual(["Sign out?", "2 changes are not confirmed yet: “Long report”, “Dinner”. The server may already have 1 of them.", ["Send now", "Sign out and discard"]]);
   cancel();
@@ -83,7 +85,7 @@ it("asks with the count and the titles, and changes nothing when the person stay
 
 it("ends the changes when the person leaves, and never sends them", async () => {
   await waitingChange();
-  const asked = requestSignOut({ signOut });
+  const asked = requestSignOut(authClient);
   expect((await dialog(1)).message).toBe("1 change is not confirmed yet: “Dinner”. The server may already have it.");
   press(h.dialogs[0], "Sign out and discard");
   await asked;
@@ -95,7 +97,7 @@ it("ends the changes when the person leaves, and never sends them", async () => 
 
 it("sends first and then signs out", async () => {
   await waitingChange();
-  const asked = requestSignOut({ signOut });
+  const asked = requestSignOut(authClient);
   press(await dialog(1), "Send now");
   await asked;
   expect([server.rows.get(lunch.id)!.title, server.writes, signOut.mock.calls.length, h.dialogs.length]).toEqual(["Dinner", 1, 1, 1]);
@@ -103,7 +105,7 @@ it("sends first and then signs out", async () => {
 
 it("asks again when sending did not help, and offers no sending of what was refused", async () => {
   await waitingChange();
-  const asked = requestSignOut({ signOut });
+  const asked = requestSignOut(authClient);
   server.next = [refuse(422, { message: "Too long." })];
   press(await dialog(1), "Send now");
   expect(labels(await dialog(2))).toEqual(["Sign out and discard"]);
@@ -115,7 +117,7 @@ it("asks again when sending did not help, and offers no sending of what was refu
 
 it("keeps the changes of an expired session for the same person, unsent until they sign in again", async () => {
   await waitingChange();
-  await recoverExpiredSession({ signOut });
+  await recoverExpiredSession(authClient);
   expect([h.dialogs, h.toast.mock.calls]).toEqual([[], []]);
   resumeChanges();
   await turn();
@@ -135,7 +137,7 @@ it("asks again with the same key when the session expired before the answer came
   server.next = [async (run) => { const reply = run(); await gate.promise; return reply; }];
   const renamed = rename(lunch, "Dinner");
   await vi.waitFor(() => expect(server.seen).toHaveLength(1));
-  await recoverExpiredSession({ signOut });
+  await recoverExpiredSession(authClient);
   gate.resolve();
   await renamed;
   expect([useEventsStore.getState().events, unsavedChanges().count]).toEqual([[], 1]);
@@ -151,7 +153,7 @@ it("does not count a deletion as done when its answer came after the session exp
   server.next = [async (run) => { const reply = run(); await gate.promise; return reply; }];
   await removeEvent(lunch, api);
   await vi.waitFor(() => expect(server.seen).toHaveLength(1));
-  await recoverExpiredSession({ signOut });
+  await recoverExpiredSession(authClient);
   gate.resolve();
   await turn();
   expect(unsavedChanges().count).toBe(1);
@@ -165,7 +167,7 @@ it("does not count a deletion as done when its answer came after the session exp
 it("says that a refused change is not saved, for the server has decided", async () => {
   server.next = [refuse(422)];
   await rename(report, "Long report");
-  const asked = requestSignOut({ signOut });
+  const asked = requestSignOut(authClient);
   expect((await dialog(1)).message).toBe("1 change is not saved yet: “Long report”.");
   h.dialogs[0].cancel();
   await asked;
@@ -175,7 +177,7 @@ it("neither signs out nor asks again when the session expires while it sends", a
   await waitingChange();
   const gate = Promise.withResolvers<void>();
   server.next = [async (run) => { await gate.promise; return run(); }];
-  const asked = requestSignOut({ signOut });
+  const asked = requestSignOut(authClient);
   press(await dialog(1), "Send now");
   await vi.waitFor(() => expect(server.seen).toHaveLength(1));
   setChangeOwner(null);
@@ -186,7 +188,7 @@ it("neither signs out nor asks again when the session expires while it sends", a
 
 it("keeps the changes for their server when the same person id signs in on another one", async () => {
   await waitingChange();
-  await recoverExpiredSession({ signOut });
+  await recoverExpiredSession(authClient);
   setChangeOwner({ ...me, id: "me@other" });
   resumeChanges();
   await turn();
@@ -195,14 +197,14 @@ it("keeps the changes for their server when the same person id signs in on anoth
 
 it("keeps the changes of an expired session, unseen and unsent, when somebody else signs in", async () => {
   await waitingChange();
-  await recoverExpiredSession({ signOut });
+  await recoverExpiredSession(authClient);
   setChangeOwner({ email: "other@example.test", id: "other@home", userId: "other" });
   load([lunch, report]);
   resumeChanges();
   await turn();
   expect([server.seen, unsavedChanges().count, shownEvents().map(({ title }) => title)]).toEqual([[], 0, ["Lunch", "Report"]]);
   // Leaving ends one's own changes only.
-  await requestSignOut({ signOut });
+  await requestSignOut(authClient);
   expect(h.dialogs).toEqual([]);
   setChangeOwner(me);
   load([lunch, report]);
@@ -216,7 +218,7 @@ it("keeps the changes of an expired session, unseen and unsent, when somebody el
 
 it("asks before a server switch ends the changes of an expired session, and cannot send them", async () => {
   await waitingChange();
-  await recoverExpiredSession({ signOut });
+  await recoverExpiredSession(authClient);
   const asked = confirmLeaving("Switch server?", "Switch and discard");
   // Nobody is signed in: whoever holds the phone does not learn what they are.
   expect((await dialog(1)).message).toBe("1 change is not confirmed yet. The server may already have it.");
@@ -227,7 +229,7 @@ it("asks before a server switch ends the changes of an expired session, and cann
 
 it("stays signed in and says so when the phone does not let go of the changes", async () => {
   await waitingChange();
-  const asked = requestSignOut({ signOut });
+  const asked = requestSignOut(authClient);
   const question = await dialog(1);
   disk.beforeWrite(() => { throw new Error("disk I/O error"); });
   press(question, "Sign out and discard");
@@ -241,9 +243,40 @@ it("does not wait for ever for an edit behind a new event that gets no answer", 
   h.fetch.mockImplementation(async () => lostBefore());
   await addEvent({ ...lunch, id: "00000000-0000-4000-8000-000000000199", revision: undefined, title: "New" }, api);
   await rename({ ...lunch, id: "00000000-0000-4000-8000-000000000199", revision: undefined, title: "New" }, "Newer");
-  void requestSignOut({ signOut });
+  void requestSignOut(authClient);
   press(await dialog(1), "Send now");
   const again = await dialog(2);
   expect(unsavedChanges().count).toBe(2);
   again.cancel();
+});
+
+it.each([
+  ["the network is gone", async () => { throw new TypeError("Network request failed"); }],
+  ["the server fails", async () => ({ error: { status: 500 } })],
+])("signs out on this phone and says so when %s", async (_, answer) => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  await waitingChange();
+  signOut.mockImplementationOnce(answer);
+  const asked = requestSignOut(authClient);
+  press(await dialog(1), "Sign out and discard");
+  await asked;
+  expect(h.toast).toHaveBeenCalledExactlyOnceWith({ message: "You are signed out on this phone. The server could not be told, so the session there ends later." });
+  expect([h.replace.mock.calls, unsavedChanges().count]).toEqual([[["/(auth)/welcome"]], 0]);
+});
+
+it("does not say that somebody is signed out whose session is still on the phone", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  cookie = "session";
+  signOut.mockRejectedValueOnce(new Error("The secure store is not there"));
+  await requestSignOut(authClient);
+  expect([h.toast.mock.calls, h.replace.mock.calls]).toEqual([[[{ message: "This phone could not sign you out. Restart the app and try again." }]], []]);
+  signOut.mockRejectedValueOnce(new Error("The secure store is not there"));
+  await expect(recoverExpiredSession(authClient)).rejects.toThrow("still holds");
+});
+
+it("comes to the welcome page also when the session expired and the network is gone", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  signOut.mockRejectedValueOnce(new TypeError("Network request failed"));
+  await recoverExpiredSession(authClient);
+  expect([h.replace.mock.calls, h.toast.mock.calls]).toEqual([[["/(auth)/welcome"]], []]);
 });
