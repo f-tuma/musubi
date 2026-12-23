@@ -87,7 +87,7 @@ Run an individual layer while iterating:
 | Check                                  | Command                                                           |
 | -------------------------------------- | ----------------------------------------------------------------- |
 | All TypeScript                         | `pnpm typecheck`                                                  |
-| Client TypeScript                      | `pnpm --filter @musubi/client exec tsc --noEmit`                  |
+| Client TypeScript                      | `pnpm --filter @musubi/client typecheck`                          |
 | API TypeScript                         | `pnpm exec tsc -p apps/api/tsconfig.json --noEmit --skipLibCheck` |
 | Web TypeScript                         | `pnpm --filter @musubi/web typecheck`                             |
 | Workspace test suites                  | `pnpm test`                                                       |
