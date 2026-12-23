@@ -1,4 +1,4 @@
-import { editedEvent, type Event } from "@musubi/types";
+import { EventMutationError, editedEvent, eventUpdateOperation, type Event } from "@musubi/types";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -188,6 +188,65 @@ describe("moving an event with a civil time", () => {
     expect(await screen.findByText(/^Project sync now /)).toBeTruthy();
     await act(async () => refuse(refused));
     expect(screen.queryByText(/^Project sync now /)).toBeNull();
+    expect(region().textContent).toMatch(/was not saved/);
+  });
+});
+
+/**
+ * Production leaves EVENT_TIME_EDITS_ENABLED off, so events of connected
+ * calendars have no time model and every move is a content patch.
+ */
+describe("moving an event of a connected calendar", () => {
+  const linked: Event = { ...saved, end: zoned.end, start: zoned.start, timeModel: null };
+  const start = new Date("2026-07-06T08:15:00Z");
+  const end = new Date("2026-07-06T09:15:00Z");
+  const moved = { ...linked, end, revision: 2, start };
+  const block = () => document.querySelector<HTMLElement>(`[data-time-event="${linked.id}"]`)!;
+  const top = () => block().style.getPropertyValue("--event-top");
+  const nudge = () => act(async () => void fireEvent.keyDown(block(), { altKey: true, key: "ArrowDown" }));
+  const answer = () => {
+    let settle!: { reject: (cause: unknown) => void; resolve: (event: Event) => void };
+    vi.mocked(updateEvent).mockReturnValueOnce(new Promise((resolve, reject) => { settle = { reject, resolve }; }));
+    return settle;
+  };
+
+  it("shows at once and sends the instants as a patch", async () => {
+    const server = answer();
+    open(linked, "day");
+    const before = top();
+    await nudge();
+    const after = top();
+    expect(after).not.toBe(before);
+    const [sent] = vi.mocked(updateEvent).mock.calls[0]!;
+    expect(eventUpdateOperation(sent)).toEqual({
+      body: {
+        expectedRevision: 1, id: linked.id, patch: { end, start },
+        scopeEdit: { creates: [], updates: [{ expectedRevision: 1, id: linked.id, patch: { end, start } }] },
+      },
+      method: "PATCH", path: "/events",
+    });
+    await act(async () => server.resolve(moved));
+    expect(top()).toBe(after);
+    expect(region().textContent).toBe("");
+  });
+
+  it("stays moved when it was saved here but not yet in the other calendar", async () => {
+    const server = answer();
+    open(linked, "day");
+    await nudge();
+    const after = top();
+    await act(async () => server.reject(new EventMutationError("Google did not confirm the change.", true, moved, "provider", 502)));
+    expect(top()).toBe(after);
+    expect(screen.getByText("Google did not confirm the change.")).toBeTruthy();
+  });
+
+  it("goes back with the reason when the other calendar refuses it", async () => {
+    const server = answer();
+    open(linked, "day");
+    const before = top();
+    await nudge();
+    await act(async () => server.reject(new ApiError("Only the organizer can move this event.", 400)));
+    expect(top()).toBe(before);
     expect(region().textContent).toMatch(/was not saved/);
   });
 });
