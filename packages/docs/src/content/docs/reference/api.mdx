@@ -81,6 +81,31 @@ The same value is returned in `x-request-id` and attached to structured logs.
 Endpoint-specific conflicts can return their own typed JSON; use the response
 header for correlation even when the body has no `requestId`.
 
+### Expected user
+
+An authenticated request can name the user it was made for in the optional
+`x-musubi-expected-user` header. If the session or member token belongs to
+somebody else, the server answers `412` before any handler runs:
+
+```json
+{
+  "error": "You are signed in to another account. No changes were saved.",
+  "code": "session-user-changed",
+  "localCommitted": false,
+  "requestId": "..."
+}
+```
+
+A browser shares one session between its tabs, so a waiting change could
+otherwise be saved under another account. Without the header requests behave as
+before. The federation gateway checks it against the home user and does not
+forward it.
+
+Every authenticated answer of a server that makes this check carries
+`x-musubi-user-checked` with the ID of the request it answers. An older server
+ignores the expected user and does not send it. Compare the value with the
+`x-request-id` you sent: a cached answer carries the ID of an earlier request.
+
 ## Public routes
 
 | Method and path | Purpose | Rate limit |
@@ -172,6 +197,23 @@ Event/calendar identifiers on this surface must use canonical hyphenated UUID
 form. Invalid body references, route parameters, `unlinkCalendarID`, and
 `since` cursors return `400` before authorization or database access.
 
+Update, time edit, delete, unlink, link and fork accept an optional
+`Idempotency-Key`: a UUID, scoped to the actor, that makes the request safe to
+repeat when its answer was lost.
+
+- The same key with the same request writes nothing again. It answers for the
+  change that was saved, with the event as it is now.
+- The same key with another request returns `409`,
+  `code: "event-mutation-duplicate"`, `localCommitted: false`.
+- If the event was deleted after the saved change, or you can no longer read it,
+  the repeat returns `409`, `code: "event-mutation-no-longer-active"`,
+  `localCommitted: true`, without the event. The change was saved: do not send it
+  again.
+- Only saved changes are remembered, for 30 days. Send a request that was refused
+  with a new `expectedRevision` under a new key.
+
+Requests without the header behave as before.
+
 `Event` is defined in `packages/types/src/event.ts`. The important fields are:
 
 ```ts
@@ -258,7 +300,8 @@ Send the current positive `expectedRevision` for every existing-task mutation.
 After provider source retirement, also send the current
 `expectedProviderReadRetiredGeneration`. Admission rechecks source scope,
 permissions, and these fences under database locks. A stale fence returns
-`409`, `code: "task-source-changed"`, `localCommitted: false`.
+`409`, `code: "task-source-changed"`, `localCommitted: false`. A stale revision
+also returns `current`: the task as the caller may read it now, or `null`.
 
 A committed mutation returns:
 
@@ -278,11 +321,18 @@ not claim successful delivery to every provider.
 
 `Idempotency-Key` is a mutation UUID scoped to the actor. Creation uses the task
 UUID by default; other operations generate a fresh key if omitted. The durable
-ledger also covers native-only mutations. Ordinary duplicate mutations return
-`409`, `code: "task-mutation-duplicate"`, `localCommitted: false`; the key is not
-a generic replay guarantee.
+ledger also covers native-only mutations.
 
-An **exact fork retry** is the exception: keeping the original key, destination,
+Create, PATCH, PUT, DELETE and unlink are safe to repeat when their answer was
+lost. The same key with the same request writes and delivers nothing again. It
+returns the original success status with the task as the caller may read it now,
+or `task: null` if they no longer can or it was deleted since. A create without
+a key repeats by its task UUID. The same key with another request, a repeated
+link, and changes saved before this was supported return `409`,
+`code: "task-mutation-duplicate"`, `localCommitted: false`. A refused request
+saves no receipt, so its key can still be used.
+
+An **exact fork retry** works the same way: keeping the original key, destination,
 source revision, and privacy generation recovers the same committed copy with
 `201`, even after a lost response or a later source change. Reconciliation reads
 the copy using current permissions and may return `task: null`; it neither

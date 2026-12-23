@@ -5,6 +5,12 @@ import type { NextFunction, Request, Response } from "express";
 import { bearerMemberToken, hashMemberToken } from "../federation_tokens";
 import { logger } from "@musubi/config";
 import { requireClientVersion } from "./require_client_version";
+import { requireExpectedUser } from "./require_expected_user";
+
+/** What every authenticated request must meet, whichever way it signed in. */
+function admit(req: Request, res: Response, next: NextFunction) {
+  requireExpectedUser(req, res, () => requireClientVersion(req, res, next));
+}
 
 export async function requireAuth(
   req: Request,
@@ -17,7 +23,7 @@ export async function requireAuth(
   if (session) {
     req.user = session.user;
     logger.addContext({ userId: session.user.id });
-    return requireClientVersion(req, res, next);
+    return admit(req, res, next);
   }
 
   // Federation fallback: external (shadow) members authenticate with a member
@@ -29,7 +35,7 @@ export async function requireAuth(
     if (external) {
       req.user = external;
       logger.addContext({ userId: external.id });
-      return requireClientVersion(req, res, next);
+      return admit(req, res, next);
     }
   }
 

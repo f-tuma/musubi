@@ -110,6 +110,7 @@ test("publication proof authenticates both real ZIPs and separates nine own jobs
   assert.equal(result.schemaVersion, 2);
   assert.equal(result.publication.ownJobCount, 9);
   assert.equal(result.linkedQuality.actualMainJobCount, QUALITY_JOB_NAMES.length);
+  assert.ok(result.limits[0].startsWith(`9 publication jobs and ${QUALITY_JOB_NAMES.length} linked main jobs `));
   assert.equal(result.linkedQuality.proofSha256, hashQualityProof(f.proof));
   assert.equal(result.preTagRevalidation.validated, true);
   assert.equal(result.evidenceArtifacts.length, 2);
