@@ -1,3 +1,4 @@
+import { useWaits, waitingLabel, WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "@/components/tasks/TaskStatusIcon";
 import type { useCalendarTasks } from "@/hooks/useCalendarTasks";
 import { ModeSwitch } from "@/components/cal/ModeSwitch";
@@ -42,6 +43,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
   const openCalendarTask = calendarTasks.open;
   const consumerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const events = useShownEvents();
+  const waits = useWaits();
   const {
     calendars,
     activeCals,
@@ -256,9 +258,9 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
               onPress={() => openEventDetail(e)}
               key={e.id}
               accessibilityLabel={
-                e.isAllDay
+                (e.isAllDay
                   ? `All-day event, ${e.title || "Untitled event"}`
-                  : `${e.title || "Untitled event"}, ${formatTime(e.start, timeFormat)} to ${formatTime(e.end, timeFormat)}`
+                  : `${e.title || "Untitled event"}, ${formatTime(e.start, timeFormat)} to ${formatTime(e.end, timeFormat)}`) + waitingLabel(waits(e))
               }
               style={styles.timelineRow}
             >
@@ -291,7 +293,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
                   }}
                 />
                 <View style={{ paddingLeft: 16, justifyContent: "center" }}>
-                  <Text style={styles.timelineTitle}>{isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={14} color={colors.fg} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}</Text>
+                  <Text style={styles.timelineTitle}><WaitingMark item={e} />{isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={14} color={colors.fg} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}</Text>
                   <View
                     style={{
                       flexDirection: "row",

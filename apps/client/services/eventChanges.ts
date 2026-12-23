@@ -1,6 +1,6 @@
 import { eventDocument, eventWrite, isShownWhenNew, movedEvent, shownPatch, timeEditOf, withFields } from "@musubi/calendar/event-fields";
 import type { Op } from "@musubi/optimistic";
-import { can, editedEvent, EventMutationError, hasKnownEventTime, type Event, type EventWriteRequest } from "@musubi/types";
+import { can, editedEvent, EventMutationError, EventSchema, hasKnownEventTime, type Event, type EventWriteRequest } from "@musubi/types";
 import { useMemo } from "react";
 import { useStore } from "zustand";
 import { showToast } from "@/components/ui/Toast";
@@ -17,6 +17,9 @@ type Api = ReturnType<typeof useApi>;
 /** The new event was saved by an earlier attempt, and has changed or gone since. */
 const CREATED_BEFORE = ["event-create-changed", "event-create-no-longer-active"];
 
+/** The server lists deleted events for 30 days. */
+const TOMBSTONES_MS = 29 * 86_400_000;
+
 const savedEvent = (id: string) => confirmedEvents(useEventsStore.getState().events).find((event) => event.id === id);
 
 /** The person's unconfirmed changes to events. */
@@ -30,7 +33,12 @@ export const eventChanges = createChanges<Event, Api>({
     await refreshEventData(api, { full: true, providerSync: false });
     return savedEvent(id);
   },
+  async missing({ id }, api, now) {
+    const { deletedIds } = await api.getEvents(new Date(now.getTime() - TOMBSTONES_MS));
+    return deletedIds.includes(id) ? "It was deleted on the server." : "The server does not have it.";
+  },
   name: "event",
+  parse: (value) => EventSchema.parse(value),
   saved: savedEvent,
   tell: (message) => showToast({ message }),
   withFields,

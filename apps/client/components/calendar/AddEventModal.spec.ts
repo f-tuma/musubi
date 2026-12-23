@@ -241,6 +241,7 @@ const { GlobalEventModals } = await import("./GlobalEventModals");
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
 const { useEventsStore } = await import("@/store/useEventsStore");
 const { endChanges, setChangeOwner } = await import("@/services/changes");
+const { shownEvents } = await import("@/services/eventChanges");
 const { useEditComposerStore, useEventDetailStore, presentEventDetail } = await import("@/store/useEventDetailStore");
 const master = EventSchema.parse({
   revision: 1,
@@ -321,7 +322,7 @@ function saveButton(node: ReactNode): Props | undefined {
   return saveButton(node.props.children);
 }
 beforeEach(() => {
-  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
+  setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" }); endChanges();
   state.platform = "android";
   state.persistent = false; state.refs = []; state.dependencies = [];
 
@@ -444,7 +445,7 @@ it.each([
   "401",
   "426",
 ])(
-  "K06 real composer says once that a newer SSE changed the field, then keeps the draft across %s",
+  "K06 real composer says once that a newer SSE changed the field, then keeps what was entered across %s",
   async (code) => {
     titleInput(renderComposer(true))!.onChangeText("Second draft title");
     const newer = {
@@ -503,13 +504,19 @@ it.each([
     expect(keys).toHaveLength(undecided ? 2 : 1);
     expect(new Set(keys).size).toBe(1);
     expect(keys[0]).toEqual(expect.any(String));
-    expect(mocks.alert).toHaveBeenLastCalledWith(undecided ? "Not saved yet" : "Failed to save", expect.any(String));
+    expect(useEventsStore.getState().events[0]).toEqual(["network", "401", "426"].includes(code) ? newer : answered);
+    expect(mocks.reminder).not.toHaveBeenCalled();
+    if (undecided) {
+      // The change is on the phone now and needs no open form.
+      expect([mocks.close.mock.calls.length, useEditComposerStore.getState().visible]).toEqual([1, false]);
+      expect(shownEvents()[0]).toMatchObject({ start: newer.start, title: "Second draft title" });
+      return;
+    }
+    expect(mocks.alert).toHaveBeenLastCalledWith("Failed to save", expect.any(String));
+    expect(mocks.close).not.toHaveBeenCalled();
     expect(useEditComposerStore.getState().visible).toBe(true);
     expect(titleInput(renderComposer())!.value).toBe("Second draft title");
-    expect(useEventsStore.getState().events[0]).toEqual(["network", "401", "426"].includes(code) ? newer : answered);
     expect(useEditComposerStore.getState().master?.revision).toBe(1);
-    expect(mocks.close).not.toHaveBeenCalled();
-    expect(mocks.reminder).not.toHaveBeenCalled();
   },
 );
 
@@ -575,12 +582,18 @@ it.each(["network", "provider-conflict"])(
       });
     await pending;
     expect(useEventsStore.getState().events[0]).toEqual(inbound);
-    expect(titleInput(renderComposer())!.value).toBe("Pending draft");
-    expect(useEditComposerStore.getState().master?.revision).toBe(1);
     expect(mocks.cache).not.toHaveBeenCalled();
     expect(mocks.reconcile).not.toHaveBeenCalled();
-    expect(mocks.close).not.toHaveBeenCalled();
     expect(mocks.reminder).not.toHaveBeenCalled();
+    if (code === "network") {
+      // The change waits on the phone, over the later event.
+      expect([mocks.close.mock.calls.length, useEditComposerStore.getState().visible]).toEqual([1, false]);
+      expect(shownEvents()[0]).toMatchObject({ start: inbound.start, title: "Pending draft" });
+      return;
+    }
+    expect(titleInput(renderComposer())!.value).toBe("Pending draft");
+    expect(useEditComposerStore.getState().master?.revision).toBe(1);
+    expect(mocks.close).not.toHaveBeenCalled();
   },
 );
 

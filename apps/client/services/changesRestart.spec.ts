@@ -1,0 +1,518 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CalendarSchema, editedEvent, EventSchema, type Event } from "@musubi/types";
+import { changesServer, lostBefore, refuse } from "@/test/changesServer";
+import { AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY } from "expo-secure-store";
+import { disk, secure, wipePhone } from "@/test/phone";
+
+const h = vi.hoisted(() => ({
+  cache: { remove: vi.fn(async (_ids: string[]) => {}), upsert: vi.fn(async (_events: unknown[]) => {}) },
+  fetch: vi.fn(), refresh: vi.fn(async () => {}), toast: vi.fn(),
+}));
+vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: "https://home.test", authClient: { $fetch: h.fetch } }) }));
+vi.mock("@/components/ui/Toast", () => ({ showToast: h.toast }));
+vi.mock("@/hooks/useRefreshData", () => ({ refreshEventData: h.refresh }));
+vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
+vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => null }));
+vi.mock("@/services/notifications", () => ({ cancelEventNotification: vi.fn(async () => {}), setReminderWriter: vi.fn(), syncScheduledReminders: vi.fn(async () => {}) }));
+vi.mock("@/services/eventsCache", () => ({ cacheDeleteEvents: h.cache.remove, cacheUpsertEvents: h.cache.upsert }));
+
+const calendar = CalendarSchema.parse({ id: "00000000-0000-4000-8000-000000000001", color: "red", creatorID: "me", members: [], name: "Home", role: "owner" });
+const saved = EventSchema.parse({
+  calendars: [calendar.id], color: "#7A8BA3", creatorID: "me", description: null, end: "2026-09-01T10:00:00Z", id: "00000000-0000-4000-8000-000000000002",
+  isAllDay: false, isCanceled: false, location: null, organizer: "me", originCalendarID: calendar.id, recurrence: null, revision: 1,
+  start: "2026-09-01T09:00:00Z", title: "Saved", url: null,
+});
+const fresh = { ...saved, id: "00000000-0000-4000-8000-000000000003", revision: undefined, title: "New" } as Event;
+const me = { email: "me@example.test", id: "me@home", userId: "me" };
+const other = { email: "other@example.test", id: "other@home", userId: "other" };
+const FILE = "changes.db";
+const DAY = 86_400_000;
+const never = () => new Promise<never>(() => {});
+const server = changesServer("event");
+const serverRows = () => [...server.rows.values()].map((row) => EventSchema.parse(row));
+const titles = (events: Event[]) => events.map((event) => event.title).sort();
+const outcome = (promise: Promise<unknown>) => promise.then(() => "stored", (error: Error) => error.message);
+/** The writes that this process handed to the network, to the letter. */
+const sent = () => h.fetch.mock.calls.flatMap(([url, { body, headers, method = "GET" } = {} as RequestInit]) => method === "GET" ? [] : [{ body, headers, method, url }]);
+const stored = () => disk.exists(FILE) ? disk.sql(FILE, "SELECT owner, email, count FROM queue ORDER BY owner") : [];
+const content = () => JSON.parse(String(disk.sql(FILE, "SELECT content FROM queue")[0].content));
+/** What the server says the time is. */
+let now: Date;
+/** The events that the phone cached; a process that was killed does not write to it. */
+let cache: Map<string, Event>;
+
+type App = Awaited<ReturnType<typeof start>>;
+let app: App;
+
+/** Starts the app anew on the same phone. `refresh` is its first contact with the server. */
+async function start(account: typeof me | null = me) {
+  disk.closeAll();
+  disk.beforeWrite(undefined);
+  vi.resetModules();
+  h.fetch.mockImplementation(server.fetch);
+  h.cache.upsert.mockImplementation(async (events) => { for (const event of events as Event[]) cache.set(event.id, event); });
+  h.cache.remove.mockImplementation(async (ids) => { for (const id of ids) cache.delete(id); });
+  const { useApi } = await import("./api");
+  const changes = await import("./changes");
+  const events = await import("./eventChanges");
+  const { useCalendarsStore } = await import("@/store/useCalendarsStore");
+  const { useEventsStore } = await import("@/store/useEventsStore");
+  const api = useApi();
+  const store = () => useEventsStore.getState();
+  api.getEvents = async (since) => ({ deletedIds: since ? deleted(since) : [], events: serverRows(), serverTime: now.toISOString() });
+  const read = async () => {
+    await store().loadEvents(serverRows(), { reconciled: true });
+    changes.noteServerTime(now);
+  };
+  h.refresh.mockImplementation(read);
+  useCalendarsStore.setState({ calendars: [calendar] });
+  changes.setChangeOwner(account);
+  store().loadEvents([...cache.values()]);
+  const { eventChanges } = events;
+  const ops = () => eventChanges.store.getState().state.ops;
+  return {
+    api, changes, eventChanges, ops,
+    add: (event = fresh) => events.addEvent(event, api),
+    blocked: () => eventChanges.store.getState().blocked,
+    edit: (patch: Partial<Event>, seen = saved) => events.updateEvent(editedEvent(seen, { ...seen, ...patch }), api),
+    failed: () => eventChanges.failed(eventChanges.store.getState().state),
+    idle: () => vi.waitFor(() => expect(ops().filter((op) => ["queued", "sending", "unanswered"].includes(op.state))).toEqual([])),
+    refresh: async () => { await read(); eventChanges.ready(api); },
+    remove: (event = saved) => events.removeEvent(event, api),
+    shown: () => titles(events.shownEvents()),
+  };
+}
+
+const tombstones = new Map<string, Date>();
+const deleted = (since: Date) => [...tombstones].filter(([, at]) => at > since).map(([id]) => id);
+
+beforeEach(async () => {
+  wipePhone();
+  vi.clearAllMocks(); vi.spyOn(console, "error").mockImplementation(() => {});
+  server.reset(); tombstones.clear();
+  now = new Date("2026-08-01T08:00:00Z");
+  cache = new Map([[saved.id, saved]]);
+  server.rows.set(saved.id, JSON.parse(JSON.stringify(saved)));
+  app = await start();
+  await app.refresh();
+});
+afterEach(() => { vi.useRealTimers(); disk.beforeWrite(undefined); });
+
+const changesOf = {
+  create: { after: ["New", "Saved"], make: () => app.add(), shown: ["New", "Saved"] },
+  delete: { after: [], make: () => app.remove(), shown: [] },
+  edit: { after: ["Mine"], make: () => app.edit({ title: "Mine" }), shown: ["Mine"] },
+};
+/** Each stops the process at one point, and waits until it got there. */
+const killPoints = {
+  "before the write": async (make: () => Promise<unknown>) => {
+    const reached = vi.fn((_sql: string) => { throw new Error("killed"); });
+    disk.beforeWrite(reached);
+    void outcome(make());
+    await vi.waitFor(() => expect(reached).toHaveBeenCalled());
+  },
+  "after the write, before the request": async (make: () => Promise<unknown>) => {
+    h.fetch.mockImplementation(never);
+    void outcome(make());
+    await vi.waitFor(() => expect(h.fetch).toHaveBeenCalledTimes(1));
+  },
+  "after the request, before the answer": async (make: () => Promise<unknown>) => {
+    server.next = [(run) => { run(); return never(); }];
+    void outcome(make());
+    await vi.waitFor(() => expect(server.writes).toBe(1));
+  },
+  "after the answer, before it is in the cache": async (make: () => Promise<unknown>) => {
+    h.cache.upsert.mockImplementation(never); h.cache.remove.mockImplementation(never);
+    const before = h.cache.upsert.mock.calls.length + h.cache.remove.mock.calls.length;
+    void outcome(make());
+    await vi.waitFor(() => expect(h.cache.upsert.mock.calls.length + h.cache.remove.mock.calls.length).toBeGreaterThan(before));
+  },
+  "after the cache, before the change leaves the disk": async (make: () => Promise<unknown>) => {
+    const reached = vi.fn();
+    disk.beforeWrite((sql) => { if (sql.startsWith("DELETE FROM queue")) { reached(); throw new Error("killed"); } });
+    void outcome(make());
+    await vi.waitFor(() => expect(reached).toHaveBeenCalled());
+  },
+  "after the change left the disk": async (make: () => Promise<unknown>) => {
+    await make();
+    await app.idle();
+  },
+};
+const table = Object.keys(killPoints).flatMap((point) => Object.keys(changesOf).map((change) =>
+  ({ change: change as keyof typeof changesOf, point: point as keyof typeof killPoints })));
+
+it.each(table)("sends a $change once when the app is killed $point", async ({ change, point }) => {
+  const { after, make, shown } = changesOf[change];
+  await killPoints[point](make);
+  const lost = point === "before the write";
+  const done = point === "after the change left the disk";
+  expect(stored()).toEqual(lost || done ? [] : [{ count: 1, email: me.email, owner: me.id }]);
+  const [first] = sent();
+  // Nothing goes out, and nothing is shown, before it is on the disk.
+  expect(first === undefined).toBe(lost);
+  if (lost) expect(app.shown()).toEqual(["Saved"]);
+  h.fetch.mockClear();
+
+  app = await start();
+  expect(app.shown()).toEqual(lost ? ["Saved"] : shown);
+  expect(h.fetch).not.toHaveBeenCalled();
+  await app.refresh();
+  await app.idle();
+  expect(app.shown()).toEqual(lost ? ["Saved"] : after);
+  expect(server.writes).toBe(lost ? 0 : 1);
+  expect(titles(serverRows())).toEqual(lost ? ["Saved"] : after);
+  expect([stored(), app.failed()]).toEqual([[], []]);
+  // The same key, the same person and, to the letter, the same body.
+  expect(sent()).toEqual(lost || done ? [] : [first]);
+});
+
+it("repeats the request as it was, although the event looks different now", async () => {
+  h.fetch.mockImplementation(never);
+  void outcome(app.edit({ title: "Mine" }));
+  await vi.waitFor(() => expect(h.fetch).toHaveBeenCalled());
+  const [first] = sent();
+  server.change(saved.id, { location: "Prague" });
+  h.fetch.mockClear();
+  app = await start();
+  await app.refresh();
+  await app.idle();
+  expect(sent()[0]).toEqual(first);
+  expect(server.rows.get(saved.id)).toMatchObject({ location: "Prague", title: "Mine" });
+  expect([server.writes, app.failed()]).toEqual([1, []]);
+});
+
+it("keeps the order of a new event and its edits over a restart", async () => {
+  h.fetch.mockImplementation(async () => lostBefore());
+  expect(await outcome(app.add())).toBe("stored");
+  expect(await outcome(app.edit({ title: "Newer" }, fresh))).toBe("stored");
+  expect(await outcome(app.edit({ location: "Prague" }, fresh))).toBe("stored");
+  expect(app.eventChanges.waiting(app.eventChanges.store.getState().state)).toEqual([fresh.id, fresh.id]);
+  app = await start();
+  expect(app.shown()).toEqual(["Newer", "Saved"]);
+  await app.refresh();
+  await app.idle();
+  expect(server.seen[0]).toMatchObject({ method: "POST" });
+  expect(server.seen.slice(1).every(({ method }) => method === "PATCH")).toBe(true);
+  expect(server.rows.get(fresh.id)).toMatchObject({ location: "Prague", title: "Newer" });
+  expect(server.seen.filter(({ method }) => method === "POST")).toHaveLength(1);
+});
+
+it("asks when the event changed elsewhere while the app was closed, and overwrites nothing", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.change(saved.id, { title: "Theirs" });
+  app = await start();
+  await app.refresh();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  expect(app.failed()[0].op).toMatchObject({ patch: { title: "Mine" }, state: "conflict" });
+  expect([server.rows.get(saved.id)!.title, server.writes, app.shown()]).toEqual(["Theirs", 0, ["Theirs"]]);
+  // The question outlives the app too.
+  app = await start();
+  await app.refresh();
+  expect(app.failed()).toHaveLength(1);
+  app.eventChanges.insist(app.failed()[0].op);
+  await app.idle();
+  expect([server.rows.get(saved.id)!.title, server.writes, stored()]).toEqual(["Mine", 1, []]);
+});
+
+it("keeps what the server refused, with the reason, until the person decides", async () => {
+  server.next = [refuse(422, { message: "The title is not allowed." })];
+  await app.remove();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  app = await start();
+  await app.refresh();
+  expect(app.failed()[0].op).toMatchObject({ patch: null, reason: expect.stringContaining("The title is not allowed."), state: "refused" });
+  expect(server.seen).toHaveLength(1);
+  app.eventChanges.dismiss(app.failed()[0].op);
+  expect(stored()).toEqual([]);
+});
+
+it("never sends one person's changes as another's", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.seen = [];
+  app = await start(other);
+  await app.refresh();
+  app.changes.resumeChanges();
+  expect([app.shown(), server.seen, app.changes.unsavedChanges().count]).toEqual([["Saved"], [], 0]);
+  expect(app.changes.keptChanges()).toEqual([{ count: 1, email: me.email, owner: me.id }]);
+  // Theirs stand beside them, and go out on their own.
+  await app.edit({ location: "Prague" });
+  expect([server.seen.map(({ user }) => user), stored()]).toEqual([[other.userId], [{ count: 1, email: me.email, owner: me.id }]]);
+  app = await start(me);
+  await app.refresh();
+  await app.idle();
+  expect(server.rows.get(saved.id)).toMatchObject({ location: "Prague", title: "Mine" });
+  expect(server.seen.at(-1)!.user).toBe(me.userId);
+});
+
+it("sends nothing after a start without anybody signed in", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.seen = [];
+  app = await start(null);
+  await app.refresh();
+  app.changes.resumeChanges();
+  expect([server.seen, app.changes.keptChanges().map(({ count }) => count)]).toEqual([[], [1]]);
+  app.changes.discardKept(me.id);
+  expect(stored()).toEqual([]);
+});
+
+const discards = async () => {
+  app.changes.discardBlocked();
+  expect(app.blocked()).toBeNull();
+  expect(await outcome(app.edit({ title: "Again" }))).toBe("stored");
+  expect(server.rows.get(saved.id)!.title).toBe("Again");
+};
+const NOT_IN_USE = "This phone cannot read its unsent changes, so nothing new was changed.";
+
+it.each([["another", "another-installation"], ["no", null]])("does not send changes from a backup, whose phone has %s key", async (_, key) => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.seen = [];
+  const [name] = [...secure.values().keys()];
+  if (key) secure.values().set(name, key); else secure.values().delete(name);
+  app = await start();
+  await app.refresh();
+  expect([app.blocked(), app.shown(), server.seen]).toEqual(["backup", ["Saved"], []]);
+  expect(app.changes.blockedChanges()).toEqual({ count: 1, emails: [me.email] });
+  expect(await outcome(app.edit({ title: "Two" }))).toBe(NOT_IN_USE);
+  // Nothing goes until the person says so.
+  expect([stored().length, server.seen]).toEqual([1, []]);
+  await discards();
+});
+
+it("takes over a file from a backup that holds no changes", async () => {
+  await app.edit({ title: "Mine" });
+  secure.values().clear();
+  app = await start();
+  expect(app.blocked()).toBeNull();
+  expect(await outcome(app.edit({ title: "Two" }, { ...saved, title: "Mine", revision: 2 }))).toBe("stored");
+  expect(secure.values().size).toBe(1);
+});
+
+it("waits while the phone is locked, and does not take the key for lost", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.seen = [];
+  secure.lock();
+  app = await start();
+  await app.refresh();
+  expect([app.blocked(), server.seen]).toEqual(["unavailable", []]);
+  expect(await outcome(app.edit({ title: "Two" }))).toBe(NOT_IN_USE);
+  secure.lock(false);
+  expect(app.changes.resumeChanges()).toBe(true);
+  // Found, but not compared with the server yet.
+  expect([app.blocked(), app.shown(), server.seen]).toEqual([null, ["Mine"], []]);
+  await app.refresh();
+  await app.idle();
+  expect(server.rows.get(saved.id)!.title).toBe("Mine");
+});
+
+it("says that the file is damaged and leaves it where it is", async () => {
+  await app.edit({ title: "Mine" });
+  disk.closeAll();
+  disk.write(FILE, "not a database, but something that somebody may still want to look at".repeat(40));
+  app = await start();
+  await app.refresh();
+  expect([app.blocked(), app.changes.blockedChanges(), disk.exists(FILE)]).toEqual(["unreadable", { count: null, emails: [] }, true]);
+  expect(await outcome(app.add())).toBe(NOT_IN_USE);
+  app.changes.discardBlocked();
+  expect([app.blocked(), await outcome(app.add())]).toEqual([null, "stored"]);
+});
+
+it.each([
+  ["is cut off", (text: string) => text.slice(0, -20)],
+  ["has a state that is not known", (text: string) => text.replace(/"state":"(unanswered|queued|sending)"/, '"state":"later"')],
+  ["has lost its item", (text: string) => JSON.stringify({ ...JSON.parse(text), items: {} })],
+  ["has lost what its first request was made from", (text: string) => JSON.stringify({ ...JSON.parse(text), asked: {} })],
+  ["has an item that is no event", (text: string) => text.replace(/"start":"[^"]*"/g, '"start":"some day"')],
+])("keeps a stored change that %s, says so, and sends nothing", async (_, damage) => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.seen = [];
+  const text = JSON.stringify(content());
+  const damaged = damage(text);
+  expect(damaged).not.toBe(text);
+  disk.sql(FILE, "UPDATE queue SET content = ?", damaged);
+  app = await start();
+  await app.refresh();
+  app.changes.resumeChanges();
+  expect([app.blocked(), app.shown(), server.seen, stored().length]).toEqual(["unreadable", ["Saved"], [], 1]);
+  // Signing out does not throw away what nobody was asked about.
+  app.changes.endChanges();
+  expect(stored()).toHaveLength(1);
+  await discards();
+});
+
+it.each([
+  ["has lost its key", "DELETE FROM installation"],
+  ["has tables and no version", "PRAGMA user_version = 0"],
+])("does not send from a file that %s", async (_, damage) => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.seen = [];
+  disk.sql(FILE, damage);
+  app = await start();
+  await app.refresh();
+  expect([app.blocked(), server.seen, stored().length]).toEqual(["unreadable", [], 1]);
+  await discards();
+});
+
+it("goes on without a restart when the file can be read again", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  disk.sql(FILE, "PRAGMA user_version = 2");
+  app = await start();
+  await app.refresh();
+  expect(app.blocked()).toBe("newer");
+  disk.sql(FILE, "PRAGMA user_version = 1");
+  expect(app.changes.resumeChanges()).toBe(true);
+  await app.refresh();
+  await app.idle();
+  expect(server.rows.get(saved.id)!.title).toBe("Mine");
+});
+
+it("keeps the key of the installation out of backups and off other phones", async () => {
+  await app.edit({ title: "Mine" });
+  const [name] = [...secure.values().keys()];
+  expect(secure.optionsOf(name)).toEqual({ keychainAccessible: AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY });
+});
+
+it("counts no attempt and sends nothing before the server was read, also of a change made meanwhile", async () => {
+  server.next = [refuse(422, { message: "No." })];
+  await app.remove();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  app = await start();
+  server.seen = [];
+  expect(await outcome(app.add())).toBe("stored");
+  expect(server.seen).toEqual([]);
+  app = await start();
+  const attempts = () => app.ops().map((op) => op.attempts);
+  const before = attempts();
+  app.changes.resumeChanges();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect([attempts(), server.seen]).toEqual([before, []]);
+  await app.refresh();
+  await app.idle();
+  expect([server.writes, titles(serverRows())]).toEqual([1, ["New", "Saved"]]);
+});
+
+it("leaves changes of a newer version of the app alone", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.seen = [];
+  disk.sql(FILE, "PRAGMA user_version = 2");
+  app = await start();
+  await app.refresh();
+  expect([app.blocked(), server.seen]).toEqual(["newer", []]);
+  // The update brings them back.
+  disk.sql(FILE, "PRAGMA user_version = 1");
+  app = await start();
+  await app.refresh();
+  await app.idle();
+  expect(server.rows.get(saved.id)!.title).toBe("Mine");
+});
+
+it("refuses a change that the full disk does not take, and shows and sends nothing of it", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  server.seen = [];
+  disk.fill();
+  const long = "x".repeat(20_000);
+  expect(await outcome(app.edit({ description: long }))).toBe("This phone could not store the change, so it was not made. Free some space and try again.");
+  expect([app.shown(), server.seen, app.ops().length]).toEqual([["Mine"], [], 1]);
+  expect(JSON.stringify(content())).not.toContain(long);
+  disk.fill(false);
+  await app.edit({ description: long });
+  await app.idle();
+  expect(server.rows.get(saved.id)).toMatchObject({ description: long, title: "Mine" });
+});
+
+it("writes nothing more under a change whose answer could not be stored, and repeats it after a restart", async () => {
+  disk.beforeWrite((sql) => { if (sql.startsWith("DELETE FROM queue")) throw new Error("disk I/O error"); });
+  expect(await outcome(app.edit({ title: "Mine" }))).toBe("stored");
+  expect([server.writes, stored().length]).toEqual([1, 1]);
+  const [{ key }] = server.seen;
+  app = await start();
+  await app.refresh();
+  await app.idle();
+  expect([server.writes, server.seen.map((seen) => seen.key), stored()]).toEqual([1, [key, key], []]);
+});
+
+/** A new event whose first request went out `days` ago by the time of the server. */
+async function oldCreate(days: number) {
+  server.next = [(run) => { run(); return never(); }];
+  void outcome(app.add());
+  await vi.waitFor(() => expect(server.writes).toBe(1));
+  now = new Date(now.getTime() + days * DAY);
+  server.seen = [];
+}
+
+it("asks before a new event is made again that the server has forgotten", async () => {
+  await oldCreate(31);
+  server.rows.delete(fresh.id);
+  app = await start();
+  await app.refresh();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  expect(app.failed()[0].op).toMatchObject({ reason: "The server does not have it.", state: "gone" });
+  expect([server.seen, app.shown()]).toEqual([[], ["Saved"]]);
+});
+
+it("looks a new event up when it is not known how old its first request is", async () => {
+  wipePhone();
+  app = await start();
+  server.next = [lostBefore];
+  // The open editor says it, and still has the draft.
+  expect(await outcome(app.add())).toBe("The server does not have it.");
+  expect([server.writes, app.shown(), stored()]).toEqual([0, ["Saved"], []]);
+});
+
+it("says when the server still knows that the old new event was deleted", async () => {
+  await oldCreate(31);
+  server.rows.delete(fresh.id);
+  tombstones.set(fresh.id, new Date(now.getTime() - 2 * DAY));
+  app = await start();
+  await app.refresh();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  expect([app.failed()[0].op.reason, server.seen]).toEqual(["It was deleted on the server.", []]);
+});
+
+it("finds an old new event that the server has, and does not make it again", async () => {
+  await oldCreate(31);
+  app = await start();
+  await app.refresh();
+  await app.idle();
+  expect([server.seen, server.writes, app.failed(), app.shown(), stored()]).toEqual([[], 1, [], ["New", "Saved"], []]);
+});
+
+it("counts the age of a change by the server, whatever the clock of the phone says", async () => {
+  await oldCreate(1);
+  vi.useFakeTimers({ now: new Date("2031-01-01"), toFake: ["Date"] });
+  app = await start();
+  await app.refresh();
+  await app.idle();
+  // Repeated, not looked up: a day is within what the server remembers.
+  expect([server.seen.length, server.writes]).toEqual([1, 1]);
+});
+
+it("looks an old new event up also when the clock of the phone went back", async () => {
+  await oldCreate(31);
+  server.rows.delete(fresh.id);
+  vi.useFakeTimers({ now: new Date("2020-01-01"), toFake: ["Date"] });
+  app = await start();
+  await app.refresh();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  expect(server.seen).toEqual([]);
+});
+
+it("sends an old edit only against the revision it was made on", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" });
+  now = new Date(now.getTime() + 90 * DAY);
+  server.remembersKeys = false;
+  app = await start();
+  await app.refresh();
+  await app.idle();
+  expect([server.rows.get(saved.id)!.title, server.writes, server.seen.at(-1)!.body.expectedRevision]).toEqual(["Mine", 1, 1]);
+});

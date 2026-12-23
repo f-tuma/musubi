@@ -4,7 +4,6 @@ import { changesServer, held, lostAfter, lostBefore, refuse } from "@/test/chang
 
 const h = vi.hoisted(() => ({ fetch: vi.fn(), refresh: vi.fn(async () => {}), toast: vi.fn() }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: "https://home.test", authClient: { $fetch: h.fetch } }) }));
-vi.mock("expo-secure-store", () => ({}));
 vi.mock("@/components/ui/Toast", () => ({ showToast: h.toast }));
 vi.mock("@/hooks/useRefreshData", () => ({ refreshEventData: h.refresh }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
@@ -15,7 +14,7 @@ vi.mock("@/services/eventsCache", () => ({ cacheDeleteEvents: vi.fn(async () => 
 const { useApi } = await import("./api");
 const { cacheDeleteEvents, cacheUpsertEvents } = await import("./eventsCache");
 const { cancelEventNotification } = await import("./notifications");
-const { endChanges, resumeChanges, setChangeOwner, unsavedChanges } = await import("./changes");
+const { endChanges, keptChanges, noteServerTime, resumeChanges, setChangeOwner, unsavedChanges } = await import("./changes");
 const { addEvent, eventChanges, linkEvent, removeEvent, shownEvents, updateEvent } = await import("./eventChanges");
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
 const { confirmedEvents } = await import("@/store/unconfirmedEvents");
@@ -30,19 +29,23 @@ const saved = EventSchema.parse({
 const fresh = { ...saved, id: "00000000-0000-4000-8000-000000000003", revision: undefined, title: "New" } as Event;
 const server = changesServer("event");
 const api = useApi();
+const me = { email: "me@example.test", id: "me@home", userId: "me" };
 const store = () => useEventsStore.getState();
 const shown = () => shownEvents().map((event) => event.title).sort();
 const confirmed = () => confirmedEvents(store().events).map((event) => event.title).sort();
 const failed = () => eventChanges.failed(eventChanges.store.getState().state);
-const waiting = () => eventChanges.waiting(eventChanges.store.getState().state);
+const waiting = () => eventChanges.waiting(eventChanges.store.getState().state).length;
 const edit = (patch: Partial<Event>, seen: Event = saved, options?: { keep: boolean }) => updateEvent(editedEvent(seen, { ...seen, ...patch }), api, options);
 const outcome = (promise: Promise<unknown>) => promise.then(() => "saved", (error: Error) => error.message);
+/** The editor may close: the change is on the phone and waits. */
+const stored = async (promise: Promise<Event | void>) => eventChanges.isWaitingFor((await promise ?? fresh).id)
+  && h.toast.mock.calls.at(-1)?.[0].message === "This event is stored on this phone and is sent when the server can be reached.";
 const serverRows = () => [...server.rows.values()].map((row) => EventSchema.parse(row));
 const refresh = async () => store().loadEvents(serverRows(), { reconciled: true });
 const idle = () => vi.waitFor(() => expect(eventChanges.store.getState().state.ops.filter((op) => ["queued", "sending"].includes(op.state))).toEqual([]));
 
 beforeEach(() => {
-  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
+  setChangeOwner(me); endChanges(); noteServerTime(new Date());
   server.reset(); store().resetEvents(); vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   h.fetch.mockImplementation(server.fetch); h.refresh.mockImplementation(refresh);
@@ -79,7 +82,7 @@ it.each([true, false])("repeats an edit whose answer was lost once, and saves it
 it.each([true, false])("creates one event when the form is saved again after lost answers (server remembers keys: %s)", async (remembersKeys) => {
   server.remembersKeys = remembersKeys;
   server.next = [lostAfter, lostBefore];
-  expect(await outcome(addEvent(fresh, api))).toContain("not saved yet");
+  expect(await stored(addEvent(fresh, api))).toBe(true);
   expect([shown(), confirmed(), waiting()]).toEqual([["New", "Saved"], ["Saved"], 1]);
   // The form is still open, and its next save changes the same event.
   expect(await outcome(addEvent({ ...fresh, title: "Newer" }, api))).toBe("saved");
@@ -160,7 +163,7 @@ it("does not write over somebody else's change of the same field", async () => {
 
 it("sends a waiting change once, however often the connection returns", async () => {
   server.next = [lostBefore, lostBefore];
-  expect(await outcome(edit({ title: "Mine" }))).toContain("not saved yet");
+  expect(await stored(edit({ title: "Mine" }))).toBe(true);
   // Nothing else is sent into the same silence.
   expect(await outcome(edit({ location: "Prague" }, saved, { keep: true }).then(() => "sent"))).toBe("saved");
   expect(server.writes).toBeGreaterThan(0);
@@ -185,18 +188,21 @@ it("sends a write that waits for the server only after the earlier change, with 
 it("names the account with every write, and takes a changed session for no answer", async () => {
   const changed = refuse(412, { code: "session-user-changed", error: "Another account", localCommitted: false });
   server.next = [changed, changed];
-  expect(await outcome(edit({ title: "Mine" }))).toContain("not saved yet");
+  expect(await stored(edit({ title: "Mine" }))).toBe(true);
   expect([server.seen.map(({ user }) => user), failed(), waiting()]).toEqual([["me", "me"], [], 1]);
 });
 
-it("never sends the changes of one account for another", async () => {
+it("never sends the changes of one account for another, and keeps them for the first one", async () => {
   server.next = [lostBefore, lostBefore];
-  await outcome(edit({ title: "Mine" }));
+  await edit({ title: "Mine" });
   setChangeOwner({ email: "other@example.test", id: "other@home", userId: "other" });
   resumeChanges();
   await edit({ location: "Prague" });
   expect(server.seen.slice(2)).toEqual([expect.objectContaining({ body: expect.objectContaining({ patch: { location: "Prague" } }), user: "other" })]);
   expect(shown()).toEqual(["Saved"]);
+  expect(keptChanges()).toEqual([{ count: 1, email: "me@example.test", owner: "me@home" }]);
+  setChangeOwner(me);
+  expect([shown(), waiting()]).toEqual([["Mine"], 1]);
 });
 
 it("sends nothing after the changes end, and takes no late answer", async () => {
@@ -249,7 +255,7 @@ it("finds a new event on a server without keys that saved it, lost the answer an
 it.each([409, 502])("asks again with the same key when the server saved an event but does not say what it saved (%i)", async (status) => {
   const saysNothing = (run: () => unknown) => { run(); return refuse(status, { code: "provider-unavailable", localCommitted: true })(); };
   server.next = [saysNothing, saysNothing];
-  expect(await outcome(edit({ title: "Mine" }))).toContain("not saved yet");
+  expect(await stored(edit({ title: "Mine" }))).toBe(true);
   expect([waiting(), failed()]).toEqual([1, []]);
   resumeChanges();
   await idle();
@@ -270,7 +276,7 @@ it("keeps the draft when the event was saved but not delivered, and says so", as
 
 it("repeats a creation with the same body, whatever a refresh brought in between", async () => {
   server.next = [lostAfter, lostBefore];
-  expect(await outcome(addEvent(fresh, api))).toContain("not saved yet");
+  expect(await stored(addEvent(fresh, api))).toBe(true);
   server.rows.set(fresh.id, { ...server.rows.get(fresh.id)!, organizer: "someone@example.test", sequence: 4 });
   await refresh();
   resumeChanges();
@@ -281,7 +287,7 @@ it("repeats a creation with the same body, whatever a refresh brought in between
 
 it("sends a waiting edit once more, not a second one, when it is saved again", async () => {
   server.next = [lostAfter, lostBefore];
-  expect(await outcome(edit({ title: "Mine" }))).toContain("not saved yet");
+  expect(await stored(edit({ title: "Mine" }))).toBe(true);
   await refresh(); // Brings the person's own change, which is not somebody else's.
   expect(await outcome(edit({ title: "Mine" }))).toBe("saved");
   expect([server.writes, new Set(server.seen.map(({ key }) => key)).size]).toEqual([1, 1]);

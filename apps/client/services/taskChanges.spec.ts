@@ -2,10 +2,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { TaskSchema, type Task, type TaskUpdate } from "@musubi/types";
 import { changesServer, held, lostAfter, lostBefore, refuse } from "@/test/changesServer";
 
-const h = vi.hoisted(() => ({ fetch: vi.fn() }));
+const h = vi.hoisted(() => ({ fetch: vi.fn(), toast: vi.fn() }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: "https://home.test", authClient: { $fetch: h.fetch } }) }));
-vi.mock("expo-secure-store", () => ({}));
-vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
+vi.mock("@/components/ui/Toast", () => ({ showToast: h.toast }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
 vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => null }));
 vi.mock("@/services/notifications", () => ({ setReminderWriter: vi.fn() }));
@@ -14,7 +13,7 @@ vi.mock("@/store/useCalendarsStore", () => ({ useCalendarsStore: { getState: () 
 vi.mock("@/store/useEventsStore", () => ({ getEventLifecycle: () => 0, useEventsStore: { subscribe: () => () => {} } }));
 
 const { useApi } = await import("./api");
-const { endChanges, resumeChanges, setChangeOwner } = await import("./changes");
+const { endChanges, noteServerTime, resumeChanges, setChangeOwner } = await import("./changes");
 const { addTask, changeTask, removeTask, taskChanges, updateTask } = await import("./taskChanges");
 const { refreshTasks, resetTaskCollection, startTaskCollectionSync, taskCollectionScope } = await import("./taskCollection");
 const { useTasksStore } = await import("@/store/useTasksStore");
@@ -28,13 +27,16 @@ const context = { api, scope };
 const shown = () => taskChanges.apply(useTasksStore.getState().tasks);
 const titles = () => shown().map((task) => task.title).sort();
 const failed = () => taskChanges.failed(taskChanges.store.getState().state);
-const waiting = () => taskChanges.waiting(taskChanges.store.getState().state);
+const waiting = () => taskChanges.waiting(taskChanges.store.getState().state).length;
 const outcome = (promise: Promise<unknown>) => promise.then(() => "saved", (error: Error) => error.message);
 const edit = (patch: Partial<Task>, seen = saved) => updateTask(seen, { ...seen, ...patch } as TaskUpdate, context);
+/** The editor may close: the change is on the phone and waits. */
+const stored = async (promise: Promise<Task>) => taskChanges.isWaitingFor((await promise).id)
+  && h.toast.mock.calls.at(-1)?.[0].message === "This task is stored on this phone and is sent when the server can be reached.";
 const idle = () => vi.waitFor(() => expect(taskChanges.store.getState().state.ops.filter((op) => ["queued", "sending"].includes(op.state))).toEqual([]));
 
 beforeEach(async () => {
-  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
+  setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" }); endChanges(); noteServerTime(new Date());
   server.reset(); resetTaskCollection(); vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   h.fetch.mockImplementation(server.fetch);
@@ -127,7 +129,7 @@ it("does not put back what was read under an authorization that ended", async ()
 
 it("waits for the server, sends the change once when it is back, and never for another account", async () => {
   server.next = [lostBefore, lostBefore];
-  expect(await outcome(edit({ title: "Mine" }))).toContain("not saved yet");
+  expect(await stored(edit({ title: "Mine" }))).toBe(true);
   expect([titles(), waiting()]).toEqual([["Mine"], 1]);
   resumeChanges(); resumeChanges();
   await idle();
@@ -152,7 +154,7 @@ it("takes a task that is gone already for deleted, also when the list cannot be 
 
 it("does not take the person's own waiting edit for somebody else's when it is saved again", async () => {
   server.next = [lostAfter, lostBefore];
-  expect(await outcome(edit({ title: "Mine" }))).toContain("not saved yet");
+  expect(await stored(edit({ title: "Mine" }))).toBe(true);
   await refreshTasks(scope, api);
   expect(await outcome(edit({ title: "Mine" }))).toBe("saved");
   expect([server.writes, new Set(server.seen.map(({ key }) => key)).size, failed()]).toEqual([1, 1, []]);

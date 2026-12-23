@@ -1,17 +1,20 @@
 import type { Fields, Op, State } from "@musubi/optimistic";
 import { EVENT_FIELD_LABELS, withFields, type ShownField } from "@musubi/calendar/event-fields";
 import { TASK_FIELD_LABELS, TASK_STATUS_LABELS, type TaskField, type TaskProgress, type TaskTime } from "@musubi/calendar/task-fields";
-import { hasKnownEventTime, type Event } from "@musubi/types";
 import { useStore } from "zustand";
+import { hasKnownEventTime, type Event } from "@musubi/types";
+import { useState } from "react";
+import { showToast } from "@/components/ui/Toast";
 import { useServer } from "@/contexts/ServerContext";
+import { confirm } from "@/lib/confirm";
 import { formatDateMedium, formatTime, type DateFormat, type TimeFormat } from "@/lib/datetimeFormat";
 import { maskedEmail } from "@/lib/maskedEmail";
 import { userFacingError } from "@/lib/network";
 import { formatTaskDate, taskPriorityLabel } from "@/lib/taskPresentation";
 import { useApi } from "@/services/api";
-import { changeCount, reasonOf, unsavedChanges, type Item } from "@/services/changes";
+import { blockedChanges, changeCount, discardBlocked, discardKept, keptChanges, reasonOf, resumeChanges, type Blocked, type Item } from "@/services/changes";
 import { eventChanges, recreateEvent } from "@/services/eventChanges";
-import { taskCollectionScope } from "@/services/taskCollection";
+import { refreshTasks, taskCollectionScope } from "@/services/taskCollection";
 import { recreateTask, taskChanges } from "@/services/taskChanges";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
@@ -86,7 +89,7 @@ function entryOf(changes: Changes, item: Item, op: Op, fields: FieldText[], recr
   return {
     drop: { act: dismiss, label: drop },
     fields, title: op.patch ? item.title : `Delete “${item.title}”`, keep, key: `${changes.name}:${op.id}`,
-    notice: `“${item.title}” was not ${op.patch ? "saved" : "deleted"}. ${reason}`, reason, since: op.since,
+    notice: `“${item.title}” ${op.creates ? "is not saved" : `was not ${op.patch ? "saved" : "deleted"}`}. ${reason}`, reason, since: op.since,
   };
 }
 
@@ -97,14 +100,46 @@ function noticeOf(entries: readonly UnsavedEntry[], waiting: number) {
   return waiting ? `Waiting for the server. ${changeCount(waiting)} not saved yet.` : undefined;
 }
 
+/** Why this phone does not use the changes that it stored, in words for the person. */
+function blockedNotice(blocked: Blocked) {
+  if (blocked === "backup") {
+    const { count } = blockedChanges();
+    return `${changeCount(count ?? 0)} from a backup ${count === 1 ? "was" : "were"} not taken over. Discard ${count === 1 ? "it" : "them"} to make new ones.`;
+  }
+  if (blocked === "newer") return "A newer version of the app stored changes here. Update the app to send them.";
+  if (blocked === "unreadable") return "The unsent changes on this phone are damaged and cannot be sent. Discard them to make new ones.";
+  return "This phone cannot read its unsent changes now, so nothing new can be changed.";
+}
+
+const maskedList = (emails: readonly string[]) => (emails.length ? ` of ${emails.map(maskedEmail).join(" and ")}` : "");
+
+function askToDiscard(message: string, discard: () => void) {
+  confirm({ confirmLabel: "Discard", message, title: "Discard unsent changes?" }, () => {
+    try {
+      discard();
+    } catch (error) {
+      console.error("Unsent changes could not be discarded:", error);
+      showToast({ message: "This phone could not discard the changes. Try again." });
+    }
+  });
+}
+
+/** One question for everything that is not in use, however much it is. */
+function discardUnused() {
+  const { count, emails } = blockedChanges();
+  const what = count === null ? "All unsent changes in the file" : `${changeCount(count)}${maskedList(emails)}`;
+  askToDiscard(`${what} will be deleted from this phone. What the server has stays as it is.`, discardBlocked);
+}
+
 /** What the person changed and the server does not have, events and tasks alike. */
 export function useUnsavedChanges() {
   const api = useApi();
   const { apiUrl, authClient } = useServer();
   const userId = authClient.useSession().data?.user.id;
   const formats = useSettingsStore();
-  const { state: events } = useStore(eventChanges.store);
-  const { state: tasks } = useStore(taskChanges.store);
+  const { blocked: eventsBlocked, state: events } = useStore(eventChanges.store);
+  const { blocked: tasksBlocked, state: tasks } = useStore(taskChanges.store);
+  const blocked = eventsBlocked ?? tasksBlocked;
   const context = { api, scope: taskCollectionScope(apiUrl, userId) };
 
   const entries = [
@@ -116,7 +151,20 @@ export function useUnsavedChanges() {
       () => recreateTask(change, userId ?? "", context))),
   ].sort((one, other) => one.since - other.since);
 
-  return { entries, notice: noticeOf(entries, eventChanges.waiting(events) + taskChanges.waiting(tasks)) };
+  async function tryNow() {
+    if (!resumeChanges()) showToast({ message: "This phone still cannot store or read changes." });
+    // Changes from before a restart go only after the phone knows what the server has.
+    const { refreshEventData } = await import("@/hooks/useRefreshData");
+    await Promise.allSettled([refreshEventData(api, { full: true, providerSync: false }), refreshTasks(context.scope, api)]);
+  }
+
+  return {
+    /** Set when the stored changes themselves are the trouble; their decision comes first. */
+    discard: blocked && blocked !== "unavailable" ? discardUnused : undefined,
+    entries,
+    notice: blocked ? blockedNotice(blocked) : noticeOf(entries, eventChanges.waiting(events).length + taskChanges.waiting(tasks).length),
+    tryNow,
+  };
 }
 
 /**
@@ -126,8 +174,15 @@ export function useUnsavedChanges() {
 export function useKeptChanges() {
   useStore(eventChanges.store);
   useStore(taskChanges.store);
-  const { count, email } = unsavedChanges();
-  return count && email ? `${changeCount(count)} ${count === 1 ? "is" : "are"} waiting for ${maskedEmail(email)} to sign in.` : undefined;
+  const [, setDiscarded] = useState(0);
+  return keptChanges().map(({ count, email, owner }) => ({
+    discard: () => askToDiscard(
+      `${changeCount(count)} of ${maskedEmail(email)} will be deleted from this phone and never sent.`,
+      () => { discardKept(owner); setDiscarded((times) => times + 1); },
+    ),
+    owner,
+    text: `${changeCount(count)} ${count === 1 ? "is" : "are"} waiting for ${maskedEmail(email)} to sign in.`,
+  }));
 }
 
 export const unsavedErrorText = (error: unknown) => userFacingError(error, "It could not be created. Try again.");

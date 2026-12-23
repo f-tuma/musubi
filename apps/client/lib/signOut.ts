@@ -77,7 +77,13 @@ export async function confirmLeaving(title: string, leave: string): Promise<bool
       ], false, () => resolve("stay")));
       if (choice === "stay") return false;
       if (choice === "leave") {
-        endChanges();
+        try {
+          endChanges();
+        } catch (error) {
+          console.error("Unsaved changes could not be discarded:", error);
+          showToast({ message: "This phone could not discard the changes, so they are still here. Try again." });
+          return false;
+        }
         return true;
       }
       showToast({ message: "Sending…" });

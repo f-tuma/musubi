@@ -8,7 +8,8 @@ import {
   syncScheduledReminders,
 } from "@/services/notifications";
 import { useSettingsStore } from "@/store/useSettingsStore";
-import { resumeChanges } from "@/services/changes";
+import { noteServerTime, resumeChanges } from "@/services/changes";
+import { eventChanges } from "@/services/eventChanges";
 import { syncFederatedAccounts } from "@/services/federation";
 import {
   cacheDeleteEvents,
@@ -105,6 +106,8 @@ export function refreshEventData(
     }
     if (!isCurrent()) return;
     await setLastSync(serverTime);
+    if (!isCurrent()) return;
+    noteServerTime(serverTime);
 
     // Pull shared calendars + events from each connected Musubi server through
     // the home gateway (v1: full fetch — no delta). The registry is refreshed
@@ -170,6 +173,7 @@ export function refreshEventData(
 
     if (!isCurrent()) return;
     loadEvents(kept, { reconciled: true });
+    eventChanges.ready(api);
     resumeChanges();
     await cacheSetCalendars(calendars);
     if (isCurrent()) widgetEventsLoaded(Date.now());

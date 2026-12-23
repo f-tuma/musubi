@@ -2,7 +2,6 @@ import { useApi } from "./api";
 import { beforeEach, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ fetch: vi.fn(), url: "https://home.test", expired: vi.fn(), federate: vi.fn() }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: h.url, authClient: { $fetch: h.fetch } }) }));
-vi.mock("expo-secure-store", () => ({}));
 vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => ({ id: "remote" }), fedFetch: h.federate }));
 vi.mock("@/services/notifications", () => ({ setReminderWriter: vi.fn() }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: h.expired }));

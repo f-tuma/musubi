@@ -3,7 +3,6 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { useApi } from "./api";
 const h = vi.hoisted(() => ({ fetch: vi.fn(), actor: "owner", url: "https://home.test" }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: h.url, authClient: { $fetch: h.fetch, getSession: async () => ({ data: { user: { id: h.actor } } }) } }) }));
-vi.mock("expo-secure-store", () => ({}));
 vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => null }));
 vi.mock("@/services/notifications", () => ({ setReminderWriter: vi.fn() }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));

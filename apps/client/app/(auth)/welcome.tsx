@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { View, Text, Linking, KeyboardAvoidingView, ScrollView } from "react-native";
 import InputModal from "@/components/TextInputModal";
 import { Btn } from "@/components/ui/Btn";
+import { Tap } from "@/components/ui/Tap";
 import { useServer } from "@/contexts/ServerContext";
 import { useKeptChanges } from "@/hooks/useUnsavedChanges";
 import { normalizeServerUrl } from "@/lib/serverUrl";
@@ -85,11 +86,16 @@ export default function Welcome() {
           </Text>
         </View>
         <View style={styles.modalButtonsColumn}>
-          {kept ? (
-            <Text accessibilityLiveRegion="polite" style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.fg, textAlign: "center", paddingBottom: 8 }}>
-              {kept}
-            </Text>
-          ) : null}
+          {kept.map(({ discard, owner, text }) => (
+            <View key={owner} style={{ alignItems: "center", flexDirection: "row", gap: 12 }}>
+              <Text accessibilityLiveRegion="polite" style={{ flex: 1, fontFamily: fonts.sans, fontSize: 14, color: colors.fg }}>
+                {text}
+              </Text>
+              <Tap accessibilityLabel={`Discard. ${text}`} onPress={discard} style={{ justifyContent: "center", minHeight: 48, paddingHorizontal: 8 }}>
+                <Text style={{ fontFamily: fonts.sansMedium, fontSize: 14, color: colors.accent }}>Discard</Text>
+              </Tap>
+            </View>
+          ))}
           {signUp ? (
             <Btn
               label="Create account"

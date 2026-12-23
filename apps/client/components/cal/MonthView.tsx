@@ -1,4 +1,5 @@
 import { counted } from "@musubi/calendar/text";
+import { WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "@/components/tasks/TaskStatusIcon";
 import { isCalendarTask } from "@musubi/calendar";
 import { Event } from "@musubi/types";
@@ -146,6 +147,7 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                         paddingHorizontal: 3, height: heights.bar - 2, justifyContent: "center", marginBottom: 2,
                       }}>
                         <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 8.5, color: INK }}>
+                          <WaitingMark color={INK} item={e} size={9} />
                           {isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}
                         </Text>
                       </View>
@@ -173,6 +175,7 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                     borderRadius: 3, paddingHorizontal: 3, justifyContent: "center",
                   }}>
                     <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 8.5, color: INK }}>
+                      <WaitingMark color={INK} item={sp.event} size={9} />
                       {isCalendarTask(sp.event) ? <><TaskStatusIcon status={sp.event.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: sp.event.calendarTask.status === "completed" ? "line-through" : "none" }}>{sp.event.title}</Text></> : sp.event.title}
                     </Text>
                   </View>

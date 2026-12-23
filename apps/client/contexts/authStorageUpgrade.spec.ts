@@ -22,7 +22,8 @@ vi.mock("expo-sqlite", async () => {
   const handle = sqlitePlatform();
   return { openDatabaseSync: () => handle };
 });
-vi.mock("expo-secure-store", () => ({
+vi.mock("expo-secure-store", async () => ({
+  ...(await import("@/test/phone")).secureStorePlatform(),
   getItemAsync: async (key: string) => h.storage.get(key) ?? null,
   setItemAsync: async (key: string, value: string) => {
     if (h.markerFailure && key === "musubi_auth_storage_version") throw new Error("marker write failed");

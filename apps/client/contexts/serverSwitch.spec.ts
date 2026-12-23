@@ -14,7 +14,8 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("@react-native-google-signin/google-signin", () => ({ GoogleSignin: {} }));
 vi.mock("expo-router", () => ({ router: {} }));
-vi.mock("expo-secure-store", () => ({
+vi.mock("expo-secure-store", async () => ({
+  ...(await import("@/test/phone")).secureStorePlatform(),
   getItemAsync: async (key: string) => h.stored.get(key) ?? null,
   setItemAsync: async (key: string, value: string) => { h.stored.set(key, value); },
 }));
@@ -40,7 +41,7 @@ const note = { id: "note", revision: 1, title: "Call the plumber" };
 const changes = createChanges<typeof note, null>({
   attempt: () => ({ read: async () => undefined, save: async () => { throw new TypeError("Network request failed"); } }),
   document: ({ title }, rev) => ({ fields: { title }, rev }),
-  duplicate: "duplicate", find: async () => note, name: "task", saved: () => note, tell: vi.fn(),
+  duplicate: "duplicate", find: async () => note, name: "task", parse: () => note, saved: () => note, tell: vi.fn(),
   withFields: (item, fields: Fields) => ({ ...item, ...fields }),
 });
 const provided = () => (ServerProvider({ children: null }) as { props: { value: Server } }).props.value;
@@ -50,8 +51,8 @@ beforeEach(async () => {
   Object.assign(h, { dialogs: [], effects: [], state: null });
   h.stored.clear();
   h.stored.set("API_URL", "https://home.test");
-  endChanges();
   setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
+  endChanges();
   ServerProvider({ children: null });
   h.effects[0]();
   await vi.waitFor(() => expect(h.state).toBeTruthy());

@@ -2,12 +2,14 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { CalendarSchema, editedEvent, EventSchema, TaskSchema, type Event } from "@musubi/types";
 import { changesServer, lostBefore, refuse } from "@/test/changesServer";
 
-const h = vi.hoisted(() => ({ fetch: vi.fn(), refresh: vi.fn(async () => {}) }));
+const h = vi.hoisted(() => ({ confirm: vi.fn(), fetch: vi.fn(), refresh: vi.fn(async () => {}) }));
+vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(), useState: (value: unknown) => [value, vi.fn()] }));
+vi.mock("react-native", () => ({ Alert: {}, Platform: { OS: "android" } }));
+vi.mock("@/lib/confirm", () => ({ confirm: h.confirm }));
 vi.mock("zustand", async (original) => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({
   apiUrl: "https://home.test", authClient: { $fetch: h.fetch, useSession: () => ({ data: { user: { id: "me" } } }) },
 }) }));
-vi.mock("expo-secure-store", () => ({}));
 vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
 vi.mock("@/hooks/useRefreshData", () => ({ refreshEventData: h.refresh }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
@@ -18,7 +20,7 @@ vi.mock("@/services/tasksCache", () => ({ cacheDeleteTasks: vi.fn(), cacheGetTas
 vi.mock("@/store/useSettingsStore", () => ({ useSettingsStore: () => ({ dateFormat: "DMY", timeFormat: "24h" }) }));
 
 const { useApi } = await import("@/services/api");
-const { endChanges, resumeChanges, setChangeOwner } = await import("@/services/changes");
+const { endChanges, resumeChanges, setChangeOwner, unsavedChanges } = await import("@/services/changes");
 const { eventChanges, removeEvent, shownEvents, updateEvent } = await import("@/services/eventChanges");
 const { changeTask } = await import("@/services/taskChanges");
 const { resetTaskCollection, startTaskCollectionSync, taskCollectionScope } = await import("@/services/taskCollection");
@@ -41,7 +43,7 @@ const idle = () => vi.waitFor(() => expect(eventChanges.store.getState().state.o
 const edit = (patch: Partial<Event>) => updateEvent(editedEvent(saved, { ...saved, ...patch }), api, { keep: true }).catch(() => {});
 
 beforeEach(() => {
-  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
+  setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" }); endChanges();
   server.reset(); useEventsStore.getState().resetEvents(); resetTaskCollection(); vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   h.fetch.mockImplementation(server.fetch);
@@ -53,9 +55,9 @@ beforeEach(() => {
 
 it("says nothing while everything is saved or on its way", async () => {
   const pending = edit({ title: "Dinner" });
-  expect(useUnsavedChanges()).toEqual({ entries: [], notice: undefined });
+  expect(useUnsavedChanges()).toMatchObject({ entries: [], notice: undefined });
   await pending;
-  expect(useUnsavedChanges()).toEqual({ entries: [], notice: undefined });
+  expect(useUnsavedChanges()).toMatchObject({ entries: [], notice: undefined });
 });
 
 it("tells what was refused and why, and tries it again", async () => {
@@ -90,14 +92,14 @@ it("keeps the event when its refused deletion is given up", async () => {
   await removeEvent(saved, api);
   await idle();
   await useUnsavedChanges().entries[0].drop.act();
-  expect([shownEvents().map(({ title }) => title), useUnsavedChanges(), server.seen.length]).toEqual([["Lunch"], { entries: [], notice: undefined }, 1]);
+  expect([shownEvents().map(({ title }) => title), useUnsavedChanges().entries, server.seen.length]).toEqual([["Lunch"], [], 1]);
 });
 
 it("discards a refused change without sending anything", async () => {
   server.next = [refuse(422)];
   await edit({ title: "Dinner" });
   await useUnsavedChanges().entries[0].drop.act();
-  expect([useUnsavedChanges(), shownEvents()[0].title, server.seen.length]).toEqual([{ entries: [], notice: undefined }, "Lunch", 1]);
+  expect([useUnsavedChanges().entries, shownEvents()[0].title, server.seen.length]).toEqual([[], "Lunch", 1]);
 });
 
 it("shows both versions of a field that somebody else changed", async () => {
@@ -136,20 +138,25 @@ it("creates an event again that is gone, with the person's change", async () => 
   expect(server.rows.has(saved.id)).toBe(false);
 });
 
-it("says without the title that a change waits for the person of an expired session", async () => {
-  expect(useKeptChanges()).toBeUndefined();
+it("says without the title that a change waits for the person of an expired session, and discards it only after a question", async () => {
+  expect(useKeptChanges()).toEqual([]);
   server.next = [refuse(422), refuse(422)];
   await edit({ title: "Dinner" });
   setChangeOwner(null);
-  expect(useKeptChanges()).toBe("1 change is waiting for m•••@e•••.test to sign in.");
-  endChanges();
-  expect(useKeptChanges()).toBeUndefined();
+  const [kept] = useKeptChanges();
+  expect(kept.text).toBe("1 change is waiting for m•••@e•••.test to sign in.");
+  kept.discard();
+  const [{ message }, discard] = h.confirm.mock.calls[0];
+  expect(message).toBe("1 change of m•••@e•••.test will be deleted from this phone and never sent.");
+  expect(useKeptChanges()).toHaveLength(1);
+  discard();
+  expect([useKeptChanges(), unsavedChanges().count]).toEqual([[], 0]);
 });
 
 it("counts what waits for the server, and several failures together", async () => {
   server.next = [lostBefore, lostBefore];
   await edit({ title: "Dinner" });
-  expect(useUnsavedChanges()).toEqual({ entries: [], notice: "Waiting for the server. 1 change not saved yet." });
+  expect(useUnsavedChanges()).toMatchObject({ entries: [], notice: "Waiting for the server. 1 change not saved yet." });
   resumeChanges();
   await idle();
   expect(useUnsavedChanges().notice).toBeUndefined();

@@ -27,7 +27,6 @@ vi.mock("react", async original => ({
     }
   },
 }));
-vi.mock("expo-secure-store", () => ({}));
 vi.mock("@/services/changes", () => ({ setChangeOwner: (owner: unknown) => { h.owners.push(owner); } }));
 vi.mock("@/lib/signOut", () => ({ resetLocalAccountState: vi.fn() }));
 vi.mock("@/lib/accountCache", async original => ({

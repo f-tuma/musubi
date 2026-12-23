@@ -83,7 +83,7 @@ import { Tap } from "@/components/ui/Tap";
 import { Btn } from "@/components/ui/Btn";
 import * as haptics from "@/lib/haptics";
 import { userFacingError } from "@/lib/network";
-import { ChangeError } from "@/services/changes";
+import { eventChanges } from "@/services/eventChanges";
 import { showToast } from "@/components/ui/Toast";
 import { useTabBarInset } from "@/hooks/useTabBarInset";
 import { SettingRowAction } from "@/components/SettingRow";
@@ -766,6 +766,11 @@ export function AddEventModal({
     }
 
     setIsLoading(true);
+    const leave = () => {
+      haptics.success();
+      if (docked) dockedDismiss();
+      else handleClose();
+    };
 
     try {
       if (event?.id) {
@@ -779,6 +784,15 @@ export function AddEventModal({
         const request = timeDraft ? createEventTimeDraft(eventConstruct, timeDraft) : eventConstruct;
         await onSave(request);
         eventConstruct = EventSchema.parse(request);
+      }
+
+      // The server keeps the rule of an event that it knows. Nothing is said to
+      // be saved here: the change itself waits, and said so.
+      if ([eventConstruct.id, seriesMaster?.id].some((id) => id && eventChanges.isWaitingFor(id))) {
+        if (!sameRule(reminderRule, effectiveReminderRule(eventConstruct)))
+          showToast({ message: "This event is stored on this phone and is sent when the server can be reached. Set its reminder again after that." });
+        leave();
+        return;
       }
 
       // Permission is requested here, in the context of saving a reminder —
@@ -821,15 +835,10 @@ export function AddEventModal({
             "Event saved without a reminder. Allow notifications in system settings to enable it.",
         });
       }
-      haptics.success();
-      if (docked) {
-        dockedDismiss();
-      } else {
-        handleClose();
-      }
+      leave();
     } catch (e: any) {
       haptics.warn();
-      Alert.alert(e instanceof ChangeError && e.state === "waiting" ? "Not saved yet" : "Failed to save", userFacingError(e));
+      Alert.alert("Failed to save", userFacingError(e));
     } finally {
       setIsLoading(false);
     }

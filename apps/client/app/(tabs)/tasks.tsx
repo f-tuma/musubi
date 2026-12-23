@@ -9,6 +9,7 @@ import { completeWidgetTask } from "@/services/widgetTaskActions";
 import { getEventLifecycle } from "@/store/useEventsStore";
 import { useTaskCollection } from "@/hooks/useTaskCollection";
 import CalendarWidgetSettingsModal from "@/components/calendar/CalendarWidgetSettingsModal";
+import { useWaits, waitingLabel, WaitingMark } from "@/components/WaitingMark";
 import { TaskEditorModal } from "@/components/tasks/TaskEditorModal";
 import { spacing, typeSizes } from "@musubi/design-system";
 import { uuidv7 } from "uuidv7";
@@ -57,6 +58,7 @@ function TasksTabScreen({ userId }: { userId: string }) {
   const dateFormat = useSettingsStore(s => s.dateFormat);
   const timeFormat = useSettingsStore(s => s.timeFormat);
   const { calendars, activeCals, soloCalId, toggleCal, soloCalendar } = useCalendarsStore();
+  const waits = useWaits();
   const [phaseFilter, setPhaseFilter] = useState<TaskStatus>("needs-action");
   const [creating, setCreating] = useState<string>();
   const newId = useRef(uuidv7());
@@ -159,8 +161,8 @@ function TasksTabScreen({ userId }: { userId: string }) {
               <Tap disabled={!editable || !!saving} accessibilityLabel={`Change status of ${task.title}, ${phase.label}`} onPress={() => setSelected(task)} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                 {saving === task.id ? <ActivityIndicator color={colors.fg3} /> : <Feather name={phase.icon} size={21} color={colors.fg3} />}
               </Tap>
-              <Tap onPress={() => openDetail(task.id)} accessibilityLabel={`Open task: ${task.title}`} scaleTo={1} style={{ flex: 1, gap: spacing[1], minHeight: 44, justifyContent: "center" }}>
-                <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[15], color: task.status === "completed" || task.status === "cancelled" ? colors.fg3 : colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}>{task.title}</Text>
+              <Tap onPress={() => openDetail(task.id)} accessibilityLabel={`Open task: ${task.title}${waitingLabel(waits(task))}`} scaleTo={1} style={{ flex: 1, gap: spacing[1], minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[15], color: task.status === "completed" || task.status === "cancelled" ? colors.fg3 : colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}><WaitingMark item={task} />{task.title}</Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <ProviderIcon provider={calendar ? providerFlavor(calendar) : undefined} color={calendar?.color ?? colors.fg3} />
                   <Text style={{ flexShrink: 1, fontFamily: fonts.sans, fontSize: 12, color: colors.fg3 }}>{calendar?.name ?? "Calendar"}{task.due ? ` · ${formatTaskDate(task.due, task.isAllDay, dateFormat, timeFormat)}` : ""}</Text>

@@ -10,7 +10,6 @@ import { tabBarHeight } from "@/constants/layout";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { unsavedErrorText, useUnsavedChanges, type UnsavedEntry } from "@/hooks/useUnsavedChanges";
-import { resumeChanges } from "@/services/changes";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { useUnsavedBarStore } from "@/store/useUnsavedBarStore";
 
@@ -21,10 +20,10 @@ function Entry({ entry }: { entry: UnsavedEntry }) {
   const [error, setError] = useState<string>();
   const { drop, fields, keep, reason, title } = entry;
 
-  async function decide() {
+  async function decide(choice: typeof keep) {
     setBusy(true);
     setError(undefined);
-    try { await keep.act(); }
+    try { await choice.act(); }
     catch (cause) { setError(unsavedErrorText(cause)); }
     finally { setBusy(false); }
   }
@@ -41,8 +40,8 @@ function Entry({ entry }: { entry: UnsavedEntry }) {
     </View>)}
     {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
     <View style={{ flexDirection: "row", gap: spacing[2] }}>
-      <Btn disabled={busy} label={drop.label} onPress={() => { void drop.act(); }} style={{ flex: 1 }} variant="secondary" />
-      <Btn label={keep.label} loading={busy} onPress={() => { void decide(); }} style={{ flex: 1 }} />
+      <Btn disabled={busy} label={drop.label} onPress={() => { void decide(drop); }} style={{ flex: 1 }} variant="secondary" />
+      <Btn label={keep.label} loading={busy} onPress={() => { void decide(keep); }} style={{ flex: 1 }} />
     </View>
   </View>;
 }
@@ -67,7 +66,7 @@ function UnsavedSheet({ entries, onClose }: { entries: readonly UnsavedEntry[]; 
  * covers the tab bar shows the line itself: `inline` puts it where it is rendered.
  */
 export function UnsavedChanges({ inline = false }: { inline?: boolean }) {
-  const { entries, notice } = useUnsavedChanges();
+  const { discard, entries, notice, tryNow } = useUnsavedChanges();
   const [reviewing, setReviewing] = useState(false);
   if (reviewing && !entries.length) setReviewing(false);
   const insets = useSafeAreaInsets();
@@ -77,7 +76,9 @@ export function UnsavedChanges({ inline = false }: { inline?: boolean }) {
     if (rests) return () => useUnsavedBarStore.setState({ height: 0 });
   }, [rests]);
   if (!notice) return null;
-  const action = entries.length ? { label: "Review", run: () => setReviewing(true) } : { label: "Try now", run: resumeChanges };
+  let action = { label: "Try now", run: () => { void tryNow(); } };
+  if (discard) action = { label: "Discard", run: discard };
+  else if (entries.length) action = { label: "Review", run: () => setReviewing(true) };
 
   return <>
     <View accessibilityLiveRegion="polite" onLayout={inline ? undefined : ({ nativeEvent }) => {

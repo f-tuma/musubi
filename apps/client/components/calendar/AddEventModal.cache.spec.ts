@@ -168,7 +168,9 @@ vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
 vi.mock("expo-sqlite", async () => {
   const { sqlitePlatform } = await import("@/test/sqlitePlatform");
   const sqlite = sqlitePlatform();
-  return { openDatabaseSync: () => sqlite };
+  // The cache; the file of unsent changes is another one.
+  const files = (await import("@/test/phone")).sqliteFilesPlatform();
+  return { ...files, openDatabaseSync: (name: string) => name === "db.db" ? sqlite : files.openDatabaseSync(name) };
 });
 vi.mock("@/services/settingsSync", () => ({
   refreshSettingsDocument: vi.fn().mockResolvedValue(undefined),
@@ -302,7 +304,7 @@ let patchResult: () => Promise<unknown>;
 let initialBoot = true;
 
 beforeEach(async () => {
-  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
+  setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" }); endChanges();
   if (initialBoot) {
     await migrate(db, {
       ...migrations,

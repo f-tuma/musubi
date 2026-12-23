@@ -23,6 +23,7 @@ import { startAgendaWidgetSync } from '@/services/agendaWidget';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi } from '@/services/api';
 import { refreshTasks, startTaskCollectionSync, taskCollectionScope } from '@/services/taskCollection';
+import { startTaskChanges } from '@/services/taskChanges';
 import { widgetCalendarsLoaded, widgetEventsFailed, widgetEventsLoaded } from '@/store/useWidgetDataStore';
 import { AppState } from 'react-native';
 
@@ -102,9 +103,10 @@ export default function TabLayout() {
   // an empty native snapshot. The widget service owns that separate readiness.
   useEffect(() => {
     if (!scope) return;
+    const stopChanges = startTaskChanges(scope, () => apiRef.current);
     const stopTasks = startTaskCollectionSync(scope, apiRef.current);
     const stopWidget = startAgendaWidgetSync(scope);
-    return () => { stopWidget(); stopTasks(); };
+    return () => { stopWidget(); stopTasks(); stopChanges(); };
   }, [scope]);
 
   useEffect(() => {

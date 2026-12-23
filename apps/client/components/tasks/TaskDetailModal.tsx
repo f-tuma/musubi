@@ -4,6 +4,7 @@ import { useApi } from "@/services/api";
 import { confirm } from "@/lib/confirm";
 import { TaskEditorModal } from "./TaskEditorModal";
 import { userFacingError } from "@/lib/network";
+import { WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "./TaskStatusIcon";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -100,7 +101,7 @@ export function TaskDetailModal({ task, calendar, calendars = calendar ? [calend
         <View style={{ flexDirection: "row", gap: 14, alignItems: "flex-start", paddingTop: 6, paddingBottom: multilineTitle ? 12 : 0 }}>
           <View style={{ flex: 1, flexDirection: "row", gap: 14, alignItems: "stretch" }}>
           <View style={{ width: 3, borderRadius: 2, backgroundColor: calendar?.color ?? colors.fg3, marginVertical: 4 }} />
-          <Text accessibilityRole="header" onTextLayout={event => setMultilineTitle(event.nativeEvent.lines.length > 1)} style={{ flex: 1, fontFamily: fonts.serif, fontSize: 26, lineHeight: 32, color: colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}>{task.title}</Text>
+          <Text accessibilityRole="header" onTextLayout={event => setMultilineTitle(event.nativeEvent.lines.length > 1)} style={{ flex: 1, fontFamily: fonts.serif, fontSize: 26, lineHeight: 32, color: colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}><WaitingMark item={task} size={18} />{task.title}</Text>
           </View>
           <Tap onPress={close} accessibilityLabel="Close task" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="x" size={20} color={colors.fg3} /></Tap>
         </View>

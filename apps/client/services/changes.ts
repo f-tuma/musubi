@@ -1,12 +1,17 @@
 import { counted } from "@musubi/calendar/text";
 import {
   createQueue, isActive,
-  type Answer, type Document, type Fields, type Op, type Request, type State,
+  type Answer, type Document, type Event as Change, type Fields, type Op, type Request, type State,
 } from "@musubi/optimistic";
 import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
 import { uuidv7 } from "uuidv7";
 import { createStore } from "zustand/vanilla";
 import { isUnanswered, statusOf, userFacingError } from "@/lib/network";
+import {
+  deleteOwner, discardFile, fileProblem, readServerTime, reopenFile, waitingOwners, writeServerTime,
+  type FileProblem, type Waiting,
+} from "./changesFile";
+import { storedChanges, UnreadableChanges, type Account, type Asked } from "./storedChanges";
 
 /** What can be changed here: an event or a task. */
 export type Item = { id: string; revision?: number; title: string };
@@ -30,7 +35,7 @@ export type Attempt = Readonly<{
 export type Failed<T extends Item> = Readonly<{ item: T; op: Op }>;
 
 export type Kind<T extends Item, C> = Readonly<{
-  /** Called once for a key, so that a repeat is the same request. */
+  /** Given the same for a key every time, so that a repeat is the same request. */
   attempt: (item: T, op: Op, sent: Sent, context: C) => Attempt;
   document: (item: T, rev: number) => Document;
   /** The code of a refusal that means "this key was used for something else". */
@@ -39,8 +44,15 @@ export type Kind<T extends Item, C> = Readonly<{
   comparable?: (seen: T, saved: T) => boolean;
   /** Asks the server for the item again; nothing when it is not there. */
   find: (item: T, context: C) => Promise<T | null | undefined>;
+  /**
+   * For a server that forgets after a while which new items it has saved: says
+   * why this one is not there. `now` is the server's time.
+   */
+  missing?: (item: T, context: C, now: Date) => Promise<string>;
   /** Also the word for it in messages. */
   name: "event" | "task";
+  /** Reads an item back from the disk; throws when it is not one. */
+  parse: (value: unknown) => T;
   /** The newest saved copy on this phone. */
   saved: (id: string) => T | undefined;
   /** Shows a short message when no editor is open to show it. */
@@ -63,7 +75,7 @@ export const changeCount = (count: number) => counted(count, "change");
 const refusalOf = (op: Op) => (op.patch ? "The server did not accept this change." : "The server did not accept the deletion.");
 
 export function reasonOf(op: Op) {
-  if (op.state === "gone") return "No longer available.";
+  if (op.state === "gone") return op.reason ?? "No longer available.";
   if (op.state === "refused") return op.reason ?? refusalOf(op);
   return op.patch ? "Also changed elsewhere." : "Changed elsewhere before it was deleted.";
 }
@@ -74,7 +86,14 @@ const QUIET_ATTEMPTS = 2;
 const isPending = (op: Op) => isActive(op) && op.state !== "accepted";
 const revisionOf = (item: Item) => item.revision ?? 0;
 
-type Account = Readonly<{ email: string; id: string; userId: string }>;
+/** A server keeps what it saved under a key, and which events were deleted, for 30 days. */
+const REMEMBERED_MS = 29 * 86_400_000;
+
+/** Why the stored changes are not in use. Nothing new is taken in until they are. */
+export type Blocked = FileProblem | "unavailable";
+
+const NOT_IN_USE = "This phone cannot read its unsent changes, so nothing new was changed.";
+const NOT_STORED = "This phone could not store the change, so it was not made. Free some space and try again.";
 
 /** Whose the changes are. They outlive an expired session, but never go to somebody else. */
 let account: Account | undefined;
@@ -86,18 +105,32 @@ let signIns = 0;
 /** `asked`: a request for it went out, so the server may have it. */
 type Unsaved = Readonly<{ asked: boolean; sendable: boolean; title: string }>;
 
-const queues = new Set<{ end: () => void; resume: () => void; sent: () => Promise<void>; unsaved: () => Unsaved[] }>();
+const queues = new Set<{
+  blocked: () => Blocked | null;
+  /** Deletes what is stored for this person. */
+  discard: () => void;
+  reload: () => void;
+  resume: () => boolean;
+  sent: () => Promise<void>;
+  unsaved: () => Unsaved[];
+}>();
 
 /**
- * The person's unconfirmed changes to one kind of item, kept in memory only.
- * The stores hold what the server sent; `apply` lays these changes over it.
+ * The person's unconfirmed changes to one kind of item. Each is on the disk
+ * before it is shown or sent, and until its answer is in the store. The stores
+ * hold what the server sent; `apply` lays these changes over it.
  */
 export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   type Session = {
-    attempts: Map<string, Attempt>;
+    /** `op.key` -> what its first request was made from, as it is on the disk. */
+    asked: Map<string, Asked<T>>;
+    blocked: Blocked | null;
     context: C | undefined;
+    discard: () => void;
     /** Failures that an open editor shows itself. */
     editors: Set<string>;
+    /** Read from the disk, and the server was not read since: nothing is sent. */
+    held: boolean;
     /** The whole item behind each document; the machine holds only its fields. */
     items: Map<string, T>;
     /** `op.id` -> what its editor has to say although the change is saved. */
@@ -110,13 +143,32 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   };
 
   let session = open();
-  const store = createStore<{ state: State }>(() => ({ state: session.queue.getState() }));
+  const shown = () => ({ blocked: session.blocked, state: session.queue.getState() });
+  const store = createStore<{ blocked: Blocked | null; state: State }>(shown);
+
+  function load() {
+    if (!account) return { blocked: null };
+    const disk = storedChanges(account, kind.name, kind.parse);
+    try {
+      const problem = fileProblem();
+      return problem ? { blocked: problem.problem, disk } : { blocked: null, disk, stored: disk.load() };
+    } catch (error) {
+      console.error(error);
+      return { blocked: error instanceof UnreadableChanges ? "unreadable" as const : "unavailable" as const, disk };
+    }
+  }
 
   function open(): Session {
+    const { blocked, disk, stored } = load();
     const queue = createQueue({
+      initial: stored?.state,
       key: uuidv7,
       now: Date.now,
       report: (error) => console.error(error),
+      save(next) {
+        if (!disk || blocked) throw new Error("There is nowhere to store changes.");
+        opened.asked = disk.save(next, (id) => itemOf(opened, id), opened.asked);
+      },
       send: (request) => send(opened, request),
       wake(at, run) {
         const timer = setTimeout(run, Math.max(0, at - Date.now()));
@@ -124,15 +176,27 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       },
     });
     const opened: Session = {
-      attempts: new Map(), context: undefined, editors: new Set(), items: new Map(), notes: new Map(), queue, told: new Map(), written: new Map(),
+      asked: stored?.asked ?? new Map(), blocked, context: undefined, discard: () => disk?.remove(),
+      editors: new Set(), held: Boolean(stored), items: stored?.items ?? new Map(), notes: new Map(), queue, told: new Map(), written: new Map(),
     };
     queue.subscribe(() => {
       if (opened !== session) return;
-      const state = queue.getState();
-      for (const key of opened.attempts.keys()) if (!state.ops.some((op) => op.key === key)) opened.attempts.delete(key);
-      store.setState({ state });
+      store.setState(shown());
     });
     return opened;
+  }
+
+  const itemOf = (from: Session, id: string) => kind.saved(id) ?? from.items.get(id)!;
+
+  /** What a person does. Throws when the disk does not take it; then nothing has changed. */
+  function decide(...events: readonly Change[]) {
+    if (session.blocked || !account) throw new ChangeError(NOT_IN_USE, "failed");
+    try {
+      return session.queue.dispatch(...events);
+    } catch (error) {
+      console.error("A change could not be stored:", error);
+      throw new ChangeError(NOT_STORED, "failed");
+    }
   }
 
   /** Follow this phone's own writes; someone else's change ends the chain. */
@@ -152,12 +216,12 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   function observe(id: string) {
     const { documents, ops } = session.queue.getState();
     const settled = Object.keys(documents).filter((entity) => !ops.some((op) => op.entity === entity));
-    session.queue.dispatch(...settled.map((entity) => ({ entity, type: "forget" }) as const));
+    decide(...settled.map((entity) => ({ entity, type: "forget" }) as const));
     for (const entity of settled) session.items.delete(entity);
     const saved = kind.saved(id);
     if (!saved) return;
     session.items.set(id, saved);
-    session.queue.dispatch({ document: kind.document(saved, revisionOf(saved)), entity: id, type: "observed" });
+    decide({ document: kind.document(saved, revisionOf(saved)), entity: id, type: "observed" });
   }
 
   /**
@@ -182,9 +246,11 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   }
 
   /**
-   * Shows the change now. Resolves with the saved item, rejects with the reason
-   * when it is not saved. `keep` leaves a failed change in the list of unsaved
-   * ones; without it the caller holds the draft and shows the reason.
+   * Shows the change now. Resolves with the item when it is saved, or when it
+   * waits on this phone for the server (`isWaitingFor`), and rejects with the
+   * reason when it is neither. With `keep` a failed change stays in the list of
+   * unsaved ones, and one that waits rejects; without it the caller holds the
+   * draft and shows the reason.
    */
   async function edit(seen: T, patch: Fields, context: C, { keep = false } = {}): Promise<T> {
     if (isHeld(seen.id, patch)) {
@@ -195,7 +261,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     compare(seen, patch);
     session.context = context;
     observe(seen.id);
-    if (session.queue.dispatch({ entity: seen.id, patch, type: "edit" }))
+    if (decide({ entity: seen.id, patch, type: "edit" }))
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
     resume();
     return answerTo(seen, keep);
@@ -215,10 +281,10 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     const fields = kind.document(item, 0).fields!;
     // The same form saved again: its first request may be on its way, or done.
     if (kind.saved(item.id) || opsOf(item.id).some(isPending)) return edit(item, fields, context);
-    for (const op of opsOf(item.id)) if (!isActive(op)) session.queue.dispatch({ id: op.id, type: "dismiss" });
+    for (const op of opsOf(item.id)) if (!isActive(op)) decide({ id: op.id, type: "dismiss" });
     observe(item.id);
     session.items.set(item.id, item);
-    if (session.queue.dispatch({ entity: item.id, fields, type: "create" }))
+    if (decide({ entity: item.id, fields, type: "create" }))
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
     resume();
     return answerTo(item, false);
@@ -229,14 +295,15 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     compare(seen, null);
     session.context = context;
     observe(seen.id);
-    if (session.queue.dispatch({ entity: seen.id, type: "remove" }))
+    if (decide({ entity: seen.id, type: "remove" }))
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
     resume();
   }
 
-  /** Nothing is sent until the server can be reached again. */
-  function isWaiting(op: Op) {
-    return op.state === "unanswered" || (op.state === "queued" && session.queue.getState().paused);
+  /** Nothing is sent until the server can be reached again; the changes of one item go one after the other. */
+  function isWaiting(op: Op, { ops, paused } = session.queue.getState()) {
+    return op.state === "unanswered"
+      || (op.state === "queued" && (paused || ops.some((other) => other.entity === op.entity && other.state === "unanswered")));
   }
 
   /** Runs `check` on every change of the queue until it is done. */
@@ -259,14 +326,19 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
         asked.editors.delete(mine.id);
         asked.notes.delete(mine.id);
         if (error) reject(error);
-        else resolve(kind.saved(id) ?? item);
+        else resolve(apply([kind.saved(id) ?? item])[0] ?? item);
         return true;
       };
       until(() => {
         if (asked !== session) return finish(new ChangeError("The session ended before this change was saved.", "failed"));
         const op = opsOf(id).find((other) => other.id === mine.id);
-        if (op && isWaiting(op))
-          return finish(new ChangeError(`The server did not answer. This ${kind.name} is not saved yet; it is sent again when the server can be reached.`, "waiting", true));
+        if (op && isWaiting(op)) {
+          const message = `This ${kind.name} is stored on this phone and is sent when the server can be reached.`;
+          if (keep) return finish(new ChangeError(message, "waiting", true));
+          // An open form has done its part: the change outlives it, and the app.
+          kind.tell(message);
+          return finish();
+        }
         if (op && isPending(op)) return false;
         // An earlier change of the same fields that failed takes this one along.
         const failed = op ? (isActive(op) ? undefined : op) : opsOf(id).find((other) =>
@@ -276,7 +348,8 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
         if (!keep && failed === op) {
           // The person reads it here, so the next save is their decision.
           if (failed.state === "conflict") asked.told.set(id, revisionOf(kind.saved(id) ?? item));
-          asked.queue.dispatch({ id: failed.id, type: "dismiss" });
+          // One that the disk does not let go of stays in the list as well.
+          try { decide({ id: failed.id, type: "dismiss" }); } catch (error) { console.error(error); }
         }
         const again = failed.state === "conflict" && !keep ? " Save again to use yours." : "";
         return finish(new ChangeError(`${reasonOf(failed)}${again}`, "failed", keep));
@@ -295,7 +368,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
         const pending = opsOf(id).filter(isPending);
         if (asked !== session) reject(new ChangeError("The session ended before this change was sent.", "failed"));
         else if (!pending.length) resolve(latestRevision(id, revision));
-        else if (pending.some(isWaiting))
+        else if (pending.some((op) => isWaiting(op)))
           reject(new ChangeError(`An earlier change to this ${kind.name} is still waiting for the server.`, "waiting"));
         else return false;
         return true;
@@ -304,14 +377,16 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   }
 
   async function send(asked: Session, request: Request): Promise<Answer> {
-    if (!signedIn) return { type: "lost" };
+    const { context } = asked;
+    if (!signedIn || asked.held || !context) return { type: "lost" };
     const during = signIns;
     const op = asked.queue.getState().ops.find(({ key }) => key === request.key)!;
-    const context = asked.context!;
-    const item = kind.saved(request.entity) ?? asked.items.get(request.entity)!;
-    asked.items.set(item.id, item);
-    const attempt = asked.attempts.get(op.key) ?? kind.attempt(item, op, { key: op.key, userId: account?.userId }, context);
-    asked.attempts.set(op.key, attempt);
+    const { at, item } = asked.asked.get(op.key)!;
+    if (kind.missing && op.creates && op.attempts > 1) {
+      const now = serverTime();
+      if (!at || !now || now.getTime() - Date.parse(at) > REMEMBERED_MS) return lookUp(item, context);
+    }
+    const attempt = kind.attempt(item, op, { key: op.key, userId: account?.userId }, context);
     try {
       const answer = await attempt.save();
       if (during !== signIns) return { type: "lost" };
@@ -324,6 +399,17 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       const duplicate = error instanceof EventMutationError && error.code === kind.duplicate;
       if (answer.type !== "refused" || !(op.attempts > 1 || duplicate)) return answer;
       return readAgain(item, request, answer, context);
+    }
+  }
+
+  /** The server may have saved this new item so long ago that it would make it again. */
+  async function lookUp(item: T, context: C): Promise<Answer> {
+    try {
+      const current = await kind.find(item, context);
+      if (current) return { current: kind.document(current, revisionOf(current)), type: "conflicted" };
+      return { current: { fields: null, rev: 0 }, reason: await kind.missing!(item, context, serverTime() ?? new Date()), type: "conflicted" };
+    } catch {
+      return { type: "lost" };
     }
   }
 
@@ -358,8 +444,37 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     return { reason: userFacingError(error, refusalOf(op)), type: "refused" };
   }
 
+  /** What kept the stored changes out of use may have passed. */
+  function recover() {
+    if (!session.blocked) return;
+    reopenFile();
+    reload();
+  }
+
+  /** False when the disk does not let the changes go on. */
   function resume() {
-    if (session.queue.getState().ops.some((op) => op.state === "unanswered")) session.queue.dispatch({ type: "resume" });
+    recover();
+    if (session.blocked) return false;
+    const { ops, paused } = session.queue.getState();
+    if (session.held || !ops.some((op) => op.state === "unanswered" || (paused && isPending(op)))) return true;
+    try {
+      decide({ type: "resume" });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The store holds what the server has now, and the time of the server is known:
+   * changes from before a restart may go.
+   */
+  function ready(context: C) {
+    if (!signedIn) return;
+    recover();
+    session.context = context;
+    session.held = false;
+    resume();
   }
 
   /** The saved items as the person should see them; the same list when nothing waits. */
@@ -384,7 +499,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   function unsaved(): Unsaved[] {
     const ops = session.queue.getState().ops.filter((op) => op.state !== "accepted");
     return ops.map((op) => {
-      const item = kind.saved(op.entity) ?? session.items.get(op.entity)!;
+      const item = itemOf(session, op.entity);
       const patches = ops.filter((other) => other.entity === op.entity).map((other) => other.patch);
       return { asked: isPending(op) && op.attempts > 0, sendable: isPending(op), title: kind.withFields(item, Object.assign({}, ...patches)).title };
     });
@@ -393,41 +508,64 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   /** Resolves when nothing is on its way any more: answered, or waiting again. */
   const sent = () => new Promise<void>((resolve) => {
     until(() => {
-      const done = session.queue.getState().ops.filter(isPending).every(isWaiting);
+      const done = session.queue.getState().ops.filter(isPending).every((op) => isWaiting(op));
       if (done) resolve();
       return done;
     });
   });
 
-  /** Nothing of this is sent or shown any more. */
-  function end() {
+  /** Goes on with what is on the disk for the person who is signed in now. */
+  function reload() {
     const ended = session;
     session = open();
     ended.queue.stop();
-    store.setState({ state: session.queue.getState() });
+    store.setState(shown());
   }
 
-  queues.add({ end, resume, sent, unsaved });
+  queues.add({ blocked: () => session.blocked, discard: () => session.discard(), reload, resume, sent, unsaved });
   return {
-    apply, create, edit, latestRevision, recordWrite, remove, resume, settled, store,
+    apply, create, edit, latestRevision, ready, recordWrite, remove, resume, settled, store,
     name: kind.name,
-    dismiss: (op: Op) => session.queue.dispatch({ id: op.id, type: "dismiss" }),
-    insist: (op: Op) => session.queue.dispatch({ id: op.id, type: "insist" }),
-    retry: (op: Op) => session.queue.dispatch({ id: op.id, type: "retry" }),
+    dismiss: (op: Op) => decide({ id: op.id, type: "dismiss" }),
+    insist: (op: Op) => decide({ id: op.id, type: "insist" }),
+    retry: (op: Op) => decide({ id: op.id, type: "retry" }),
     /** What the server did not take, except what an open editor shows itself. */
     failed: ({ ops }: State): Failed<T>[] => ops.flatMap((op) => {
       if (isActive(op) || session.editors.has(op.id)) return [];
       const item = kind.saved(op.entity) ?? session.items.get(op.entity);
       return item ? [{ item, op }] : [];
     }),
-    /** How many wait for a server that does not answer. */
-    waiting: ({ ops, paused }: State) => ops.filter((op) => isPending(op) && (paused || op.state === "unanswered" || op.attempts > QUIET_ATTEMPTS)).length,
+    isWaitingFor: (id: string) => opsOf(id).filter(isPending).some((op) => isWaiting(op)),
+    /** Each change that waits for a server that does not answer, by its item. */
+    waiting: (state: State) => state.ops.flatMap((op) =>
+      isPending(op) && (state.paused || isWaiting(op, state) || op.attempts > QUIET_ATTEMPTS) ? [op.entity] : []),
   };
 }
 
-/** The server can be reached: sends what waited for it. */
+/** The server can be reached: sends what waited for it. False when this phone does not let it go on. */
 export function resumeChanges() {
-  for (const queue of queues) queue.resume();
+  return [...queues].map((queue) => queue.resume()).every(Boolean);
+}
+
+/** Closer than this, two times of the server are the same: the disk is not written at every refresh. */
+const SAME_TIME_MS = 3_600_000;
+
+function serverTime() {
+  const at = account && readServerTime(account.id);
+  return at ? new Date(at) : null;
+}
+
+/** The age of a change is counted between times that the server named; the clock of the phone can be changed. */
+export function noteServerTime(value: Date | string) {
+  const at = new Date(value);
+  if (!account || Number.isNaN(at.getTime())) return;
+  try {
+    const known = serverTime();
+    if (!known || Math.abs(at.getTime() - known.getTime()) > SAME_TIME_MS) writeServerTime(account.id, at.toISOString());
+  } catch (error) {
+    // Then a change looks older than it is, and is looked up before it is repeated.
+    console.warn("The time of the server could not be stored:", error);
+  }
 }
 
 /** What would be lost if the changes ended now. */
@@ -454,18 +592,58 @@ export async function sendChanges(): Promise<boolean> {
   return during === signIns;
 }
 
-/** The changes end here and nothing more is sent. */
+const reload = () => { for (const queue of queues) queue.reload(); };
+
+/**
+ * The changes of this person end here and nothing more is sent. Throws, with
+ * all of them kept, when the disk does not let go of them. What could not be
+ * read stays: nobody was asked about it.
+ */
 export function endChanges() {
-  for (const queue of queues) queue.end();
+  if ([...queues].some((queue) => queue.blocked())) {
+    for (const queue of queues) if (!queue.blocked()) queue.discard();
+  } else if (account) deleteOwner(account.id);
+  reload();
+}
+
+/** Whose changes wait on this phone, also when nobody is signed in. */
+export function keptChanges(): Waiting[] {
+  try {
+    return waitingOwners().filter(({ count }) => count > 0);
+  } catch (error) {
+    console.warn("The unsent changes could not be counted:", error);
+    return [];
+  }
+}
+
+/** For somebody who does not come back. */
+export function discardKept(owner: string) {
+  if (owner === account?.id) endChanges();
+  else deleteOwner(owner);
+}
+
+/** What the person has to know before the stored changes that are not in use are thrown away. */
+export function blockedChanges() {
+  const problem = fileProblem();
+  return { count: problem?.count ?? null, emails: problem?.emails ?? [] };
+}
+
+/** Throws away the stored changes that are not in use, and only those. */
+export function discardBlocked() {
+  if (fileProblem()) discardFile();
+  else for (const queue of queues) if (queue.blocked() === "unreadable") queue.discard();
+  for (const queue of queues) if (queue.blocked()) queue.reload();
 }
 
 /**
- * Who is signed in. Without anybody the changes are kept and nothing is sent.
- * The same account on the same server goes on with them; another one ends them.
+ * Who is signed in. Without anybody nothing is sent. The same account on the
+ * same server goes on with its changes; those of another one stay on the disk,
+ * unseen and unsent, until that person is back.
  */
 export function setChangeOwner(next: Account | null) {
-  if (next && account && next.id !== account.id) endChanges();
+  const other = next !== null && next.id !== account?.id;
+  if (!next || other) signIns += 1;
   if (next) account = next;
-  else signIns += 1;
   signedIn = next !== null;
+  if (other) reload();
 }

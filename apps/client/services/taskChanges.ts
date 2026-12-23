@@ -1,6 +1,6 @@
 import { changedFields, contentPatch, taskCreation, taskDocument, taskProgress, withFields } from "@musubi/calendar/task-fields";
 import type { Op } from "@musubi/optimistic";
-import { TaskMutationError, type Task, type TaskCreate, type TaskStatus, type TaskUpdate } from "@musubi/types";
+import { TaskMutationError, TaskSchema, type Task, type TaskCreate, type TaskStatus, type TaskUpdate } from "@musubi/types";
 import { showToast } from "@/components/ui/Toast";
 import { statusOf } from "@/lib/network";
 import type { useApi } from "@/services/api";
@@ -24,6 +24,7 @@ export const taskChanges = createChanges<Task, TaskChangeContext>({
   duplicate: "task-mutation-duplicate",
   find: ({ id }, { api }) => api.getTask(id),
   name: "task",
+  parse: (value) => TaskSchema.parse(value),
   saved: savedTask,
   tell: (message) => showToast({ message }),
   withFields,
@@ -70,6 +71,18 @@ function attempt(task: Task, op: Op, sent: Sent, { api, scope }: TaskChangeConte
   }
 
   return { read, save };
+}
+
+/** Goes on with the changes whenever the server has said which tasks there are. */
+export function startTaskChanges(scope: string, api: () => TaskChangeApi): () => void {
+  let seen = useTasksStore.getState().lastSyncedAt;
+  return useTasksStore.subscribe(({ lastSyncedAt, refreshing, status }) => {
+    // A list from the cache says what the server had before.
+    if (status === "cached") seen = lastSyncedAt;
+    if (status !== "ready" || refreshing || lastSyncedAt === seen) return;
+    seen = lastSyncedAt;
+    taskChanges.ready({ api: api(), scope });
+  });
 }
 
 /** Shows a new task now and resolves when it is saved. */

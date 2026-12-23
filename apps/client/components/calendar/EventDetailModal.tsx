@@ -23,6 +23,7 @@ import {
 } from "react-native-gesture-handler";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { applyEventScope, forkEvent, linkEvent, removeEvent, updateEvent, useShownEvents } from "@/services/eventChanges";
+import { WaitingMark } from "@/components/WaitingMark";
 import { useApi, type Attendee } from "@/services/api";
 import { useEffect, useState } from "react";
 import CalendarPickerModal from "./CalendarPickerModal";
@@ -278,6 +279,7 @@ export default function EventDetailModal({
 							/>
 							<View style={{ flex: 1, gap: 6 }}>
 								<Text style={[styles.modalTitle, { fontSize: 26, lineHeight: 32 }]}>
+									{event ? <WaitingMark item={event} size={18} /> : null}
 									{event?.title}
 								</Text>
 								<Text
