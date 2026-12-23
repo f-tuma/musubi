@@ -6,7 +6,7 @@ import {
 import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
 import { uuidv7 } from "uuidv7";
 import { createStore } from "zustand/vanilla";
-import { isUnanswered, statusOf, userFacingError } from "@/lib/network";
+import { isUnanswered, retryAtOf, statusOf, userFacingError } from "@/lib/network";
 import {
   deleteOwner, discardFile, fileProblem, readServerTime, reopenFile, waitingOwners, writeServerTime,
   type FileProblem, type Waiting,
@@ -83,11 +83,17 @@ export function reasonOf(op: Op) {
 /** The first repeat is automatic and quick; after it the person is told. */
 const QUIET_ATTEMPTS = 2;
 
+/** Not known to be saved; the server may have named a time to come back. */
+const lost = (error: unknown): Answer => ({ retryAt: retryAtOf(error), type: "lost" });
+
 const isPending = (op: Op) => isActive(op) && op.state !== "accepted";
 const revisionOf = (item: Item) => item.revision ?? 0;
 
 /** A server keeps what it saved under a key, and which events were deleted, for 30 days. */
 const REMEMBERED_MS = 29 * 86_400_000;
+
+/** A longer timer would run at once. One that runs early only sets the next. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
 /** Why the stored changes are not in use. Nothing new is taken in until they are. */
 export type Blocked = FileProblem | "unavailable";
@@ -99,7 +105,7 @@ const NOT_STORED = "This phone could not store the change, so it was not made. F
 let account: Account | undefined;
 /** Nothing is sent while nobody is signed in. */
 let signedIn = false;
-/** Counts the ends of sign-ins: an answer from before one is not taken in. */
+/** Counts the ends of sign-ins, where a start counts as one: an answer from before one is not taken in. */
 let signIns = 0;
 
 /** `asked`: a request for it went out, so the server may have it. */
@@ -143,6 +149,8 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   };
 
   let session = open();
+  /** The value of `signIns` in which the changes were last sent. */
+  let sentIn = 1;
   const shown = () => ({ blocked: session.blocked, state: session.queue.getState() });
   const store = createStore<{ blocked: Blocked | null; state: State }>(shown);
 
@@ -163,7 +171,8 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     const queue = createQueue({
       initial: stored?.state,
       key: uuidv7,
-      now: Date.now,
+      now: () => Date.now(),
+      random: Math.random,
       report: (error) => console.error(error),
       save(next) {
         if (!disk || blocked) throw new Error("There is nowhere to store changes.");
@@ -171,7 +180,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       },
       send: (request) => send(opened, request),
       wake(at, run) {
-        const timer = setTimeout(run, Math.max(0, at - Date.now()));
+        const timer = setTimeout(run, Math.min(Math.max(0, at - Date.now()), LONGEST_TIMER_MS));
         return () => clearTimeout(timer);
       },
     });
@@ -255,7 +264,6 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   async function edit(seen: T, patch: Fields, context: C, { keep = false } = {}): Promise<T> {
     if (isHeld(seen.id, patch)) {
       session.context = context;
-      resume();
       return answerTo(seen, keep);
     }
     compare(seen, patch);
@@ -263,7 +271,6 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     observe(seen.id);
     if (decide({ entity: seen.id, patch, type: "edit" }))
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
-    resume();
     return answerTo(seen, keep);
   }
 
@@ -286,7 +293,6 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     session.items.set(item.id, item);
     if (decide({ entity: item.id, fields, type: "create" }))
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
-    resume();
     return answerTo(item, false);
   }
 
@@ -297,7 +303,6 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     observe(seen.id);
     if (decide({ entity: seen.id, type: "remove" }))
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
-    resume();
   }
 
   /** Nothing is sent until the server can be reached again; the changes of one item go one after the other. */
@@ -408,8 +413,8 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       const current = await kind.find(item, context);
       if (current) return { current: kind.document(current, revisionOf(current)), type: "conflicted" };
       return { current: { fields: null, rev: 0 }, reason: await kind.missing!(item, context, serverTime() ?? new Date()), type: "conflicted" };
-    } catch {
-      return { type: "lost" };
+    } catch (error) {
+      return lost(error);
     }
   }
 
@@ -421,8 +426,8 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     let current: T | null | undefined;
     try {
       current = await kind.find(item, context);
-    } catch {
-      return { type: "lost" };
+    } catch (error) {
+      return lost(error);
     }
     if (!current) return request.patch ? refused : { current: { fields: null, rev: request.baseRev }, type: "conflicted" };
     if (revisionOf(current) <= request.baseRev) return refused;
@@ -431,7 +436,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
 
   async function failure(asked: Session, error: unknown, op: Op, attempt: Attempt): Promise<Answer> {
     // Nothing was decided about the change; the session is being read again.
-    if (error instanceof EventMutationError && error.code === SESSION_USER_CHANGED_CODE) return { type: "lost" };
+    if (error instanceof EventMutationError && error.code === SESSION_USER_CHANGED_CODE) return lost(error);
     const read = await attempt.read(error);
     if (read?.note) {
       if (asked.editors.has(op.id)) asked.notes.set(op.id, read.note);
@@ -440,7 +445,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     if (read) return read.answer;
     // Something new cannot be missing; what it was to be put into is.
     if (statusOf(error) === 404 && !op.creates) return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
-    if (isUnanswered(error)) return { type: "lost" };
+    if (isUnanswered(error)) return lost(error);
     return { reason: userFacingError(error, refusalOf(op)), type: "refused" };
   }
 
@@ -451,14 +456,20 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     reload();
   }
 
-  /** False when the disk does not let the changes go on. */
+  /** The person asked: sends everything now. False when the disk does not let the changes go on. */
   function resume() {
     recover();
+    // Read from the disk, they go as asked once the server was read.
+    if (session.held) sentIn = 0;
+    return go("resume");
+  }
+
+  function go(type: "resume" | "signal" | "wake") {
     if (session.blocked) return false;
     const { ops, paused } = session.queue.getState();
     if (session.held || !ops.some((op) => op.state === "unanswered" || (paused && isPending(op)))) return true;
     try {
-      decide({ type: "resume" });
+      decide({ type });
       return true;
     } catch {
       return false;
@@ -466,15 +477,21 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   }
 
   /**
-   * The store holds what the server has now, and the time of the server is known:
-   * changes from before a restart may go.
+   * The server was read: the store holds what it has now, and its time is known.
+   * What waited goes at once after a sign-in, and else when it has rested long
+   * enough; a restart does not shorten that.
    */
   function ready(context: C) {
     if (!signedIn) return;
     recover();
     session.context = context;
+    const { held, queue } = session;
     session.held = false;
-    resume();
+    // A sign-in says nothing about a server that asked for time.
+    const asked = signIns > sentIn && (held || !queue.getState().paused);
+    const sent = go(asked ? "resume" : held ? "wake" : "signal");
+    if (sent) sentIn = signIns;
+    else session.held = held;
   }
 
   /** The saved items as the person should see them; the same list when nothing waits. */
@@ -542,7 +559,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   };
 }
 
-/** The server can be reached: sends what waited for it. False when this phone does not let it go on. */
+/** "Try now": sends what waits. False when this phone does not let it go on. */
 export function resumeChanges() {
   return [...queues].map((queue) => queue.resume()).every(Boolean);
 }

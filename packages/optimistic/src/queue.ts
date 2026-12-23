@@ -1,4 +1,5 @@
 import { emptyState, reduce, type Document, type Event, type Ports, type Request, type State } from "./machine";
+import { retryDelay } from "./retry";
 
 /** What one request came back with. */
 export type Answer =
@@ -16,7 +17,7 @@ export type QueuePorts = Ports & Readonly<{
   /**
    * Called with the next state before anything shows it or is sent for it. When
    * it throws, a person's change is not made and `dispatch` throws the same. An
-   * answer still counts, but nothing more is sent until `resume`.
+   * answer still counts, but nothing more is sent until a later try to save.
    */
   save?: (state: State) => void;
   send: (request: Request) => Promise<Answer>;
@@ -32,6 +33,9 @@ export type Queue = Readonly<{
   stop: () => void;
   subscribe: (listener: () => void) => () => void;
 }>;
+
+/** What a failed save counts as: the next try comes after about a minute. */
+const SAVE_FAILURES = 5;
 
 /** Runs the machine's effects. Events given together are one notification. */
 export function createQueue(ports: QueuePorts): Queue {
@@ -64,7 +68,7 @@ export function createQueue(ports: QueuePorts): Queue {
     state = next;
     for (const at of wakes) {
       cancelWake?.();
-      cancelWake = ports.wake(at, () => unasked({ type: "resume" }));
+      cancelWake = ports.wake(at, () => unasked({ type: "wake" }));
     }
     if (changed) for (const listener of listeners) listener();
     for (const request of requests) void send(request);
@@ -85,7 +89,9 @@ export function createQueue(ports: QueuePorts): Queue {
       if (done.next !== state) ports.save?.(done.next);
     } catch (error) {
       ports.report(error);
-      return commit(run({ ...state, paused: true }, events.filter(({ type }) => type !== "resume")));
+      const answered = run({ ...state, paused: true }, events.filter(({ type }) => type !== "wake"));
+      const again = ports.now() + Math.ceil(retryDelay(SAVE_FAILURES, ports.random()));
+      return commit({ ...answered, wakes: [Math.max(again, ...answered.wakes)] });
     }
     return commit(done);
   }

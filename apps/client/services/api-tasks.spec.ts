@@ -6,7 +6,7 @@ vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: h.url, 
 vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => null }));
 vi.mock("@/services/notifications", () => ({ setReminderWriter: vi.fn() }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
-vi.mock("@/lib/network", () => ({ fetchWithTimeout: vi.fn() }));
+vi.mock("@/lib/network", async (original) => ({ ...await original<object>(), fetchWithTimeout: vi.fn() }));
 const task = TaskSchema.parse({ id: "11111111-1111-4111-8111-111111111111", calendarID: "22222222-2222-4222-8222-222222222222", creatorID: "owner", revision: 4, title: "Share safely", providerReadRetiredGeneration: 2 });
 beforeEach(() => { vi.resetAllMocks(); h.actor = "owner"; h.url = "https://home.test"; });
 it("retains a failed fork attempt across API and modal recreation, then releases it on acknowledgement", async () => {

@@ -5,7 +5,7 @@ vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: h.url, 
 vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => ({ id: "remote" }), fedFetch: h.federate }));
 vi.mock("@/services/notifications", () => ({ setReminderWriter: vi.fn() }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: h.expired }));
-vi.mock("@/lib/network", () => ({ fetchWithTimeout: vi.fn() }));
+vi.mock("@/lib/network", async (original) => ({ ...await original<object>(), fetchWithTimeout: vi.fn() }));
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const occurrence = { eventID: id(4), start: "2026-10-01T12:00:00Z", end: "2026-10-01T13:00:00Z" };
 const result = { operationID: id(3), eventID: id(1), title: "Walk", meeting: false, timeZone: "Asia/Kathmandu", expiresAt: "2099-01-01T00:00:00Z", offsetMinutes: 30, status: "preview", items: [{ ...occurrence, newStart: "2026-10-01T12:30:00Z", newEnd: "2026-10-01T13:30:00Z", status: "pending" }] };

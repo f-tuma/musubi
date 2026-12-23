@@ -30,6 +30,7 @@ let stop = () => {};
 /** Starts the app anew on the same phone; `list` answers its first read of the tasks. */
 async function start(list = async () => [...server.rows.values()].map((row) => TaskSchema.parse(row))) {
   stop();
+  vi.setSystemTime(Date.now() + 600_000);
   disk.closeAll();
   vi.resetModules();
   h.fetch.mockClear();
@@ -62,6 +63,7 @@ async function start(list = async () => [...server.rows.values()].map((row) => T
 
 let app: Awaited<ReturnType<typeof start>>;
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   wipePhone();
   vi.spyOn(console, "error").mockImplementation(() => {});
   server.reset();

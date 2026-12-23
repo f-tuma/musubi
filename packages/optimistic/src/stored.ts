@@ -1,4 +1,5 @@
 import { emptyState, isActive, type Document, type Fields, type Op, type OpState, type State } from "./machine";
+import { LONGEST_MS } from "./retry";
 
 const STATES: Record<OpState, true> = {
   accepted: true, conflict: true, gone: true, queued: true, refused: true, sending: true, unanswered: true,
@@ -18,11 +19,13 @@ export function storable({ documents, ops }: State): Pick<State, "documents" | "
 }
 
 /**
- * The state to go on from after a restart. Nothing is sent before `resume`; a
- * request that was out may have been saved, so its key is asked for again.
+ * The state to go on from after a restart. Nothing is sent before `wake`, which
+ * keeps the pauses between tries, or `resume`; a request that was out may have
+ * been saved, so its key is asked for again. No pause is longer than the longest
+ * of our own: the clock may have been set back since.
  * Throws when the value is not a stored state: a change is never dropped unseen.
  */
-export function restored(value: unknown): State {
+export function restored(value: unknown, now: number): State {
   const { documents, ops } = object(value, "state");
   const known = Object.fromEntries(Object.entries(object(documents, "documents")).map(([entity, item]) => [entity, readDocument(item)]));
   const read = array(ops, "ops").map(readOp);
@@ -30,7 +33,9 @@ export function restored(value: unknown): State {
   if (new Set(read.map(op => op.id)).size !== read.length || new Set(read.map(op => op.key)).size !== read.length)
     throw new Error("Two stored changes have the same key.");
   if (!read.length) return emptyState;
-  return { documents: known, ops: read.map(op => op.state === "sending" ? { ...op, state: "unanswered" } : op), paused: read.some(isActive) };
+  return { documents: known, ops: read.map(op => ({
+    ...op, notBefore: Math.min(op.notBefore, now + LONGEST_MS), state: op.state === "sending" ? "unanswered" : op.state,
+  })), paused: read.some(isActive) };
 }
 
 function readDocument(value: unknown): Document {
@@ -42,18 +47,22 @@ function readOp(value: unknown): Op {
   const op = object(value, "op");
   if (typeof op.state !== "string" || !Object.hasOwn(STATES, op.state)) throw wrong("state");
   if (typeof op.creates !== "boolean") throw wrong("creates");
+  if (typeof op.signalled !== "boolean") throw wrong("signalled");
   return {
     acceptedRev: orNull(op.acceptedRev, item => whole(item, "acceptedRev")),
     attempts: whole(op.attempts, "attempts"),
     baseRev: whole(op.baseRev, "baseRev"),
     creates: op.creates,
     entity: text(op.entity, "entity"),
+    failures: whole(op.failures, "failures"),
     id: text(op.id, "id"),
     key: text(op.key, "key"),
+    notBefore: whole(op.notBefore, "notBefore"),
     patch: orNull(op.patch, item => object(item, "patch")),
     reason: orNull(op.reason, item => text(item, "reason")),
     rebases: whole(op.rebases, "rebases"),
     replaced: array(op.replaced, "replaced").map(readOp),
+    signalled: op.signalled,
     since: whole(op.since, "since"),
     state: op.state as OpState,
     was: object(op.was, "was"),

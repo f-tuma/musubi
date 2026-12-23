@@ -28,10 +28,9 @@ vi.mock("@/store/useWidgetDataStore", () => ({
   widgetCalendarsLoaded: vi.fn(), widgetEventsFailed: vi.fn(), widgetEventsLoaded: vi.fn(),
 }));
 
-const resumeChanges = vi.hoisted(() => vi.fn());
 const ready = vi.hoisted(() => vi.fn());
 const noteServerTime = vi.hoisted(() => vi.fn());
-vi.mock("@/services/changes", () => ({ noteServerTime, resumeChanges }));
+vi.mock("@/services/changes", () => ({ noteServerTime }));
 vi.mock("@/services/eventChanges", () => ({ eventChanges: { ready } }));
 
 const { refreshEventData } = await import("./useRefreshData");
@@ -55,7 +54,7 @@ const api = {
 } as never;
 
 beforeEach(() => {
-  noteServerTime.mockClear(); ready.mockClear(); resumeChanges.mockClear();
+  noteServerTime.mockClear(); ready.mockClear();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   cache.cacheGetCalendars.mockResolvedValue([remote]);
 });
@@ -75,9 +74,8 @@ it("writes only saved events when the cache cannot be read during a change", asy
 
 it("sends what waited for the server once a refresh has reached it, and not after one that did not", async () => {
   await refreshEventData({ ...(api as object), getCalendars: async () => { throw new Error("Network request failed"); } } as never, { full: true }).catch(() => {});
-  expect([ready, resumeChanges].flatMap(({ mock }) => mock.calls)).toEqual([]);
+  expect(ready.mock.calls).toEqual([]);
   await refreshEventData(api, { full: true });
-  expect(resumeChanges).toHaveBeenCalledOnce();
   // The age of changes from before a restart is counted from this time.
   expect(noteServerTime).toHaveBeenCalledExactlyOnceWith("2026-09-01T00:00:00Z");
   expect(noteServerTime.mock.invocationCallOrder[0]).toBeLessThan(ready.mock.invocationCallOrder[0]);

@@ -8,7 +8,7 @@ import {
   syncScheduledReminders,
 } from "@/services/notifications";
 import { useSettingsStore } from "@/store/useSettingsStore";
-import { noteServerTime, resumeChanges } from "@/services/changes";
+import { noteServerTime } from "@/services/changes";
 import { eventChanges } from "@/services/eventChanges";
 import { syncFederatedAccounts } from "@/services/federation";
 import {
@@ -174,7 +174,6 @@ export function refreshEventData(
     if (!isCurrent()) return;
     loadEvents(kept, { reconciled: true });
     eventChanges.ready(api);
-    resumeChanges();
     await cacheSetCalendars(calendars);
     if (isCurrent()) widgetEventsLoaded(Date.now());
 

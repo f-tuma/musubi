@@ -83,7 +83,7 @@ vi.mock("@/contexts/ServerContext", () => ({
       getSession: async () => ({
         data: { session: { token: "test-session" } },
       }),
-      useSession: () => ({ data: { user: { id: "owner" } } }),
+      useSession: () => ({ data: { session: { token: "test-session" }, user: { id: "owner" } } }),
     },
   }),
 }));

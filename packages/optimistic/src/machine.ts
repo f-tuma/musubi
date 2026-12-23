@@ -1,3 +1,5 @@
+import { retryDelay } from "./retry";
+
 /**
  * What the person sees = the newest server document + their unconfirmed
  * changes, in order. Only server answers write documents; a change is never
@@ -36,16 +38,22 @@ export type Op = Readonly<{
   /** The entity does not exist before this change; `patch` is all of it. */
   creates: boolean;
   entity: string;
+  /** Lost answers in a row that the pause between tries grows with. */
+  failures: number;
   /** Stable name for the UI. `key` changes when the change is rebased. */
   id: string;
   /** Idempotency key. One key is only ever sent with one body. */
   key: string;
+  /** An unanswered change is not sent before this time unless the person asks. */
+  notBefore: number;
   /** The new values, or `null` to delete the entity. */
   patch: Fields | null;
   reason: string | null;
   rebases: number;
   /** Edits that never were saved and that this delete took off the list. */
   replaced: readonly Op[];
+  /** The server gave a sign of life before `notBefore`: send it then. */
+  signalled: boolean;
   since: number;
   state: OpState;
   /** What the person saw in the fields they changed (all, for a delete). */
@@ -72,8 +80,12 @@ export type Event =
   | Readonly<{ key: string; reason: string; type: "refused" }>
   /** No answer. `retryAt` is set when the server named a time to come back. */
   | Readonly<{ key: string; retryAt?: number; type: "lost" }>
-  /** The network, the app or the server came back, or the person asked. */
+  /** The person asked, or signed in again: send now and start the pauses anew. */
   | Readonly<{ type: "resume" }>
+  /** The network, the app or the server came back: send what has rested long enough. */
+  | Readonly<{ type: "signal" }>
+  /** The time of a `wake` effect has come. */
+  | Readonly<{ type: "wake" }>
   /** "Use mine". */
   | Readonly<{ id: string; type: "insist" }>
   /** "Try again": a refused change is made once more, as a new one. */
@@ -89,7 +101,7 @@ export type Effect =
   | Readonly<{ request: Request; type: "send" }>
   | Readonly<{ at: number; type: "wake" }>;
 
-export type Ports = Readonly<{ key: () => string; now: () => number }>;
+export type Ports = Readonly<{ key: () => string; now: () => number; random: () => number }>;
 
 /** `rejected` names why an event does not apply; the state is then unchanged. */
 export type Step = Readonly<{ effects: readonly Effect[]; rejected: string | null; state: State }>;
@@ -152,6 +164,10 @@ export function reduce(state: State, event: Event, ports: Ports): Step {
   if (typeof next === "string") return { effects: [], rejected: next, state };
   const effects: Effect[] = [];
   if (event.type === "lost" && event.retryAt !== undefined) effects.push({ at: event.retryAt, type: "wake" });
+  if (event.type === "signal" || event.type === "wake") {
+    const times = next.paused ? [] : next.ops.filter(op => op.state === "unanswered" && op.signalled).map(op => op.notBefore);
+    if (times.length) effects.push({ at: Math.min(...times), type: "wake" });
+  }
   return { effects, rejected: null, state: send(settle(next), effects) };
 }
 
@@ -173,23 +189,27 @@ function apply(state: State, event: Event, ports: Ports): State | string {
     case "resume":
       return {
         ...state,
-        ops: state.ops.map(op => op.state === "unanswered" ? { ...op, state: "queued" } : op),
+        ops: state.ops.map(op => op.state === "unanswered" ? { ...op, failures: 0, state: "queued" } : op),
         paused: false,
       };
+    case "signal":
+      return state.paused ? state : { ...state, ops: signalled(state.ops, true, ports.now()) };
+    case "wake":
+      // The end of a pause that the server asked for is a sign for every change.
+      return { ...state, ops: signalled(state.ops, state.paused, ports.now()), paused: false };
   }
   const op = state.ops.find(item => "key" in event ? item.key === event.key : item.id === event.id);
   if (!op) return `${event.type}: unknown change`;
   if (!(APPLIES[event.type] as readonly OpState[]).includes(op.state)) return `${event.type}: change is ${op.state}`;
   switch (event.type) {
     case "accepted":
-      return put(state, { ...op, acceptedRev: event.rev, state: "accepted" });
+      return put({ ...state, ops: state.ops.map(rested) }, { ...op, acceptedRev: event.rev, state: "accepted" });
     case "refused":
       return fail(state, op, "refused", event.reason);
     case "conflicted":
       return rebase(observe(state, op.entity, event.current), op, ports, event.reason ?? null);
     case "lost":
-      if (event.retryAt !== undefined) return { ...put(state, { ...op, state: "unanswered" }), paused: true };
-      return put(state, { ...op, state: op.attempts < ATTEMPTS_BEFORE_WAITING ? "queued" : "unanswered" });
+      return lose(state, op, event.retryAt, ports);
     case "dismiss":
       return drop(state, op);
     case "retry": {
@@ -206,6 +226,29 @@ function apply(state: State, event: Event, ports: Ports): State | string {
       return { ...state, ops: [...drop(state, op).ops, mine] };
     }
   }
+}
+
+function lose(state: State, op: Op, retryAt: number | undefined, ports: Ports): State {
+  const repeatsAtOnce = op.attempts < ATTEMPTS_BEFORE_WAITING;
+  if (repeatsAtOnce && retryAt === undefined) return put(state, { ...op, state: "queued" });
+  const failures = repeatsAtOnce ? op.failures : op.failures + 1;
+  const earliest = repeatsAtOnce ? 0 : ports.now() + Math.ceil(retryDelay(failures, ports.random()));
+  const next = put(state, { ...op, failures, notBefore: Math.max(earliest, retryAt ?? 0), signalled: false, state: "unanswered" });
+  return retryAt === undefined ? next : { ...next, paused: true };
+}
+
+/** Send the changes that have rested; remember the sign for those that have not. */
+function signalled(ops: readonly Op[], all: boolean, now: number): readonly Op[] {
+  return ops.map(op => {
+    if (op.state !== "unanswered" || !(all || op.signalled)) return op;
+    return op.notBefore <= now ? { ...op, state: "queued" } : { ...op, signalled: true };
+  });
+}
+
+/** The server saves again, so no change has to rest any longer. */
+function rested(op: Op): Op {
+  if (op.state !== "unanswered") return op;
+  return { ...op, failures: 0, notBefore: 0, state: op.signalled ? "queued" : "unanswered" };
 }
 
 function again(state: State, { entity, patch }: Op, ports: Ports) {
@@ -278,6 +321,7 @@ function rebase(state: State, op: Op, ports: Ports, reason: string | null): Stat
   if (op.rebases >= MAX_REBASES || overlaps(op, current.fields)) return fail(state, op, "conflict", null);
   return put(state, {
     ...renewed(op, ports),
+    failures: op.failures,
     rebases: op.rebases + 1,
     was: op.patch ? pick(current.fields, op.patch) : current.fields,
   });
@@ -364,12 +408,15 @@ function created(state: State, entity: string, patch: Fields | null, was: Fields
     baseRev: state.documents[entity]!.rev,
     creates: false,
     entity,
+    failures: 0,
     id: key,
     key,
+    notBefore: 0,
     patch,
     reason: null,
     rebases: 0,
     replaced: [],
+    signalled: false,
     since: ports.now(),
     state: "queued",
     was,
@@ -378,7 +425,7 @@ function created(state: State, entity: string, patch: Fields | null, was: Fields
 
 /** A changed body needs a new key: the server refuses a known key with one. */
 function renewed(op: Op, ports: Ports): Op {
-  return { ...op, attempts: 0, key: ports.key(), reason: null, since: ports.now(), state: "queued" };
+  return { ...op, attempts: 0, failures: 0, key: ports.key(), reason: null, since: ports.now(), state: "queued" };
 }
 
 function put(state: State, op: Op): State {

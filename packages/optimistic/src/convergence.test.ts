@@ -38,7 +38,7 @@ class World {
   /** Values whose draft the person dropped. */
   readonly dismissed = new Set<unknown>();
   private counter = 0;
-  private readonly ports = { key: () => `k${++this.counter}`, now: () => ++this.counter };
+  private readonly ports = { key: () => `k${++this.counter}`, now: () => ++this.counter, random: () => 0 };
   private readonly server = new Map<string, Document>();
   private readonly receipts = new Map<string, { body: string; rev: number }>();
   /** The newest value of the person that was shown, per entity and field. */
@@ -260,6 +260,8 @@ test(`${RUNS} generated orders end in the server's state and lose no edit`, () =
           () => world.deliver(),
           () => world.choose(),
           () => world.dispatch({ type: "resume" }),
+          () => world.dispatch({ type: "signal" }),
+          () => world.dispatch({ type: "wake" }),
         ])();
         for (const op of world.state.ops) reached.add(op.state);
       }

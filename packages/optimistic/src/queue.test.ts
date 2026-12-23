@@ -8,9 +8,11 @@ function setup(more: Partial<QueuePorts> = {}) {
   const reported: unknown[] = [];
   const timers = new Map<number, () => void>();
   let keys = 0;
+  let time = 0;
   const queue = createQueue({
     key: () => `k${++keys}`,
-    now: () => 0,
+    now: () => time,
+    random: () => 0,
     report: error => reported.push(error),
     send: () => new Promise((resolve, reject) => answers.push({ reject, resolve })),
     wake(at, run) {
@@ -22,7 +24,9 @@ function setup(more: Partial<QueuePorts> = {}) {
   const seen: unknown[] = [];
   queue.dispatch({ document: { fields: { title: "old" }, rev: 1 }, entity: "e", type: "observed" });
   queue.subscribe(() => seen.push(view(queue.getState(), "e")?.fields?.title));
-  return { answers, queue, reported, seen, timers };
+  /** The timer that is set for a time runs at that time. */
+  const reach = (at: number) => { time = at; timers.get(at)!(); };
+  return { answers, queue, reach, reported, seen };
 }
 const answered = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -47,12 +51,12 @@ test("a fault in the program is reported and never drops the change", async () =
 });
 
 test("the queue goes on at the time the server named", async () => {
-  const { answers, queue, timers } = setup();
+  const { answers, queue, reach } = setup();
   queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
   answers[0]!.resolve({ retryAt: 30, type: "lost" });
   await answered();
   assert.equal(answers.length, 1);
-  timers.get(30)!();
+  reach(30);
   assert.equal(answers.length, 2);
 });
 
@@ -86,9 +90,9 @@ test("a change that cannot be saved is not made", () => {
   assert.deepEqual([queue.getState().ops, answers.length, seen], [[], 0, []]);
 });
 
-test("an answer that cannot be saved still counts, and nothing more is sent until resume", async () => {
+test("an answer that cannot be saved still counts, and nothing more is sent before a save works", async () => {
   let full = false;
-  const { answers, queue, reported } = setup({ save: () => { if (full) throw new Error("full"); } });
+  const { answers, queue, reach, reported } = setup({ save: () => { if (full) throw new Error("full"); } });
   queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
   queue.dispatch({ entity: "e", patch: { title: "later" }, type: "edit" });
   full = true;
@@ -96,19 +100,21 @@ test("an answer that cannot be saved still counts, and nothing more is sent unti
   await answered();
   assert.deepEqual([answers.length, reported.length, queue.getState().paused], [1, 1, true]);
   assert.equal(view(queue.getState(), "e")?.fields?.title, "later");
+  reach(32_000);
+  assert.deepEqual([answers.length, reported.length], [1, 2]);
   full = false;
-  queue.dispatch({ type: "resume" });
+  reach(64_000);
   assert.equal(answers.length, 2);
 });
 
 test("a time that comes while nothing can be saved is reported, not thrown", async () => {
   let full = false;
-  const { answers, queue, reported, timers } = setup({ save: () => { if (full) throw new Error("full"); } });
+  const { answers, queue, reach, reported } = setup({ save: () => { if (full) throw new Error("full"); } });
   queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
   answers[0]!.resolve({ retryAt: 30, type: "lost" });
   await answered();
   full = true;
-  timers.get(30)!();
+  reach(30);
   assert.deepEqual([answers.length, reported.length, queue.getState().ops.length], [1, 1, 1]);
 });
 

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "~/api/query-keys";
 import { getTasks } from "~/api/resources";
 import { forgetUserCheck } from "~/api/user-check";
-import { authClient } from "~/auth/auth-client";
+import { authClient, notifyAuthExpired } from "~/auth/auth-client";
+import { sessionConfirmed, sessionUnknown } from "~/auth/session-signal";
 import { getEventStore, stopEventStore, type EventStore } from "./event-store";
 
 vi.mock("~/auth/auth-client", () => ({ authClient: { getSession: vi.fn() }, notifyAuthExpired: vi.fn() }));
@@ -16,7 +17,7 @@ const saved = {
 } as unknown as Event;
 
 /** One server and the one session all tabs of the browser share. */
-let server: { checks: boolean; reachable: boolean; savedAs: string[]; session: string };
+let server: { checks: boolean; reachable: boolean; refuses: boolean; savedAs: string[]; session: string; writes: string[] };
 let client: QueryClient;
 let store: EventStore;
 
@@ -28,7 +29,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   forgetUserCheck();
   window.dispatchEvent(new Event("blur"));
-  server = { checks: true, reachable: true, savedAs: [], session: "alex" };
+  server = { checks: true, reachable: true, refuses: false, savedAs: [], session: "alex", writes: [] };
   vi.mocked(authClient.getSession).mockReset().mockImplementation(async () => ({ data: { user: { id: server.session } }, error: null }) as never);
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     const sent = new Headers(init.headers);
@@ -36,6 +37,8 @@ beforeEach(() => {
     if (path === "/api/v1/tasks") return new Response(JSON.stringify({ tasks: [] }), { headers });
     if (init.method !== "PATCH") return new Response("", { headers, status: 503 });
     if (!server.reachable) throw new TypeError("Failed to fetch");
+    server.writes.push(sent.get("idempotency-key")!);
+    if (server.refuses) return new Response(JSON.stringify({ error: "Sign in required" }), { headers, status: 401 });
     if (server.checks && sent.get("x-musubi-expected-user") !== server.session) {
       return new Response(JSON.stringify({ code: SESSION_USER_CHANGED_CODE, error: "Another account.", localCommitted: false }), { headers, status: 412 });
     }
@@ -121,5 +124,73 @@ describe("a waiting change and the account of the browser", () => {
     await repeat();
     expect(server.savedAs).toEqual([]);
     expect(store.getSnapshot().state.ops).toMatchObject([{ state: "unanswered" }]);
+  });
+});
+
+describe("a change that met a session the server could not confirm", () => {
+  const states = () => store.getSnapshot().state.ops.map(({ state }) => state);
+
+  beforeEach(async () => {
+    await getTasks();
+    vi.mocked(notifyAuthExpired).mockClear();
+    server.refuses = true;
+    rename("Planning");
+    await settle();
+    sessionUnknown();
+    expect(states()).toEqual(["unanswered"]);
+  });
+
+  it("goes out by itself, once and with its key, when the same person is confirmed", async () => {
+    server.refuses = false;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(server.savedAs).toEqual([]);
+    sessionConfirmed("alex");
+    await settle();
+    expect(server.savedAs).toEqual(["alex"]);
+    expect(new Set(server.writes).size).toBe(1);
+  });
+
+  it("goes out when the network is back, also in a tab nobody looks at", async () => {
+    server.refuses = false;
+    const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    window.dispatchEvent(new window.Event("online"));
+    await vi.advanceTimersByTimeAsync(4_000);
+    seen.mockRestore();
+    expect(server.savedAs).toEqual(["alex"]);
+  });
+
+  it("stays when somebody else is confirmed", async () => {
+    server.refuses = false;
+    const { length } = server.writes;
+    server.session = "sam";
+    sessionConfirmed("sam");
+    await settle();
+    expect(server.writes).toHaveLength(length);
+    expect(states()).toEqual(["unanswered"]);
+  });
+
+  it("is not sent in a circle by a server that confirms the person and refuses the change", async () => {
+    const { length } = server.writes;
+    for (let turn = 0; turn < 5; turn += 1) {
+      sessionConfirmed("alex");
+      await settle();
+    }
+    expect(server.writes).toHaveLength(length + 1);
+    sessionUnknown();
+    server.refuses = false;
+    sessionConfirmed("alex");
+    await settle();
+    expect(server.savedAs).toEqual(["alex"]);
+  });
+
+  it("has the session read again by the next answer to a signed-in request", async () => {
+    const asked = vi.mocked(notifyAuthExpired).mock.calls.length;
+    await getTasks();
+    await getTasks();
+    expect(notifyAuthExpired).toHaveBeenCalledTimes(asked + 1);
+    server.refuses = false;
+    sessionConfirmed("alex");
+    await getTasks();
+    expect(notifyAuthExpired).toHaveBeenCalledTimes(asked + 1);
   });
 });

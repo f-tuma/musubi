@@ -58,7 +58,7 @@ import { setReminderWriter } from "@/services/notifications";
 import { OutlookMoveRequestError } from "@/lib/outlookMoveSession";
 import { SettingsConflictError } from "@/lib/settingsConflict";
 import { notifySessionExpired } from "@/lib/signOut";
-import { fetchWithTimeout } from "@/lib/network";
+import { fetchWithTimeout, readRetryAfter, retryAtOf } from "@/lib/network";
 import type { AttendanceChoice } from "@/lib/attendance";
 
 // Federation: calendars shared from another Musubi server live at that server.
@@ -90,6 +90,7 @@ function throwOnError(
     current?: unknown;
     currentRevision?: unknown;
     code?: unknown;
+    retryAt?: number;
   } | null,
 ): asserts error is null {
   if (error) {
@@ -99,9 +100,9 @@ function throwOnError(
     console.error("API error", error);
     const status = Number(error.status) || undefined;
     const task = TaskMutationFailureSchema.safeParse(error);
-    if (task.success) throw new TaskMutationError(task.data, status);
+    if (task.success) throw new TaskMutationError(task.data, status, retryAtOf(error));
     if (typeof error.localCommitted === "boolean")
-      throw EventMutationError.from(error, status);
+      throw EventMutationError.from(error, status, retryAtOf(error));
     if (
       ["unsupported", "denied", "unknown"].includes(String(error.reason)) &&
       typeof error.error === "string"
@@ -111,7 +112,7 @@ function throwOnError(
     // The API explains a refusal in `error`; `statusText` only names the HTTP
     // layer and says nothing to the person who reads it.
     const why = error.message ?? (typeof error.error === "string" ? error.error : "The server did not say why.");
-    throw new Error(`${error.status}: ${why}`);
+    throw Object.assign(new Error(`${error.status}: ${why}`), { retryAt: retryAtOf(error) });
   }
 }
 
@@ -146,10 +147,13 @@ export function useApi() {
       else callerSignal?.addEventListener("abort", abort, { once: true });
       const timer = setTimeout(abort, 18_000);
       try {
-        return await baseAuthClient.$fetch<T>(url, {
+        let retryAt: number | undefined;
+        const result = await baseAuthClient.$fetch<T>(url, {
           ...options,
+          onError: ({ response }: { response: Response }) => { retryAt = readRetryAfter(response.headers); },
           signal: controller.signal,
         });
+        return retryAt === undefined || !result.error ? result : { ...result, error: { ...result.error, retryAt } };
       } finally {
         clearTimeout(timer);
         callerSignal?.removeEventListener("abort", abort);

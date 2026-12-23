@@ -30,7 +30,7 @@ export function storedChanges<T extends Item>(account: Account, name: string, pa
     const stored = {
       asked: new Map(Object.entries(asked).map(([key, { at, item }]) => [key, { at, item: parse(item) }])),
       items: new Map(Object.entries(items).map(([id, item]) => [id, parse(item)])),
-      state: restored(state),
+      state: restored(state, Date.now()),
     };
     for (const op of stored.state.ops)
       if (!stored.items.has(op.entity) || (op.attempts > 0 && !stored.asked.has(op.key))) throw new Error("A stored change has no item.");

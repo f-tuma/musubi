@@ -85,7 +85,9 @@ it.each([true, false])("creates one event when the form is saved again after los
   expect(await stored(addEvent(fresh, api))).toBe(true);
   expect([shown(), confirmed(), waiting()]).toEqual([["New", "Saved"], ["Saved"], 1]);
   // The form is still open, and its next save changes the same event.
-  expect(await outcome(addEvent({ ...fresh, title: "Newer" }, api))).toBe("saved");
+  expect(await stored(addEvent({ ...fresh, title: "Newer" }, api))).toBe(true);
+  resumeChanges();
+  await idle();
   expect(serverRows().map((event) => event.title).sort()).toEqual(["Newer", "Saved"]);
   const creates = server.seen.filter(({ method }) => method === "POST");
   expect([new Set(creates.map(({ key }) => key)).size, new Set(creates.map(({ body }) => JSON.stringify(body))).size]).toEqual([1, 1]);
@@ -164,9 +166,9 @@ it("does not write over somebody else's change of the same field", async () => {
 it("sends a waiting change once, however often the connection returns", async () => {
   server.next = [lostBefore, lostBefore];
   expect(await stored(edit({ title: "Mine" }))).toBe(true);
-  // Nothing else is sent into the same silence.
-  expect(await outcome(edit({ location: "Prague" }, saved, { keep: true }).then(() => "sent"))).toBe("saved");
-  expect(server.writes).toBeGreaterThan(0);
+  // A later change of the same event waits behind it, and does not shorten its pause.
+  expect(await outcome(edit({ location: "Prague" }, saved, { keep: true }))).toContain("is stored on this phone");
+  expect(server.seen).toHaveLength(2);
   resumeChanges(); resumeChanges(); resumeChanges();
   await idle();
   expect([server.rows.get(saved.id)!.title, waiting(), failed()]).toEqual(["Mine", 0, []]);

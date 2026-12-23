@@ -27,6 +27,8 @@ const me = { email: "me@example.test", id: "me@home", userId: "me" };
 const other = { email: "other@example.test", id: "other@home", userId: "other" };
 const FILE = "changes.db";
 const DAY = 86_400_000;
+/** The app stays closed for longer than any pause between two tries. */
+const CLOSED_MS = 600_000;
 const never = () => new Promise<never>(() => {});
 const server = changesServer("event");
 const serverRows = () => [...server.rows.values()].map((row) => EventSchema.parse(row));
@@ -46,6 +48,7 @@ let app: App;
 
 /** Starts the app anew on the same phone. `refresh` is its first contact with the server. */
 async function start(account: typeof me | null = me) {
+  vi.setSystemTime(Date.now() + CLOSED_MS);
   disk.closeAll();
   disk.beforeWrite(undefined);
   vi.resetModules();
@@ -87,6 +90,7 @@ const tombstones = new Map<string, Date>();
 const deleted = (since: Date) => [...tombstones].filter(([, at]) => at > since).map(([id]) => id);
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   wipePhone();
   vi.clearAllMocks(); vi.spyOn(console, "error").mockImplementation(() => {});
   server.reset(); tombstones.clear();
@@ -425,6 +429,7 @@ it("refuses a change that the full disk does not take, and shows and sends nothi
   expect(JSON.stringify(content())).not.toContain(long);
   disk.fill(false);
   await app.edit({ description: long });
+  app.changes.resumeChanges();
   await app.idle();
   expect(server.rows.get(saved.id)).toMatchObject({ description: long, title: "Mine" });
 });

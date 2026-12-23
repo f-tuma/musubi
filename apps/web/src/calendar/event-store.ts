@@ -1,4 +1,4 @@
-import type { Answer, Op } from "@musubi/optimistic";
+import { isActive, type Answer, type Op } from "@musubi/optimistic";
 import {
   can,
   EventMutationError,
@@ -15,6 +15,7 @@ import { createChangeStore, storePerAccount, type Accepted, type Attempt, type C
 import { applyCurrent, applyRemoval, captureReceipt, eventQueryPrefix, upsertEvent } from "./event-cache";
 import { eventDocument, eventSpan, eventWrite, isShownWhenNew, shownPatch, shownScopePatch, timeEditOf, withFields } from "@musubi/calendar/event-fields";
 import { getEventMutationError } from "./event-permissions";
+import { refusedPart, type SeriesSplit } from "./series-split";
 
 /** The new event was saved by an earlier attempt, and has changed or gone since. */
 const CREATED_BEFORE = ["event-create-changed", "event-create-no-longer-active"];
@@ -30,6 +31,8 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
   const scoped = new Set<string>();
   /** New events as they were entered: a repeat has to be the same request, whatever was read in between. */
   const entered = new Map<string, EventWriteRequest>();
+  /** The series that a new event is taken out of. */
+  const splits = new Map<string, SeriesSplit>();
 
   const { core, shared } = createChangeStore<"event", Event>(queryClient, userId, left, {
     attempt,
@@ -42,11 +45,16 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
     forgotten(id) {
       scoped.delete(id);
       entered.delete(id);
+      splits.delete(id);
     },
     itemsOf: (data) => (data as EventsResponse | undefined)?.events ?? [],
     name: "event",
     prefix,
     reason: (error, op) => getEventMutationError(error, op.creates ? "create" : op.patch ? "update" : "delete").message,
+    refused: async (op, reason) => {
+      const split = op.creates && splits.get(op.entity);
+      return split ? refusedPart(split, reason) : reason;
+    },
     refresh: () => void queryClient.invalidateQueries({ queryKey: prefix }),
     withFields,
   });
@@ -77,7 +85,11 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
       return { document: eventDocument(saved, rev), rev, type: "accepted" };
     }
 
-    const sendCreation = async () => accept(await createEvent(withFields(entered.get(event.id)!, op.patch!), undefined, sent));
+    async function sendCreation() {
+      const split = splits.get(event.id);
+      if (split) await split.cut();
+      return accept(await createEvent(withFields(entered.get(event.id)!, op.patch!), undefined, sent));
+    }
 
     async function sendScope(change: object) {
       const outcome = await applyEventScope(event, {
@@ -142,9 +154,22 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
       entered.set(event.id, event);
       return core.create(event);
     },
+    /** Shows a part of a series as its own event; the series keeps it if this one is refused. */
+    createPart(part: EventWriteRequest, split: SeriesSplit): Event {
+      entered.set(part.id, part);
+      splits.set(part.id, split);
+      return core.create(part);
+    },
     /** What the person should see instead of a cached list. */
     overlay(list: Event[], snapshot: ChangeSnapshot): Event[] {
-      const { deleted, seen } = core.overlay(list, snapshot);
+      const { deleted, seen: items } = core.overlay(list, snapshot);
+      const cut = snapshot.state.ops.flatMap((op) =>
+        (op.creates && isActive(op) && op.state !== "accepted" && splits.get(op.entity)) || []);
+      // The part is on screen as its own event, whatever the series says by now.
+      const seen = cut.length === 0 ? items : items.map((event) => {
+        const split = cut.find(({ master, whole }) => master.id === event.id && event.recurrence === whole);
+        return split ? { ...event, recurrence: split.rule } : event;
+      });
       if (!deleted.size) return seen;
       // Exceptions of a series have no meaning without it.
       return seen.filter((event) => !event.seriesID || !deleted.has(event.seriesID));

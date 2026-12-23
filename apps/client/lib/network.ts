@@ -23,6 +23,20 @@ export function statusOf(error: unknown) {
   return prefix === undefined ? undefined : Number(prefix);
 }
 
+/** `Retry-After` is a number of seconds or an HTTP date; the result is in epoch milliseconds. */
+export function readRetryAfter(headers: Headers) {
+  const header = headers.get("retry-after")?.trim();
+  if (!header) return undefined;
+  const at = /^\d+$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header);
+  return Number.isSafeInteger(at) ? at : undefined;
+}
+
+/** When the server asked to be tried again, if it did. */
+export function retryAtOf(error: unknown) {
+  const { retryAt } = (error ?? {}) as { retryAt?: unknown };
+  return typeof retryAt === "number" ? retryAt : undefined;
+}
+
 export function isAuthorizationError(error: unknown) {
   const status = statusOf(error);
   return status === 401 || status === 403;

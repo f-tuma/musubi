@@ -22,7 +22,7 @@ for (const full of [false, true]) it(`routes ${full ? "full" : "compact"} person
   const user = userEvent.setup();
   if (full) render(<EditRoute />);
   else {
-    render(<EventDetailsPopover calendar={calendar} calendars={[calendar]} event={event} getEventMaster={() => event} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={mocks.update} onRemoveEvent={vi.fn()} onRestoreEvent={vi.fn()} onSetAttendance={vi.fn()} onApplyEventScope={mocks.apply} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>);
+    render(<EventDetailsPopover calendar={calendar} calendars={[calendar]} event={event} getEventMaster={() => event} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={mocks.update} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} onApplyEventScope={mocks.apply} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>);
     await user.click(screen.getByRole("button", { name: "Open event" }));
     await user.click(screen.getByRole("button", { name: /^Edit$/ }));
   }
@@ -36,7 +36,7 @@ for (const full of [false, true]) it(`routes ${full ? "full" : "compact"} person
 
 for (const revision of [0, 1]) it(`${revision ? "asks" : "does not ask"} the provider about an event ${revision ? "the server has" : "that is not saved yet"}`, async () => {
   const shown = { ...event, revision };
-  render(<EventDetailsPopover calendar={calendar} calendars={[calendar]} event={shown} getEventMaster={() => shown} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={mocks.update} onRemoveEvent={vi.fn()} onRestoreEvent={vi.fn()} onSetAttendance={vi.fn()} onApplyEventScope={mocks.apply} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>);
+  render(<EventDetailsPopover calendar={calendar} calendars={[calendar]} event={shown} getEventMaster={() => shown} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={mocks.update} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} onApplyEventScope={mocks.apply} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>);
   await userEvent.setup().click(screen.getByRole("button", { name: "Open event" }));
   expect(screen.queryAllByText("Provider details")).toHaveLength(revision);
 });

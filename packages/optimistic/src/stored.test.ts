@@ -5,7 +5,7 @@ import { restored, storable } from "./stored";
 
 function world() {
   let keys = 0;
-  const ports: Ports = { key: () => `k${++keys}`, now: () => 5 };
+  const ports: Ports = { key: () => `k${++keys}`, now: () => 5, random: () => 0 };
   let state: State = emptyState;
   const does = (...events: Event[]) => {
     for (const event of events) {
@@ -18,7 +18,7 @@ function world() {
   does({ document: { fields: { title: "old" }, rev: 1 }, entity: "e", type: "observed" });
   return { does, ports };
 }
-const reopened = (state: State) => restored(JSON.parse(JSON.stringify(storable(state))));
+const reopened = (state: State, now = 5) => restored(JSON.parse(JSON.stringify(storable(state))), now);
 
 test("a request that was out is asked for again with its key, and only after resume", () => {
   const { does, ports } = world();
@@ -28,6 +28,25 @@ test("a request that was out is asked for again with its key, and only after res
   assert.equal(after.paused, true);
   const { effects } = reduce(after, { type: "resume" }, ports);
   assert.deepEqual(effects, [{ request: { baseRev: 1, entity: "e", key: "k1", patch: { title: "mine" } }, type: "send" }]);
+});
+
+test("a restart does not shorten the pause between tries, and only the person ends it", () => {
+  const { does, ports } = world();
+  const before = does(
+    { entity: "e", patch: { title: "mine" }, type: "edit" }, { key: "k1", type: "lost" }, { key: "k1", type: "lost" }, { type: "signal" },
+  );
+  const after = reopened(before);
+  assert.deepEqual([after.ops[0]!.failures, after.ops[0]!.notBefore, after.ops[0]!.signalled], [1, 2_005, true]);
+  assert.deepEqual(reduce(after, { type: "wake" }, ports).effects, [{ at: 2_005, type: "wake" }]);
+  assert.equal(reduce(after, { type: "wake" }, { ...ports, now: () => 2_005 }).effects[0]!.type, "send");
+  assert.equal(reduce(after, { type: "resume" }, ports).effects[0]!.type, "send");
+});
+
+test("a clock that was set back does not hold a change for longer than the longest pause", () => {
+  const { does } = world();
+  does({ entity: "e", patch: { title: "mine" }, type: "edit" }, { key: "k1", type: "lost" }, { key: "k1", retryAt: 9_000_000, type: "lost" });
+  assert.equal(reopened(does()).ops[0]!.notBefore, 300_005);
+  assert.equal(reopened(does(), 8_999_999).ops[0]!.notBefore, 9_000_000);
 });
 
 test("a saved change is stored only while a later one builds on it", () => {
@@ -55,6 +74,6 @@ test("anything else than a stored state is an error", () => {
     ...Object.keys(op).map(name => ({ ...good, ops: [{ ...op, [name]: undefined }] })),
     { ...good, ops: [{ ...op, state: "toString" }] }, { ...good, ops: [{ ...op, attempts: -1 }] },
   ];
-  for (const value of bad) assert.throws(() => restored(value), JSON.stringify(value));
-  assert.equal(restored(good).ops.length, 1);
+  for (const value of bad) assert.throws(() => restored(value, 5), JSON.stringify(value));
+  assert.equal(restored(good, 5).ops.length, 1);
 });

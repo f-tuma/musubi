@@ -14,7 +14,7 @@ const otherEvent = { ...event, id: "other", title: "Other appointment" };
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 function inspector(current: Event, update = vi.fn()) {
-  return <EventDetailsPopover calendar={calendar} calendars={[calendar]} event={current} getEventMaster={() => current} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={update} onRemoveEvent={vi.fn()} onRestoreEvent={vi.fn()} onSetAttendance={vi.fn()} timeFormat="24h" weekStartsOn="monday"><button>{`Open ${current.id}`}</button></EventDetailsPopover>;
+  return <EventDetailsPopover calendar={calendar} calendars={[calendar]} event={current} getEventMaster={() => current} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={update} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} timeFormat="24h" weekStartsOn="monday"><button>{`Open ${current.id}`}</button></EventDetailsPopover>;
 }
 
 it("keeps a dirty draft when cancellation is declined, then discards it explicitly", async () => {
