@@ -19,10 +19,13 @@ export function executeOwned(command, args, { cwd, env, timeoutMs, maximumOutput
   return new Promise(done => {
     const child = spawn(command, args, { cwd, env, detached: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
     const pid = child.pid; if (pid) active.add(pid);
-    let stdout = "", stderr = "", reason, stopping;
+    let stdout = "", stderr = "", bytes = 0, reason, stopping;
     const terminate = why => { if (reason) return; reason = why; if (pid) stopping = stop(pid).catch(() => false); };
     const timer = setTimeout(() => terminate("timeout"), timeoutMs);
-    const collect = channel => part => { if (reason) return; if (stdout.length + stderr.length + part.length > maximumOutputBytes) terminate("output-overflow"); else if (channel === "stdout") stdout += part; else stderr += part; };
+    // Decoded as UTF-8 across chunks, so a character split between two reads
+    // (inside a secret, say) stays whole and redaction still finds it.
+    const collect = channel => part => { if (reason) return; bytes += Buffer.byteLength(part); if (bytes > maximumOutputBytes) terminate("output-overflow"); else if (channel === "stdout") stdout += part; else stderr += part; };
+    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
     child.stdout.on("data", collect("stdout")); child.stderr.on("data", collect("stderr"));
     child.once("error", () => { clearTimeout(timer); if (pid) active.delete(pid); done({ exitCode: null, stdout: "", stderr: "child-start-failed", groupReaped: !pid, terminationReason: "start-failed" }); });
     child.once("close", async code => {

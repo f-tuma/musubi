@@ -81,6 +81,31 @@ The same value is returned in `x-request-id` and attached to structured logs.
 Endpoint-specific conflicts can return their own typed JSON; use the response
 header for correlation even when the body has no `requestId`.
 
+### Expected user
+
+An authenticated request can name the user it was made for in the optional
+`x-musubi-expected-user` header. If the session or member token belongs to
+somebody else, the server answers `412` before any handler runs:
+
+```json
+{
+  "error": "You are signed in to another account. No changes were saved.",
+  "code": "session-user-changed",
+  "localCommitted": false,
+  "requestId": "..."
+}
+```
+
+A browser shares one session between its tabs, so a waiting change could
+otherwise be saved under another account. Without the header requests behave as
+before. The federation gateway checks it against the home user and does not
+forward it.
+
+Every authenticated answer of a server that makes this check carries
+`x-musubi-user-checked` with the ID of the request it answers. An older server
+ignores the expected user and does not send it. Compare the value with the
+`x-request-id` you sent: a cached answer carries the ID of an earlier request.
+
 ## Public routes
 
 | Method and path | Purpose | Rate limit |
