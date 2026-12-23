@@ -83,7 +83,8 @@ test("anything else than a stored state is an error", () => {
   const good = JSON.parse(JSON.stringify(storable(does({ entity: "e", patch: { title: "mine" }, type: "edit" }))));
   const [op] = good.ops;
   const bad = [
-    null, [], {}, { documents: {}, ops: {} }, { ...good, documents: {} }, { ...good, ops: [op, op] },
+    null, [], {}, { documents: {}, ops: {} }, { ...good, documents: {} }, { ...good, ops: [op, { ...op, id: "other" }] },
+    { ...good, ops: [op, { ...op, key: "other" }] }, { ...good, ops: [{ ...op, was: [] }] },
     { ...good, documents: { e: { fields: "x", rev: 1 } } }, { ...good, documents: { e: { fields: null } } },
     ...Object.keys(op).map(name => ({ ...good, ops: [{ ...op, [name]: undefined }] })),
     { ...good, ops: [{ ...op, state: "toString" }] }, { ...good, ops: [{ ...op, attempts: -1 }] },
