@@ -117,13 +117,16 @@ describe("a change that was not saved", () => {
     expect(screen.getAllByRole("button", { name: "Review" })).toHaveLength(1);
   });
 
-  it("creates the event again when it was deleted meanwhile", async () => {
+  // The server answers the same for a deleted event and for one the person may no longer see.
+  it("says that an event is no longer available, shows what was entered and can create it again", async () => {
     const user = userEvent.setup();
     const store = open(saved);
     vi.mocked(updateEvent).mockRejectedValueOnce(new ApiError("Not found", 404));
     vi.mocked(createEvent).mockImplementation(async (event) => event);
     await rename(store, "Planning");
+    expect(region().textContent).toMatch(/^“Project sync” was not saved\. No longer available\./);
     await user.click(screen.getByRole("button", { name: "Review" }));
+    expect(within(screen.getByRole("dialog", { name: "Unsaved changes" })).getByText("Planning")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Create it again: Project sync" }));
     expect(vi.mocked(createEvent).mock.calls[0]![0]).toMatchObject({ calendars: ["studio"], title: "Planning" });
     await waitFor(() => expect(region().textContent).toBe(""));

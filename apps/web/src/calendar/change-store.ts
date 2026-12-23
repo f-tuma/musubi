@@ -226,13 +226,13 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     return { current: kind.document(current, revisionOf(current)), type: "conflicted" };
   }
 
-  /** Someone else deleted it before the person's own delete and last edits. */
+  /** It was gone before the person's own delete and last edits. */
   function tellEditsWentToo(request: Request) {
     const removal = queue.getState().ops.find((op) => op.entity === request.entity && isActive(op) && !op.patch);
     // A repeated delete may only meet its own earlier success.
     if (!removal || (removal.key === request.key && removal.attempts > 1)) return;
     if (!request.patch && !removal.replaced.some(isActive)) return;
-    publish({ news: { message: `“${items.get(request.entity)!.title}” was already deleted elsewhere. Your last changes to it were not saved.` } });
+    publish({ news: { message: `“${items.get(request.entity)!.title}” is no longer available. Your last changes to it were not saved.` } });
   }
 
   async function failure(error: unknown, op: Op, attempt: Attempt): Promise<Answer> {
