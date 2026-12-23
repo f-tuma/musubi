@@ -40,6 +40,7 @@ import { canEditEvent } from "@/lib/eventPermissions";
 import { warn } from "@/lib/haptics";
 import { showToast, ToastHost } from "@/components/ui/Toast";
 import { Tap } from "@/components/ui/Tap";
+import { UnsavedChanges } from "@/components/UnsavedChanges";
 
 type CalMode = "month" | "week" | "day";
 
@@ -324,7 +325,9 @@ export default function CalendarDetail({
             </View>
               </View>
             </GestureDetector>
-            <View style={{ height: calendarSpace }}>
+            {/* Above the grid: the docked composer has the bottom of this window. */}
+            <UnsavedChanges inline />
+            <View style={{ flexShrink: 1, height: calendarSpace }}>
               <CalendarHeader
                 anchorDate={anchorDate}
                 calMode={drill ? "day" : calMode}
