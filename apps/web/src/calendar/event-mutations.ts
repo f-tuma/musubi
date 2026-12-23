@@ -261,7 +261,7 @@ export function useEventMutations(userId: string) {
     applyEventScope: async (event: Event, request: EventScopeRequest): Promise<void> => {
       if (!local(event)?.scope(event, request)) await scope.mutateAsync({ event, request });
     },
-    createEvent: create.mutateAsync,
+    createEvent: async (event: Event) => local(event)?.create(event) ?? create.mutateAsync(event),
     forkEvent: fork.mutateAsync,
     linkEvent: link.mutateAsync,
     removeEvent: async (event: Event) => local(event)?.remove(event) ?? remove.mutateAsync(event),

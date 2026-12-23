@@ -565,9 +565,10 @@ export function deleteAccount() {
   });
 }
 
-export function createEvent(event: EventWriteRequest, connectionId?: string) {
+export function createEvent(event: EventWriteRequest, connectionId?: string, attempt?: WriteAttempt) {
   const operation = eventCreateOperation(event);
   return apiRequest(route(connectionId, `/api/v1${operation.path}`), {
+    ...attemptHeaders(attempt),
     body: operation.body,
     method: "POST",
     responseSchema: EventSchema,

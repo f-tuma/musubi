@@ -30,8 +30,8 @@ type FieldTexts = Readonly<{
 function fieldsOf(op: Op, { state }: ChangeSnapshot, { label, text }: FieldTexts): UnsavedEntry["fields"] {
   const theirs = op.state === "conflict" ? state.documents[op.entity]?.fields : undefined;
   return Object.entries(op.patch ?? {})
-    // What was left out of something new says nothing.
-    .filter(([name, value]) => !op.creates || text(name, value) !== undefined)
+    // What was left out of something new says nothing, nor does its calendar's colour.
+    .filter(([name, value]) => !op.creates || (name !== "color" && text(name, value) !== undefined))
     .map(([name, value]) => ({
       label: label(name),
       mine: text(name, value) ?? "Empty",

@@ -21,12 +21,23 @@ function look(id: string) {
   };
 }
 
+/** The same for a new event, which is known by its title. */
+function lookByTitle(title: string) {
+  const block = [...document.querySelectorAll<HTMLElement>("[data-time-event]")].find(item => item.querySelector("[data-event-title]")?.textContent === title);
+  return block ? { busy: block.hasAttribute("data-pending"), key: title } : null;
+}
+
 async function open(page: Page, initial: FixtureEvent[]) {
   const events = new Map(initial.map(item => [item.id, item]));
   await slowServer(page);
   await page.route(/\/api\/v1\/events(?:\?.*)?$/, route => {
     const method = route.request().method();
     if (method === "GET") return answer(route, { events: [...events.values()], deletedIds: [], serverTime: stamp });
+    if (method === "POST") {
+      const added = { ...route.request().postDataJSON() as FixtureEvent, revision: 1 };
+      events.set(added.id, added);
+      return answer(route, added, 201);
+    }
     const body = route.request().postDataJSON() as { id: string; patch?: Partial<FixtureEvent> };
     const current = events.get(body.id)!;
     if (method === "DELETE") {
@@ -93,6 +104,23 @@ test("keyboard move: from Alt+Arrow to the event at its new time", async ({ page
     samples.push(await stopWatch(page));
   }
   report("keyboard move", samples);
+});
+
+test("create: from Create to the first frame with the new event", async ({ page }) => {
+  await open(page, [event("present", 8, 9)]);
+  const samples: Sample[] = [];
+  for (let index = 0; index < SAMPLES; index++) {
+    await page.getByRole("button", { name: "Create event, meeting or task" }).click();
+    await page.getByRole("menuitem", { name: "Event" }).click();
+    await page.getByRole("textbox", { name: "Event title" }).fill(`New ${index}`);
+    await watch(page, `New ${index}`, "click", lookByTitle);
+    const done = refetched(page);
+    await page.getByRole("dialog", { name: "Create event" }).getByRole("button", { exact: true, name: "Create" }).click();
+    await done;
+    samples.push(await stopWatch(page));
+    await expect(page.getByRole("dialog", { name: "Create event" })).toHaveCount(0);
+  }
+  report("create", samples);
 });
 
 test("delete: from confirming to the first frame without the event", async ({ page }) => {

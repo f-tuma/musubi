@@ -212,6 +212,47 @@ describe("moving an event with a civil time", () => {
   });
 });
 
+describe("creating an event", () => {
+  const create = async (title: string) => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Create event, meeting or task" }));
+    await user.click(screen.getByRole("menuitem", { name: "Event" }));
+    await user.type(screen.getByRole("textbox", { name: "Event title" }), title);
+    await user.click(within(screen.getByRole("dialog", { name: "Create event" })).getByRole("button", { name: "Create" }));
+  };
+
+  it("shows the event and closes the form before the server answers", async () => {
+    open(saved);
+    let answer!: (event: Event) => void;
+    vi.mocked(createEvent).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await create("Release check");
+    expect(screen.queryByRole("dialog", { name: "Create event" })).toBeNull();
+    expect(screen.getByText("Release check")).toBeTruthy();
+    expect(screen.getByText("Event created.")).toBeTruthy();
+    await act(async () => answer({ ...(vi.mocked(createEvent).mock.calls[0]![0] as Event), revision: 1 }));
+    expect(screen.getAllByText("Release check")).toHaveLength(1);
+    expect(region().textContent).toBe("");
+  });
+
+  it("takes the event away and says why when it is refused, and can send it again", async () => {
+    open(saved);
+    vi.mocked(createEvent).mockRejectedValueOnce(refused);
+    await create("Release check");
+    expect(screen.queryByText("Release check")).toBeNull();
+    expect(screen.queryByText("Event created.")).toBeNull();
+    expect(region().textContent).toMatch(/^“Release check” was not saved\. ./);
+    vi.mocked(createEvent).mockImplementation(async (event) => ({ ...event, revision: 1 }) as Event);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Unsaved changes" }));
+    expect(dialog.getByText("Title")).toBeTruthy();
+    expect(dialog.queryByText("Colour")).toBeNull();
+    await user.click(dialog.getByRole("button", { name: "Try again: Release check" }));
+    expect(await screen.findByText("Release check")).toBeTruthy();
+    expect(region().textContent).toBe("");
+  });
+});
+
 /**
  * Production leaves EVENT_TIME_EDITS_ENABLED off, so events of connected
  * calendars have no time model and every move is a content patch.

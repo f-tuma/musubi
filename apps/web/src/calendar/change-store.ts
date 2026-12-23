@@ -240,7 +240,8 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     if (error instanceof EventMutationError && error.code === SESSION_USER_CHANGED_CODE) return { type: "lost" };
     const read = await attempt.read(error);
     if (read) return read;
-    if (error instanceof ApiError && error.status === 404) {
+    // Something new cannot be missing; what it was to be put into is.
+    if (error instanceof ApiError && error.status === 404 && !op.creates) {
       return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
     }
     if (error instanceof ApiResponseError || error instanceof TypeError || error instanceof DOMException) return { type: "lost" };
@@ -302,19 +303,15 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
   window.addEventListener("online", resume);
   document.addEventListener("visibilitychange", resume);
 
-  /**
-   * A write that waits for the server goes after the changes already on
-   * their way. Resolves with the revision it has to name.
-   */
-  async function settled(id: string, revision: number): Promise<number> {
-    const open = () => unsaved(queue.getState()).filter((op) => op.entity === id);
-    await new Promise<void>((resolve, reject) => {
+  /** Resolves when the server has these changes, rejects when it does not answer. */
+  function sent(changes: () => Op[]): Promise<void> {
+    return new Promise((resolve, reject) => {
       const check = () => {
         if (stopped) {
           reject(new Error("The session ended before this change was sent."));
           return;
         }
-        const ops = open();
+        const ops = changes();
         if (ops.length && !ops.some((op) => op.state === "unanswered")) return;
         listeners.delete(check);
         if (ops.length) reject(new Error(`An earlier change to this ${kind.name} is still waiting for the server.`));
@@ -323,8 +320,21 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       listeners.add(check);
       check();
     });
+  }
+
+  const unsavedOf = (id: string) => unsaved(queue.getState()).filter((op) => op.entity === id);
+
+  /**
+   * A write that waits for the server goes after the changes already on
+   * their way. Resolves with the revision it has to name.
+   */
+  async function settled(id: string, revision: number): Promise<number> {
+    await sent(() => unsavedOf(id));
     return latestRevision(id, revision);
   }
+
+  /** For a write that only needs the item to exist on the server. */
+  const created = (id: string) => sent(() => unsavedOf(id).filter((op) => op.creates));
 
   /**
    * Nothing more is sent or shown. Returns how many changes were not saved
@@ -385,6 +395,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       resume: () => queue.dispatch({ type: "resume" }),
       /** Send a refused change again, as a new one. */
       retry: ({ op }: Readonly<{ op: Op }>) => queue.dispatch({ id: op.id, type: "retry" }),
+      created,
       settled,
       stop,
       subscribe(listener: () => void) {

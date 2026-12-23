@@ -43,6 +43,38 @@ async function open(page: Page, write: (route: Route, held: { event: Saved }) =>
   await expect(block(page)).toBeVisible();
 }
 
+test("a new event is there at once, and a refusal keeps what was entered", async ({ page }) => {
+  let answer: (() => void) | undefined;
+  const ids: string[] = [];
+  await open(page, async (route, held) => {
+    const entered = route.request().postDataJSON() as Saved;
+    ids.push(entered.id);
+    if (ids.length === 1) {
+      await new Promise<void>((resolve) => { answer = resolve; });
+      return route.fulfill({ json: { error: "You can no longer edit this calendar." }, status: 403 });
+    }
+    held.event = { ...entered, revision: 1 };
+    return route.fulfill({ json: held.event, status: 201 });
+  });
+  const added = page.locator("[data-time-event]").filter({ hasText: "Release check" });
+  await page.getByRole("button", { name: "Create event, meeting or task" }).click();
+  await page.getByRole("menuitem", { name: "Event" }).click();
+  await page.getByRole("textbox", { name: "Event title" }).fill("Release check");
+  await page.getByRole("dialog", { name: "Create event" }).getByRole("button", { exact: true, name: "Create" }).click();
+  await expect(page.getByRole("dialog", { name: "Create event" })).toHaveCount(0);
+  await expect(added).toHaveCount(1);
+  await expect.poll(() => answer).toBeTruthy();
+  answer!();
+  await expect(added).toHaveCount(0);
+  await expect(news(page)).toContainText("“Release check” was not saved.");
+
+  await page.getByRole("button", { exact: true, name: "Review" }).click();
+  await page.getByRole("button", { name: "Try again: Release check" }).click();
+  await expect(added).toHaveCount(1);
+  await expect(news(page)).toHaveText("");
+  expect(new Set(ids).size).toBe(1);
+});
+
 const block = (page: Page) => page.locator('[data-time-event="review"]');
 const top = (page: Page) => block(page).evaluate((element) => element.style.getPropertyValue("--event-top"));
 const news = (page: Page) => page.locator("[data-unsaved-changes]");
