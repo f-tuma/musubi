@@ -37,7 +37,7 @@ import {
 	type TimeGeometry,
 } from "../time-geometry";
 import { canEditEvent, eventHomeCalendarId } from "../event-permissions";
-import { EventMarks } from "./EventMarks";
+import { EventMarks, EventSavingLine } from "./EventMarks";
 import {
 	nextAxisDragTimes,
 	type DragMode,
@@ -391,7 +391,7 @@ const TimelineEvent = memo(function TimelineEvent({
 					col > 0 && "ring-2 ring-canvas",
 					draggable && "cursor-grab",
 					pieces.length > 1 && "border-l border-dashed border-l-current",
-					pending && "animate-pulse cursor-progress motion-reduce:animate-none motion-reduce:opacity-70",
+					pending && "cursor-progress",
 					// Held: lifted and slightly translucent, so the grid underneath
 					// stays readable and it is obvious the block is in hand.
 					dragTimes && "z-40 cursor-grabbing opacity-90 shadow-overlay motion-reduce:opacity-100",
@@ -459,6 +459,7 @@ const TimelineEvent = memo(function TimelineEvent({
 						/>
 					</>
 				) : null}
+				{pending ? <EventSavingLine /> : null}
 			</span>
 			))}
 			</button>

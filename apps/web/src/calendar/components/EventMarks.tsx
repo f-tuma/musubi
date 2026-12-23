@@ -39,3 +39,21 @@ export function EventMarks({
     </span>
   );
 }
+
+/**
+ * A write for this event is on its way: a line above the block's lower edge,
+ * with the calendar's colour on every side so that it shows on any canvas.
+ *
+ * Only the line pulses. The title and the time keep the full contrast of their
+ * ink on the calendar's colour, so a waiting event reads like any other. The
+ * button carries `aria-busy`, so this is hidden from assistive technology.
+ */
+export function EventSavingLine() {
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-1 bottom-0.5 h-0.5 animate-pulse rounded-full bg-current motion-reduce:animate-none"
+      data-event-saving=""
+    />
+  );
+}

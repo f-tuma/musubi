@@ -697,7 +697,9 @@ Tím je fáze C uzavřená.
   ne druhé oznámení. Barva zůstává jen identita kalendáře.
 - **`pending`**: `data-pending` + `aria-busy` na bloku i chipu, dokud změna
   čeká na server déle než asi sekundu (`useWaitingEvents`). Rychlá odpověď tak
-  nic neproblikne. Puls respektuje `prefers-reduced-motion`.
+  nic neproblikne. Čekání ukazuje linka nad spodní hranou (`EventSavingLine`);
+  pulzuje jen ona, text má pořád plný kontrast. Puls respektuje
+  `prefers-reduced-motion`.
 - **`read_only`**: `data-readonly` + zámek na bloku, ne až v popoveru.
 - **`error` záměrně nemá stav bloku.** Chyba zápisu se vrátí (rollback) a řekne
   toastem; zaseknutý červený blok by tvrdil, že data jsou v nějakém rozbitém
