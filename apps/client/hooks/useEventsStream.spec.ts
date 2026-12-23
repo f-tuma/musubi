@@ -127,7 +127,7 @@ it("opened without a network, keeps trying and reads everything once the server 
     stream.emit("error", lost);
     vi.advanceTimersByTime(5000);
     expect(stream.open).toHaveBeenCalledTimes(1);
-    stream.emit("error", lost);
+    stream.emit("error", lost); stream.emit("error", lost);
     vi.advanceTimersByTime(5000);
     expect(stream.open).toHaveBeenCalledTimes(2);
     expect(h.refresh).not.toHaveBeenCalled();

@@ -91,6 +91,8 @@ const deleted = (since: Date) => [...tombstones].filter(([, at]) => at > since).
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
+  // Every pause is the shortest one.
+  vi.spyOn(Math, "random").mockReturnValue(0);
   wipePhone();
   vi.clearAllMocks(); vi.spyOn(console, "error").mockImplementation(() => {});
   server.reset(); tombstones.clear();
@@ -255,7 +257,6 @@ it.each([
   ["the person asked", () => app.changes.resumeChanges()],
   ["the network came back", () => app.changes.reconnectChanges()],
 ])("sends a resting change after a restart as soon as the server was read when %s meanwhile", async (_, sign) => {
-  vi.spyOn(Math, "random").mockReturnValue(0);
   await editUnanswered();
   app = await start(me, 0);
   sign();
@@ -266,8 +267,8 @@ it.each([
 });
 
 it("comes back when the server said, also after a restart, a lost network and a sign-in; only the person may ask earlier", async () => {
-  vi.spyOn(Math, "random").mockReturnValue(0);
   await editUnanswered(refuse(503, { retryAfter: 120 }));
+  expect(app.ops()[0]).toMatchObject({ attempts: 1, state: "unanswered" });
   app.changes.reconnectChanges();
   app.changes.setChangeOwner(null); app.changes.setChangeOwner(me);
   await app.refresh();
@@ -299,8 +300,20 @@ it("sends a resting change at once after a sign-in, once for each", async () => 
   expect(server.seen).toHaveLength(1);
 });
 
+it("goes on at the next refresh when the disk did not let the changes go on at the first one", async () => {
+  await editUnanswered();
+  app = await start(me, 0);
+  app.changes.resumeChanges();
+  disk.beforeWrite(() => { throw new Error("disk I/O error"); });
+  await app.refresh();
+  expect(server.seen).toEqual([]);
+  disk.beforeWrite(undefined);
+  await app.refresh();
+  await app.idle();
+  expect(server.writes).toBe(1);
+});
+
 it("sends a resting change when the network is back", async () => {
-  vi.spyOn(Math, "random").mockReturnValue(0);
   await editUnanswered();
   app.changes.reconnectChanges();
   await app.idle();
