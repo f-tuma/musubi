@@ -51,7 +51,7 @@ export default function OnboardingSync() {
       actions={
         <>
           <Btn label="Back" variant="secondary" style={{ flex: 1 }} onPress={() => router.back()} />
-          <Btn label="Continue" style={{ flex: 2 }} onPress={() => router.push("/onboarding/share" as any)} />
+          <Btn label="Continue" style={{ flex: 2 }} onPress={() => router.push("/onboarding/share")} />
         </>
       }
     >

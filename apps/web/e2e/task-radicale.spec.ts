@@ -1,9 +1,5 @@
-import {
-  expect,
-  test,
-  type APIRequestContext,
-  type Page,
-} from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
+import { expect, test } from "./external-brand";
 
 const enabled = process.env.RADICALE_E2E === "true";
 const radicaleUrl = process.env.RADICALE_URL ?? "http://127.0.0.1:5232/";

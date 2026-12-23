@@ -116,12 +116,28 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
  * set. So this page has one job: tell the person it worked and get them into
  * whichever Musubi they came from. On a full-stack deployment "Open Musubi" is
  * the calendar on this same origin; on an API-only server it is the app.
+ *
+ * A link that was refused lands here too, with `error` in the address, and one
+ * that ended the account's password with `password=ended`.
  */
-export function handlerEmailVerifiedPage(_req: Request, res: Response) {
+export function handlerEmailVerifiedPage(req: Request, res: Response) {
+  if (req.query.error !== undefined) {
+    const body = `
+    <div class="eyebrow">無効 · Account</div>
+    <h1>This link no longer works</h1>
+    <p class="lead">Nothing was changed. Sign in to Musubi and ask for a new link.</p>
+    <a class="btn" href="/">Open Musubi</a>
+    <footer>Using the phone app? <a href="musubi://">Open it here</a>.</footer>`;
+    res.status(400).type("html").send(SHELL("Link no longer works — Musubi", body, ""));
+    return;
+  }
+  const next = req.query.password === "ended"
+    ? "This address was used to sign up more than once, so neither password works now. Set a new one with “Forgot password”."
+    : "Nothing else to do here.";
   const body = `
     <div class="eyebrow">確認済み · Account</div>
     <h1>Email confirmed</h1>
-    <p class="lead">Your address is verified and you are signed in. Nothing else to do here.</p>
+    <p class="lead">Your address is verified and you are signed in. ${next}</p>
     <a class="btn" href="/">Open Musubi</a>
     <footer>Using the phone app? <a href="musubi://">Open it here</a>.</footer>`;
   // No script: everything already happened server-side, and a page that does

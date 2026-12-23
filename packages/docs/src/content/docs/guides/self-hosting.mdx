@@ -221,6 +221,12 @@ signs the person in, landing them on the calendar (`/email-verified` on an
 API-only server). Links expire after an hour; a refused sign-in sends a fresh one,
 so nobody has to find a way to ask.
 
+Signing up with an address that an unconfirmed account already uses looks the same
+on the screen, and mails the address what to do, at most once an hour: sign in for
+a new link, or reset the password when somebody else made the account. If the two
+sign-ups used different passwords, neither works once the address is confirmed, and
+**Forgot password** sets a new one.
+
 <Aside type="caution" title="It applies to accounts that already exist">
 Every account created before you turned this on has an unconfirmed address. Their
 next sign-in is refused and mails them a link — no data is lost and no action is
@@ -263,9 +269,9 @@ account at home and cannot sign in here directly.
 Without `REQUIRE_EMAIL_VERIFICATION=true`, whoever types a listed address first
 gets the account. Turn verification on, or list exact addresses and have the
 person sign up promptly. A whole domain is only as safe as verification makes it.
-Social sign-in trusts the address the provider reports: with Microsoft sign-in on
-the default `common` tenant, make sure your Entra app rejects unverified email
-claims, or leave Microsoft unconfigured on a closed server.
+Social sign-in creates an account only when the provider says the address is
+verified. Microsoft normally does not, so people sign up another way and connect
+Microsoft in settings.
 </Aside>
 
 A typo in either variable stops the API at boot, and so does a list without
