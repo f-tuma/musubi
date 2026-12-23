@@ -4,7 +4,7 @@ import { logger } from "@musubi/config";
 import {
   BadRequestError, ForbiddenError, NotFoundError, calendarSupportsTaskLinks, TaskCreateSchema, TaskDeleteRequestSchema,
   TASK_FORK_NOT_COMMITTED_CODE, TaskDiscardRequestSchema, TaskLinkRequestSchema, TaskPatchRequestSchema, TaskSchema, TaskUpdateSchema,
-  type Task, type TaskContentPatch, type TaskCreate, type TaskUpdate,
+  anyZoneDateTurn, hasRecurrenceDates, retypeRecurrenceDates, type Task, type TaskContentPatch, type TaskCreate, type TaskUpdate,
 } from "@musubi/types";
 import {
   createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getCalendarMembers, getExternalLinkForCalendar, getTaskDeliveryStatus,
@@ -57,6 +57,19 @@ export function normalizeTaskPatch(existing: Task, patch: TaskContentPatch): Tas
   if (patch.status !== undefined && existing.status === "completed")
     return { ...patch, completedAt: null, percentComplete: patch.percentComplete === undefined || patch.percentComplete === 100 ? 0 : patch.percentComplete };
   return patch;
+}
+/** A switch between all-day and timed that leaves the task's extra dates as
+ * they were: an older client, which turned only the due. Musubi turns each
+ * date only when every zone the old and new due allow gives the same day or
+ * time, and otherwise refuses rather than store a guessed day. A client that
+ * turned the dates in the person's zone sends them changed. */
+export function withTaskDatesTurned(existing: Task, patch: TaskContentPatch): TaskContentPatch {
+  const allDay = patch.isAllDay ?? existing.isAllDay;
+  if (allDay === existing.isAllDay || patch.recurrence !== undefined && (patch.recurrence ?? null) !== (existing.recurrence ?? null) || !hasRecurrenceDates(existing.recurrence)) return patch;
+  const before = existing.start ?? existing.due, after = (patch.start === undefined ? existing.start : patch.start) ?? (patch.due === undefined ? existing.due : patch.due);
+  const turned = before && after ? retypeRecurrenceDates(existing.recurrence!, anyZoneDateTurn(before, existing.isAllDay, after, allDay)) : null;
+  if (turned === null) throw new BadRequestError(`The task's extra dates would fall on different ${allDay ? "days" : "times"} depending on the time zone. Reload Musubi and switch again. No changes were saved.`);
+  return { ...patch, recurrence: turned };
 }
 function taskIdentity(req: Request, fallback: string = randomUUID()) {
   const supplied = req.get("Idempotency-Key");
@@ -194,7 +207,7 @@ export async function handlerUpdateTask(req: Request, res: Response) {
     if (!visible.canEdit) throw new ForbiddenError("Only the task home permits changing shared content.");
     if (homeID !== undefined && homeID !== snapshot.originCalendarID) throw new BadRequestError("Use task link or fork to change calendar membership.");
     if (snapshot.revision !== request.expectedRevision) return null;
-    const patch = normalizeTaskPatch(taskOutboxSnapshot(snapshot, snapshot.calendars), request.patch);
+    const existing = taskOutboxSnapshot(snapshot, snapshot.calendars), patch = withTaskDatesTurned(existing, normalizeTaskPatch(existing, request.patch));
     const next = taskOutboxSnapshot({ ...snapshot, ...patch, revision: snapshot.revision + 1, sequence: snapshot.sequence + 1 }, snapshot.calendars);
     // An edit that changes the repetition is refused when the home calendar
     // cannot store it; one that leaves it alone never is, and a discard puts

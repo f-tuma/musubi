@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import ICAL from "ical.js";
-import { EventSchema, TaskSchema } from "@musubi/types";
+import { EventSchema, EventWriteError, TaskSchema } from "@musubi/types";
 import {
   encodeEventV1, encodeTaskV1, applyCaldavEventPlanV1, applyCaldavTaskPlanV1,
   parseNativeWritePlanV1, matchesPinnedProjectionV1, restrictCaldavTaskPlanV1, restrictJsonBodyPlanV1,
@@ -128,11 +128,23 @@ const datedTodo = todoOriginal.replace("DUE;TZID=UTC:20261012T143000", "DUE:2026
 const allDayTask = { ...task, start: null, completedAt: null, status: "needs-action" as const, percentComplete: 0, isAllDay: true, due: new Date("2026-10-12T00:00:00Z") };
 const flipped = encodeTaskV1("caldav", allDayTask, undefined, { ...context, action: "update", uid: "todo-uid" });
 const allDayResource = applyCaldavTaskPlanV1(datedTodo, restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"]));
-assert.match(allDayResource, /DUE;VALUE=DATE:20261012\r\nRDATE;VALUE=DATE:20261018,20261019\r\nEXDATE;VALUE=DATE:20261020\r\n/);
+assert.match(allDayResource, /DUE;VALUE=DATE:20261012\r\nRDATE;VALUE=DATE:20261018\r\nRDATE;VALUE=DATE:20261019\r\nEXDATE;VALUE=DATE:20261020\r\n/);
 const timed = encodeTaskV1("caldav", { ...allDayTask, isAllDay: false, due: new Date("2026-10-12T09:15:00Z") }, undefined, { ...context, action: "update", uid: "todo-uid" });
 assert.match(applyCaldavTaskPlanV1(allDayResource, restrictCaldavTaskPlanV1(timed.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
-  /DUE:20261012T091500Z\r\nRDATE:20261018T091500Z,20261019T091500Z\r\nEXDATE:20261020T091500Z\r\n/);
-assert.throws(() => applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", "RDATE;VALUE=PERIOD:20261018T143000Z/PT1H"), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])));
+  /DUE:20261012T091500Z\r\nRDATE:20261018T091500Z\r\nRDATE:20261019T091500Z\r\nEXDATE:20261020T091500Z\r\n/);
+// A TZID date turns to its day when every zone the due allows agrees on it,
+// and an EXDATE without a rule turns with it.
+assert.match(applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", "RDATE;TZID=Europe/Prague:20261018T163000"), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+  /DUE;VALUE=DATE:20261012\r\nRDATE;VALUE=DATE:20261018\r\nEXDATE;VALUE=DATE:20261020\r\n/);
+assert.match(applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z\r\n", ""), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+  /DUE;VALUE=DATE:20261012\r\nEXDATE;VALUE=DATE:20261020\r\n/);
+for (const date of ["RDATE;TZID=Europe/Prague:20261019T003000", "RDATE:20261018T233000Z"])
+  assert.throws(() => applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", date), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+    (error: unknown) => error instanceof EventWriteError && error.capability === "recurrence", date);
+// A date that falls on different days in the zones the due allows is refused.
+assert.throws(() => applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", "RDATE:20261018T233000Z"), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+  (error: unknown) => error instanceof EventWriteError && error.capability === "recurrence");
+assert.throws(() => applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", "RDATE;VALUE=PERIOD:20261018T143000Z/PT1H"), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])), (error: unknown) => error instanceof EventWriteError && error.capability === "recurrence");
 if (google.nativePlan.data.planKind === "json-body") assert.deepEqual(restrictJsonBodyPlanV1(google.nativePlan.data, ["summary"]).body, { summary: "Accepted" });
 
 // Strict semantic decoder rejects transport escape hatches and wrong provider/action/family.

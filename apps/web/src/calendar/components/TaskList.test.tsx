@@ -341,6 +341,16 @@ describe.each(["Europe/Prague", "America/Los_Angeles"])("date-only task scheduli
     }
   });
 
+  it("turns the task's extra dates into days and back in the zone of the due", () => {
+    const draft = { isAllDay: false, start: null, due: new Date(2026, 9, 19, 18, 0), recurrence: "RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261026T233000Z\nEXDATE:20261020T120000Z" };
+    const allDay = withTaskAllDay(draft, true);
+    expect(allDay.recurrence).toBe(`RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:${timezone === "Europe/Prague" ? "20261027" : "20261026"}T000000Z\nEXDATE:20261020T000000Z`);
+    expect(withTaskAllDay(allDay, false).recurrence).toBe(timezone === "Europe/Prague"
+      ? "RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261026T230000Z\nEXDATE:20261019T220000Z" : "RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261026T070000Z\nEXDATE:20261020T070000Z");
+    const period = { ...draft, recurrence: "RDATE;VALUE=PERIOD:20261025T160000Z/PT1H" };
+    expect(withTaskAllDay(period, true).recurrence).toBe(period.recurrence);
+  });
+
   it("keeps a Google date's UTC calendar day in the picker in any timezone", () => {
     expect(taskDateKey(new Date("2026-09-25T00:00:00Z"), true)).toBe("2026-09-25");
   });

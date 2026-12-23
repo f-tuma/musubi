@@ -392,7 +392,35 @@ async function main() {
       const task = await agree(s, new Map(), `${label}, discarded`);
       assert.equal(task.title, name === "title" ? "Calendar" : "Water", `${label}: the task is back as the calendar has it`);
     }
-    console.log(`CalDAV old imports: ${seen.length * ops.length} cells end written, healed or refused with an exit, then agree after a read and a second change; second changes after a heal, unseen dates applied, discarded and refused again; deletes after a calendar change conflict and are discarded: OK`);
+    // A switch to all-day before the heal: the dates turn to their day when
+    // every zone the due allows agrees; a date with a duration, or a zoned
+    // time whose day depends on the zone, is refused with the reason, and
+    // the discard brings the task back as the calendar has it.
+    const allDayDates: Record<string, string | null> = {
+      "RDATE;TZID=Europe/Prague:20261025T170000": "RDATE;VALUE=DATE:20261025",
+      "RDATE;TZID=Europe/Prague:20261026T003000": null,
+      "RDATE;VALUE=PERIOD:20261025T160000Z/PT1H": null,
+    };
+    for (const [date, written] of Object.entries(allDayDates)) {
+      const s = await oldImport([date]), label = `all-day before the heal (${date})`;
+      await queued("before the heal", { resource: s.path, collection: collectionOf(s.calendarID) }, () => edit(s.taskID, { isAllDay: true, due: new Date("2026-10-19T00:00:00.000Z") }));
+      await deliverAll(s.taskID);
+      const open = (await rows(s.taskID)).filter(row => !done.includes(row.status));
+      if (written) {
+        assert.deepEqual(open, [], label);
+        assert.match(resources.get(s.path)!.data, new RegExp(`DUE;VALUE=DATE:20261019\\r\\n${written}\\r\\n`), label);
+        await agree(s, new Map(), label);
+        continue;
+      }
+      assert.deepEqual(open.map(row => `${row.action} ${row.status} ${row.errorCode}`), ["update blocked task-recurrence-projection-unsupported"], label);
+      assert.equal((await getTaskDeliveryStatus(owner, s.taskID)).targets[0]!.reason, "recurrence-unsupported", label);
+      const before = resources.get(s.path)!.data;
+      await discardTaskChangeFromCalendar(await taskOf(s.taskID), open[0]!.id, s.calendarID);
+      assert.equal(resources.get(s.path)!.data, before, `${label}: a discard writes nothing`);
+      const task = await agree(s, new Map(), `${label}, discarded`);
+      assert.deepEqual([task.isAllDay, task.due?.toISOString()], [false, "2026-10-19T16:00:00.000Z"], `${label}: the task is back as the calendar has it`);
+    }
+    console.log(`CalDAV old imports: ${seen.length * ops.length} cells end written, healed or refused with an exit, then agree after a read and a second change; second changes after a heal, unseen dates applied, discarded and refused again; deletes after a calendar change conflict and are discarded; all-day switches before the heal turn the dates or are refused and discarded: OK`);
   } finally {
     globalThis.fetch = originalFetch;
     await db.delete(taskOutbox).where(eq(taskOutbox.userID, owner));

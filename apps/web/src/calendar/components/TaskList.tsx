@@ -10,7 +10,7 @@ import {
   splitRecurrence,
 } from "@musubi/calendar/rrule-editor";
 import { Fragment, useId, useLayoutEffect, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { providerFlavor } from "@musubi/types";
+import { providerFlavor, retypeRecurrenceDates, zoneDateTurn } from "@musubi/types";
 import type {
   Calendar,
   Settings,
@@ -125,15 +125,18 @@ export function taskDateKey(value: Date | null | undefined, allDay = false) {
   return value ? (allDay ? value.toISOString().slice(0, 10) : toDateKey(value)) : "";
 }
 
-/** All-day dates are UTC calendar days, never instants in the browser's zone. */
-export function withTaskAllDay<T extends { start?: Date | null; due?: Date | null; isAllDay: boolean }>(draft: T, allDay: boolean): T {
+/** All-day dates are UTC calendar days, never instants in the browser's zone.
+ * The task's extra dates (RDATE, EXDATE) turn with the due, in the same zone;
+ * a line that cannot turn stays, and the server refuses the edit with why. */
+export function withTaskAllDay<T extends { start?: Date | null; due?: Date | null; isAllDay: boolean; recurrence?: string | null }>(draft: T, allDay: boolean): T {
   if (draft.isAllDay === allDay) return draft;
   const convert = (value: Date | null | undefined) => {
     if (!value) return value;
     const day = taskDateKey(value, draft.isAllDay);
     return allDay ? new Date(`${day}T00:00:00.000Z`) : parseDateKey(day);
   };
-  return { ...draft, isAllDay: allDay, start: convert(draft.start), due: convert(draft.due) };
+  const recurrence = draft.recurrence && (retypeRecurrenceDates(draft.recurrence, zoneDateTurn(Intl.DateTimeFormat().resolvedOptions().timeZone, allDay)) ?? draft.recurrence);
+  return { ...draft, isAllDay: allDay, start: convert(draft.start), due: convert(draft.due), ...(draft.recurrence ? { recurrence } : {}) };
 }
 
 /** Keep an existing time-of-day while a date picker replaces only its date. */

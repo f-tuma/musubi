@@ -57,7 +57,7 @@ export function recurrenceFrom(component: ICAL.Component): string | null {
 
 /** A task's EXDATE or RDATE values as UTC lines, or null when one of them is
  * not a date or time this reader understands. */
-function taskRecurrenceDates(property: ICAL.Property, name: "exdate" | "rdate"): string[] | null {
+export function taskRecurrenceDates(property: ICAL.Property, name: "exdate" | "rdate"): string[] | null {
   try {
     const values = property.getValues();
     if (!values.every(value => value instanceof ICAL.Time)) return null;

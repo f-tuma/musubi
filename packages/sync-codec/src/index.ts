@@ -1,6 +1,6 @@
 import ICAL from "ical.js";
-import { EventSchema, isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, TaskSchema, type Event, type Task } from "@musubi/types";
-import { allDayTime, addRecurrence, recurrenceFrom } from "./recurrence";
+import { anyZoneDateTurn, EventSchema, EventWriteError, isRecurrenceRuleLine, retypeRecurrenceDates, recurrenceLines, recurrenceRuleValue, TaskSchema, type Event, type Task } from "@musubi/types";
+import { allDayTime, addRecurrence, recurrenceFrom, taskRecurrenceDates } from "./recurrence";
 import { replaceComponentPropertiesV1 } from "./caldav_resource";
 import { parseNativeWritePlanV1 } from "./native_plan";
 
@@ -264,6 +264,19 @@ function retypedDates(property: ICAL.Property, anchor: ICAL.Property) {
   if (!time.isDate && typeof tzid === "string") next.setParameter("tzid", tzid);
   return next;
 }
+/** A task's dates the plan leaves alone, turned with its due (an import whose
+ * dates Musubi has not read yet): the zone the person used is not known here,
+ * so each date turns only when every zone the old and new due allow gives the
+ * same answer (`anyZoneDateTurn`), and the change is refused otherwise. */
+function turnedTaskDates(master: ICAL.Component, name: "rdate" | "exdate", before: ICAL.Time, after: ICAL.Time): ICAL.Property[] {
+  const instant = (time: ICAL.Time) => time.isDate ? new Date(Date.UTC(time.year, time.month - 1, time.day)) : time.toJSDate();
+  const lines = master.getAllProperties(name).map(property => taskRecurrenceDates(property, name));
+  const turned = lines.every(line => line !== null) ? retypeRecurrenceDates(lines.flat().join("\n"), anyZoneDateTurn(instant(before), before.isDate, instant(after), after.isDate)) : null;
+  if (turned === null) throw new EventWriteError("recurrence", "unsupported", "This task's dates would fall on different days depending on the time zone, or one has a duration (PERIOD). Change them in the calendar app, or discard this change. No changes were saved.");
+  const written = new ICAL.Component("vtodo");
+  addRecurrence(written, turned, after.isDate);
+  return written.getAllProperties(name);
+}
 function applyCaldav(currentResource: string, plan: CaldavPropertyPlanV1, expected: "VEVENT" | "VTODO") {
   if (!parseNativeWritePlanV1({id:expected === "VEVENT" ? "caldav-personal-event" : "caldav-task",version:1}, "update", expected === "VEVENT" ? "event" : "task", plan)) refuse("invalid-native-plan");
   if (plan.planKind !== "caldav-properties" || plan.component !== expected || !plan.uid ||
@@ -302,7 +315,8 @@ function applyCaldav(currentResource: string, plan: CaldavPropertyPlanV1, expect
   const anchorName = expected === "VEVENT" ? "dtstart" : master.hasProperty("dtstart") ? "dtstart" : "due";
   const oldAnchor = master.getFirstPropertyValue(anchorName) as ICAL.Time | null, newAnchor = names.has(anchorName) ? replacement.getFirstProperty(anchorName) : null;
   if (oldAnchor && newAnchor && oldAnchor.isDate !== (newAnchor.getFirstValue() as ICAL.Time).isDate) {
-    for (const name of ["rdate", "exdate"]) if (!names.has(name) && master.hasProperty(name)) map.set(name, master.getAllProperties(name).map(property => retypedDates(property, newAnchor)));
+    for (const name of ["rdate", "exdate"] as const) if (!names.has(name) && master.hasProperty(name))
+      map.set(name, expected === "VTODO" ? turnedTaskDates(master, name, oldAnchor, newAnchor.getFirstValue() as ICAL.Time) : master.getAllProperties(name).map(property => retypedDates(property, newAnchor)));
   }
   return replaceComponentPropertiesV1(currentResource, components.indexOf(master), map, kind as "vevent" | "vtodo");
 }

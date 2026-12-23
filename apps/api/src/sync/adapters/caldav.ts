@@ -247,11 +247,20 @@ function updatedEventData(data: string, event: Event, uid: string, patch: EventC
   return next;
 }
 /** The resource a task edit writes: its pinned v1 plan or the legacy patch. */
+/** The resource after the change. A repetition the resource cannot hold is
+ * refused with its reason, also when it shows only at delivery: a change made
+ * while the calendar was out of reach had no preflight against the resource. */
 function updatedTaskData(data: string, task: Task, uid: string, patch: TaskProjection | undefined, nativePlan?: NativeWritePlanV1) {
-  if (!nativePlan) return patchTaskIcal(data, task, uid, patch);
-  const next = applyCaldavTaskPlanV1(data, restrictCaldavTaskPlanV1(pinnedCaldavPlanV1(nativePlan, "VTODO", uid), Object.keys(patch ?? {})));
-  assertExclusionRuleKeepsMeaning(data, next, "vtodo", uid);
-  return next;
+  try {
+    if (!nativePlan) return patchTaskIcal(data, task, uid, patch);
+    const next = applyCaldavTaskPlanV1(data, restrictCaldavTaskPlanV1(pinnedCaldavPlanV1(nativePlan, "VTODO", uid), Object.keys(patch ?? {})));
+    assertExclusionRuleKeepsMeaning(data, next, "vtodo", uid);
+    return next;
+  } catch (error) {
+    if (error instanceof EventWriteError && error.capability === "recurrence")
+      throw new ProviderTaskWriteError("task-recurrence-projection-unsupported", "not-written", undefined, undefined, error.message);
+    throw error;
+  }
 }
 
 function canonicalRecurrence(value: string | null) {

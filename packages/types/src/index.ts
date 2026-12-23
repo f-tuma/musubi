@@ -40,4 +40,5 @@ export * from "./outlook-move";
 export * from "./provider-access";
 export * from "./sign-ins-ended";
 export { scrubBreadcrumb, scrubTelemetry, scrubTelemetryString, TELEMETRY_DATA_COLLECTION } from "./telemetry";
+export { anyZoneDateTurn, hasRecurrenceDates, retypeRecurrenceDates, zoneDateTurn } from "./all-day-dates";
 export { isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, unreadTaskDates, withoutUndefinedParts } from "./recurrence-rule";
