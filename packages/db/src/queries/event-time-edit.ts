@@ -1,4 +1,4 @@
-import { expandRecurringEvents, resolveEventTimeEdit } from "@musubi/calendar";
+import { expandRecurringEvents, resolveEventTimeEdit, withMovedUntil } from "@musubi/calendar";
 import { BadRequestError, EventTimeModelSchema, EventTimeContentPatchSchema, EventWriteError, can } from "@musubi/types";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "..";
@@ -120,6 +120,13 @@ export async function replaceLocalEventTimeAtRevision(
     let time: ReturnType<typeof resolveEventTimeEdit>;
     try {
       time = resolveEventTimeEdit(intent);
+      // The end of a kept rule follows the moved dates (an UNTIL is no
+      // occurrence count); a rule in the patch is the person's own.
+      if (patch.recurrence === undefined && current.recurrence) {
+        const before = { ...current, timeModel: current.timeModel == null ? null : EventTimeModelSchema.parse(current.timeModel) };
+        const recurrence = withMovedUntil(before, { ...before, ...time }).recurrence;
+        if (recurrence !== current.recurrence) patch.recurrence = recurrence;
+      }
       // Validate even a cancelled definition against the resulting content; never
       // silently repair an embedded DTSTART or an unsupported legacy rule.
       expandRecurringEvents(
