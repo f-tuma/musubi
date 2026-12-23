@@ -47,7 +47,8 @@ export async function getDatabaseTime(tx: Pick<DbTransaction, "execute"> = db) {
  * another one: then nobody knows which of the two the mailbox's holder chose,
  * and a reset sets a new one. An account whose address is already proved, and a
  * member from another server, is not changed. The provider accounts it deleted
- * come back in `removedAccounts`.
+ * come back in `removedAccounts`; `sessionsEnded` says whether a session that
+ * still worked ended.
  *
  * `linkLifetimeSeconds` is how long an emailed link stays valid: links issued
  * before the proof are recognisable for that long. With `clearPassword` the old
@@ -63,7 +64,7 @@ export async function proveUserAddress(
     await lockUserLifecycle(tx, [userID], "exclusive");
     const [current] = await tx.select({ email: user.email, emailVerified: user.emailVerified, isExternal: user.isExternal })
       .from(user).where(eq(user.id, userID)).for("update");
-    const unchanged = { proved: false, passwordEnded: false, removedAccounts: [] };
+    const unchanged = { proved: false, passwordEnded: false, sessionsEnded: false, removedAccounts: [] };
     if (!current || current.emailVerified || current.isExternal) return unchanged;
     if (keepAccountId) {
       const [kept] = await tx.select({ id: account.id }).from(account).where(and(eq(account.id, keepAccountId), eq(account.userId, userID)));
@@ -71,7 +72,7 @@ export async function proveUserAddress(
     }
     // Returned as stored, so that the caller can withdraw Musubi's access at
     // the providers once this has committed.
-    const removedAccounts = await endEarlierAccess(tx, userID, { keepSignIn: false, keepAccountId });
+    const { removedAccounts, sessions } = await endEarlierAccess(tx, userID, { keepSignIn: false, keepAccountId });
 
     const now = (await getDatabaseTime(tx)).getTime();
     const [second] = await tx.delete(verification).where(eq(verification.identifier, secondSignUpIdentifier(userID)))
@@ -92,7 +93,9 @@ export async function proveUserAddress(
     });
     await tx.update(user).set({ emailVerified: true }).where(eq(user.id, userID));
     await releaseContactAddress(userID, tx);
-    return { proved: true, passwordEnded: ended.length > 0, removedAccounts };
+    return {
+      proved: true, passwordEnded: ended.length > 0, sessionsEnded: sessions.some(({ expiresAt }) => expiresAt.getTime() > now), removedAccounts,
+    };
   });
   if (result.proved) {
     await db.update(verification).set({ value: (await getDatabaseTime()).toISOString() })
@@ -204,7 +207,7 @@ export async function forgetSecondSignUp(tx: DbTransaction, userID: string) {
 
 /**
  * Everything an account was given or gave out before its address was proved.
- * Answers with the provider accounts it deleted, as they were stored: none with
+ * Answers with the sessions and provider accounts it deleted, as they were stored: none with
  * `keepSignIn`, which keeps them and their grants, and never `keepAccountId`.
  */
 async function endEarlierAccess(tx: DbTransaction, userID: string, { keepSignIn, keepAccountId }: { keepSignIn: boolean; keepAccountId?: string }) {
@@ -212,11 +215,11 @@ async function endEarlierAccess(tx: DbTransaction, userID: string, { keepSignIn,
   const removedAccounts = keepSignIn ? [] : await tx.delete(account)
     .where(and(eq(account.userId, userID), ne(account.providerId, "credential"), keepAccountId ? ne(account.id, keepAccountId) : undefined))
     .returning({ providerId: account.providerId, accountId: account.accountId, refreshToken: account.refreshToken, accessToken: account.accessToken });
-  if (!keepSignIn) await tx.delete(session).where(eq(session.userId, userID));
+  const sessions = keepSignIn ? [] : await tx.delete(session).where(eq(session.userId, userID)).returning({ expiresAt: session.expiresAt });
   await tx.delete(musubiAccounts).where(eq(musubiAccounts.userID, userID));
   await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userID, userID));
   await withdrawSharing(tx, userID);
-  return removedAccounts;
+  return { removedAccounts, sessions };
 }
 
 async function withdrawSharing(tx: DbTransaction, userID: string) {
