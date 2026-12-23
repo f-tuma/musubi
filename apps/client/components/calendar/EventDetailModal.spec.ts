@@ -138,7 +138,7 @@ function deleteButton(node: ReactNode): (() => void) | undefined {
   return deleteButton(node.props.children);
 }
 beforeEach(() => {
-  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
+  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
   vi.clearAllMocks();
   mocks.provider = undefined;
   mocks.choose.mockReset();

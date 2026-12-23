@@ -70,7 +70,7 @@ async function openTask() {
 beforeEach(() => {
   for (const effect of h.effects) effect.cleanup?.();
   h.effects = []; h.effectIndex = 0; h.slots = []; h.index = 0; h.actor = "owner"; h.url = "https://home.test";
-  endChanges(); setChangeOwner({ id: "me@home", userId: "me" }); resetTaskCollection();
+  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" }); resetTaskCollection();
   vi.clearAllMocks(); h.api.getTasks.mockResolvedValue([task]);
 });
 

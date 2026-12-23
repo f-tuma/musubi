@@ -25,7 +25,7 @@ const { resetTaskCollection, startTaskCollectionSync, taskCollectionScope } = aw
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
 const { useEventsStore } = await import("@/store/useEventsStore");
 const { useTasksStore } = await import("@/store/useTasksStore");
-const { useUnsavedChanges } = await import("./useUnsavedChanges");
+const { useKeptChanges, useUnsavedChanges } = await import("./useUnsavedChanges");
 
 const calendar = CalendarSchema.parse({ id: "00000000-0000-4000-8000-000000000001", color: "red", creatorID: "me", members: [], name: "Home", role: "owner" });
 const saved = EventSchema.parse({
@@ -41,7 +41,7 @@ const idle = () => vi.waitFor(() => expect(eventChanges.store.getState().state.o
 const edit = (patch: Partial<Event>) => updateEvent(editedEvent(saved, { ...saved, ...patch }), api, { keep: true }).catch(() => {});
 
 beforeEach(() => {
-  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
+  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
   server.reset(); useEventsStore.getState().resetEvents(); resetTaskCollection(); vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   h.fetch.mockImplementation(server.fetch);
@@ -134,6 +134,16 @@ it("creates an event again that is gone, with the person's change", async () => 
   expect(useUnsavedChanges().entries).toEqual([]);
   expect([...server.rows.values()]).toEqual([expect.objectContaining({ title: "Dinner" })]);
   expect(server.rows.has(saved.id)).toBe(false);
+});
+
+it("says without the title that a change waits for the person of an expired session", async () => {
+  expect(useKeptChanges()).toBeUndefined();
+  server.next = [refuse(422), refuse(422)];
+  await edit({ title: "Dinner" });
+  setChangeOwner(null);
+  expect(useKeptChanges()).toBe("1 change is waiting for me@example.test to sign in.");
+  endChanges();
+  expect(useKeptChanges()).toBeUndefined();
 });
 
 it("counts what waits for the server, and several failures together", async () => {

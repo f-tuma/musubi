@@ -302,7 +302,7 @@ let patchResult: () => Promise<unknown>;
 let initialBoot = true;
 
 beforeEach(async () => {
-  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
+  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
   if (initialBoot) {
     await migrate(db, {
       ...migrations,

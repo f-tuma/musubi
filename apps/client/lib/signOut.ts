@@ -47,17 +47,20 @@ async function signOutAndReset(authClient: AuthClient) {
 /** Nobody decided to leave, so what is not saved stays for the same person. */
 export async function recoverExpiredSession(authClient: AuthClient) {
   setChangeOwner(null);
-  const { count } = unsavedChanges();
-  if (count) showToast({ message: `Sign in again to save ${changeCount(count)}.` });
   await signOutAndReset(authClient);
 }
 
 const LISTED_TITLES = 5;
 
-function unsavedText({ count, titles }: ReturnType<typeof unsavedChanges>) {
+function unsavedText({ asked, count, titles }: ReturnType<typeof unsavedChanges>) {
   const more = titles.length - LISTED_TITLES;
   const listed = titles.slice(0, LISTED_TITLES).map((title) => `“${title}”`).join(", ");
-  return `${changeCount(count)} ${count === 1 ? "is" : "are"} not saved yet: ${listed}${more > 0 ? ` and ${more} more` : ""}.`;
+  const which = listed && `: ${listed}${more > 0 ? ` and ${more} more` : ""}`;
+  const what = `${changeCount(count)} ${count === 1 ? "is" : "are"} not ${asked ? "confirmed" : "saved"} yet${which}.`;
+  // Discarding does not take back what was sent.
+  if (!asked) return what;
+  if (asked < count) return `${what} The server may already have ${asked} of them.`;
+  return `${what} The server may already have ${count === 1 ? "it" : "them"}.`;
 }
 
 let asking = false;

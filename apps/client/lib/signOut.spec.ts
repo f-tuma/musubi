@@ -36,7 +36,7 @@ const event = (last: number, title: string) => EventSchema.parse({
   start: "2026-09-01T09:00:00Z", title, url: null,
 });
 const [lunch, report] = [event(10, "Lunch"), event(11, "Report")];
-const me = { id: "me@home", userId: "me" };
+const me = { email: "me@example.test", id: "me@home", userId: "me" };
 const server = changesServer("event");
 const api = useApi();
 const signOut = vi.fn(async () => {});
@@ -75,7 +75,7 @@ it("asks with the count and the titles, and changes nothing when the person stay
   await waitingChange();
   const asked = requestSignOut({ signOut });
   const { cancel, message, title } = await dialog(1);
-  expect([title, message, labels(h.dialogs[0])]).toEqual(["Sign out?", "2 changes are not saved yet: “Long report”, “Dinner”.", ["Send now", "Sign out and discard"]]);
+  expect([title, message, labels(h.dialogs[0])]).toEqual(["Sign out?", "2 changes are not confirmed yet: “Long report”, “Dinner”. The server may already have 1 of them.", ["Send now", "Sign out and discard"]]);
   cancel();
   await asked;
   expect([signOut.mock.calls.length, unsavedChanges().count]).toEqual([0, 2]);
@@ -84,7 +84,7 @@ it("asks with the count and the titles, and changes nothing when the person stay
 it("ends the changes when the person leaves, and never sends them", async () => {
   await waitingChange();
   const asked = requestSignOut({ signOut });
-  expect((await dialog(1)).message).toBe("1 change is not saved yet: “Dinner”.");
+  expect((await dialog(1)).message).toBe("1 change is not confirmed yet: “Dinner”. The server may already have it.");
   press(h.dialogs[0], "Sign out and discard");
   await asked;
   expect(signOut).toHaveBeenCalledOnce();
@@ -116,10 +116,10 @@ it("asks again when sending did not help, and offers no sending of what was refu
 it("keeps the changes of an expired session for the same person, unsent until they sign in again", async () => {
   await waitingChange();
   await recoverExpiredSession({ signOut });
-  expect([h.dialogs, h.toast.mock.calls]).toEqual([[], [[{ message: "Sign in again to save 1 change." }]]]);
+  expect([h.dialogs, h.toast.mock.calls]).toEqual([[], []]);
   resumeChanges();
   await turn();
-  expect([server.seen, unsavedChanges()]).toEqual([[], { count: 1, sendable: false, titles: ["Dinner"] }]);
+  expect([server.seen, unsavedChanges()]).toEqual([[], { asked: 1, count: 1, email: "me@example.test", sendable: false, titles: [] }]);
 
   setChangeOwner(me);
   load([lunch, report]);
@@ -162,10 +162,41 @@ it("does not count a deletion as done when its answer came after the session exp
   expect([server.writes, new Set(server.seen.map(({ key }) => key)).size, shownEvents().map(({ title }) => title)]).toEqual([1, 1, ["Report"]]);
 });
 
+it("says that a refused change is not saved, for the server has decided", async () => {
+  server.next = [refuse(422)];
+  await rename(report, "Long report");
+  const asked = requestSignOut({ signOut });
+  expect((await dialog(1)).message).toBe("1 change is not saved yet: “Long report”.");
+  h.dialogs[0].cancel();
+  await asked;
+});
+
+it("neither signs out nor asks again when the session expires while it sends", async () => {
+  await waitingChange();
+  const gate = Promise.withResolvers<void>();
+  server.next = [async (run) => { await gate.promise; return run(); }];
+  const asked = requestSignOut({ signOut });
+  press(await dialog(1), "Send now");
+  await vi.waitFor(() => expect(server.seen).toHaveLength(1));
+  setChangeOwner(null);
+  gate.resolve();
+  await asked;
+  expect([h.dialogs.length, signOut.mock.calls.length, unsavedChanges().count]).toEqual([1, 0, 1]);
+});
+
+it("ends the changes when the same person id signs in on another server", async () => {
+  await waitingChange();
+  await recoverExpiredSession({ signOut });
+  setChangeOwner({ ...me, id: "me@other" });
+  resumeChanges();
+  await turn();
+  expect([server.seen, unsavedChanges().count]).toEqual([[], 0]);
+});
+
 it("ends the changes of an expired session when somebody else signs in", async () => {
   await waitingChange();
   await recoverExpiredSession({ signOut });
-  setChangeOwner({ id: "other@home", userId: "other" });
+  setChangeOwner({ email: "other@example.test", id: "other@home", userId: "other" });
   load([lunch, report]);
   resumeChanges();
   await turn();
@@ -176,7 +207,9 @@ it("asks before a server switch ends the changes of an expired session, and cann
   await waitingChange();
   await recoverExpiredSession({ signOut });
   const asked = confirmLeaving("Switch server?", "Switch and discard");
-  expect(labels(await dialog(1))).toEqual(["Switch and discard"]);
+  // Nobody is signed in: whoever holds the phone does not learn what they are.
+  expect((await dialog(1)).message).toBe("1 change is not confirmed yet. The server may already have it.");
+  expect(labels(h.dialogs[0])).toEqual(["Switch and discard"]);
   press(h.dialogs[0], "Switch and discard");
   expect([await asked, unsavedChanges().count]).toEqual([true, 0]);
 });

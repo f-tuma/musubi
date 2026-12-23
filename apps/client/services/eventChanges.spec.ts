@@ -42,7 +42,7 @@ const refresh = async () => store().loadEvents(serverRows(), { reconciled: true 
 const idle = () => vi.waitFor(() => expect(eventChanges.store.getState().state.ops.filter((op) => ["queued", "sending"].includes(op.state))).toEqual([]));
 
 beforeEach(() => {
-  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
+  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
   server.reset(); store().resetEvents(); vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   h.fetch.mockImplementation(server.fetch); h.refresh.mockImplementation(refresh);
@@ -192,7 +192,7 @@ it("names the account with every write, and takes a changed session for no answe
 it("never sends the changes of one account for another", async () => {
   server.next = [lostBefore, lostBefore];
   await outcome(edit({ title: "Mine" }));
-  setChangeOwner({ id: "other@home", userId: "other" });
+  setChangeOwner({ email: "other@example.test", id: "other@home", userId: "other" });
   resumeChanges();
   await edit({ location: "Prague" });
   expect(server.seen.slice(2)).toEqual([expect.objectContaining({ body: expect.objectContaining({ patch: { location: "Prague" } }), user: "other" })]);
@@ -204,7 +204,7 @@ it("sends nothing after the changes end, and takes no late answer", async () => 
   server.next = [gate.fault];
   const edited = outcome(edit({ title: "Mine" }));
   await vi.waitFor(() => expect(server.seen).toHaveLength(1));
-  expect(unsavedChanges()).toEqual({ count: 1, sendable: true, titles: ["Mine"] });
+  expect(unsavedChanges()).toEqual({ asked: 1, count: 1, email: "me@example.test", sendable: true, titles: ["Mine"] });
   endChanges();
   expect(unsavedChanges().count).toBe(0);
   expect(await edited).toContain("The session ended");

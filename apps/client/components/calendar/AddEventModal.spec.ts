@@ -321,7 +321,7 @@ function saveButton(node: ReactNode): Props | undefined {
   return saveButton(node.props.children);
 }
 beforeEach(() => {
-  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
+  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
   state.platform = "android";
   state.persistent = false; state.refs = []; state.dependencies = [];
 

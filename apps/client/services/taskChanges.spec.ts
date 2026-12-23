@@ -34,7 +34,7 @@ const edit = (patch: Partial<Task>, seen = saved) => updateTask(seen, { ...seen,
 const idle = () => vi.waitFor(() => expect(taskChanges.store.getState().state.ops.filter((op) => ["queued", "sending"].includes(op.state))).toEqual([]));
 
 beforeEach(async () => {
-  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
+  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
   server.reset(); resetTaskCollection(); vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   h.fetch.mockImplementation(server.fetch);
@@ -135,7 +135,7 @@ it("waits for the server, sends the change once when it is back, and never for a
 
   server.next = [lostBefore, lostBefore];
   await outcome(edit({ title: "Private" }, shown()[0]));
-  setChangeOwner({ id: "other@home", userId: "other" });
+  setChangeOwner({ email: "other@example.test", id: "other@home", userId: "other" });
   resumeChanges();
   await new Promise((resolve) => setTimeout(resolve));
   expect([server.writes, titles()]).toEqual([1, ["Mine"]]);

@@ -95,7 +95,7 @@ function deferred() { let resolve!: () => void; const promise = new Promise<void
 async function settle() { for (let i = 0; i < 16; i++) await Promise.resolve(); }
 beforeEach(() => {
   h.effects.forEach(effect => effect.cleanup?.()); h.effects = []; h.effectIndex = 0;
-  resetTaskCollection(); h.params = {}; setChangeOwner({ id: "owner@home", userId: "owner" });
+  resetTaskCollection(); h.params = {}; setChangeOwner({ email: "owner@example.test", id: "owner@home", userId: "owner" });
   h.actor = "owner"; h.key = undefined; h.slots = []; h.index = 0; h.focus = undefined;
   vi.resetAllMocks();
   h.complete.mockResolvedValue(true);

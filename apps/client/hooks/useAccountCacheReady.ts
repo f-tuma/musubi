@@ -2,16 +2,21 @@ import { useEffect, useMemo, useState } from "react";
 import { accountCacheOwner, prepareAccountCache } from "@/lib/accountCache";
 import { setChangeOwner } from "@/services/changes";
 
-type Account = { apiUrl: string; userId?: string; isPending: boolean; migrated: boolean };
+type Account = { apiUrl: string; user?: { email: string; id: string }; isPending: boolean; migrated: boolean };
 
-export function useAccountCacheReady({ apiUrl, userId, isPending, migrated }: Account) {
+export function useAccountCacheReady({ apiUrl, user, isPending, migrated }: Account) {
+  const { email, id: userId } = user ?? {};
   const owner = !isPending && migrated ? accountCacheOwner(apiUrl, userId) : undefined;
   const request = useMemo(() => ({ owner, userId }), [owner, userId]);
   const [prepared, setPrepared] = useState<typeof request | null>(null);
+  // Before any signed-in UI: another account must not see these changes either.
+  // Apart from the cache, which a changed e-mail address must not close.
   useEffect(() => {
     if (request.owner === undefined) return;
-    // Before any signed-in UI: another account must not see these changes either.
-    setChangeOwner(request.owner && request.userId ? { id: request.owner, userId: request.userId } : null);
+    setChangeOwner(request.owner && request.userId && email ? { email, id: request.owner, userId: request.userId } : null);
+  }, [request, email]);
+  useEffect(() => {
+    if (request.owner === undefined) return;
     let cancelled = false;
     void prepareAccountCache(request.owner).then(() => {
       if (!cancelled) setPrepared(request);

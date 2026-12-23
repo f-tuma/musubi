@@ -36,7 +36,8 @@ vi.mock("@/lib/accountCache", async original => ({
 }));
 
 type Account = Parameters<typeof useAccountCacheReady>[0];
-const account = { apiUrl: "https://home.example.test", userId: "account-a", isPending: false, migrated: true };
+const user = (id: string) => ({ email: `${id}@example.test`, id });
+const account = { apiUrl: "https://home.example.test", user: user("account-a"), isPending: false, migrated: true };
 function HookHost(props: Account) { return useAccountCacheReady(props); }
 function render(props: Account = account) {
   h.cursor = 0;
@@ -65,7 +66,7 @@ it("waits for SQL migration and a resolved session before preparing any owner", 
 
 it("never opens a replacement account when the retired owner's cleanup resolves", async () => {
   expect(render()).toBe(false);
-  const replacement = { ...account, userId: "account-b" };
+  const replacement = { ...account, user: user("account-b") };
   expect(render(replacement)).toBe(false);
   h.requests[0].resolve(); await settle();
   expect(render(replacement)).toBe(false);
@@ -76,7 +77,7 @@ it("never opens a replacement account when the retired owner's cleanup resolves"
 
 it("waits again for A after an A to B to A round trip instead of reusing old readiness", async () => {
   render(); h.requests[0].resolve(); await settle(); expect(render()).toBe(true);
-  expect(render({ ...account, userId: "account-b" })).toBe(false);
+  expect(render({ ...account, user: user("account-b") })).toBe(false);
   expect(render()).toBe(false);
   h.requests[1].resolve(); await settle(); expect(render()).toBe(false);
   h.requests[2].resolve(); await settle(); expect(render()).toBe(true);
@@ -85,10 +86,10 @@ it("waits again for A after an A to B to A round trip instead of reusing old rea
 
 it("prepares signed-out storage before welcome and then prepares B before tabs", async () => {
   render(); h.requests[0].resolve(); await settle(); expect(render()).toBe(true);
-  const expired = { ...account, userId: undefined };
+  const expired = { ...account, user: undefined };
   expect(render(expired)).toBe(false); expect(h.requests[1].owner).toBeNull();
   h.requests[1].resolve(); await settle(); expect(render(expired)).toBe(true);
-  const replacement = { ...account, userId: "account-b" };
+  const replacement = { ...account, user: user("account-b") };
   expect(render(replacement)).toBe(false);
   h.requests[2].resolve(); await settle(); expect(render(replacement)).toBe(true);
   unmount();
@@ -98,19 +99,27 @@ it("keeps the current scope closed after cleanup failure and ignores unmounted c
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   render(); h.requests[0].reject(new Error("cleanup failed")); await settle();
   expect(render()).toBe(false); expect(log).toHaveBeenCalledOnce();
-  render({ ...account, userId: "account-b" }); unmount();
+  render({ ...account, user: user("account-b") }); unmount();
   h.requests[1].resolve(); await settle();
   expect(h.slots[1]).toBeNull();
   log.mockRestore();
 });
 
 it("says whose the unsaved changes are before the signed-in UI opens, and not while that is unknown", async () => {
-  const id = (userId: string) => JSON.stringify(["https://home.example.test", userId]);
+  const owner = (userId: string) => ({ email: `${userId}@example.test`, id: JSON.stringify(["https://home.example.test", userId]), userId });
   render({ ...account, isPending: true });
   expect(h.owners).toEqual([]);
   expect(render()).toBe(false);
-  render({ ...account, userId: undefined });
-  expect(render({ ...account, userId: "account-b" })).toBe(false);
-  expect(h.owners).toEqual([{ id: id("account-a"), userId: "account-a" }, null, { id: id("account-b"), userId: "account-b" }]);
+  render({ ...account, user: undefined });
+  expect(render({ ...account, user: user("account-b") })).toBe(false);
+  expect(h.owners).toEqual([owner("account-a"), null, owner("account-b")]);
+  unmount();
+});
+
+it("follows a changed e-mail address without closing the UI", async () => {
+  render(); h.requests[0].resolve(); await settle(); expect(render()).toBe(true);
+  const renamed = { ...account, user: { ...account.user, email: "new@example.test" } };
+  expect(render(renamed)).toBe(true);
+  expect([h.requests.length, h.owners.length, h.owners[1]]).toEqual([1, 2, expect.objectContaining({ email: "new@example.test", userId: "account-a" })]);
   unmount();
 });

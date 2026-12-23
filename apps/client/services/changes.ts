@@ -73,7 +73,7 @@ const QUIET_ATTEMPTS = 2;
 const isPending = (op: Op) => isActive(op) && op.state !== "accepted";
 const revisionOf = (item: Item) => item.revision ?? 0;
 
-type Account = Readonly<{ id: string; userId: string }>;
+type Account = Readonly<{ email: string; id: string; userId: string }>;
 
 /** Whose the changes are. They outlive an expired session, but never go to somebody else. */
 let account: Account | undefined;
@@ -82,7 +82,8 @@ let signedIn = false;
 /** Counts the ends of sign-ins: an answer from before one is not taken in. */
 let signIns = 0;
 
-type Unsaved = Readonly<{ sendable: boolean; title: string }>;
+/** `asked`: a request for it went out, so the server may have it. */
+type Unsaved = Readonly<{ asked: boolean; sendable: boolean; title: string }>;
 
 const queues = new Set<{ end: () => void; resume: () => void; sent: () => Promise<void>; unsaved: () => Unsaved[] }>();
 
@@ -384,7 +385,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     return ops.map((op) => {
       const item = kind.saved(op.entity) ?? session.items.get(op.entity)!;
       const patches = ops.filter((other) => other.entity === op.entity).map((other) => other.patch);
-      return { sendable: isPending(op), title: kind.withFields(item, Object.assign({}, ...patches)).title };
+      return { asked: isPending(op) && op.attempts > 0, sendable: isPending(op), title: kind.withFields(item, Object.assign({}, ...patches)).title };
     });
   }
 
@@ -432,10 +433,15 @@ export function resumeChanges() {
 export function unsavedChanges() {
   const unsaved = [...queues].flatMap((queue) => queue.unsaved());
   return {
+    /** How many of them the server may have already. */
+    asked: unsaved.filter((change) => change.asked).length,
     count: unsaved.length,
+    /** Whose they are, also when that person is not signed in any more. */
+    email: account?.email,
     /** Some only wait to be sent; the others need a decision. */
     sendable: signedIn && unsaved.some((change) => change.sendable),
-    titles: [...new Set(unsaved.map((change) => change.title))],
+    /** None while nobody is signed in: somebody else may be looking. */
+    titles: signedIn ? [...new Set(unsaved.map((change) => change.title))] : [],
   };
 }
 

@@ -5,6 +5,7 @@ import { View, Text, Linking, KeyboardAvoidingView, ScrollView } from "react-nat
 import InputModal from "@/components/TextInputModal";
 import { Btn } from "@/components/ui/Btn";
 import { useServer } from "@/contexts/ServerContext";
+import { useKeptChanges } from "@/hooks/useUnsavedChanges";
 import { normalizeServerUrl } from "@/lib/serverUrl";
 import { fetchWithTimeout, userFacingError } from "@/lib/network";
 import semver from "semver";
@@ -25,6 +26,7 @@ function BrandMark({ size }: { size: number }) {
 
 export default function Welcome() {
   const { apiUrl, setNewServerUrl } = useServer();
+  const kept = useKeptChanges();
 
   const [inputModalVisible, setInputModalVisible] = useState(false);
   const router = useRouter();
@@ -83,6 +85,11 @@ export default function Welcome() {
           </Text>
         </View>
         <View style={styles.modalButtonsColumn}>
+          {kept ? (
+            <Text accessibilityLiveRegion="polite" style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.fg, textAlign: "center", paddingBottom: 8 }}>
+              {kept}
+            </Text>
+          ) : null}
           {signUp ? (
             <Btn
               label="Create account"
