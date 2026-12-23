@@ -7,6 +7,7 @@ import {
   type EventWriteRequest,
 } from "@musubi/types";
 import { resolveEventTimeEdit } from "./time-edit";
+import { withMovedUntil } from "./series-until";
 
 const unsupported = () =>
   new Error(
@@ -90,12 +91,12 @@ export function wholeSeriesTimeEdit(
       : { ...intent, startLocal: start, endLocal: end };
   const resolved = resolveEventTimeEdit(time);
   return {
-    ...editedEvent(master, {
+    ...editedEvent(master, withMovedUntil(master, {
       ...edited,
       ...resolved,
       id: master.id,
       revision: master.revision,
-    }),
+    })),
     timeEdit: time,
   };
 }

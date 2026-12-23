@@ -6,6 +6,7 @@ import { TaskSchema, SyncJsonValueSchema, SyncOperationEnvelopeSchema } from "@m
 import { encodeTaskV1 } from "@musubi/sync-codec";
 import type { TaskOutboxRow } from "@musubi/db";
 import type { CalendarAdapter, TaskReadEvidence } from "../adapter";
+import { mockConfig } from "./config-fixture";
 
 export class TaskDeliveryScenarioFailure extends Error {
   constructor(readonly code: "invalid-suite" | "invalid-arguments" | "unknown-scenario" | "unexpected-port" | "unconsumed-port" | "expectation-mismatch" | "suite-unavailable" | "concurrent-run", message: string) { super(message); this.name = "TaskDeliveryScenarioFailure"; }
@@ -213,10 +214,10 @@ const dbExports = {
   getOAuthCredentials: () => unexpected("getOAuthCredentials"),
   hasProviderSyncScopes: () => unexpected("hasProviderSyncScopes"),
 };
-// Node's module mocking replaces existing exported ports BEFORE either app DB or
-// config module can execute. No .env, SQL, auth or network fallback is loaded.
+// Node's module mocking replaces existing exported ports BEFORE the app DB module
+// can execute. No .env, SQL, auth or network fallback is loaded.
 mock.module(new URL("../../../../../packages/db/src/index.ts", import.meta.url), { namedExports: dbExports });
-mock.module(new URL("../../../../../packages/config/src/index.ts", import.meta.url), { namedExports: { config: {}, logger: { info() {}, warn() {}, error() {}, debug() {} } } });
+await mockConfig(() => {});
 const { decodeTaskOutboxOperation: realDecode } = await import("../../../../../packages/db/src/queries/outbox-operation");
 const { ProviderTaskWriteError } = await import("../task_write");
 const { deliverTaskOutbox } = await import("../task_delivery");

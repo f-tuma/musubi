@@ -216,9 +216,10 @@ is a typo at best and someone else's inbox at worst:
 REQUIRE_EMAIL_VERIFICATION=true
 ```
 
-Sign-up then sends a confirmation link, and the link both verifies the address and
-signs the person in, landing them on the calendar (`/email-verified` on an
-API-only server). Links expire after an hour; a refused sign-in sends a fresh one,
+Sign-up then sends a confirmation link. In the browser that signed up, the link
+also signs the person in and lands them on the calendar (`/email-verified` on an
+API-only server); anywhere else it only verifies the address, and they sign in
+there. Links expire after an hour; a refused sign-in sends a fresh one,
 so nobody has to find a way to ask.
 
 Signing up with an address that an unconfirmed account already uses looks the same

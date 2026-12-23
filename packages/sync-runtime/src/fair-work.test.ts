@@ -284,3 +284,78 @@ test("HTTP cannot enter under an independently parked or expired permit", async 
     assert.equal(sends, 0);
   } finally { coordinator.close(); }
 });
+test("a stale page entry's refused claim neither defers nor delays a newer request for the same work", async () => {
+  let now = 0, running = 0, overlap = 0; const calls: string[] = [];
+  const page = deferred<void>(), staleClaim = deferred<void>();
+  const item = (key: string, foreground = false): WorkCandidate<string> => ({ key, family: "pull", accountFairnessKey: key, laneKey: key, orderKey: key, dueAtMs: 0, collisionKeys: [key], hostRef: foreground ? "request" : "page", foreground });
+  const settle = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+  for (const order of ["after-refusal", "during-stale-claim"] as const) {
+    calls.length = 0; let offered = false;
+    const coordinator = createFairWorkCoordinator<string>({ capacity: 2, nowMs: () => now, schedule: () => () => {}, host: {
+      candidates: async () => { if (offered) return { candidates: [] }; offered = true; await page.promise; return { candidates: [item("A")] }; },
+      async execute(c) {
+        calls.push(c.hostRef); running++; overlap = Math.max(overlap, running);
+        try {
+          if (c.hostRef === "request") return { kind: "settled", changedCalendarIDs: ["A"] };
+          if (order === "during-stale-claim") await staleClaim.promise;
+          return { kind: "skipped", reason: "not-eligible" };
+        } finally { running--; }
+      },
+    } });
+    try {
+      coordinator.kick(); await settle(); page.resolve(); await settle();
+      assert.deepEqual(calls, ["page"], order);
+      let result: unknown; const request = coordinator.submit(item("A", true)).then(value => { result = value; });
+      await settle(); if (order === "during-stale-claim") { staleClaim.resolve(); await settle(); }
+      assert.deepEqual(result, { kind: "settled", changedCalendarIDs: ["A"] }, order); await request;
+      assert.deepEqual(calls, ["page", "request"], order); assert.equal(overlap, 1, order);
+    } finally { coordinator.close(); }
+  }
+});
+test("repeatedly refused work stays throttled for background offers after a request claims it", async () => {
+  let now = 0, claims = 0;
+  const item = (foreground = false): WorkCandidate<string> => ({ key: "A", family: "pull", accountFairnessKey: "A", laneKey: "A", orderKey: "A", dueAtMs: 0, collisionKeys: ["A"], hostRef: "A", foreground });
+  const settle = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+  const coordinator = createFairWorkCoordinator<string>({ capacity: 2, nowMs: () => now, schedule: () => () => {}, host: {
+    candidates: async () => ({ candidates: [item()] }),
+    async execute() { claims++; return { kind: "skipped", reason: "lost-lease" }; },
+  } });
+  try {
+    coordinator.kick(); await settle(); assert.equal(claims, 1);
+    let result: unknown; void coordinator.submit(item(true)).then(value => { result = value; }); await settle();
+    assert.deepEqual(result, { kind: "skipped", reason: "lost-lease" }, "the request lifts the throttle of the background entry it joins"); assert.equal(claims, 2);
+    for (let i = 0; i < 20; i++) { coordinator.kick(); await settle(); }
+    assert.equal(claims, 2, "background offers of refused work wait out the backoff");
+    now = 100; coordinator.kick(); await settle(); assert.equal(claims, 3);
+  } finally { coordinator.close(); }
+});
+test("host deferrals, failures and the all-parked capacity drop still bind a newer request", async () => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+  const item = (key: string, foreground = false): WorkCandidate<string> => ({ key, family: "pull", accountFairnessKey: key, laneKey: key, orderKey: key, dueAtMs: 0, collisionKeys: [key], hostRef: foreground ? "request" : "page", foreground });
+  for (const outcome of ["deferred", "failure"] as const) {
+    const calls: string[] = []; let offered = false;
+    const coordinator = createFairWorkCoordinator<string>({ capacity: 2, nowMs: () => 0, schedule: () => () => {}, host: {
+      candidates: async () => { if (offered) return { candidates: [] }; offered = true; return { candidates: [item("A")] }; },
+      async execute(c) { calls.push(c.hostRef); if (outcome === "failure") throw new Error("provider failed");
+        return { kind: "deferred", retryAtMs: 500, changedCalendarIDs: [] }; },
+      onFailure() {},
+    } });
+    try {
+      coordinator.kick(); await settle(); assert.deepEqual(calls, ["page"], outcome);
+      assert.deepEqual(await coordinator.submit(item("A", true)), { kind: "deferred", retryAtMs: outcome === "failure" ? 1000 : 500, changedCalendarIDs: [] }, outcome);
+      assert.deepEqual(calls, ["page"], outcome);
+    } finally { coordinator.close(); }
+  }
+  const controller = new AbortController(), parked = deferred<void>(); const calls: string[] = [];
+  const coordinator = createFairWorkCoordinator<string>({ capacity: 1, nowMs: () => 0, schedule: () => () => {}, host: {
+    async execute(c, permit) { calls.push(c.key); if (c.key === "P") { parked.resolve(); await coordinator.park(permit, 10_000, controller.signal); }
+      return { kind: "settled", changedCalendarIDs: [] }; },
+  } });
+  const holder = coordinator.submit(item("P")); void holder.catch(() => {});
+  try {
+    await parked.promise; await settle();
+    await assert.rejects(coordinator.submit(item("A")), (error: unknown) => error instanceof ProviderDispatchDeferred && error.deferral.reason === "work-capacity");
+    assert.deepEqual(await coordinator.submit(item("A", true)), { kind: "deferred", retryAtMs: 1000, changedCalendarIDs: [] });
+    assert.deepEqual(calls, ["P"]);
+  } finally { controller.abort(); coordinator.close(); }
+});

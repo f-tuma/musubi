@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { checks, REFUSAL, setUp } from "./social_account.fixture";
 
 // Until somebody proves that they hold an account's mailbox, whoever created the
@@ -13,7 +13,7 @@ const NEW_PASSWORD = "password-after-proof";
 
 async function main() {
   const server = await setUp();
-  const { newAddress, makeUser, findUser, idToken, send, post, linked, sessions, newSession, cleanUp, mails, mailTo, linkIn, db, tables: t } = server;
+  const { newAddress, makeUser, findUser, idToken, send, post, linked, sessions, newSession, sessionCookie, cleanUp, mails, mailTo, linkIn, db, tables: t } = server;
   const { check, finish } = checks();
 
   async function ok(response: Response | Promise<Response>) {
@@ -94,12 +94,13 @@ async function main() {
     }
     for (const id of series.unlinked) assert.equal(after.get(id), undefined, "an occurrence without a calendar stayed");
   }
+  const asMember = { isExternal: true, email: sql`${t.user.id} || '@federated.invalid'` };
   /** Gives an account one of everything a person can connect, share or join. */
   async function furnish(userID: string) {
     const other = await makeUser();
     const visitor = await makeUser(false);
     const regular = await makeUser(false);
-    await db.update(t.user).set({ isExternal: true, homeServer: "https://elsewhere.example.test" }).where(inArray(t.user.id, [visitor.id, regular.id]));
+    await db.update(t.user).set({ ...asMember, homeServer: "https://elsewhere.example.test" }).where(inArray(t.user.id, [visitor.id, regular.id]));
     const own = await t.createCalendar({ creatorID: userID, name: "Own", color: "#000000" });
     const foreign = await t.createCalendar({ creatorID: other.id, name: "Foreign", color: "#000000" });
     await db.insert(t.calendarMembers).values([
@@ -109,7 +110,10 @@ async function main() {
     ]);
     await db.insert(t.memberTokens).values([visitor, regular].map((member) => ({ userID: member.id, tokenHash: randomUUID() })));
     const [ownEvent, foreignEvent] = [await event(userID, own.id), await event(other.id, foreign.id)];
-    await db.insert(t.calendarInvites).values([{ calendarID: own.id }, { calendarID: foreign.id }]);
+    await db.insert(t.calendarInvites).values([
+      { calendarID: own.id, createdBy: other.id }, { calendarID: foreign.id, createdBy: userID },
+      { calendarID: foreign.id, createdBy: other.id }, { calendarID: foreign.id },
+    ]);
     // An event has at most one live share; the other member's own event keeps theirs.
     const othersEvent = await event(other.id, foreign.id);
     await db.insert(t.eventShares).values([[ownEvent, other.id], [foreignEvent, userID], [othersEvent, other.id]]
@@ -159,7 +163,7 @@ async function main() {
   }
   const untouched = (userID: string, f: Furnished): Awaited<ReturnType<typeof state>> => ({
     providers: ["google", "microsoft"], sources: 6, mirrors: 3, mirroredEvents: 3, caldav: 1, servers: 1, devices: 1,
-    ownInvites: 1, foreignInvites: 1,
+    ownInvites: 1, foreignInvites: 3,
     ownMembers: [userID, f.other, f.visitor, f.regular].sort(), foreignMembers: [userID, f.other, f.regular].sort(),
     ownShares: 2, othersShares: 1,
     visitorTokens: 1, regularTokens: 1, ownEvent: 1,
@@ -167,7 +171,7 @@ async function main() {
   const cleaned = (userID: string, f: Furnished): Awaited<ReturnType<typeof state>> => ({
     ...untouched(userID, f),
     providers: [], sources: 0, mirrors: 0, mirroredEvents: 0, caldav: 0, servers: 0, devices: 0,
-    ownInvites: 0, ownMembers: [userID], ownShares: 0, visitorTokens: 0,
+    ownInvites: 0, foreignInvites: 2, ownMembers: [userID], ownShares: 0, visitorTokens: 0,
   });
   /** The most parameters that one statement takes while an account with `size` of everything is proved. */
   async function largestStatement(size: number) {
@@ -236,12 +240,18 @@ async function main() {
         const furnished = await furnish(id);
         const bystander = await makeUser(false);
         const theirs = await furnish(bystander.id);
+        // Contact data keeps the letter case a member's server sent.
+        const claims = { [furnished.visitor]: email.toUpperCase(), [furnished.regular]: newAddress() };
+        for (const [member, contactEmail] of Object.entries(claims)) await db.update(t.user).set({ contactEmail }).where(eq(t.user.id, member));
+        const contacts = async () => Object.fromEntries((await db.select().from(t.user).where(inArray(t.user.id, Object.keys(claims))))
+          .map((row) => [row.id, row.contactEmail]));
         await newSession(bystander.id);
         assert.deepEqual(await state(id, furnished), untouched(id, furnished));
 
         await prove(email);
         assert.deepEqual(await state(id, furnished), cleaned(id, furnished));
         assert.equal(await isVerified(id), true);
+        assert.deepEqual(await contacts(), { ...claims, [furnished.visitor]: null }, "a member still has the proved address as contact data");
         assert.equal(await sessionUser(token), undefined, "an earlier session is still valid");
         const again = await post("/sign-in/social", { provider: "microsoft", idToken: { token: idToken("microsoft", { email }, furnished.microsoftSubject) } });
         assert.deepEqual([again.status, await again.json()], REFUSAL);
@@ -308,7 +318,7 @@ async function main() {
     });
     await check("a member from another server is not changed", async () => {
       const visitor = await makeUser(false);
-      await db.update(t.user).set({ isExternal: true }).where(eq(t.user.id, visitor.id));
+      await db.update(t.user).set(asMember).where(eq(t.user.id, visitor.id));
       await db.insert(t.memberTokens).values({ userID: visitor.id, tokenHash: randomUUID() });
       assert.equal((await t.proveUserAddress(visitor.id, 60)).proved, false);
       assert.equal(await db.$count(t.memberTokens, eq(t.memberTokens.userID, visitor.id)), 1);
@@ -318,7 +328,39 @@ async function main() {
       const { id, email, cookies } = await signUp();
       await ok(open(await askConfirmation(email), cookies));
       const body = await (await send("/api/auth/get-session", { cookies })).json() as { user: { id: string; emailVerified: boolean } } | null;
-      assert.deepEqual([body?.user.id, body?.user.emailVerified], [id, true]);
+      assert.deepEqual([body?.user.id, body?.user.emailVerified, await sessions(id)], [id, true, 1]);
+    });
+    await check("confirming in another browser signs nobody in, and the browser that signed up only once", async () => {
+      const { id, email, cookies } = await signUp();
+      const link = await askConfirmation(email);
+      const visitor = await makeUser();
+      for (const signedInAs of [null, visitor.id]) {
+        const other = await signUp();
+        const browser = new Map(signedInAs ? [await sessionCookie(await newSession(signedInAs))] : []);
+        await ok(open(await askConfirmation(other.email), browser));
+        const body = await (await send("/api/auth/get-session", { cookies: browser })).json() as { user: { id: string } } | null;
+        assert.deepEqual([await isVerified(other.id), await sessions(other.id), body?.user.id ?? null], [true, 0, signedInAs]);
+      }
+      await ok(open(link, cookies));
+      const again = new Map([...cookies].filter(([name]) => !name.includes("session")));
+      await ok(open(link, again));
+      assert.deepEqual([await sessions(id), again.size], [1, 0]);
+    });
+    await check("a browser that signed up and is signed in to another account keeps that one", async () => {
+      const { id, email, cookies } = await signUp();
+      const visitor = await makeUser();
+      const [name, value] = await sessionCookie(await newSession(visitor.id));
+      cookies.set(name, value);
+      await ok(open(await askConfirmation(email), cookies));
+      const body = await (await send("/api/auth/get-session", { cookies })).json() as { user: { id: string } } | null;
+      assert.deepEqual([await isVerified(id), await sessions(id), body?.user.id], [true, 0, visitor.id]);
+    });
+    await check("a second sign-up with the address is not signed in by the link of the first", async () => {
+      const { id, email } = await signUp();
+      const cookies = new Map<string, string>();
+      await send("/api/auth/sign-up/email", { body: { email, password: NEW_PASSWORD, name: "Somebody else" }, cookies });
+      await ok(open(await askConfirmation(email), cookies));
+      assert.deepEqual([await isVerified(id), await sessions(id)], [true, 0]);
     });
     const requestChange = async (bearer: string, newEmail: string) => ok(post("/change-email", { newEmail }, bearer));
     for (const { name, prove } of [...proofs, codeSignIn]) {

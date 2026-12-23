@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -195,8 +196,7 @@ async function main() {
     await Promise.all([...children].map(child => child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : once(child, "exit")));
     server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
     await pool.end();
-    assert.equal((await admin.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=$1",[name])).rows[0].count, 0, "Owned children and DB clients must close before plain DROP");
-    await admin.query(`DROP DATABASE "${name}"`);await admin.end();
+    await dropIdleDatabase((text, values) => admin.query(text, values), name);await admin.end();
   }
 }
 void main().catch(error=>{console.error(error);process.exitCode=1;});

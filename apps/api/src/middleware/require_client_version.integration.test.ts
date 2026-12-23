@@ -16,7 +16,7 @@ async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
   const id = `version-${randomUUID()}`;
   const token = issueMemberToken();
-  await db.insert(user).values({ id, name: id, email: `${id}@example.test`, isExternal: true });
+  await db.insert(user).values({ id, name: id, email: `${id}@federated.invalid`, isExternal: true });
   await replaceMemberToken(id, token.tokenHash);
   const app = express();
   app.use(express.json());

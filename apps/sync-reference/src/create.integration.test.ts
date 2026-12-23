@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -63,7 +64,7 @@ before(async () => {
   oldAttempts = (await pool.query("SELECT id,operation_id,dispatch_possible,recovery,receipt,code,created_at,updated_at,delete_acceptance_status FROM reference_attempts ORDER BY id")).rows;
   await store.migrate();
 });
-after(async () => { await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } });
+after(async () => { await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } });
 
 test("populated C05/C07 upgrade preserves tables, indexes, payloads, receipt/status history and old UPDATE delivery", async () => {
   await store.migrate(); await store.migrate();

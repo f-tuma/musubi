@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -58,7 +59,7 @@ before(async () => {
   await store.recordEvidence(claim, { provider: { kind: "accepted", validator: '"old-task-written"' }, acceptedStatus: 200, possibleDispatch: true, remote: { kind: "confirmed", observationId: randomUUID(), read: { kind: "present", task: { id: f.taskId, ...claim.saved.projection, etag: '"old-task-written"' }, etag: '"old-task-written"' }, projection: claim.saved.projection } }); oldTask = { claim, taskId: f.taskId };
   oldRows = await rows(); oldOids = await oids(); await events.migrate();
 });
-after(async () => { await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } });
+after(async () => { await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } });
 
 test("additive DELETE migration preserves eight old profiles, complete rows/epochs/receipts/history and28OIDs", async () => {
   assert.equal((oldOids as unknown[]).length, 28); await events.migrate(); await events.migrate(); assert.deepEqual(await rows(true), oldRows); assert.deepEqual(await oids(), oldOids);

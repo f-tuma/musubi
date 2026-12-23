@@ -90,10 +90,11 @@ warnings when practical and lower the budget with them—never raise it to make 
 PR pass. For individual commands, see
 [Commands & checks](/docs/reference/commands/).
 
-`pnpm check` is one of the 21 jobs in the
-[Quality workflow](https://github.com/f-tuma/musubi/blob/main/.github/workflows/quality.yml)
-that every pull request runs; that job also verifies that generating Drizzle
-migrations leaves no diff. The other jobs include database integration, web
+`pnpm check` is one of the jobs in the
+[Quality workflow](https://github.com/f-tuma/musubi/blob/main/.github/workflows/quality.yml);
+that job also verifies that generating Drizzle
+migrations leaves no diff. `scripts/ci.sh` runs those jobs on your own machine:
+see [Local CI](/docs/reference/commands/#local-ci). The other jobs include database integration, web
 E2E, Storybook accessibility, image builds and container smoke tests, so a
 green local `check` is not a green pull request. For releases, start at
 [Releases](/docs/operations/releases/).

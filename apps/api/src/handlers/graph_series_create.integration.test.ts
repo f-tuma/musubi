@@ -15,7 +15,7 @@ async function main() {
   const owner = `graph-create-api-${randomUUID()}`, viewer = `graph-create-viewer-${randomUUID()}`;
   const token = issueMemberToken(), viewerToken = issueMemberToken(), flag = config.api.eventTimeEditsEnabled;
   for (const [id, credential] of [[owner, token], [viewer, viewerToken]] as const) {
-    await db.insert(user).values({ id, name: "Fixture", email: `${id}@example.test`, isExternal: true }); await replaceMemberToken(id, credential.tokenHash);
+    await db.insert(user).values({ id, name: "Fixture", email: `${id}@federated.invalid`, isExternal: true }); await replaceMemberToken(id, credential.tokenHash);
   }
   await db.insert(account).values({ id: randomUUID(), userId: owner, providerId: "microsoft", accountId: "fixture", scope: "Calendars.ReadWrite", refreshToken: "fixture" });
   const calendar = await importExternalCalendar("microsoft", owner, "fixture", "Fixture", { externalId: "native-calendar", name: "Fixture", color: "red" });

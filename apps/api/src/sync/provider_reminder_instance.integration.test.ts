@@ -15,7 +15,7 @@ async function main() {
   for (const kind of ["zoned", "all-day"] as const) {
     for (const scenario of ["queue", "concurrent", "defaults", "legacy-defaults", "off", "source", "deleted-defaults", "deleted-defaults-binding", "deleted-defaults-mixed", "deleted-defaults-lease", "deleted-custom", "parent-revision", "parent-mapping", "parent-deleted", "parent-unlinked", "child-identity", "mapping-identity", "parent-pending", "parent-cancelled", "tamper", "grant", "child-revision", "native-id"]) {
       const owner = `reminder-instance-${randomUUID()}`;
-      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@example.test`, isExternal: true });
+      await db.insert(user).values({ id: owner, name: owner, email: `${owner}@federated.invalid`, isExternal: true });
       try {
         const calendar = await createCalendar({ creatorID: owner, name: "Instance fixture", color: "red" });
         const [link] = await db.insert(externalCalendars).values({ provider: "google", userID: owner, accountID: "fixture", calendarID: calendar.id, externalCalendarID: "guest@example.test" }).returning();

@@ -50,7 +50,7 @@ export function caldavSplitPlan(prepared: CaldavSplitPrepared) {
     if (!sameCaldavRecurrence(request.patch.recurrence, split.creation.master.recurrence)) refuse();
     planned = { ...request, patch: { ...request.patch, recurrence: split.creation.master.recurrence } };
   }
-  const plan = planEventScope(context.master, context.children, planned, () => id);
+  const plan = planEventScope(context.master, context.children, planned, () => id, { untilFollowsDates: split.source.untilFollowsDates === true });
   const source = caldavSeriesDesired(split.source);
   if (plan.creates.length !== 1 || plan.deletes.length || !plan.updates.some(item => item.id === context.master.id) ||
       !sameCaldavScopeContext(plan.creates[0], split.creation.master) ||

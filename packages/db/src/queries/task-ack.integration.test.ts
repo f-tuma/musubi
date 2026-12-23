@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+// Test support shared with the reference conformance; pg is the only port it uses.
+import { dropIdleDatabase } from "../../../../apps/sync-reference/conformance/sessions.mjs";
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { and, eq, sql } from "drizzle-orm";
@@ -202,7 +204,7 @@ async function main() {
     console.log(`Task ACK PostgreSQL: ${passed} cases passed`);
   } finally {
     await observer?.end(); await closeDb?.();
-    try { if (created) await admin.query(`DROP DATABASE "${databaseName}"`); } finally { await admin.end(); }
+    try { if (created) await dropIdleDatabase((text, values) => admin.query(text, values), databaseName); } finally { await admin.end(); }
   }
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

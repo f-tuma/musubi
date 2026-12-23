@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+// Test support shared with the reference conformance; pg is the only port it uses.
+import { dropIdleDatabase } from "../../../../apps/sync-reference/conformance/sessions.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -501,17 +503,7 @@ async function main() {
   } finally {
     try {
       await observer?.end(); await store?.db.$client.end();
-      // Closing our sockets can finish before PostgreSQL observes disconnects.
-      // Wait for our own database to become idle; never terminate a session.
-      const deadline = Date.now() + 2_000;
-      let sessions: number;
-      do {
-        sessions = (await admin.query("select count(*)::int as count from pg_stat_activity where datname=$1", [name])).rows[0].count;
-        if (sessions === 0 || Date.now() >= deadline) break;
-        await pause(25);
-      } while (true);
-      assert.equal(sessions, 0, "Never force-drop a database with live sessions");
-      await admin.query(`DROP DATABASE "${name}"`);
+      await dropIdleDatabase((text, values) => admin.query(text, values), name);
     } finally { await admin.end(); }
   }
 }

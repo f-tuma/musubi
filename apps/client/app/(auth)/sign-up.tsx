@@ -67,7 +67,7 @@ export default function SignUp() {
           router.replace("/(auth)/sign-in");
         } else {
           success();
-          router.replace((await takePendingInviteHref() ?? "/(tabs)") as any);
+          router.replace(await takePendingInviteHref() ?? "/(tabs)");
         }
       } catch (e: any) {
         setIsLoading(false);

@@ -1,18 +1,21 @@
 import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { refreshAccessToken } from "better-auth/oauth2";
 import { bearer, emailOTP } from "better-auth/plugins";
 import { expo } from "@better-auth/expo";
+import { accountDeletionObserver } from "./provider-access-observer";
 import { calendarAwareAdapter } from "./calendar-aware-adapter";
 import {
   createCalendar,
   ensureDefaultPage,
   getUserSettings,
   hasProviderSyncScopes,
+  isAwaitingConversion,
   isExternalUser,
   markOAuthAccountActive,
+  releaseContactAddress,
 } from "@musubi/db";
-import { config, isSignUpAllowed, logger } from "@musubi/config";
+import { config, isFederatedAddress, isSignUpAllowed, logger } from "@musubi/config";
 import { defaultPageConfig } from "@musubi/types";
 import {
   sendEmail,
@@ -24,14 +27,20 @@ import {
 } from "@musubi/emails";
 import {
   EMAIL_LINK_SECONDS,
+  addressConfirmed,
   addressProved,
   finishRequest,
   guardAccounts,
   guardNewSession,
+  guardRemoval,
   guardUserUpdate,
+  noteProviderAccount,
   noteRequestStart,
+  noteSpent,
   validateProviderUser,
 } from "./account-ownership";
+import { guardLinkReturn } from "./link-return";
+import { refuseUnfinished } from "./unfinished-account";
 import { withVerifiedLanding } from "./verified_landing";
 import {
   appleClientSecret,
@@ -47,11 +56,49 @@ const appleWeb: AppleWebCredentials = {
 };
 export const appleWebSignInEnabled = appleWebConfigured(appleWeb);
 
+/**
+ * What Apple's revocation endpoint needs to end a grant issued to the browser
+ * flow: the Services ID and a freshly signed client secret. Null when the
+ * browser flow is not configured, in which case no row holds an Apple token.
+ */
+export function appleRevocationClient() {
+  return appleWebSignInEnabled
+    ? { clientId: appleWeb.servicesId, clientSecret: appleClientSecret(appleWeb) }
+    : null;
+}
+
+export { observeAccountDeletion, type AccountDeletionObserver, type RemovedProviderAccount } from "./provider-access-observer";
+
+function refuseFederatedAddress(email: string) {
+  if (!isFederatedAddress(email)) return;
+  throw new APIError("BAD_REQUEST", {
+    code: "RESERVED_EMAIL",
+    message: "This email address is reserved. Use another one.",
+  });
+}
+
+/**
+ * A verified local address is not another server's contact data. Runs after a
+ * change of the account and after every sign-in, so a failure is repaired by the
+ * next one; until then event mail skips such a contact address.
+ */
+async function releaseProvedAddress(userId: string) {
+  try {
+    await releaseContactAddress(userId);
+  } catch (e) {
+    // The account and session are already stored, so the sign-in goes on.
+    logger.error("auth.user.release_contact_failed", { userId, error: e });
+  }
+}
+
 export const auth = betterAuth({
   database: calendarAwareAdapter,
   baseURL: config.api.url,
   advanced: {
     cookiePrefix: config.security.devAuthCookiePrefix,
+    // As long as the state it belongs to. Better Auth ends the cookie after half
+    // of that, and whoever takes longer at the provider could not finish.
+    cookies: { state: { attributes: { maxAge: 10 * 60 } } },
   },
   trustedOrigins: [
     "musubi://",
@@ -97,11 +144,12 @@ export const auth = betterAuth({
     // turned on, whose `emailVerified` is false through no fault of its own.
     sendOnSignUp: config.security.requireEmailVerification,
     sendOnSignIn: config.security.requireEmailVerification,
-    // The click both verifies and signs in. Sending someone to a login form to
-    // retype what they just proved is a step that only loses people.
-    autoSignInAfterVerification: true,
+    // The click signs in too, but only where the person signed up. Better Auth
+    // does not tell the browsers apart: finishRequest does it.
+    autoSignInAfterVerification: false,
     expiresIn: EMAIL_LINK_SECONDS, // same as password reset and account deletion
     beforeEmailVerification: addressProved,
+    afterEmailVerification: addressConfirmed,
     sendVerificationEmail: async ({ user, url }) => {
       await sendEmail(
         user.email,
@@ -203,6 +251,10 @@ export const auth = betterAuth({
   },
   user: {
     validateUserInfo: validateProviderUser,
+    // Read with every session, where the adapter refuses an unfinished account.
+    additionalFields: {
+      homeServer: { type: "string", required: false, input: false, returned: false },
+    },
     changeEmail: {
       enabled: true,
       // Who gets asked depends on where the trust is. A verified address is the
@@ -230,6 +282,14 @@ export const auth = betterAuth({
       // stale-session 500 no longer applies. The emailed link lands on the
       // website, which completes deletion token-only via /users/delete/confirm.
       deleteTokenExpiresIn: 60 * 60, // 1 hour, same as password reset
+      // Better Auth's own deletion route; the API's confirm handler calls the
+      // same observer itself. Neither may stop a deletion.
+      beforeDelete: async (user) => {
+        await accountDeletionObserver()?.before(user.id);
+      },
+      afterDelete: async (user) => {
+        await accountDeletionObserver()?.after(user.id);
+      },
       sendDeleteAccountVerification: async ({ user, token }) => {
         // Served by this API on its own origin (apps/api handlers/pages.ts).
         const url = `${config.api.url}/delete-account?token=${token}`;
@@ -241,15 +301,28 @@ export const auth = betterAuth({
       },
     },
   },
-  hooks: { before: noteRequestStart, after: finishRequest },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      await noteRequestStart(ctx);
+      await guardLinkReturn(ctx);
+      // The update hook below refuses the stored change. Refusing the request too
+      // tells the person now, instead of after they approved it by mail.
+      if (ctx.path === "/change-email" && typeof ctx.body?.newEmail === "string")
+        refuseFederatedAddress(ctx.body.newEmail);
+    }),
+    after: finishRequest,
+  },
   databaseHooks: {
+    verification: { delete: { after: noteSpent } },
     account: {
       create: guardAccounts.create,
+      delete: guardAccounts.delete,
       update: {
         ...guardAccounts.update,
-        after: async (account) => {
+        after: async (account, ctx?) => {
           // Null when a proof of the address removed the row meanwhile.
           if (!account) return;
+          noteProviderAccount(account, ctx);
           // A successful OAuth relink writes a fresh refresh token to the
           // existing Better Auth account. Re-enable provider sync without
           // requiring the user to delete their mirrored calendars.
@@ -273,6 +346,7 @@ export const auth = betterAuth({
         // and social sign-in all create the user here. Federated shadow users
         // are made outside Better Auth; the session hook keeps them out.
         before: async (user) => {
+          refuseFederatedAddress(user.email);
           if (!isSignUpAllowed(config.security.signUpAllowlist, user.email)) {
             throw new APIError("FORBIDDEN", {
               code: "SIGN_UP_DISABLED",
@@ -323,14 +397,20 @@ export const auth = betterAuth({
           }
         },
       },
-      update: { before: guardUserUpdate },
+      update: {
+        before: async (changes, ctx) => {
+          if (changes.email) refuseFederatedAddress(changes.email);
+          return guardUserUpdate(changes, ctx);
+        },
+        after: (user) => releaseProvedAddress(user.id),
+      },
     },
     session: {
+      delete: { before: guardRemoval },
       create: {
         // Shadow users stand in for accounts on another server and authenticate
-        // with member tokens only. The federation accept endpoint creates them
-        // with a caller-chosen email, so an emailed code or password reset to
-        // that address must not turn one into a local login.
+        // with member tokens only. Their own address cannot receive mail, so no
+        // sign-in resolves to one; a session on such a row is refused anyway.
         before: async (session) => {
           if (await isExternalUser(session.userId)) {
             throw new APIError("FORBIDDEN", {
@@ -338,8 +418,12 @@ export const auth = betterAuth({
               message: "This account belongs to another Musubi server.",
             });
           }
+          refuseUnfinished(await isAwaitingConversion(session.userId));
         },
-        after: guardNewSession,
+        after: async (session, ctx) => {
+          await guardNewSession(session, ctx);
+          await releaseProvedAddress(session.userId);
+        },
       },
     },
   },

@@ -143,6 +143,7 @@ Where to start and where the facts live:
 
 - [Contributing guide](https://musubi.pro/docs/guides/contributing/) for the workflow and verification phases, and the [local development guide](https://musubi.pro/docs/guides/running-locally/) for setup. [AGENTS.md](AGENTS.md) holds the mandatory rules for agents and reviewers.
 - [Fast JSON behavior scenarios](docs/testing/behavior-scenarios.md) are the smallest checks; the actual scripts in `package.json` and the Quality workflow define the full CI scope.
+- `scripts/ci.sh` runs those Quality checks for a commit on a Linux machine with Docker and the Android SDK (`--fast` runs only the seconds-long ones and is not the gate). It is for our own branches, never for a pull request from a stranger. It refuses a dirty tree, lists what the machine cannot prove as NOT RUN and prints a summary for the pull request.
 - [docs/project/brief.md](docs/project/brief.md) maps which file owns intent, protocols, UI, commands, release facts and history, and links the accepted [workflow and sync convergence program](openspec/changes/align-project-workflows-and-complete-sync/proposal.md).
 
 ## License

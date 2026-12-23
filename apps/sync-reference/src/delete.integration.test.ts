@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -46,7 +47,7 @@ before(async () => {
   oldOids = (await pool.query("SELECT oid,relname FROM pg_class WHERE relname IN ('reference_connections','reference_objects','reference_bindings','reference_operations','reference_attempts') ORDER BY relname")).rows;
   await store.migrate();
 });
-after(async () => { await pool.end(); try { await admin.query(`DROP DATABASE "${databaseName}"`); } finally { await admin.end(); } });
+after(async () => { await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), databaseName); } finally { await admin.end(); } });
 
 test("old migration upgrades and replays preserving five table identities, UPDATE rows, attempts, FKs and checks", async () => {
   await store.migrate(); await store.migrate();
