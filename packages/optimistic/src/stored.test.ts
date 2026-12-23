@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { emptyState, reduce, type Event, type Ports, type State } from "./machine";
+import { restored, storable } from "./stored";
+
+function world() {
+  let keys = 0;
+  const ports: Ports = { key: () => `k${++keys}`, now: () => 5 };
+  let state: State = emptyState;
+  const does = (...events: Event[]) => {
+    for (const event of events) {
+      const step = reduce(state, event, ports);
+      assert.equal(step.rejected, null);
+      state = step.state;
+    }
+    return state;
+  };
+  does({ document: { fields: { title: "old" }, rev: 1 }, entity: "e", type: "observed" });
+  return { does, ports };
+}
+const reopened = (state: State) => restored(JSON.parse(JSON.stringify(storable(state))));
+
+test("a request that was out is asked for again with its key, and only after resume", () => {
+  const { does, ports } = world();
+  const before = does({ entity: "e", patch: { title: "mine" }, type: "edit" }, { entity: "e", patch: { title: "later" }, type: "edit" });
+  const after = reopened(before);
+  assert.deepEqual(after.ops.map(op => [op.key, op.state, op.attempts]), [["k1", "unanswered", 1], ["k2", "queued", 0]]);
+  assert.equal(after.paused, true);
+  const { effects } = reduce(after, { type: "resume" }, ports);
+  assert.deepEqual(effects, [{ request: { baseRev: 1, entity: "e", key: "k1", patch: { title: "mine" } }, type: "send" }]);
+});
+
+test("a saved change is stored only while a later one builds on it", () => {
+  const { does } = world();
+  does({ entity: "e", patch: { title: "mine" }, type: "edit" }, { entity: "e", patch: { title: "later" }, type: "edit" });
+  const both = storable(does({ key: "k1", rev: 2, type: "accepted" }));
+  assert.deepEqual(both.ops.map(op => op.key), ["k1", "k2"]);
+  const done = storable(does({ key: "k2", rev: 3, type: "accepted" }));
+  assert.deepEqual(done, { documents: {}, ops: [] });
+});
+
+test("what waits for a decision is kept, and does not stop the rest", () => {
+  const { does } = world();
+  const after = reopened(does({ entity: "e", patch: { title: "mine" }, type: "edit" }, { key: "k1", reason: "No.", type: "refused" }));
+  assert.deepEqual([after.ops[0]!.state, after.ops[0]!.reason, after.paused], ["refused", "No.", false]);
+});
+
+test("anything else than a stored state is an error", () => {
+  const { does } = world();
+  const good = JSON.parse(JSON.stringify(storable(does({ entity: "e", patch: { title: "mine" }, type: "edit" }))));
+  const [op] = good.ops;
+  const bad = [
+    null, [], {}, { documents: {}, ops: {} }, { ...good, documents: {} }, { ...good, ops: [op, op] },
+    { ...good, documents: { e: { fields: "x", rev: 1 } } }, { ...good, documents: { e: { fields: null } } },
+    ...Object.keys(op).map(name => ({ ...good, ops: [{ ...op, [name]: undefined }] })),
+    { ...good, ops: [{ ...op, state: "toString" }] }, { ...good, ops: [{ ...op, attempts: -1 }] },
+  ];
+  for (const value of bad) assert.throws(() => restored(value), JSON.stringify(value));
+  assert.equal(restored(good).ops.length, 1);
+});
