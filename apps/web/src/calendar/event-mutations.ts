@@ -283,7 +283,9 @@ export function useEventMutations(userId: string) {
         applyWrite(saved, guard, connectionId);
         return saved;
       } catch (error) {
-        reconcileMutationFailure(error, guard, connectionId);
+        // A read that works would only restart a write that got no answer.
+        const current = error instanceof EventMutationError && error.current;
+        if (connectionId || current || !isUnanswered(error)) reconcileMutationFailure(error, guard, connectionId);
         throw error;
       }
     });

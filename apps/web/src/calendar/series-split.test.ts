@@ -105,10 +105,13 @@ describe("a part that was refused", () => {
     expect(held.event).toMatchObject({ recurrence: whole, revision: 6 });
   });
 
-  it("is cut out again only after an unfinished return is finished", async () => {
-    const { held, split } = server(undefined, "request lost");
+  it("stays refused until its return is finished, and can then be cut out again", async () => {
+    const { held, send, split } = server(undefined, "request lost");
     await split.cut();
-    await expect(split.mend()).rejects.toBe(lost);
+    await expect(refusedPart(split, "No.")).rejects.toBe(lost);
+    await expect(split.cut()).rejects.toThrow("No.");
+    expect(send).toHaveBeenCalledTimes(2);
+    await expect(refusedPart(split, "No.")).resolves.toBe("No. The series is as it was.");
     await split.cut();
     expect(held.event).toMatchObject({ recurrence: rule, revision: 7 });
   });
