@@ -111,10 +111,13 @@ async function main() {
       return signInsEnded;
     };
     const byRedirect = async (provider: Provider, token: string) => {
-      const callbackURL = `${CALLBACK}?date=2026-12-23`;
-      const landed = await server.roundTrip("/sign-in/social", provider, token, { callbackURL });
-      const ended = new URL(landed).searchParams.get("signInsEnded") ?? undefined;
-      assert.equal(landed, ended ? `${callbackURL}&signInsEnded=${ended}` : callbackURL);
+      const { state, cookies } = await server.start("/sign-in/social", provider);
+      assert.equal(await server.comeBack(provider, token, { state, cookies }), CALLBACK, "the address says nothing");
+      const value = cookies.get("signInsEnded");
+      if (!value) return undefined;
+      const [ended, owner] = value.split(".");
+      const signedIn = await server.send("/api/auth/get-session", { cookies });
+      assert.equal(owner, (await signedIn.json() as { user: { id: string } }).user.id);
       return ended;
     };
     for (const [way, signIn] of Object.entries({ "/sign-in/social": byToken, "/callback/:id": byRedirect })) {

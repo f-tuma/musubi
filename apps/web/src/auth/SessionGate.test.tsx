@@ -34,7 +34,6 @@ vi.mock("@tanstack/react-router", () => ({
   useLocation: () => ({ pathname: "/app", searchStr: "" }),
   useNavigate: () => mocks.navigate,
   useRouter: () => ({ invalidate: mocks.invalidate }),
-  useSearch: () => ({}),
 }));
 vi.mock("~/calendar/components/AnnouncementDialog", () => ({
   AnnouncementGate: () => null,

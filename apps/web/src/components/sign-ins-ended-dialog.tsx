@@ -1,5 +1,6 @@
-import { signInsEndedNotice } from "@musubi/types";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { signInsEndedCookieNotice } from "@musubi/types";
+import { closeSignInsEnded, useSignInsEnded } from "~/auth/sign-ins-ended";
+import { useSessionUser } from "~/auth/use-session-user";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -13,19 +14,17 @@ import {
 
 /** Says once, over whatever page the sign-in returned to, that it ended others. */
 export function SignInsEndedDialog() {
-  const notice = signInsEndedNotice(useSearch({ strict: false }));
-  const navigate = useNavigate();
+  const ended = useSignInsEnded();
+  // Public pages ask for the session only when there is something to say.
+  return ended ? <Notice ended={ended} /> : null;
+}
+
+function Notice({ ended }: { ended: string }) {
+  const notice = signInsEndedCookieNotice(ended, useSessionUser().user?.id);
   if (!notice) return null;
 
-  // The address holds the notice, so a reload before it is closed shows it again.
-  const close = () => void navigate({
-    replace: true,
-    search: (current) => ({ ...current, signInsEnded: undefined }),
-    to: ".",
-  });
-
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open) closeSignInsEnded(); }}>
       <DialogContent size="compact">
         <DialogHeader>
           <DialogTitle>{notice.title}</DialogTitle>

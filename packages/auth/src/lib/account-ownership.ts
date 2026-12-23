@@ -4,7 +4,7 @@ import { setSessionCookie } from "better-auth/cookies";
 import { verifyJWT } from "better-auth/crypto";
 import { forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, isAwaitingConversion, noteSecondSignUp, proveUserAddress } from "@musubi/db";
 import { getUnconfirmedAccountHtml, sendEmail } from "@musubi/emails";
-import type { SignInsEnded } from "@musubi/types";
+import { SIGN_INS_ENDED_COOKIE, signInsEndedCookieValue, type SignInsEnded } from "@musubi/types";
 import { isStartingSession, LINK_NOT_YOURS } from "./link-return";
 import { ACCOUNT_NOT_READY, refuseUnfinished } from "./unfinished-account";
 import { accountDeletionObserver } from "./provider-access-observer";
@@ -61,7 +61,7 @@ type RequestNotes = {
   signInAccount?: { id: string; userId: string };
   /** It proved the address itself, so its own session is newer than the proof. */
   proved?: boolean;
-  /** What its proof by a provider ended, for the app that signs in to tell. */
+  /** What its proof by a provider ended, for the app that signs in to tell. A browser is told by a cookie. */
   signInsEnded?: SignInsEnded;
 };
 const begun = new WeakMap<Request, RequestNotes>();
@@ -114,7 +114,6 @@ export const finishRequest = createAuthMiddleware(async (ctx) => {
   // A browser that was sent here would show the JSON of a refusal as the page. It
   // goes where a refused sign-in or link goes, with the same code.
   const code = returned.body?.code;
-  if (ctx.path === "/callback/:id" && location && signInsEnded) throw ctx.redirect(withQuery(location, `signInsEnded=${signInsEnded}`));
   if (ctx.path === "/callback/:id" && code === SIGN_IN_AGAIN.code) {
     const errorURL = (await getOAuthState())?.errorURL ?? `${ctx.context.baseURL}/error`;
     return new Response(null, { status: 302, headers: { location: withQuery(errorURL, `error=${code}`) } });
@@ -326,6 +325,9 @@ export function noteProviderAccount({ id, userId }: { id: string; userId: string
   if (notes && SIGNS_IN_BY_PROVIDER.has(ctx.path)) notes.signInAccount = { id, userId };
 }
 
+/** How long a browser may take from the provider's return to the page that tells. */
+const NOTICE_SECONDS = 5 * 60;
+
 /**
  * The provider has verified that the person who signs in holds the address of an
  * unconfirmed account. Only the provider account they used is known to be
@@ -337,10 +339,15 @@ async function proveByProvider(ctx: GenericEndpointContext) {
   const used = notes?.signInAccount;
   const result = used && await proveAndWithdraw(used.userId, { clearPassword: true, keepAccountId: used.id });
   // Another proof came first and may have taken this provider account away.
-  if (!notes || !result?.proved) throw new APIError("UNAUTHORIZED", SIGN_IN_AGAIN);
+  if (!notes || !used || !result?.proved) throw new APIError("UNAUTHORIZED", SIGN_IN_AGAIN);
   notes.proved = true;
   if (result.passwordEnded) notes.signInsEnded = "password";
   else if (result.sessionsEnded || result.removedAccounts.length) notes.signInsEnded = "other";
+  if (ctx.path === "/callback/:id" && notes.signInsEnded) {
+    const { attributes } = ctx.context.createAuthCookie(SIGN_INS_ENDED_COOKIE);
+    // The page that the browser lands on reads it and removes it.
+    ctx.setCookie(SIGN_INS_ENDED_COOKIE, signInsEndedCookieValue(notes.signInsEnded, used.userId), { ...attributes, httpOnly: false, maxAge: NOTICE_SECONDS });
+  }
 }
 
 /**
