@@ -80,6 +80,14 @@ export function shownPatch(saved: Event, edited: EventWriteRequest): Fields | un
   return { ...content, time: timeOf(time) };
 }
 
+/**
+ * May a new event be shown before the server has it? A rule, people, a place in
+ * a series and an explicit kind of time can be refused for reasons that only the form can fix.
+ */
+export function isShownWhenNew(event: EventWriteRequest) {
+  return !(event.recurrence || event.hasAttendees || event.scopeEdit || event.timeEdit || hasKnownEventTime(event));
+}
+
 /** The same question for the scope endpoint: only whole-series content. */
 export function shownScopePatch(request: EventScopeRequest): Fields | undefined {
   if (request.action !== "update" || request.scope !== "series" || request.time || request.ensureDefinition) return undefined;

@@ -4,16 +4,20 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EventSchema } from "@musubi/types";
 import { CalendarTimeError } from "./calendar-time-error";
+import { putReminderRule } from "~/api/resources";
+import { getEventStore } from "./event-store";
 import { useReminders } from "./use-reminders";
 import { useWorkspaceQueries } from "./workspace-queries";
 
 const fixture = vi.hoisted(() => ({
+  createEvent: vi.fn(),
   getEvents: vi.fn(),
   schedule: vi.fn<(reminders: unknown[]) => ReturnType<typeof vi.fn>>(() => vi.fn()),
   remote: { calendars: [], events: [] as unknown[], servers: [] },
   remoteRefetch: vi.fn(),
 }));
 vi.mock("~/api/resources", () => ({
+  createEvent: fixture.createEvent,
   getEvents: fixture.getEvents,
   getCalendars: async () => [],
   getPages: async () => [],
@@ -28,6 +32,7 @@ vi.mock("~/api/resources", () => ({
   patchSettings: vi.fn(),
   putReminderRule: vi.fn(),
 }));
+vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: async () => true, isSessionOwner: () => true }));
 vi.mock("./federated-workspace", () => ({
   useFederatedWorkspace: () => ({
     data: fixture.remote,
@@ -176,6 +181,29 @@ it("returns a federated expansion failure instead of throwing during render or r
     hook.rerender();
     expect(hook.result.current.expansionError).toBeUndefined();
     expect(hook.result.current.mergedEvents?.events).toHaveLength(2);
+  } finally {
+    hook.unmount();
+  }
+});
+
+it("sets the reminder of a new event only once the server has the event", async () => {
+  const { client, wrapper } = environment();
+  const hook = renderHook(() => useReminders("owner"), { wrapper });
+  try {
+    await waitFor(() => expect(hook.result.current?.onChange).toBeDefined());
+    let answer!: (saved: typeof event) => void;
+    fixture.createEvent.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const added = { ...event, id: "00000000-0000-4000-8000-000000000002", recurrence: null, timeModel: null };
+    expect(getEventStore(client, "owner").create(added)).toBeTruthy();
+    const rule = { allDay: null, minutesBefore: 30 };
+    let changed!: Promise<unknown>;
+    await act(async () => { changed = hook.result.current!.onChange(added.id, rule); });
+    expect(putReminderRule).not.toHaveBeenCalled();
+    await act(async () => {
+      answer({ ...added, revision: 1 } as unknown as typeof event);
+      await changed;
+    });
+    expect(putReminderRule).toHaveBeenCalledExactlyOnceWith("events", added.id, rule);
   } finally {
     hook.unmount();
   }
