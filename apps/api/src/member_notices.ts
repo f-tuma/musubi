@@ -40,7 +40,9 @@ export function createMemberNotices(ports: Ports) {
 
   /**
    * Later tries only ask to read again. The first message holds content, and by
-   * then someone may have lost access to it or a newer message may be out.
+   * then someone may have lost access to it or a newer message may be out. One
+   * later try serves many messages, so it names no calendar: not everyone it
+   * reaches may see each of them.
    */
   function retry(attempt: number) {
     waiting = true;
@@ -50,8 +52,8 @@ export function createMemberNotices(ports: Ports) {
       origins = new Set();
       users = new Set();
       try {
-        const changed = [...new Set([...askedCalendars, ...await linkedTo(askedOrigins)])];
-        ports.notify(await audience(changed, askedUsers), "external_sync", { calendars: changed });
+        const changed = [...askedCalendars, ...await linkedTo(askedOrigins)];
+        ports.notify(await audience(changed, askedUsers), "external_sync", {});
       } catch (error) {
         if (attempt + 1 < RETRY_DELAYS_MS.length) {
           for (const id of askedCalendars) calendars.add(id);

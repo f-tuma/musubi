@@ -31,13 +31,16 @@ async function serve(port: number, userOf: (req: IncomingMessage) => { id: strin
 
 async function servePeer() {
   const { notifyCalendarMembers } = await hub;
-  const { app, port } = await serve(Number(process.argv[3]), (req) => {
+  const { app, port, server } = await serve(Number(process.argv[3]), (req) => {
     process.send!({ connected: req.headers.authorization });
     req.socket.once("close", () => process.send!({ closed: true }));
     return { id: REMOTE_USER, isExternal: true };
   });
   app.post("/api/v1/federation/accept", (_req, res) => void res.json({ memberToken: "accepted", userID: REMOTE_USER }));
-  process.on("message", (id) => notifyCalendarMembers([REMOTE_USER], "event_updated", { id }));
+  process.on("message", (id) => {
+    if (id === "drop") return server.closeAllConnections();
+    notifyCalendarMembers([REMOTE_USER], "event_updated", { id });
+  });
   process.send!({ port });
 }
 
@@ -51,6 +54,8 @@ async function said(peer: ChildProcess, key: "closed" | "connected" | "port") {
 
 async function main() {
   const { db, musubiAccounts, upsertMusubiAccount, user } = await import("@musubi/db");
+  const { auth, observeAddressProof } = await import("@musubi/auth");
+  const { updateFederatedStreams } = await import("./federation_stream");
   const { encryptSecret } = await import("./sync/crypto");
   const { handlerDeleteMusubiAccount, handlerFederationConnect } = await import("./handlers/federation");
   const peers: ChildProcess[] = [];
@@ -116,28 +121,28 @@ async function main() {
     const connected = (server: string) => ({ payload: { server, upstreamType: "connected" }, type: "federated_sync" });
     const live = (server: string) => ({ payload: { server, upstreamType: "event_updated" }, type: "federated_sync" });
 
-    // Each stream that opens asks for one read, because of what came before it.
+    // Streams ask for a read when they open, because of what came before. Those
+    // that open together ask for one, and it names no server.
     const annClient = await client(ann);
-    await annClient.hears(2);
-    assert.deepEqual(new Set(annClient.told.map(({ payload }) => payload.server)), new Set([firstOrigin, otherOrigin]));
-    assert.deepEqual(annClient.told.map(({ payload }) => payload.upstreamType), ["connected", "connected"]);
+    await annClient.hears(1);
     const bobClient = await client(bob);
     await bobClient.hears(1);
 
     first.peer.send("live");
-    await annClient.hears(3);
+    await annClient.hears(2);
     first.peer.kill("SIGKILL");
     await once(first.peer, "exit");
     // Whatever is saved there while no stream is open is told to nobody.
     await upsertMusubiAccount(ann, firstOrigin, REMOTE_USER, encryptSecret("replaced"));
     const back = await startPeer(first.port);
     assert.equal(await said(back.peer, "connected"), "Bearer replaced", "a stream opens again with the token of now");
-    await annClient.hears(4);
+    await annClient.hears(3);
     back.peer.send("live");
-    await annClient.hears(5);
+    await annClient.hears(4);
     other.peer.send("live");
-    await Promise.all([annClient.hears(6), bobClient.hears(2)]);
-    assert.deepEqual(annClient.told.slice(2), [live(firstOrigin), connected(firstOrigin), live(firstOrigin), live(otherOrigin)]);
+    await Promise.all([annClient.hears(5), bobClient.hears(2)]);
+    assert.deepEqual(annClient.told, [
+      { payload: { upstreamType: "connected" }, type: "federated_sync" }, live(firstOrigin), connected(firstOrigin), live(firstOrigin), live(otherOrigin)]);
     assert.deepEqual(bobClient.told, [connected(otherOrigin), live(otherOrigin)], "a client that sees nothing of a server is not asked");
 
     // A server that is connected while the client is online is live at once.
@@ -146,18 +151,49 @@ async function main() {
     assert.equal(await opened, "Bearer accepted");
     await bobClient.hears(3);
     back.peer.send("live");
-    await Promise.all([annClient.hears(7), bobClient.hears(4)]);
+    await Promise.all([annClient.hears(6), bobClient.hears(4)]);
 
     // Disconnected, it is silent at once. The other server and the other user stay live.
     const closed = said(back.peer, "closed");
     await change("DELETE", bob, firstOrigin);
     await closed;
     back.peer.send("live");
-    await annClient.hears(8);
+    await annClient.hears(7);
     other.peer.send("live");
-    await Promise.all([annClient.hears(9), bobClient.hears(5)]);
-    assert.deepEqual(annClient.told.slice(6), [live(firstOrigin), live(firstOrigin), live(otherOrigin)]);
+    await Promise.all([annClient.hears(8), bobClient.hears(5)]);
+    assert.deepEqual(annClient.told.slice(5), [live(firstOrigin), live(firstOrigin), live(otherOrigin)]);
     assert.deepEqual(bobClient.told.slice(2), [connected(firstOrigin), live(firstOrigin), live(otherOrigin)]);
+
+    // The proof of an address deletes the account's connections, and with them the streams.
+    observeAddressProof(updateFederatedStreams);
+    const ended = said(other.peer, "closed");
+    const email = `${bob}@example.test`;
+    const otp = await auth.api.createVerificationOTP({ body: { email, type: "email-verification" } });
+    await auth.api.verifyEmailOTP({ body: { email, otp } });
+    await ended;
+    other.peer.send("live");
+    await annClient.hears(9);
+    assert.equal(bobClient.told.length, 5, "a deleted connection says nothing more");
+
+    // A server that drops the stream again and again is asked after longer and longer pauses.
+    const pauses: number[] = [];
+    for (let drop = 0; drop < 2; drop++) {
+      const again = said(other.peer, "connected");
+      const since = performance.now();
+      other.peer.send("drop");
+      await again;
+      pauses.push(performance.now() - since);
+    }
+    assert.ok(pauses[0]! >= 2_000 && pauses[1]! >= 4_000, `${pauses}`);
+
+    // Connecting a server does not wait for such a pause.
+    const third = said(other.peer, "connected");
+    other.peer.send("drop");
+    await said(other.peer, "closed");
+    const since = performance.now();
+    await change("POST", ann, otherOrigin);
+    await third;
+    assert.ok(performance.now() - since < 4_000, "a pause of 8 seconds or more was not ended");
     console.log("federated stream reconnect integration: OK");
   } finally {
     closing.abort();

@@ -70,7 +70,7 @@ test("a failed notice is reported to the caller, and later asks the members to r
   assert.equal(await it.next(), 1_000);
   assert.deepEqual(it.sent, []);
   assert.equal(await it.next(), 5_000);
-  assert.deepEqual(it.sent, [[["eve", "ann", "bob"], "external_sync", { calendars: ["family"] }]]);
+  assert.deepEqual(it.sent, [[["eve", "ann", "bob"], "external_sync", {}]]);
   assert.equal(it.timers.length, 0);
   assert.equal(await failures("retrying") - before, 2);
 });
@@ -86,7 +86,7 @@ test("when it is unknown who still holds the event, nobody hears of a removal an
   await assert.rejects(it.tell(["family"], "event_removed", { id: "e" }, [], async () => { throw new Error("no connection"); }), noConnection);
   assert.deepEqual(it.sent, []);
   await it.next();
-  assert.deepEqual(it.sent, [[["ann", "bob"], "external_sync", { calendars: ["family"] }]]);
+  assert.deepEqual(it.sent, [[["ann", "bob"], "external_sync", {}]]);
 });
 
 test("changes that fail while a retry waits share it", async () => {
@@ -96,7 +96,7 @@ test("changes that fail while a retry waits share it", async () => {
   await assert.rejects(it.tell(["family"], "event_removed", {}), noConnection);
   assert.equal(it.timers.length, 1);
   await it.next();
-  assert.deepEqual(it.sent, [[["ann", "bob", "cid"], "external_sync", { calendars: ["family", "work"] }]]);
+  assert.deepEqual(it.sent, [[["ann", "bob", "cid"], "external_sync", {}]]);
 });
 
 test("a change that fails during a retry gets one of its own", async () => {
@@ -112,7 +112,7 @@ test("a change that fails during a retry gets one of its own", async () => {
   await new Promise(setImmediate);
   assert.equal(it.sent.length, 1);
   assert.equal(await it.next(), 1_000);
-  assert.deepEqual(it.sent[1], [["bob", "cid"], "external_sync", { calendars: ["work"] }]);
+  assert.deepEqual(it.sent[1], [["bob", "cid"], "external_sync", {}]);
 });
 
 test("when no try succeeds, everyone connected reads again, spread over time and without a hint of what changed", async () => {
@@ -144,7 +144,7 @@ test("when the linked calendars cannot be read, later tries read them again", as
   assert.equal(await it.next(), 1_000);
   assert.deepEqual(it.sent, []);
   assert.equal(await it.next(), 5_000);
-  assert.deepEqual(it.sent, [[["eve", "ann", "bob", "cid"], "external_sync", { calendars: ["family", "work"] }]]);
+  assert.deepEqual(it.sent, [[["eve", "ann", "bob", "cid"], "external_sync", {}]]);
   assert.equal(it.timers.length, 0);
 });
 
@@ -155,4 +155,14 @@ test("linked calendars that stay unreadable end in a read by everyone connected"
   assert.deepEqual([await it.next(), await it.next(), await it.next()], [1_000, 5_000, 30_000]);
   while (it.timers.length) await it.next();
   assert.deepEqual(it.sent, ["ann", "bob", "cid", "dan"].map((id) => [[id], "external_sync", {}]));
+});
+
+test("a later try that serves several messages tells nobody of a calendar", async () => {
+  const it = await server(2);
+  it.failingLinks = 1;
+  await assert.rejects(it.tell(["family"], "event_updated", { id: "e" }), noConnection);
+  await assert.rejects(it.tell(["work"], "event_updated", { id: "f" }), noConnection);
+  await assert.rejects(it.tellReaders("family", "eve"), noConnection);
+  await it.next();
+  assert.deepEqual(it.sent, [[["eve", "ann", "bob", "cid"], "external_sync", {}]]);
 });

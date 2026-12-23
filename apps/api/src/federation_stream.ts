@@ -1,3 +1,4 @@
+import { setTimeout as pause } from "node:timers/promises";
 import { getMusubiAccounts } from "@musubi/db";
 import { logger } from "@musubi/config";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
@@ -13,18 +14,33 @@ import { connectionMemberToken } from "./federation_connections";
 // server reach every client without any of them holding a member token, and
 // without one SSE connection per server per tab.
 
-const RECONNECT_DELAY_MS = 5_000;
+const LOOKUP_RETRY_MS = 5_000;
+const SHORTEST_PAUSE_MS = 2_000;
+const LONGEST_PAUSE_MS = 300_000;
+/** A stream that was open this long ends a row of failures. */
+const STABLE_MS = 60_000;
+/** The streams of one user open together after a restart; one read serves all that open in this time. */
+const READ_GATHER_MS = 2_000;
 /** A server that comes back is read by all its users; they spread over this time. */
 const READ_SPREAD_MS = 3_000;
 
 type Connection = Awaited<ReturnType<typeof getMusubiAccounts>>[number];
 type Emit = (userID: string, type: string, payload: Record<string, unknown>) => void;
+type Stream = {
+  abort: AbortController;
+  /** Drops in a row, each without a stable time before it. */
+  failures: number;
+  /** Between two connects. */
+  paused: boolean;
+};
 type Subscription = {
   emit: Emit;
   /** The last lookup of the user's connections. The next one starts after it. */
   lookup: Promise<void>;
   /** The open streams by connection ID. */
-  streams: Map<string, AbortController>;
+  streams: Map<string, Stream>;
+  /** The read that waits, and the servers it is for. */
+  read?: { origins: Set<string>; timer: NodeJS.Timeout };
 };
 
 /** The users with a client online. */
@@ -58,15 +74,52 @@ export function parseSseFrames(buffer: string): {
   return { payloads, rest };
 }
 
-async function streamOne(userID: string, stored: Connection, abort: AbortController, emit: Emit) {
+/**
+ * The failures in a row after a stream dropped that was open for `openMs`, and
+ * the pause before it opens again: at least 2 s, twice as long after each
+ * failure more, never over 5 min. `random` (0 to 1) spreads the users of a
+ * server that dropped them together.
+ */
+export function afterDrop(failures: number, openMs: number, random: number) {
+  const inARow = openMs >= STABLE_MS ? 1 : failures + 1;
+  return { failures: inARow, pauseMs: Math.min(SHORTEST_PAUSE_MS * 2 ** (inARow - 1), LONGEST_PAUSE_MS / 2) * (1 + random) };
+}
+
+/**
+ * What a server sent before a stream to it was open is lost: there is no log to
+ * replay. So the user's clients read once after it opens. A read that still
+ * waits runs later than this, so it covers this server as well.
+ */
+function readAgain(userID: string, subscription: Subscription, origin: string) {
+  if (subscription.read) return void subscription.read.origins.add(origin);
+  const origins = new Set([origin]);
+  const timer = setTimeout(() => {
+    subscription.read = undefined;
+    // Without a server named, the message is about all of them.
+    const about = origins.size === 1 ? { server: [...origins][0] } : {};
+    subscription.emit(userID, "federated_sync", { ...about, upstreamType: "connected" });
+  }, READ_GATHER_MS + Math.random() * READ_SPREAD_MS);
+  subscription.read = { origins, timer };
+}
+
+/** The server is no longer connected, so nothing waits to be read from it. */
+function forgetRead(subscription: Subscription, origin: string) {
+  const { read } = subscription;
+  if (!read?.origins.delete(origin) || read.origins.size) return;
+  clearTimeout(read.timer);
+  subscription.read = undefined;
+}
+
+async function streamOne(userID: string, stored: Connection, stream: Stream, subscription: Subscription) {
   const origin = canonicalHttpOrigin(stored.server);
   if (!origin) return;
 
+  const { abort } = stream;
   let connection: Connection | undefined = stored;
-  let readAgain: NodeJS.Timeout | undefined;
-  abort.signal.addEventListener("abort", () => clearTimeout(readAgain), { once: true });
+  abort.signal.addEventListener("abort", () => forgetRead(subscription, origin), { once: true });
 
   while (!abort.signal.aborted) {
+    let openedAt: number | undefined;
     try {
       // The token may have been replaced since the last connect.
       connection ??= (await getMusubiAccounts(userID)).find(({ id }) => id === stored.id);
@@ -87,13 +140,9 @@ async function streamOne(userID: string, stored: Connection, abort: AbortControl
         throw new Error(`stream responded ${response.status}`);
       }
 
-      // What the other server sent before this stream was open is lost: there is
-      // no log to replay. A read that still waits runs after this connect as
-      // well, so it is enough.
-      readAgain ??= setTimeout(() => {
-        readAgain = undefined;
-        emit(userID, "federated_sync", { server: origin, upstreamType: "connected" });
-      }, Math.random() * READ_SPREAD_MS);
+      if (abort.signal.aborted) return;
+      openedAt = performance.now();
+      readAgain(userID, subscription, origin);
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -114,7 +163,7 @@ async function streamOne(userID: string, stored: Connection, abort: AbortControl
           }
           // The upstream payload isn't forwarded: a client can't merge another
           // server's rows anyway, it just refetches that server's snapshot.
-          emit(userID, "federated_sync", {
+          subscription.emit(userID, "federated_sync", {
             server: origin,
             upstreamType: parsed.type ?? "unknown",
           });
@@ -131,7 +180,15 @@ async function streamOne(userID: string, stored: Connection, abort: AbortControl
 
     if (abort.signal.aborted) return;
     connection = undefined;
-    await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
+    const dropped = afterDrop(stream.failures, openedAt === undefined ? 0 : performance.now() - openedAt, Math.random());
+    stream.failures = dropped.failures;
+    stream.paused = true;
+    try {
+      await pause(dropped.pauseMs, undefined, { signal: abort.signal });
+    } catch {
+      return; // Only an abort ends the pause early.
+    }
+    stream.paused = false;
   }
 }
 
@@ -145,25 +202,28 @@ async function matchStreams(userID: string, subscription: Subscription) {
       logger.warn("federation.stream.lookup_failed", {
         error: error instanceof Error ? error.message : String(error),
       });
-      await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
+      await pause(LOOKUP_RETRY_MS);
       continue;
     }
     // The last client left while the connections were loading.
     if (subscriptions.get(userID) !== subscription) return;
 
-    const { emit, streams } = subscription;
+    const { streams } = subscription;
     const wanted = new Set(connections.map(({ id }) => id));
-    for (const [id, abort] of streams) {
-      if (wanted.has(id)) continue;
-      abort.abort();
+    for (const [id, stream] of streams) {
+      // The person has just connected a server. One that pauses may be that one,
+      // so it opens now, and one that is about to fail starts with short pauses.
+      stream.failures = 0;
+      if (wanted.has(id) && !stream.paused) continue;
+      stream.abort.abort();
       streams.delete(id);
     }
     for (const connection of connections) {
       if (streams.has(connection.id)) continue;
-      const abort = new AbortController();
-      streams.set(connection.id, abort);
-      void streamOne(userID, connection, abort, emit).finally(() => {
-        if (streams.get(connection.id) === abort) streams.delete(connection.id);
+      const stream: Stream = { abort: new AbortController(), failures: 0, paused: false };
+      streams.set(connection.id, stream);
+      void streamOne(userID, connection, stream, subscription).finally(() => {
+        if (streams.get(connection.id) === stream) streams.delete(connection.id);
       });
     }
     return;
@@ -194,7 +254,7 @@ export function updateFederatedStreams(userID: string) {
 
 /** Drop every upstream stream for a user once their last client disconnects. */
 export function stopFederatedStreams(userID: string) {
-  for (const abort of subscriptions.get(userID)?.streams.values() ?? []) abort.abort();
+  for (const { abort } of subscriptions.get(userID)?.streams.values() ?? []) abort.abort();
   subscriptions.delete(userID);
 }
 

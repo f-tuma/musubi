@@ -6,6 +6,7 @@ import { forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, isAwait
 import { getUnconfirmedAccountHtml, sendEmail } from "@musubi/emails";
 import { isStartingSession, LINK_NOT_YOURS } from "./link-return";
 import { ACCOUNT_NOT_READY, refuseUnfinished } from "./unfinished-account";
+import { addressProofObserver } from "./address-proof-observer";
 import { accountDeletionObserver } from "./provider-access-observer";
 import { VERIFIED_LANDING } from "./verified_landing";
 
@@ -204,6 +205,7 @@ async function proveBeforeReset(ctx: HookContext, password: unknown) {
 async function proveAndWithdraw(userId: string, options?: { clearPassword: boolean; keepAccountId?: string }) {
   const result = await proveUserAddress(userId, EMAIL_LINK_SECONDS, options);
   if (result.removedAccounts.length) accountDeletionObserver()?.removed(result.removedAccounts);
+  if (result.proved) addressProofObserver()?.(userId);
   return result;
 }
 
