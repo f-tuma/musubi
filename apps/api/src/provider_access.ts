@@ -243,8 +243,8 @@ export function registerAccountDeletionWithdrawal() {
         const drop = setTimeout(() => held.delete(userID), HELD_FOR_MS);
         drop.unref();
         held.set(userID, { grants, drop });
-      } catch {
-        logger.warn("provider_access.collect_failed", { reason: "account_deleted" });
+      } catch (error) {
+        logger.warn("provider_access.collect_failed", { reason: "account_deleted", error: errorName(error) });
       }
     },
     async after(userID) {
@@ -254,11 +254,27 @@ export function registerAccountDeletionWithdrawal() {
       held.delete(userID);
       await withdrawProviderGrants(entry.grants, "account_deleted");
     },
-    removed(accounts) {
-      // Not waited for: the request that removed the accounts goes on.
-      void withdrawRemovedAccounts(accounts);
-    },
+    removed: withdrawRemovedProviderAccounts,
   });
+}
+
+/**
+ * Starts the withdrawal for provider accounts that were deleted while their
+ * user stays, and returns at once: the request that removed them goes on.
+ */
+export function withdrawRemovedProviderAccounts(accounts: RemovedProviderAccount[]) {
+  const rows = accounts.filter(holdsGrant);
+  if (!rows.length) return;
+  // Nothing waits for this work and nothing stops the process for it, so a
+  // restart can end it unseen. This record, written before the first step,
+  // is then the one left without an outcome for each grant it counts.
+  logger.info("provider_access.withdrawal_started", {
+    reason: "accounts_removed",
+    grants: new Set(rows.map(grantKey)).size,
+    providers: [...new Set(rows.map((row) => row.providerId))].sort(),
+  });
+  // Not waited for: the request that removed the accounts goes on.
+  void withdrawRemovedAccounts(rows);
 }
 
 /**
@@ -267,12 +283,11 @@ export function registerAccountDeletionWithdrawal() {
  * rows are gone, so a grant is in use exactly when some row for the same
  * provider account still exists, which is then another user's.
  */
-async function withdrawRemovedAccounts(accounts: RemovedProviderAccount[]) {
+async function withdrawRemovedAccounts(accounts: RemovedGrantRow[]) {
   try {
     const grants = new Map<string, ProviderGrant>();
     for (const row of accounts) {
-      if (!isWithdrawalProvider(row.providerId)) continue;
-      const key = `${row.providerId}\0${row.accountId}`;
+      const key = grantKey(row);
       const grant = grants.get(key) ?? {
         provider: row.providerId,
         accountID: row.accountId,
@@ -287,7 +302,15 @@ async function withdrawRemovedAccounts(accounts: RemovedProviderAccount[]) {
       grants.set(key, grant);
     }
     await withdrawProviderGrants([...grants.values()], "accounts_removed");
-  } catch {
-    logger.warn("provider_access.collect_failed", { reason: "accounts_removed" });
+  } catch (error) {
+    logger.warn("provider_access.collect_failed", { reason: "accounts_removed", error: errorName(error) });
   }
 }
+
+const grantKey = (row: RemovedProviderAccount) => `${row.providerId}\0${row.accountId}`;
+
+/** The kind of a failure only: a message could carry what was being read. */
+const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
+
+type RemovedGrantRow = RemovedProviderAccount & { providerId: "google" | "apple" | "microsoft" };
+const holdsGrant = (row: RemovedProviderAccount): row is RemovedGrantRow => isWithdrawalProvider(row.providerId);
