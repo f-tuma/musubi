@@ -1,29 +1,42 @@
-import { useState } from "react";
+import { QueryClient, QueryClientProvider, skipToken, useQuery } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { SettingsSchema, type Task } from "@musubi/types";
-import { updateTask, removeTask } from "~/api/resources";
+import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { fixtureCalendars } from "~/calendar/fixtures";
 import { CalendarTaskContext, TaskDetails } from "~/calendar/components/CalendarTaskDetails";
+import { UnsavedChanges } from "~/calendar/components/UnsavedChanges";
+import { stopChangeStores } from "~/calendar/change-stores";
+import { useTaskMutations } from "~/calendar/task-mutations";
+import { useUnsavedChanges } from "~/calendar/use-unsaved-changes";
 import data from "./task-inspector.json";
 import { TaskInspectorSuiteSchema, exchangeReply, taskForScenario, type InspectorScenario, type InspectorStep } from "./task-inspector";
 
 const suite = TaskInspectorSuiteSchema.parse(data);
 const settings = SettingsSchema.parse({ notificationsOnByDefault: true, defaultCalendarView: "month", weekStartsOn: "monday", dateFormat: "dmy", timeFormat: "24h" });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const userId = "behavior-user";
+const tasksKey = queryKeys.tasks(getServerOrigin(), userId);
+let client: QueryClient;
+vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: async () => true, isSessionOwner: () => true }));
+afterEach(() => { cleanup(); stopChangeStores(client); vi.unstubAllGlobals(); });
 
-function Harness({ initial }: { initial: Task }) {
-  const [tasks, setTasks] = useState([initial]);
+/** The task part of the workspace: the real writes, and the notice for what was not saved. */
+function Harness({ taskId }: { taskId: string }) {
   const [open, setOpen] = useState(true);
-  return <CalendarTaskContext.Provider value={{ tasks, calendars: fixtureCalendars, settings, offline: false,
-    update: async (id, patch) => {
-      const saved = await updateTask(id, patch);
-      if (saved) setTasks([saved]);
-      return saved;
-    },
-    remove: async task => { await removeTask(task); setTasks([]); },
-  }}><TaskDetails taskId={initial.id} open={open} onOpenChange={setOpen} /></CalendarTaskContext.Provider>;
+  const main = useRef<HTMLElement>(null);
+  const { data } = useQuery<{ tasks: Task[] }>({ queryFn: skipToken, queryKey: tasksKey });
+  const mutations = useTaskMutations(userId);
+  const changes = useUnsavedChanges({ onCreateEvent: vi.fn(), onCreateTask: mutations.createTask, settings, userId });
+  const saved = data?.tasks ?? [];
+  const tasks = changes.tasks.store?.overlay(saved, changes.tasks.snapshot) ?? saved;
+  return <main ref={main} tabIndex={-1}>
+    <CalendarTaskContext.Provider value={{ tasks, calendars: fixtureCalendars, settings, offline: false, update: mutations.updateTask, remove: mutations.removeTask }}>
+      <TaskDetails taskId={taskId} open={open} onOpenChange={setOpen} />
+    </CalendarTaskContext.Provider>
+    <UnsavedChanges entries={changes.entries} onResume={changes.resume} returnFocus={main} states={changes.states} />
+  </main>;
 }
 
 async function runStep(step: InspectorStep, user: ReturnType<typeof userEvent.setup>) {
@@ -68,7 +81,9 @@ async function runScenario(scenario: InspectorScenario) {
     const reply = exchangeReply(task, exchange);
     return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } });
   });
-  render(<Harness initial={task} />);
+  client = new QueryClient();
+  client.setQueryData(tasksKey, { tasks: [task] });
+  render(<QueryClientProvider client={client}><Harness taskId={task.id} /></QueryClientProvider>);
   const user = userEvent.setup();
   for (const [index, step] of scenario.steps.entries()) {
     try { await runStep(step, user); }

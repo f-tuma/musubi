@@ -20,8 +20,8 @@ vi.mock("./persister", () => ({
     return Promise.resolve();
   },
 }));
-vi.mock("~/calendar/event-store", () => ({
-  stopEventStore: () => order.push("stop-changes"),
+vi.mock("~/calendar/change-stores", () => ({
+  stopChangeStores: () => order.push("stop-changes"),
 }));
 vi.mock("./session-marker", () => ({
   clearSessionMarker: () => order.push("clear-marker"),

@@ -1,4 +1,4 @@
-import { EventMutationError, editedEvent, eventUpdateOperation, type Event } from "@musubi/types";
+import { EventMutationError, TaskSchema, editedEvent, eventUpdateOperation, type Event, type Task } from "@musubi/types";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,22 +7,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "~/api/http";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import type * as resources from "~/api/resources";
-import { applyEventScope, createEvent, removeEvent, updateEvent } from "~/api/resources";
+import { applyEventScope, createEvent, createTask, patchTask, removeEvent, removeTask, updateEvent } from "~/api/resources";
 import { useEventMutations } from "../event-mutations";
-import { getEventStore, stopEventStore } from "../event-store";
+import { stopChangeStores } from "../change-stores";
+import { getEventStore } from "../event-store";
 import { fixtureCalendars, fixtureEvents } from "../fixtures";
-import { useEventStore } from "../use-event-store";
+import { useTaskMutations } from "../task-mutations";
+import { useEventStore, useTaskStore } from "../use-change-store";
 import { Workspace } from "./Workspace";
 
 vi.mock("~/api/resources", async (original) => ({
   ...(await original<typeof resources>()),
-  applyEventScope: vi.fn(), createEvent: vi.fn(), removeEvent: vi.fn(), updateEvent: vi.fn(),
+  applyEventScope: vi.fn(), createEvent: vi.fn(), createTask: vi.fn(), patchTask: vi.fn(), removeEvent: vi.fn(), removeTask: vi.fn(), updateEvent: vi.fn(),
 }));
 vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: async () => true, isSessionOwner: () => true }));
 vi.mock("../federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: undefined }) }));
 
 const USER = "alex";
 const listKey = ["events", getServerOrigin(), USER, "range"];
+const tasksKey = queryKeys.tasks(getServerOrigin(), USER);
 const saved: Event = { ...fixtureEvents.find((event) => event.id === "project-sync")!, revision: 1 };
 const zoned: Event = {
   ...saved,
@@ -42,22 +45,26 @@ const page = {
 const onSignOut = vi.fn();
 let client: QueryClient;
 
-function App({ view = "month" }: { view?: "day" | "month" }) {
+function App({ view = "month" }: { view?: "day" | "month" | "tasks" }) {
   const { data = [] } = useQuery<{ events: Event[] }, Error, Event[]>({ enabled: false, queryKey: listKey, select: (answer) => answer.events });
   const { snapshot, store } = useEventStore(USER);
+  const { data: savedTasks = [] } = useQuery<{ tasks: Task[] }, Error, Task[]>({ enabled: false, queryKey: tasksKey, select: (answer) => answer.tasks });
+  const { snapshot: taskChanges, store: taskStore } = useTaskStore(USER);
   const mutations = useEventMutations(USER);
+  const taskMutations = useTaskMutations(USER);
   const props = {
     activeView: view, calendars: fixtureCalendars, date: "2026-07-06", events: store ? store.overlay(data, snapshot) : data, isRefreshing: false,
     onApplyEventScope: mutations.applyEventScope, onCreateEvent: mutations.createEvent, onCreatePage: vi.fn(), onDateChange: vi.fn(),
     onPageChange: vi.fn(), onRemoveEvent: mutations.removeEvent, onSavePage: vi.fn(), onSignOut, onUpdateEvent: mutations.updateEvent,
-    onViewChange: vi.fn(), pageId: page.id, pages: [page],
+    onCreateTask: taskMutations.createTask, onRemoveTask: taskMutations.removeTask, onUpdateTask: taskMutations.updateTask,
+    onViewChange: vi.fn(), tasks: taskStore ? taskStore.overlay(savedTasks, taskChanges) : savedTasks, pageId: page.id, pages: [page],
     settings: { dateFormat: "dmy", defaultCalendarView: "month", notificationsOnByDefault: true, theme: "system", timeFormat: "24h", weekStartsOn: "monday" },
     user: { email: "alex@example.com", id: USER, name: "Alex" },
   } as unknown as ComponentProps<typeof Workspace>;
   return <Workspace {...props} />;
 }
 
-function open(event: Event, view?: "day" | "month") {
+function open(event: Event, view?: "day" | "month" | "tasks") {
   client.setQueryData(listKey, { deletedIds: [], events: [event], serverTime: "now" });
   render(<QueryClientProvider client={client}><App view={view} /></QueryClientProvider>);
   return getEventStore(client, USER);
@@ -72,9 +79,9 @@ beforeEach(() => {
   client.setQueryData(["server-capabilities", getServerOrigin()], { googleAvailability: false });
   client.setQueryData(queryKeys.calendars(getServerOrigin(), USER), fixtureCalendars);
   onSignOut.mockReset();
-  for (const write of [applyEventScope, createEvent, removeEvent, updateEvent]) vi.mocked(write).mockReset().mockReturnValue(new Promise<never>(() => {}));
+  for (const write of [applyEventScope, createEvent, createTask, patchTask, removeEvent, removeTask, updateEvent]) vi.mocked(write).mockReset().mockReturnValue(new Promise<never>(() => {}));
 });
-afterEach(() => stopEventStore(client));
+afterEach(() => stopChangeStores(client));
 
 describe("a change that was not saved", () => {
   it("is explained once, keeps what was entered and can be sent again", async () => {
@@ -261,5 +268,55 @@ describe("moving an event of a connected calendar", () => {
     await act(async () => server.reject(new ApiError("Only the organizer can move this event.", 400)));
     expect(top()).toBe(before);
     expect(region().textContent).toMatch(/was not saved/);
+  });
+});
+
+describe("a change of a task", () => {
+  const task = TaskSchema.parse({ calendarID: "studio", creatorID: USER, id: "checklist", revision: 1, title: "Release checklist" });
+  const openTasks = (tasks = [task]) => {
+    client.setQueryData(tasksKey, { tasks });
+    return open(saved, "tasks");
+  };
+  const choose = async (user: ReturnType<typeof userEvent.setup>, status: string) => {
+    await user.click(screen.getByRole("combobox", { name: "Status of Release checklist" }));
+    await user.click(screen.getByRole("option", { name: status }));
+  };
+
+  it("moves the task at once and does not stand in the way of the next one", async () => {
+    const user = userEvent.setup();
+    openTasks();
+    await choose(user, "In progress");
+    expect(screen.getByRole("heading", { name: "In progress 1" })).toBeTruthy();
+    await choose(user, "Completed");
+    expect(screen.getByRole("heading", { name: "Completed 1" })).toBeTruthy();
+    expect(patchTask).toHaveBeenCalledOnce();
+  });
+
+  it("goes back when refused and shares the notice with events", async () => {
+    const user = userEvent.setup();
+    const store = openTasks();
+    vi.mocked(updateEvent).mockRejectedValueOnce(refused);
+    vi.mocked(patchTask).mockRejectedValueOnce(refused);
+    await rename(store, "Planning");
+    await choose(user, "In progress");
+    await waitFor(() => expect(region().textContent).toBe("2 changes were not saved."));
+    expect(screen.getByRole("heading", { name: "Needs action 1" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Unsaved changes" }));
+    expect(dialog.getByRole("button", { name: "Try again: Project sync" })).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Discard: Release checklist" }));
+    expect(dialog.queryByText("Release checklist")).toBeNull();
+    expect(region().textContent).toMatch(/^“Project sync” was not saved/);
+  });
+
+  it("shows a new task before the server has it and closes the editor", async () => {
+    const user = userEvent.setup();
+    openTasks([]);
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Prepare slides");
+    await user.click(screen.getByRole("button", { name: "Save task" }));
+    expect(createTask).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Status of Prepare slides" })).toBeTruthy();
   });
 });

@@ -42,7 +42,7 @@ export type Accepted = Extract<Answer, { type: "accepted" }>;
 /** One request for a change, and what its failure says about the item. */
 export type Attempt = Readonly<{
   /** A failure of this kind of item, or nothing when any request may fail so. */
-  read: (error: unknown) => Answer | undefined;
+  read: (error: unknown) => Answer | undefined | Promise<Answer | undefined>;
   save: () => Promise<Accepted>;
 }>;
 
@@ -201,7 +201,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       return answer;
     } catch (error) {
       const duplicate = error instanceof EventMutationError && error.code === kind.duplicate;
-      let answer = failure(error, op, attempt);
+      let answer = await failure(error, op, attempt);
       if (answer.type === "refused" && (op.attempts > 1 || duplicate)) answer = await readAgain(item, request, answer);
       if (answer.type === "conflicted" && !answer.current.fields) tellEditsWentToo(request);
       // A read that works would only restart a write that does not.
@@ -236,10 +236,10 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     publish({ news: { message: `“${items.get(request.entity)!.title}” was already deleted elsewhere. Your last changes to it were not saved.` } });
   }
 
-  function failure(error: unknown, op: Op, attempt: Attempt): Answer {
+  async function failure(error: unknown, op: Op, attempt: Attempt): Promise<Answer> {
     // Nothing was decided about the change; the session is being read again.
     if (error instanceof EventMutationError && error.code === SESSION_USER_CHANGED_CODE) return { type: "lost" };
-    const read = attempt.read(error);
+    const read = await attempt.read(error);
     if (read) return read;
     if (error instanceof ApiError && error.status === 404) {
       return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
@@ -393,7 +393,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
 
   return {
     /** For the store of one kind of item. */
-    core: { create, edit, items, overlay, publish, ready, remove },
+    core: { create, edit, items, overlay, publish, ready, remove, saved: savedItem },
     shared: {
       dismiss: (op: Op) => queue.dispatch({ id: op.id, type: "dismiss" }),
       failed: ({ state }: ChangeSnapshot): Failed<K, T>[] =>
