@@ -1,0 +1,184 @@
+---
+title: Usage statistics
+description: The daily product numbers Musubi counts, what each one means, what it cannot say, and how to read them in Rustrak.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Once a day the API counts how Musubi was used on the finished day. It sets the
+totals as Prometheus gauges and, when `SENTRY_DSN` is set, sends the same
+values to that Rustrak as metrics. Both read one list,
+`apps/api/src/usage_numbers.ts`; the queries are in `usage_day_queries.ts`.
+
+- **Off without a DSN.** Nothing is sent without `SENTRY_DSN`. A self-hosted
+  server sends only to the DSN its operator sets, never to the Musubi project.
+- **A day is a UTC day.** It is counted 5 seconds after midnight UTC.
+- **Only totals.** No ID, email, name, title, calendar name or address is sent.
+
+## The numbers
+
+A *person* is an account on this server. Members from other servers, guests and
+accounts still being converted are not people. Deleted accounts disappear from
+every number. Musubi has no mark for demo accounts, so they count as people.
+
+Every name starts with `musubi_usage_`. The cost is the number of the
+[query](#cost) that reads it.
+
+### People
+
+| Name and attributes | Definition | Question | Source | Cost |
+|---|---|---|---|---|
+| `active_people` `window`: `day`, `week` | People whose app or browser made a signed-in request on the day, or in the 7 days ending with it | Is use growing, and is it daily or weekly? | `session.updated_at` | 1 |
+| `active_people_by_client` `client`: `web`, `app`, `unknown` | The same 7 days, by what they used. One person can be in several | Phone or web first? | Session user agent | 1 |
+| `joined_people` `joined_days_ago`: `1-6`, `7-29`, `30-89`; `seen`: `yes`, `no` | People by days since they joined, and whether they were seen in the last 7 days and at least a day after joining | Do new people come back? | `user.created_at`, sessions | 1 |
+| `new_people` | Accounts created on the day | Does anybody find us? | `user.created_at` | 2 |
+| `sharing_people` | People in at least one calendar with another member | Is sharing the reason to stay? | `calendar_members` | 2 |
+| `shared_calendars` `members`: `2`, `3-5`, `6+` | Calendars with at least two members | Couples, families or teams? | `calendar_members` | 2 |
+| `connected_people` `provider`, `state`: `active`, `reconnect_required` | People with an enabled calendar of the provider | Which provider matters, and how many connections are broken? | `external_calendars`, `account` | 2 |
+| `feature_people` `feature`: `events`, `tasks`, `rsvp`, `reminders` | People who in 28 days created an event in Musubi, changed a task, answered an invitation or set an event reminder | Which feature to build on? | `events`, `task_mutations`, `event_users`, `event_reminders` | 3, 5 |
+
+What they cannot say:
+
+- **"Seen" is a request, not attention.** An app that refreshes in the
+  background counts.
+- **The last request can be recorded up to an hour late**
+  (`session.updateAge`). Somebody recorded just before midnight whose only
+  requests on the new day fall within that hour is missed for the new day.
+- **Signing out deletes the session**, so that person is not counted as seen.
+- **There is no 30-day active number.** A session disappears after 7 days
+  without use. An honest number needs a stored last-seen day per person.
+- `joined_people` describes groups on the day, not one group followed over
+  time. It answers for returning in the last 7 days, not on day 1, 7 or 30.
+- Members from other servers count toward the size of a calendar.
+- Reminders set for a whole calendar are not counted. An answer given in a
+  provider's app may be missing from `rsvp`.
+- Features are not split by phone and web, because the server does not store
+  which one made a change. Widgets never contact the server.
+
+### Content
+
+| Name and attributes | Definition | Question | Source | Cost |
+|---|---|---|---|---|
+| `new_events` `origin`: `musubi`, `provider` | Events created on the day. `provider` means it was imported | Is Musubi where people plan, or a view of another calendar? | `events`, `external_events`, `event_outbox` | 3 |
+| `new_tasks` `origin` | The same for tasks | The same for tasks | `tasks`, `external_tasks`, `task_outbox` | 3 |
+| `created_events_by_hour` `hour`: `00`–`23` | Events created in Musubi in 28 days, by hour in the creator's time zone | When do people plan? When not to deploy? | `events`, `user_settings.timezone` | 3 |
+| `created_events_by_weekday` `weekday`: `mon`–`sun` | The same by weekday | The same | The same | 3 |
+| `planned_events_by_hour` `hour` | One-off timed events that started in the last 28 days, by local start hour | Work or private life? Which hours should the calendar show first? | `events` | 4 |
+| `planned_events_by_weekday` `weekday` | The same by weekday | The same | `events` | 4 |
+| `events_held` | One-off timed events that started on the day | Which dates are busy? | `events` | 4 |
+
+What they cannot say:
+
+- The first import of a connected calendar counts as new provider events on
+  that day, and makes a peak.
+- A series is one new event. Its changed occurrences are not new events.
+- The `planned` numbers and `events_held` leave out series, all-day, canceled
+  and deleted events.
+- The same meeting imported by two people counts twice.
+- A planned hour is the event's own local time, or the creator's time zone when
+  the event has none. An unset zone counts as UTC.
+
+### Sync
+
+| Name and attributes | Definition | Question | Source | Cost |
+|---|---|---|---|---|
+| `sync_runs` `provider`, `outcome`: `success`, `failed`, `deferred` | Account sync runs on the day | Does sync work, per provider? | The counter `musubi_sync_account_runs_total` | None |
+| `provider_writes` `provider`, `result`: `done`, `conflict`, `failed`, `cancelled`, `open` | Event and task changes made on the day for a provider, by their result when counted | Do changes arrive, and how often do they conflict? | `event_outbox`, `task_outbox` | 5 |
+
+- `sync_runs` is missing for a day on which the API restarted, because the
+  counter lives in memory.
+- A write still `open` at midnight is not corrected later.
+
+## A missing number
+
+`snapshot_complete` is 1 or 0 for each `part`:
+
+| `part` | 0 means |
+|---|---|
+| `people` | The three *seen* numbers were not counted: the API was not running at midnight, or the count failed. Sessions can say who was seen only right after the day |
+| `content` | The count failed. Every other number of the day is missing too |
+| `sync` | The API restarted during the day, or the count failed |
+
+The day stays empty and is never replaced by zero or counted again. With
+`snapshot_complete` at 1, a missing number means a small group.
+
+If the API was down for whole days, only the last finished day is counted.
+Each day is claimed in the database before it is sent, so a restart or a second
+process cannot send it twice. A crash between the two leaves a gap.
+
+The Prometheus gauges live in memory: after a restart they are empty until the
+next midnight. `musubi_usage_day_start_timestamp_seconds` says which day they
+describe.
+
+## Small groups
+
+A total with 1 to 4 people behind it is left out, because it could point to
+somebody. Zero is sent as zero. When `seen` is hidden for one answer, the
+other one is hidden too, since the two add up to a whole.
+
+This is not full anonymity: comparing two days can still hint at a change of
+one person. A small server will see many empty charts.
+
+The API passes to Rustrak only names, attributes and attribute values from the
+list. It drops every other metric, and removes every other attribute except the
+release, environment and SDK version.
+
+## Cost
+
+Measured on made-up data: 1,000 people, 500,000 events, 450,000 imported event
+links, 500,000 event members, 60,000 writes and 100,000 task changes, in
+PostgreSQL 17 with 128 MB of shared buffers, on a busy machine.
+
+| Query | What | Time |
+|---|---|---|
+| 1 | Seen people | 0.06–0.09 s |
+| 2 | People and sharing | 0.03–0.04 s |
+| 3 | New events and tasks | 0.8–1.3 s |
+| 4 | Planned events | 0.16–0.19 s |
+| 5 | Writes and features | 0.09–0.15 s |
+
+The whole day takes 1.2 to 2.1 seconds, once a day, on its own connection and
+in one read-only snapshot. Each query stops after 30 seconds. The larger ones
+read `events` from start to end; no index exists only for these numbers.
+
+## Reading them in Rustrak
+
+Tried in Rustrak 0.40.2 with 60 made-up days, about 110 samples a day. Open
+**Metrics**, choose a number, and save the settings under **Views**.
+
+<Aside type="caution" title="Use the 90-day window">
+Rustrak divides a shorter window into steps of less than a day. A 14-day chart
+is then separate dots, and 30-day bars are too thin to see. In the 90-day
+window one step is one day.
+</Aside>
+
+A sample carries the moment it was counted, so **a day appears under the next
+date**: Monday's numbers are on Tuesday.
+
+| Chart | Settings |
+|---|---|
+| Active people by day and week | `active_people`, average, group by `window` |
+| Phone and web | `active_people_by_client`, average, group by `client` |
+| Returning people | `joined_people`, average, filter `joined_days_ago:7-29`, group by `seen` |
+| Shared calendars by size | `shared_calendars`, average, group by `members` |
+| Where events come from | `new_events`, sum, group by `origin` |
+| Failed syncs | `sync_runs`, sum, filter `outcome:failed`, group by `provider` |
+| Busiest hours or weekdays | `created_events_by_hour`, average, group by `hour`; read the table under the chart |
+| Missing days | `snapshot_complete`, minimum, group by `part` |
+
+Use *average* for numbers of people and for every 28-day number. Adding days
+together would count the same person or event again. *Sum* fits `new_people`,
+`new_events`, `new_tasks`, `events_held`, `sync_runs` and `provider_writes`; it
+draws a missing day as zero, so check `snapshot_complete`.
+
+Rustrak cannot:
+
+- draw more than five series in one chart. The table below it lists all 24
+  hours, but averages only the days on which the hour was not hidden;
+- draw hours or weekdays along the axis, or a map of hours by weekdays;
+- divide one number by another, such as `yes` by all of `joined_people`;
+- show several numbers in one chart or on one page.
+
+**A year.** Rustrak's longest window is 90 days, so longer retention alone does
+not give a yearly chart. That needs a table of our own with the day, name,
+attributes and value: about 40,000 small rows a year. Musubi does not have one.
