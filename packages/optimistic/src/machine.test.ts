@@ -331,6 +331,12 @@ test("a document of the same revision replaces the one before it", () => {
   assert.equal(world().observed(1, { ...server, title: "normalized" }).sees()!.title, "normalized");
 });
 
+test("a copy of the revision that was deleted does not bring it back", () => {
+  const it = world().observed(1, null).observed(1, server);
+  assert.deepEqual([it.sees(), view(it.state, "e", { fields: server, rev: 1 })!.fields], [null, null]);
+  assert.equal(it.observed(2, server).sees()!.title, server.title);
+});
+
 test("a document is forgotten only when no change stands on it", () => {
   const it = world().edit({ title: "mine" });
   assert.ok(reduce(it.state, { entity: "e", type: "forget" }, it.ports).rejected);

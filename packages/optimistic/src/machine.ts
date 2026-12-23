@@ -122,7 +122,7 @@ export function unsaved(state: State) {
  */
 export function view(state: State, entity: string, held?: Document): Document | undefined {
   const known = state.documents[entity];
-  const base = held && (!known || held.rev >= known.rev) ? held : known;
+  const base = held && (!known || replaces(held, known)) ? held : known;
   if (!base) return undefined;
   let fields = base.fields;
   for (const op of state.ops) {
@@ -131,6 +131,14 @@ export function view(state: State, entity: string, held?: Document): Document | 
     fields = op.patch && { ...fields, ...op.patch };
   }
   return { fields, rev: base.rev };
+}
+
+/**
+ * Who learns of a deletion without its revision names the last one they knew,
+ * so a live copy of that same revision is the older of the two.
+ */
+function replaces(next: Document, known: Document) {
+  return next.rev > known.rev || (next.rev === known.rev && (!next.fields || known.fields !== null));
 }
 
 export function reduce(state: State, event: Event, ports: Ports): Step {
@@ -238,7 +246,7 @@ function isSent(op: Op) {
 
 function observe(state: State, entity: string, document: Document): State {
   const known = state.documents[entity];
-  if (known && known.rev > document.rev) return state;
+  if (known && !replaces(document, known)) return state;
   return { ...state, documents: { ...state.documents, [entity]: document } };
 }
 
