@@ -130,7 +130,7 @@ async function main(
     .values({
       id: owner,
       name: owner,
-      email: `${owner}@example.test`,
+      email: `${owner}@federated.invalid`,
       isExternal: true,
     });
   await replaceMemberToken(owner, credential.tokenHash);

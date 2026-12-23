@@ -7,7 +7,7 @@ import { ProviderAuthError } from "./errors";
 import { decryptToken, encryptToken } from "../tokenCrypto";
 import { createHash } from "node:crypto";
 import { observedProviderFetch, captureProviderCallMetrics } from "./provider_http_metrics";
-import { withOAuthRefreshBudgetScope, withProviderRevokeBudgetScope, withAccountBudgetScope, providerDeferral } from "./provider_budget";
+import { withOAuthRefreshBudgetScope, providerDeferral } from "./provider_budget";
 import { runAuxiliaryProviderWork, awaitWithReleasedSyncPermit } from "./work_coordinator";
 
 // Shared OAuth access-token minting for adapter API calls (google, microsoft).
@@ -186,25 +186,6 @@ async function refreshOAuthAccessToken(
     if (saved) return payload.access_token;
   }
   throw new ProviderAuthError(provider, "credentials_changed", undefined, false);
-}
-
-// Best-effort revocation of a Google grant, called on disconnect before local
-// credentials are dropped. Google's revoke endpoint drops the whole grant when
-// given the refresh token. Never throws (a failed revoke must not block the
-// local disconnect) and never logs the token — URLSearchParams encodes it so a
-// token with url-unsafe characters is handled correctly.
-export async function revokeGoogleToken(refreshToken: string, account?: { userID: string; accountID: string }): Promise<void> {
-  try {
-    const run = () => observedProviderFetch("https://oauth2.googleapis.com/revoke", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ token: refreshToken }),
-    });
-    if (account) await withAccountBudgetScope("google", account.userID, account.accountID, run, { purpose: "revoke", signal: AbortSignal.timeout(10_000) });
-    else await withProviderRevokeBudgetScope("google", run);
-  } catch {
-    // network/endpoint failure — caller still removes local credentials
-  }
 }
 
 function safeOAuthCode(value: unknown) {

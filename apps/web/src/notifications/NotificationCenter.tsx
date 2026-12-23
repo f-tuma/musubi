@@ -49,8 +49,8 @@ export function NotificationCenter({ items, readIds, loading, error, eventError,
           const item = actionAfterClose.current;
           if (!item) return;
           actionAfterClose.current = null;
+          if (!event.defaultPrevented) triggerRef.current?.focus();
           event.preventDefault();
-          triggerRef.current?.focus();
           onActivate(item, triggerRef.current);
         }}
       >

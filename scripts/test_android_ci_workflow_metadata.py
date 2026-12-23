@@ -118,7 +118,9 @@ class AndroidCiWorkflowMetadataTests(unittest.TestCase):
         for name, expression in expected.items():
             with self.subTest(name=name):
                 self.assertEqual(fields[name], "${{ " + expression + " }}")
-        self.assertIn("python3 -m unittest discover -s scripts -p test_android_ci_workflow_metadata.py", workflow)
+        self.assertIn("        run: scripts/ci.sh step android-scanner\n", workflow)
+        steps = WORKFLOW.parents[2].joinpath("scripts/ci/steps.sh").read_text()
+        self.assertIn("python3 -m unittest discover -s scripts -p test_android_ci_workflow_metadata.py", steps)
 
     def test_actual_key_summary_bridge_and_report_integrate_for_pr_checkout(self):
         merge_sha, head_sha = "2" * 40, "9" * 40

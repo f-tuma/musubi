@@ -45,6 +45,15 @@ groups:
           summary: Musubi product inventory is stale or unavailable
           description: Database-backed product panels cannot be trusted as current. Operational API metrics may still be healthy.
 
+      - alert: MusubiAccountConversionsWaiting
+        expr: musubi_accounts_awaiting_conversion{job="musubi-api"} > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Musubi accounts are locked until their conversion is finished
+          description: Accounts from an upgrade still wait after 15 minutes. The API log event auth.member_conversion.failed names each failed one and the reason. The API tries again every 10 minutes.
+
       - alert: MusubiProviderReconnectRequired
         expr: musubi_sync_accounts{job="musubi-api",status="reconnect_required"} > 0
         for: 15m

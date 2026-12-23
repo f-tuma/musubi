@@ -1,4 +1,5 @@
 import { privateEditorSearch } from "~/calendar/event-editor-privacy";
+import { useEventReturnFocus } from "~/calendar/event-focus";
 import { handoffEventEditor } from "~/calendar/event-editor-draft";
 import {
   createFileRoute,
@@ -150,6 +151,13 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
   );
   const error =
     errorQuery?.error ?? workspace.expansionError ?? reminders?.error;
+
+  useEventReturnFocus(
+    !editorOpen &&
+      !pending &&
+      !workspace.events.isFetching &&
+      !workspace.federated.isFetching,
+  );
 
   // Resolve the URL page id against the loaded pages. Unknown ids (a stale
   // bookmark or the "default" sentinel from the initial redirect) fall back to

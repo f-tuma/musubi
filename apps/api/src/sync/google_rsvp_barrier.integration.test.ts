@@ -48,7 +48,7 @@ async function main() {
     const owner = `${runID}-${randomUUID()}`, accountID = randomUUID();
     baseline = { id: `meeting-${randomUUID()}`, etag: '"v1"', status: "confirmed", summary: "Private source meeting", start: { date: "2026-10-26" }, end: { date: "2026-10-27" }, organizer: { email: "host@example.test" }, attendees: [{ email: "guest@example.test", self: true, responseStatus: "needsAction", comment: "private-comment" }, { email: "other@example.test", responseStatus: "accepted" }], conferenceData: { conferenceId: "keep" }, reminders: { useDefault: true } };
     remote = structuredClone(baseline); mode = "normal"; patches = 0; requests = []; failures = [];
-    await db.insert(user).values({ id: owner, name: owner, email: `${randomUUID()}@example.test`, isExternal: true });
+    await db.insert(user).values({ id: owner, name: owner, email: `${owner}@federated.invalid`, isExternal: true });
     await db.insert(account).values({ id: randomUUID(), userId: owner, providerId: "google", accountId: accountID, scope: "https://www.googleapis.com/auth/calendar.events", accessToken: "synthetic-rsvp-access", refreshToken: "synthetic-rsvp-refresh", accessTokenExpiresAt: new Date(Date.now() + 3600000) });
     const calendar = await createCalendar({ creatorID: owner, name: "Google RSVP gate", color: "red" });
     const [source] = await db.insert(externalCalendars).values({ provider: "google", userID: owner, accountID, calendarID: calendar.id, externalCalendarID: "guest@example.test", providerAccessRole: "owner" }).returning();

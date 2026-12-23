@@ -10,6 +10,7 @@ import { TaskSchema, ForbiddenError, SyncOperationCaptureSchema, type Task } fro
 import { db } from "..";
 import { externalCalendars, externalTasks, taskOutbox, tasks } from "../schema";
 import type { DbTransaction } from "./calendars";
+import { ownerIsConverted } from "./federation";
 
 export type TaskOutboxRow = typeof taskOutbox.$inferSelect;
 export type TaskOutboxIntent = Omit<typeof taskOutbox.$inferInsert,
@@ -145,7 +146,7 @@ export function schedulableTaskOutbox() {
   and (${taskOutbox.predecessorID} is null or exists (
     select 1 from task_outbox predecessor where predecessor.id = ${taskOutbox.predecessorID}
       and predecessor.status in ('completed', 'not-needed')
-  ))`;
+  )) and ${ownerIsConverted(taskOutbox.userID)}`;
 }
 /** Shared by claims and monitoring: waiting predecessors/active leases are not due. */
 export function eligibleTaskOutbox() {

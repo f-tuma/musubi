@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { config } from "@musubi/config";
 import { logger } from "@musubi/config";
-import { account, caldavAccounts, events, session, user, calendars, tasks, externalCalendars, eventOutbox, taskOutbox, eligibleEventOutbox, eligibleTaskOutbox } from "@musubi/db";
+import { account, awaitsConversion, caldavAccounts, events, session, user, calendars, tasks, externalCalendars, eventOutbox, taskOutbox, eligibleEventOutbox, eligibleTaskOutbox } from "@musubi/db";
 import { count, countDistinct, eq, gt, isNull, sql } from "drizzle-orm";
 import { clientFamily, clientFamilySql, providerFamily, syncStatusFamily, taskStatusFamily, priorityFamily, snapshotCache } from "./product_metrics";
 import { sseStats } from "./handlers/stream";
@@ -214,6 +214,7 @@ export async function loadUsageSnapshot() {
     await tx.execute(sql`set local statement_timeout = '1000ms'`);
     const live = new Date();
     const users = await tx.select({ v: count() }).from(user).where(eq(user.isExternal, false));
+    const awaiting = await tx.select({ v: count() }).from(user).where(awaitsConversion());
     const evts = await tx.select({ v: count() }).from(events).where(isNull(events.deletedAt));
     const cals = await tx.select({ v: count() }).from(calendars);
     const activeUsers = await tx.select({ v: countDistinct(session.userId) }).from(session).where(gt(session.expiresAt, live));
@@ -230,7 +231,7 @@ export async function loadUsageSnapshot() {
     const providerCalendars = await tx.select({ provider: externalCalendars.provider, disabled: externalCalendars.disabled,
       events: externalCalendars.supportsEvents, tasks: externalCalendars.supportsTasks, v: count() })
       .from(externalCalendars).groupBy(externalCalendars.provider, externalCalendars.disabled, externalCalendars.supportsEvents, externalCalendars.supportsTasks);
-    return { users: users[0].v, events: evts[0].v, calendars: cals[0].v,
+    return { users: users[0].v, awaitingConversion: awaiting[0].v, events: evts[0].v, calendars: cals[0].v,
       activeUsers: activeUsers[0].v, activeSessions: activeSessions[0].v, devices, taskRows, providerCalendars,
       syncAccounts: [...oauth.map(r => ({ provider: providerFamily(r.provider), status: syncStatusFamily(r.status), value: r.v })),
         { provider: "caldav", status: "unmonitored", value: caldav[0].v }] };
@@ -262,6 +263,15 @@ new Gauge({
   async collect() {
     const s = await usageSnapshot();
     this.set(s?.users ?? NaN);
+  },
+});
+
+new Gauge({
+  name: "musubi_accounts_awaiting_conversion",
+  help: "Accounts an upgrade made local that cannot be used until their conversion is finished.",
+  registers: [registry],
+  async collect() {
+    this.set((await usageSnapshot())?.awaitingConversion ?? NaN);
   },
 });
 

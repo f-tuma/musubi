@@ -6,6 +6,7 @@ import type { Event } from "@musubi/types";
 import { db } from "..";
 import { eventOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
+import { ownerIsConverted } from "./federation";
 
 export type EventOutboxIntent = Pick<
   typeof eventOutbox.$inferInsert,
@@ -175,7 +176,7 @@ export function schedulableEventOutbox() {
   and (${eventOutbox.predecessorID} is null or exists (
     select 1 from event_outbox predecessor where predecessor.id = ${eventOutbox.predecessorID}
     and predecessor.status in ('completed', 'not-needed')
-  ))`;
+  )) and ${ownerIsConverted(eventOutbox.userID)}`;
 }
 /** Shared by claims and monitoring: waiting predecessors/active leases are not due. */
 export function eligibleEventOutbox() {

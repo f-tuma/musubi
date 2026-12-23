@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { mock } from "node:test";
 import { createRequire } from "node:module";
 import { isDeepStrictEqual } from "node:util";
@@ -7,6 +7,7 @@ import { EventSchema, SyncJsonValueSchema } from "@musubi/types";
 import { copyCompatibilityData } from "@musubi/sync-runtime";
 import type { EventOutboxRow } from "@musubi/db";
 import type { CalendarAdapter } from "../adapter";
+import { mockConfig } from "./config-fixture";
 
 export class EventDeliveryScenarioFailure extends Error {
   constructor(readonly code: "invalid-suite" | "invalid-arguments" | "unknown-scenario" | "unexpected-port" | "unconsumed-port" | "expectation-mismatch" | "suite-unavailable" | "concurrent-run", message: string) { super(message); this.name = "EventDeliveryScenarioFailure"; }
@@ -91,25 +92,25 @@ async function receipt(name: string, args: unknown[]) {
   return planned.result === "<current-destination>" ? { id: f.row.externalCalendarLinkID, calendarID: f.row.calendarID, userID: f.row.userID, accountID: f.row.accountID, provider: f.row.provider,
     externalCalendarID: f.row.externalCalendarID, disabled: false, supportsEvents: true } : revive(structuredClone(planned.result));
 }
-// Export names are discovered only to install the existing dependency seam.
-// Every invocation still needs its exact data-only receipt; no query or native
-// business behavior is implemented by this driver.
-const dbNames = new Set<string>();
-for (const entry of await readdir(new URL("../", import.meta.url), { withFileTypes: true, recursive: true })) if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.includes(".test.")) {
-  const source = await readFile(`${entry.parentPath}/${entry.name}`, "utf8");
-  for (const match of source.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']@musubi\/db["']/g)) for (const item of match[1]!.split(",")) {
-    const name = item.trim(); if (name && !name.startsWith("type ") && /^[A-Za-z_$][\w$]*$/.test(name)) dbNames.add(name);
-  }
-  for (const match of source.matchAll(/const\s*\{([^}]+)\}\s*=\s*await\s*import\(["']@musubi\/db["']\)/g)) for (const item of match[1]!.split(",")) if (/^[A-Za-z_$][\w$]*$/.test(item.trim())) dbNames.add(item.trim());
-}
-const dbExports: Record<string, unknown> = Object.fromEntries([...dbNames].map(name => [name, (...args: unknown[]) => receipt(`db.${name}`, args)]));
-const portNames = new Set([...dbNames].map(name => `db.${name}`).concat(nativeNames.map(name => `native.${name}`), ["native.organizer.deliver", "native.microsoftOrganizer.deliver", "native.caldavOrganizer.deliver", "credentials.googleRsvp", "http.googleRsvp"]));
+// Node's module-mock ESM mode does not discover rrule's CommonJS names. Use
+// the installed library's actual exports, without substituting its algorithms.
+mock.module("rrule", { namedExports: createRequire(import.meta.url)("rrule") });
+// The real modules load on the host fixture's environment, so every export exists
+// here. A function answers only with its planned receipt, and a scenario that
+// reaches the database itself fails: no query or native business behavior is
+// implemented by this driver.
+const flags: Record<string, unknown> = await mockConfig(() => {}, { providerOrganizerEditsEnabled: true, caldavOrganizerEditsEnabled: true, providerReminderEditsEnabled: true, eventTimeEditsEnabled: true, caldavAlarmEditsEnabled: true, providerRsvpEditsEnabled: true });
+const realDb = await import("../../../../../packages/db/src/index");
+const dbNames = Object.entries(realDb).filter(([, value]) => typeof value === "function").map(([name]) => name);
+const dbExports: Record<string, unknown> = { ...realDb, ...Object.fromEntries(dbNames.map(name => [name, (...args: unknown[]) => receipt(`db.${name}`, args)])),
+  db: new Proxy({}, { get: (_target, key) => unexpected(`db.db.${String(key)}`) }) };
+const portNames = new Set(dbNames.map(name => `db.${name}`).concat(nativeNames.map(name => `native.${name}`), ["native.organizer.deliver", "native.microsoftOrganizer.deliver", "native.caldavOrganizer.deliver", "credentials.googleRsvp", "http.googleRsvp"]));
 for (const name of dbNames) if (/^(?:complete|confirmCaldav)/.test(name)) dbExports[name] = async (...args: unknown[]) => {
   const f = current(); if (f.input.inspectCompletions) f.summary.completions.push(plain({ port: name, args }) as Record<string, never>); return receipt(`db.${name}`, args);
 };
 Object.assign(dbExports, {
   claimEventOutbox(id: string) { const f = current(); if (id !== OPERATION) return unexpected("claim-identity"); f.summary.events.push("db.claim"); return f.row; },
-  decodeEventOutboxOperation(row: EventOutboxRow) { current().summary.events.push("db.decode"); return realDecode(row); },
+  decodeEventOutboxOperation(row: EventOutboxRow) { current().summary.events.push("db.decode"); return realDb.decodeEventOutboxOperation(row); },
   getEventOutboxRow() { const f = current(); f.summary.events.push("db.get"); return { id: OPERATION, status: f.input.returnedStatus }; },
   async setEventOutboxProjection(...args: unknown[]) {
     const f = current(), mutation = f.steps[0]?.mutateProjectionBeforeCapture;
@@ -126,20 +127,10 @@ Object.assign(dbExports, {
 // Projection/evidence comparisons are production functions, not replaceable
 // fixture authority. Only their existing storage ports are scripted above.
 Object.assign(dbExports, await import("../../../../../packages/db/src/queries/event-outbox-projection"));
-let realInstanceMatch: typeof import("../../../../../packages/db/src/queries/provider-reminder-instance")["matchesProviderReminderInstanceState"];
-let realRsvpVersion: typeof import("../../../../../packages/db/src/queries/provider-rsvp")["providerRsvpBaselineVersion"];
-dbExports.matchesProviderReminderInstanceState = (...args: Parameters<typeof realInstanceMatch>) => realInstanceMatch(...args);
-dbExports.providerRsvpBaselineVersion = (...args: Parameters<typeof realRsvpVersion>) => realRsvpVersion(...args);
-const flags: Record<string, boolean> = { providerOrganizerEditsEnabled: true, caldavOrganizerEditsEnabled: true, providerReminderEditsEnabled: true, eventTimeEditsEnabled: true, caldavAlarmEditsEnabled: true, providerRsvpEditsEnabled: true };
+const { matchesProviderReminderInstanceState, providerRsvpBaselineVersion } = realDb;
+Object.assign(dbExports, { matchesProviderReminderInstanceState, providerRsvpBaselineVersion });
 mock.module(new URL("../../../../../packages/db/src/index.ts", import.meta.url), { namedExports: dbExports });
-mock.module(new URL("../../../../../packages/config/src/index.ts", import.meta.url), { namedExports: { config: { api: flags }, logger: { info() {}, warn() {}, error() {}, debug() {} } } });
 mock.module(new URL("../../../../../packages/auth/src/index.ts", import.meta.url), { namedExports: { auth: {} } });
-// Node's module-mock ESM mode does not discover rrule's CommonJS names. Use
-// the installed library's actual exports, without substituting its algorithms.
-mock.module("rrule", { namedExports: createRequire(import.meta.url)("rrule") });
-realInstanceMatch = (await import("../../../../../packages/db/src/queries/provider-reminder-instance")).matchesProviderReminderInstanceState;
-realRsvpVersion = (await import("../../../../../packages/db/src/queries/provider-rsvp")).providerRsvpBaselineVersion;
-const { decodeEventOutboxOperation: realDecode } = await import("../../../../../packages/db/src/queries/outbox-operation");
 const { ProviderEventWriteError } = await import("../event_write");
 // The application registers the Google adapter before event delivery. Retain
 // that entry order for its existing reminder/adapter circular module graph.

@@ -77,7 +77,7 @@ async function main() {
     ] as const) {
       const fixture = await graphRsvpSeriesFixture(),
         actor = "graph-series-rsvp-" + randomUUID();
-      await db.insert(user).values({ id: actor, name: "Fixture", email: actor + "@example.test", isExternal: true });
+      await db.insert(user).values({ id: actor, name: "Fixture", email: actor + "@federated.invalid", isExternal: true });
       try {
         config.api.providerRsvpEditsEnabled = true;
         await db

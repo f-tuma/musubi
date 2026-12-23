@@ -12,7 +12,7 @@ import {
 	rotateMemberToken,
 	upsertMusubiAccount,
 } from "@musubi/db";
-import { BadRequestError, CLIENT_VERSION_HEADER, isCompatibleVersion, MIN_PEER_VERSION, PRODUCT_VERSION, UnauthorizedError } from "@musubi/types";
+import { BadRequestError, CLIENT_VERSION_HEADER, isCompatibleVersion, isInviteToken, MIN_PEER_VERSION, PRODUCT_VERSION, UnauthorizedError } from "@musubi/types";
 import { decryptSecret, encryptSecret } from "../sync/crypto";
 import {
 	bearerMemberToken,
@@ -80,8 +80,7 @@ export async function handlerFederationAccept(req: Request, res: Response) {
 	} else {
 		// The submitted profile is display-only on first contact. Never look up an
 		// existing shadow by these unverified claims.
-		// Check the invite first: a shadow row holds its email for good, so a junk
-		// token must not mint one (it would lock that address out of this server).
+		// Check the invite first, so a junk token cannot mint a shadow row.
 		await getCalendarIDFromToken(token);
 		shadow = await createExternalUser({ name, email, image, homeServer });
 	}
@@ -181,7 +180,7 @@ async function safeRemoteOrigin(value: unknown): Promise<string> {
 export async function handlerFederationPreview(req: Request, res: Response) {
 	const origin = await safeRemoteOrigin(req.query.server);
 	const token = String(req.query.token ?? "");
-	if (!/^[0-9a-f-]{16,64}$/i.test(token)) {
+	if (!isInviteToken(token)) {
 		throw new BadRequestError("token must be a valid invite token...");
 	}
 
@@ -330,7 +329,7 @@ export async function handlerDeleteMusubiAccount(req: Request, res: Response) {
 export function handlerInvitePage(origin: string) {
 	return (req: Request, res: Response) => {
 		const token = String(req.params.token ?? "");
-		if (!/^[0-9a-f-]{16,64}$/i.test(token)) {
+		if (!isInviteToken(token)) {
 			res.status(400).send("Invalid invite.");
 			return;
 		}

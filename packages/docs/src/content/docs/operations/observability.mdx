@@ -112,6 +112,7 @@ The API computes current-state gauges from PostgreSQL and caches the snapshot fo
 | Metric | Meaning |
 |---|---|
 | `musubi_users_total` | Non-federated local users |
+| `musubi_accounts_awaiting_conversion` | Accounts locked until an upgrade step is finished; `MusubiAccountConversionsWaiting` fires after 15 minutes above zero |
 | `musubi_events_total` | Live events |
 | `musubi_calendars_total` | Calendars |
 | `musubi_active_users` | Users with a valid session |
@@ -191,7 +192,7 @@ Prometheus alert rules below; they do not replace them.
 
 | Path | Purpose |
 |---|---|
-| `ops/prometheus/musubi-alerts.yml` | Target-down, 5xx, and provider-sync alerts |
+| `ops/prometheus/musubi-alerts.yml` | Target-down, 5xx, provider-sync and waiting-account alerts |
 | `ops/grafana/musubi-usage-dashboard.json` | Users, calendars, events, sessions, accounts, sync and SSE |
 | `ops/grafana/musubi-api-dashboard.json` | Throughput, failures, latency and process health |
 | `ops/grafana/musubi-logs-metrics-dashboard.json` | Combined Prometheus and Loki investigation |
