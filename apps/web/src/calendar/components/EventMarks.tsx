@@ -1,7 +1,7 @@
 import { TaskStatusIcon } from "./TaskStatusIcon";
 import { isCalendarTask } from "@musubi/calendar";
 import type { Event } from "@musubi/types";
-import { Lock, Repeat, Users } from "lucide-react";
+import { CloudUpload, Lock, Repeat, Users } from "lucide-react";
 
 /** Inline after a title, in the ink of whatever it sits on. */
 const MARKS = "ml-1 inline-flex items-center gap-0.5 align-middle opacity-85";
@@ -41,19 +41,26 @@ export function EventMarks({
 }
 
 /**
- * A write for this event is on its way: a line above the block's lower edge,
- * with the calendar's colour on every side so that it shows on any canvas.
+ * A write for this event waits for the server: the cloud the phone shows, before
+ * the title so that a long title cannot push it out.
  *
- * Only the line pulses. The title and the time keep the full contrast of their
- * ink on the calendar's colour, so a waiting event reads like any other. The
- * button carries `aria-busy`, so this is hidden from assistive technology.
+ * It is a still stroke in the ink of the title. So it has the contrast of the
+ * title, survives forced colours, and cannot be read as a completed task at any
+ * height. The button says the same in words with `savingLabel`.
  */
-export function EventSavingLine() {
+export function EventSavingMark({ size = 11 }: { size?: number }) {
   return (
-    <span
+    <CloudUpload
       aria-hidden="true"
-      className="pointer-events-none absolute inset-x-1 bottom-0.5 h-0.5 animate-pulse rounded-full bg-current motion-reduce:animate-none"
+      className="mr-0.5 inline flex-none align-middle"
       data-event-saving=""
+      size={size}
+      strokeWidth={2}
     />
   );
+}
+
+/** The end of the accessible name of an event's button while it waits. */
+export function savingLabel(pending: boolean) {
+  return pending ? ", waiting for the server" : "";
 }

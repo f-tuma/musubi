@@ -9,7 +9,7 @@ import {
   EventDetailsPopover,
   type EventActionHandlers,
 } from "./EventDetailsPopover";
-import { EventMarks, EventSavingLine } from "./EventMarks";
+import { EventMarks, EventSavingMark, savingLabel } from "./EventMarks";
 import { cn } from "~/lib/utils";
 
 type ChipShape = { allDay: boolean; continuesAfter?: boolean; continuesBefore?: boolean; labelVisible?: boolean };
@@ -95,7 +95,7 @@ export function EventPopover({
         type="button"
         aria-label={`${isCalendarTask(event) ? "Task, " : ""}${event.title}, ${getEventDateLabel(
           event,
-        )}, ${getEventRangeLabel(event, timeFormat)}, ${calendar?.name ?? "calendar"}`}
+        )}, ${getEventRangeLabel(event, timeFormat)}, ${calendar?.name ?? "calendar"}${savingLabel(pending)}`}
         aria-busy={pending || undefined}
         data-ghost={ghost ? "" : undefined}
         data-draggable={onBeginDrag ? "" : undefined}
@@ -121,6 +121,7 @@ export function EventPopover({
           </span>
         ) : null}
         <span className={cn("min-w-0 flex-1 truncate text-10 group-data-[task-completed]/chip:line-through in-data-[event-list=overflow]:text-13", showLabel && continuesAfter && "overflow-visible text-clip whitespace-nowrap")} aria-hidden="true" data-event-title="">
+          {pending && showLabel ? <EventSavingMark /> : null}
           {showLabel ? event.title : ""}
         </span>
         {showLabel && (isCalendarTask(event) || event.recurrence || event.hasAttendees) ? (
@@ -128,7 +129,6 @@ export function EventPopover({
             <EventMarks event={event} />
           </span>
         ) : null}
-        {pending ? <EventSavingLine /> : null}
       </button>
     </EventDetailsPopover>
   );

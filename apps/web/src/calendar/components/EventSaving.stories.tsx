@@ -3,20 +3,30 @@ import { MUSUBI_CALENDAR_COLORS, type Calendar, type Event } from "@musubi/types
 import { expect, fn } from "storybook/test";
 import { DESKTOP_MODES } from "../../../.storybook/modes";
 import { fixtureCalendars, fixtureEvents } from "../fixtures";
-import { createTimeGeometry } from "../time-geometry";
+import { createTimeGeometry, type Density } from "../time-geometry";
+import { AgendaView } from "./AgendaView";
 import { MonthCalendar } from "./MonthCalendar";
+import { MultiWeekCalendar } from "./MultiWeekCalendar";
 import { TimeGridView } from "./TimeGridView";
 
-/** One calendar per colour a person can pick, and one waiting event in each. */
+/** One calendar per colour a person can pick, and in each a waiting event of two hours, of 15 minutes and of a whole day. */
 const calendars: Calendar[] = MUSUBI_CALENDAR_COLORS.map(({ hex }, index) => ({
   ...fixtureCalendars[0]!, color: hex, id: `calendar-${index}`, name: `Calendar ${index + 1}`,
 }));
-const events: Event[] = calendars.map((calendar, index) => ({
-  ...fixtureEvents[0]!,
-  calendars: [calendar.id], color: calendar.color, id: `event-${index}`, originCalendarID: calendar.id,
-  title: `Saving ${index + 1}`, isAllDay: false, recurrence: null,
-  start: new Date(2026, 6, 13 + index, 9), end: new Date(2026, 6, 13 + index, 11),
-}));
+const events: Event[] = calendars.flatMap((calendar, index) => {
+  const at = (hour: number, minute = 0) => new Date(2026, 6, 13 + index, hour, minute);
+  const event = {
+    ...fixtureEvents[0]!,
+    calendars: [calendar.id], color: calendar.color, originCalendarID: calendar.id, isAllDay: false, recurrence: null,
+  };
+  return [
+    { ...event, id: `long-${index}`, title: `Saving ${index + 1}`, start: at(9), end: at(11) },
+    { ...event, id: `short-${index}`, title: `Short ${index + 1}`, start: at(8), end: at(8, 15) },
+    // The lowest block there is: the end of the day leaves it no room to grow.
+    { ...event, id: `last-${index}`, title: `Last ${index + 1}`, start: at(23, 45), end: at(24) },
+    { ...event, id: `day-${index}`, title: `Whole day ${index + 1}`, isAllDay: true, start: new Date(Date.UTC(2026, 6, 13 + index)), end: new Date(Date.UTC(2026, 6, 13 + index)) },
+  ];
+});
 const shared = {
   anchor: new Date(2026, 6, 13), busyEventIds: new Set(events.map(({ id }) => id)), calendars, events,
   getEventMaster: (event: Event) => event, onForkEvent: fn(), onLinkEvent: fn(), onNotice: fn(),
@@ -27,13 +37,14 @@ const shared = {
 const meta = {
   title: "Calendar/Event being saved",
   parameters: { layout: "fullscreen", chromatic: { modes: DESKTOP_MODES } },
-  // The accessibility check of every story measures the contrast of the titles;
-  // it must not depend on the moment of the pulse it falls into.
+  // Every view says that an event waits, in pixels and in the name of its button,
+  // and the titles keep the full contrast that the accessibility check measures.
   play: async ({ canvasElement }) => {
     const waiting = canvasElement.querySelectorAll('button[aria-busy="true"]');
     await expect(waiting.length).toBeGreaterThan(0);
     for (const button of waiting) {
       await expect(button.querySelector("[data-event-saving]")).not.toBeNull();
+      await expect(button).toHaveAccessibleName(/, waiting for the server$/);
       for (let node: Element | null = button.querySelector("[data-event-title]"); node; node = node === button ? null : node.parentElement) {
         await expect(getComputedStyle(node).opacity).toBe("1");
         await expect(getComputedStyle(node).animationName).toBe("none");
@@ -44,11 +55,23 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Week: Story = {
-  render: () => <div className="h-dvh overflow-auto"><TimeGridView {...shared} geometry={createTimeGeometry()} view="week" /></div>,
-};
+const week = (density: Density) => (
+  <div className="h-dvh overflow-auto"><TimeGridView {...shared} geometry={createTimeGeometry(density)} view="week" /></div>
+);
+const days = Array.from({ length: 28 }, (_, index) => new Date(2026, 6, 13 + index));
+const weeks = [0, 7, 14, 21].map((start) => days.slice(start, start + 7));
+
+export const Week: Story = { render: () => week("comfortable") };
 export const WeekDark: Story = { ...Week, globals: { theme: "dark" } };
+export const WeekCompact: Story = { render: () => week("compact") };
 export const Month: Story = {
   render: () => <div className="h-dvh"><MonthCalendar {...shared} onMonthChange={fn()} /></div>,
 };
 export const MonthDark: Story = { ...Month, globals: { theme: "dark" } };
+export const MultiWeek: Story = {
+  render: () => <div className="h-dvh"><MultiWeekCalendar {...shared} weeks={weeks} /></div>,
+};
+export const Agenda: Story = {
+  render: () => <div className="h-dvh overflow-auto"><AgendaView {...shared} /></div>,
+};
+export const AgendaDark: Story = { ...Agenda, globals: { theme: "dark" } };

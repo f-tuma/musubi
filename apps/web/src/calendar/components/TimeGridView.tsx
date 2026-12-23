@@ -37,7 +37,7 @@ import {
 	type TimeGeometry,
 } from "../time-geometry";
 import { canEditEvent, eventHomeCalendarId } from "../event-permissions";
-import { EventMarks, EventSavingLine } from "./EventMarks";
+import { EventMarks, EventSavingMark, savingLabel } from "./EventMarks";
 import {
 	nextAxisDragTimes,
 	type DragMode,
@@ -366,7 +366,7 @@ const TimelineEvent = memo(function TimelineEvent({
 				type="button"
 				aria-label={`${isCalendarTask(event) ? "Task, " : ""}${event.title}, ${getEventDateLabel(
 					event,
-				 )}, ${getEventRangeLabel(event, timeFormat)}, ${axisTimeLabel(axis, dayIndex, daySegment.startMin, timeFormat)}, ${calendar?.name ?? "calendar"}`}
+				 )}, ${getEventRangeLabel(event, timeFormat)}, ${axisTimeLabel(axis, dayIndex, daySegment.startMin, timeFormat)}, ${calendar?.name ?? "calendar"}${savingLabel(pending)}`}
 				aria-busy={pending || undefined}
 				data-dragging={dragTimes ? "" : undefined}
 				data-ghost={ghost ? "" : undefined}
@@ -426,6 +426,7 @@ const TimelineEvent = memo(function TimelineEvent({
 						: getEventRangeLabel(event, timeFormat).replace(" – ", "–")}
 				</span>
 				<span className="truncate text-11 leading-tight block-wrap:line-clamp-2 block-wrap:whitespace-normal" data-event-title="">
+					{pending ? <EventSavingMark /> : null}
           {isCalendarTask(event) ? <EventMarks event={event} /> : null}
 					{isCalendarTask(event) && event.calendarTask.status === "completed" ? <s>{event.title}</s> : event.title}
           {!isCalendarTask(event) ? <EventMarks event={event} readOnly={!editable} /> : null}
@@ -459,7 +460,6 @@ const TimelineEvent = memo(function TimelineEvent({
 						/>
 					</>
 				) : null}
-				{pending ? <EventSavingLine /> : null}
 			</span>
 			))}
 			</button>
@@ -874,6 +874,7 @@ export function TimeGridView({
 								eventHomeCalendarId(span.event) ?? "",
 							);
 							const eventColor = calendar?.color ?? span.event.color;
+							const pending = isWaiting(busyEventIds, span.event);
 							return (
 								<EventDetailsPopover
 									anchorInsideTrigger={dayMode}
@@ -892,7 +893,8 @@ export function TimeGridView({
 										type="button"
 										aria-label={`${isCalendarTask(span.event) ? "Task deadline" : "All-day event"}, ${span.event.title}, ${getEventDateLabel(
 											span.event,
-										)}, ${calendar?.name ?? "calendar"}`}
+										)}, ${calendar?.name ?? "calendar"}${savingLabel(pending)}`}
+										aria-busy={pending || undefined}
 										data-all-day-event={span.event.id}
 										style={
 											{
@@ -906,6 +908,7 @@ export function TimeGridView({
 											} as CSSProperties
 										}
 									>
+										{pending ? <EventSavingMark /> : null}
 										{isCalendarTask(span.event) && span.event.calendarTask.status === "completed" ? <s>{span.event.title}</s> : span.event.title}<EventMarks event={span.event} />
 									</button>
 								</EventDetailsPopover>
@@ -942,6 +945,7 @@ export function TimeGridView({
 												calendars={calendars}
 												event={span.event}
 												key={span.id}
+												pending={isWaiting(busyEventIds, span.event)}
 												showLabel
 												timeFormat={timeFormat}
 												weekStartsOn={weekStartsOn}
