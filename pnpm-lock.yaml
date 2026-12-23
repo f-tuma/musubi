@@ -468,6 +468,9 @@ importers:
       '@musubi/design-system':
         specifier: workspace:*
         version: link:../../packages/design-system
+      '@musubi/optimistic':
+        specifier: workspace:*
+        version: link:../../packages/optimistic
       '@musubi/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -728,6 +731,12 @@ importers:
       '@types/nodemailer':
         specifier: ^8.0.1
         version: 8.0.1
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.12
+
+  packages/optimistic:
+    devDependencies:
       tsx:
         specifier: ^4.23.12
         version: 4.23.12

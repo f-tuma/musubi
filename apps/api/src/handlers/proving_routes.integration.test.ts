@@ -103,8 +103,23 @@ async function main() {
 
     // Nothing shows who connected the account or chose the password. The provider
     // vouches for the person who signs in now, so only their account stays.
-    const byToken = (provider: Provider, token: string) => ok(post("/sign-in/social", { provider, idToken: { token } }));
-    const byRedirect = async (provider: Provider, token: string) => assert.equal(await server.roundTrip("/sign-in/social", provider, token), CALLBACK);
+    // Both answer with what the app is told to have ended.
+    const byToken = async (provider: Provider, token: string) => {
+      const response = await post("/sign-in/social", { provider, idToken: { token } });
+      const { user, signInsEnded } = await response.json() as { user?: { id: string }; signInsEnded?: string };
+      assert.ok(response.status === 200 && user, `status ${response.status}`);
+      return signInsEnded;
+    };
+    const byRedirect = async (provider: Provider, token: string) => {
+      const { state, cookies } = await server.start("/sign-in/social", provider);
+      assert.equal(await server.comeBack(provider, token, { state, cookies }), CALLBACK, "the address says nothing");
+      const value = cookies.get("signInsEnded");
+      if (!value) return undefined;
+      const [ended, owner] = value.split(".");
+      const signedIn = await server.send("/api/auth/get-session", { cookies });
+      assert.equal(owner, (await signedIn.json() as { user: { id: string } }).user.id);
+      return ended;
+    };
     for (const [way, signIn] of Object.entries({ "/sign-in/social": byToken, "/callback/:id": byRedirect })) {
       for (const provider of ["google", "microsoft", "apple"] as const) {
         await check(`${way}: ${provider} proves the address, and only the account signed in with and its new session stay`, async () => {
@@ -118,7 +133,7 @@ async function main() {
           await db.insert(t.calendarInvites).values({ calendarID: calendar.id, createdBy: person.id, expiresAt: new Date(Date.now() + 60_000) });
           const kept = (await server.accountsOf(person.id)).find((row) => row.accountId === subject)!;
           seen.begin(other);
-          await signIn(provider, idToken(provider, { email: person.email, email_verified: true }, subject));
+          assert.equal(await signIn(provider, idToken(provider, { email: person.email, email_verified: true }, subject)), "password");
           assert.equal(await isVerified(person.id), true);
           const rows = await server.accountsOf(person.id);
           assert.deepEqual(rows.filter((row) => row.providerId !== "credential").map(({ id, accountId }) => [id, accountId]), [[kept.id, subject]]);
@@ -137,11 +152,25 @@ async function main() {
         await link(person.id, "google", subject);
         await link(person.id, "microsoft", randomUUID());
         await server.newSession(person.id);
-        await signIn("google", idToken("google", { email: person.email, email_verified: true }, subject));
+        assert.equal(await signIn("google", idToken("google", { email: person.email, email_verified: true }, subject)), undefined);
         assert.deepEqual((await linked(person.id)).sort(), ["credential", "google", "microsoft"]);
         assert.equal((await server.accountsOf(person.id)).find((row) => row.providerId === "credential")?.password, "not-a-hash");
         assert.equal(await server.sessions(person.id), 2);
       });
+      for (const [before, told] of [["a session", "other"], ["another account", "other"], ["an expired session", undefined], ["nothing", undefined]] as const) {
+        await check(`${way}: without a password and with ${before} from before, the app is told ${told ?? "nothing"}`, async () => {
+          const person = await makeUser(false);
+          const subject = randomUUID();
+          await link(person.id, "google", subject);
+          if (before === "another account") await link(person.id, "microsoft", randomUUID());
+          if (before.endsWith("session")) await server.newSession(person.id);
+          if (before === "an expired session") await db.update(t.session).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(t.session.userId, person.id));
+          const token = () => idToken("google", { email: person.email, email_verified: true }, subject);
+          assert.equal(await signIn("google", token()), told);
+          assert.equal(await isVerified(person.id), true);
+          assert.equal(await signIn("google", token()), undefined, "told once");
+        });
+      }
     }
 
     await check(`${SWITCHED_OFF} is switched off`, async () => {

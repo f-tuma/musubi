@@ -13,7 +13,7 @@ it("saves UTC from a synthetic final occurrence without restarting COUNT", async
   const last = expandRecurringEvents([master], new Date("2026-10-24T00:00:00Z"), new Date("2026-10-24T23:59:59Z"), { consumerTimeZone: "UTC" })[0]!;
   expect(last.id).toBe(master.id + "_" + Date.parse("2026-10-24T00:30:00Z"));
   const apply = vi.fn().mockResolvedValue(undefined), user = userEvent.setup();
-  render(<EventDetailsPopover calendar={calendar} calendars={[calendar]} event={last} getEventMaster={() => master} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={vi.fn()} onRemoveEvent={vi.fn()} onRestoreEvent={vi.fn()} onSetAttendance={vi.fn()} onApplyEventScope={apply} timeFormat="24h" weekStartsOn="monday"><button>Open occurrence</button></EventDetailsPopover>);
+  render(<EventDetailsPopover calendar={calendar} calendars={[calendar]} event={last} getEventMaster={() => master} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={vi.fn()} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} onApplyEventScope={apply} timeFormat="24h" weekStartsOn="monday"><button>Open occurrence</button></EventDetailsPopover>);
   await user.click(screen.getByRole("button", { name: "Open occurrence" }));
   await user.click(screen.getByRole("button", { name: /^Edit$/ }));
   // Panel exposes the time-zone field directly.

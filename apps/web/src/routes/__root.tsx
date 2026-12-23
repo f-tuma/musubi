@@ -13,6 +13,7 @@ import {
 import { type ReactNode, useSyncExternalStore } from "react";
 import { AppErrorBoundary } from "~/components/AppErrorBoundary";
 import { NotFound } from "~/components/NotFound";
+import { SignInsEndedDialog } from "~/components/sign-ins-ended-dialog";
 import { useFocusMode } from "~/design/focus-mode";
 import "~/design/app.css";
 import {
@@ -70,6 +71,7 @@ function RootComponent() {
   return (
     <RootDocument>
       <Outlet />
+      <SignInsEndedDialog />
     </RootDocument>
   );
 }

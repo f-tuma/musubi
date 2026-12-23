@@ -2,7 +2,8 @@ import { CalendarTimeError } from "./calendar-time-error";
 import { expandRecurringEvents } from "@musubi/calendar";
 import type { Event } from "@musubi/types";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
+import { useEventStore } from "./use-change-store";
 import { useFederatedWorkspace } from "./federated-workspace";
 import { parseDateKey } from "./calendar-math";
 import { viewDefinition, type CalendarViewId } from "./view-registry";
@@ -95,15 +96,6 @@ export function useWorkspaceQueries(
       start: range.start,
       userId,
     }),
-    select: (response) => {
-      const activeEvents = response.events.filter((event) => !event.isCanceled);
-
-      return {
-        ...response,
-        baseEvents: activeEvents,
-        events: expandForView(response.events, range, view, consumerTimeZone),
-      };
-    },
   });
   // Calendars on other Musubi servers. Kept as its own query so an unreachable
   // server degrades to a status row instead of failing the whole workspace.
@@ -113,22 +105,24 @@ export function useWorkspaceQueries(
     () => [...(calendars.data ?? []), ...(federated.data?.calendars ?? [])],
     [calendars.data, federated.data],
   );
+  // Unconfirmed changes are laid over the answer here, on every read. The cache
+  // itself, and so the copy on disk, only holds what the server sent.
+  const { snapshot, store } = useEventStore(userId);
+  const overlayEvents = useCallback(
+    (list: Event[]) => (store ? store.overlay(list, snapshot) : list),
+    [store, snapshot],
+  );
   const merged = useMemo(() => {
-    const home = events.data;
-    const remote = federated.data?.events ?? [];
-    if (!home || remote.length === 0) return { data: home, error: undefined };
+    if (!events.data) return { data: undefined, error: undefined };
     try {
+      const home = overlayEvents(events.data.events);
+      const remote = federated.data?.events ?? [];
       return {
         data: {
-          ...home,
-          baseEvents: [
-            ...home.baseEvents,
-            ...remote.filter((event) => !event.isCanceled),
-          ],
-          events: [
-            ...home.events,
-            ...expandForView(remote, range, view, consumerTimeZone),
-          ],
+          ...events.data,
+          baseEvents: [...home, ...remote].filter((event) => !event.isCanceled),
+          events: [home, remote].flatMap((source) =>
+            expandForView(source, range, view, consumerTimeZone)),
         },
         error: undefined,
       };
@@ -141,7 +135,7 @@ export function useWorkspaceQueries(
             : new CalendarTimeError("calendar", cause),
       };
     }
-  }, [events.data, federated.data, range, view, consumerTimeZone]);
+  }, [events.data, federated.data, overlayEvents, range, view, consumerTimeZone]);
 
   return {
     calendars,
@@ -150,6 +144,7 @@ export function useWorkspaceQueries(
     mergedCalendars,
     mergedEvents: merged.data,
     expansionError: merged.error,
+    overlayEvents,
     pages,
     range,
     settings,

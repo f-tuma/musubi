@@ -46,7 +46,7 @@ export const calendarEvents = pgTable("calendar_events", {
 
 Three consequences you must internalise before touching anything:
 
-1. **The home calendar governs editing.** `events.originCalendarID` is the one calendar whose editors/owners may edit the event. You can *see* an event through any calendar it's linked into; you can only *edit* it through its home. Server gate: `assertCanEditEvent` (`apps/api/src/permissions.ts`).
+1. **The home calendar governs editing.** `events.originCalendarID` is the one calendar whose editors/owners may edit the event. You can *see* an event through any calendar it's linked into; you can only *edit* it through its home. Server gate: `assertEventContentAccess` (`apps/api/src/event_permissions.ts`).
 2. **Link vs Fork.** *Link* = the same row gains another junction entry (one truth, more places). *Fork* = a new independent copy with a new owner and home. [Details](/docs/architecture/api/#link-vs-fork).
 3. **Roles live on membership.** `calendar_members` holds `(user, calendar, role)`; the permission matrix is one shared function both apps call:
 

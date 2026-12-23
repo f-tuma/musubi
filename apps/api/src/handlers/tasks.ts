@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { logger } from "@musubi/config";
 import {
@@ -8,7 +8,7 @@ import {
 } from "@musubi/types";
 import {
   createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getExternalLinkForCalendar, getTaskDeliveryStatus,
-  getTaskMutationOutboxIDs, getTaskSnapshot, getUserTask, getUserTasks, linkTask, rejectTaskFork, removeTask,
+  getTaskMutationOutboxIDs, getTaskMutationReceipt, getTaskSnapshot, getUserTask, getUserTasks, linkTask, rejectTaskFork, removeTask,
   taskOutboxSnapshot, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
 } from "@musubi/db";
 import { assertCan } from "../permissions";
@@ -78,8 +78,12 @@ async function assertTaskCapableCalendar(calendarID: string) {
   const link = await getExternalLinkForCalendar(calendarID);
   if (link && (!link.supportsTasks || link.disabled)) throw new BadRequestError("This calendar does not support task writes.");
 }
-function changed(res: Response) {
-  return res.status(409).json({ error: "The task or its source access changed. Refresh before saving; your changes have not been saved.", code: "task-source-changed", localCommitted: false });
+/** Nothing was saved because the task is no longer what the request expected.
+ * `current` is the task as this person may see it now, null when they may not. */
+async function changed(req: Request, res: Response, taskID: string) {
+  const current = await getUserTask(req.user!.id, taskID);
+  return res.status(409).json({ error: "The task or its source access changed. Refresh before saving; your changes have not been saved.", code: "task-source-changed", localCommitted: false,
+    current: current ? taskResponse(current) : null });
 }
 /** No text or private memberships in the frame. Current authorized reads
  * determine what a recipient may see, including after unlink/deletion. */
@@ -100,6 +104,49 @@ async function mutationResponse(req: Request, task: Pick<TaskSnapshot, "id">) {
   try { return { ...response, delivery: await getTaskDeliveryStatus(req.user!.id, task.id) }; }
   catch { return response; }
 }
+type TaskWriteIdentity = ReturnType<typeof taskIdentity> & { fingerprint?: string };
+type TaskWrite = {
+  operation: "create" | "update" | "delete"; taskID: string;
+  /** The validated body as it was sent, before the server fills in anything. */
+  request: unknown;
+};
+/** Answers a repeat from what its first request saved. Only that person's own
+ * receipt is read, and the task is shown as they may see it now. False when
+ * nothing was saved under this identity yet. */
+async function sendTaskReplay(req: Request, res: Response, { actorID, mutationID, fingerprint }: TaskWriteIdentity, { operation }: TaskWrite) {
+  const saved = await getTaskMutationReceipt(actorID, mutationID);
+  if (!saved) return false;
+  // Another change under this key, or one saved before repeats were answered.
+  if (saved.fingerprint !== fingerprint) throw new DuplicateTaskMutationError();
+  const { taskID: id, revision } = saved;
+  const response = await mutationResponse(req, { id });
+  if (operation === "delete") res.json({ ...response, id, revision, removed: saved.operation === "delete" });
+  else res.status(operation === "create" ? 201 : 200).json(response);
+  return true;
+}
+/** Runs one task write at most once per identity the client gave it. The receipt
+ * is looked up first, because a repeat no longer matches the revision it expects,
+ * and again when the write saved nothing: the same request may have committed
+ * meanwhile. `write` returns null when the task is not what the request expected. */
+async function runTaskWrite(req: Request, res: Response, target: TaskWrite,
+  write: (identity: TaskWriteIdentity) => Promise<TaskSnapshot | null>, answer: (task: TaskSnapshot) => Promise<unknown>) {
+  const { operation, taskID, request } = target;
+  // A client names a change by its key, or a new task by its own ID.
+  const named = operation === "create" || req.get("Idempotency-Key") !== undefined;
+  const identity: TaskWriteIdentity = { ...taskIdentity(req, operation === "create" ? taskID : undefined), ...(named ? {
+    fingerprint: createHash("sha256").update(JSON.stringify({ operation, taskID: taskID.toLowerCase(), request })).digest("hex"),
+  } : {}) };
+  if (named && await sendTaskReplay(req, res, identity, target)) return;
+  let task: TaskSnapshot | null;
+  try { task = await write(identity); }
+  catch (error) {
+    if (named && await sendTaskReplay(req, res, identity, target)) return;
+    throw error;
+  }
+  if (task) return void await answer(task);
+  if (named && await sendTaskReplay(req, res, identity, target)) return;
+  await changed(req, res, taskID);
+}
 export async function handlerGetTasks(req: Request, res: Response) {
   res.json({ tasks: (await getUserTasks(req.user!.id)).map(taskResponse) });
 }
@@ -109,37 +156,44 @@ export async function handlerGetTask(req: Request, res: Response) {
   res.json(taskResponse(task));
 }
 export async function handlerCreateTask(req: Request, res: Response) {
-  const input = parseTaskCreateBody(req.body), identity = taskIdentity(req, input.id);
-  await assertCan(identity.actorID, input.calendarID, "editTasks");
-  await assertTaskCapableCalendar(input.calendarID);
-  const preparedDestinations = await prepareTaskWrites(TaskSchema.parse({ ...input, creatorID: identity.actorID,
-    originCalendarID: input.calendarID, calendarIDs: [input.calendarID], revision: 1 }), [{ calendarID: input.calendarID, action: "create" }]);
-  const task = await createTask({ ...toMutation(input), id: input.id, creatorID: identity.actorID }, { ...identity, preparedDestinations });
-  afterTaskCommit(identity, task, "task_created");
-  res.status(201).json(await mutationResponse(req, task));
+  const input = parseTaskCreateBody(req.body);
+  await runTaskWrite(req, res, { operation: "create", taskID: input.id, request: TaskCreateSchema.parse(req.body) }, async identity => {
+    await assertCan(identity.actorID, input.calendarID, "editTasks");
+    await assertTaskCapableCalendar(input.calendarID);
+    const preparedDestinations = await prepareTaskWrites(TaskSchema.parse({ ...input, creatorID: identity.actorID,
+      originCalendarID: input.calendarID, calendarIDs: [input.calendarID], revision: 1 }), [{ calendarID: input.calendarID, action: "create" }]);
+    const task = await createTask({ ...toMutation(input), id: input.id, creatorID: identity.actorID }, { ...identity, preparedDestinations });
+    afterTaskCommit(identity, task, "task_created");
+    return task;
+  }, async task => res.status(201).json(await mutationResponse(req, task)));
+}
+/** A PUT carries the whole draft, a PATCH only what changed; both end as a patch. */
+function parseTaskUpdate(req: Request) {
+  if (req.method !== "PUT") {
+    const request = parseTaskPatchBody(req.body);
+    return { homeID: undefined, sent: request, ...request };
+  }
+  const input = parseTaskUpdateBody(req.body);
+  const { calendarID: homeID, ...content } = toMutation(input);
+  return { homeID, sent: TaskUpdateSchema.parse(req.body), ...parseTaskPatchBody({ patch: content, expectedRevision: input.expectedRevision,
+    expectedProviderReadRetiredGeneration: input.expectedProviderReadRetiredGeneration }) };
 }
 export async function handlerUpdateTask(req: Request, res: Response) {
   const taskID = requireUUID(req.params.taskId, "taskId");
-  const { visible, snapshot } = await visibleSnapshot(req, taskID);
-  if (!visible.canEdit) throw new ForbiddenError("Only the task home permits changing shared content.");
-  let request;
-  if (req.method === "PUT") {
-    const input = parseTaskUpdateBody(req.body);
-    if (input.calendarID !== snapshot.originCalendarID) throw new BadRequestError("Use task link or fork to change calendar membership.");
-    const { calendarID: _calendarID, ...content } = toMutation(input);
-    request = parseTaskPatchBody({ patch: content, expectedRevision: input.expectedRevision,
-      expectedProviderReadRetiredGeneration: input.expectedProviderReadRetiredGeneration });
-  } else request = parseTaskPatchBody(req.body);
-  if (snapshot.revision !== request.expectedRevision) return changed(res);
-  const patch = normalizeTaskPatch(taskOutboxSnapshot(snapshot, snapshot.calendars), request.patch);
-  const next = taskOutboxSnapshot({ ...snapshot, ...patch, revision: snapshot.revision + 1, sequence: snapshot.sequence + 1 }, snapshot.calendars);
-  const identity = taskIdentity(req);
-  const preparedDestinations = await prepareTaskWrites(next, snapshot.calendars.map(calendarID => ({ calendarID, action: "update" })));
-  const task = await updateTask(taskID, patch, { ...identity, expectedRevision: request.expectedRevision,
-    expectedProviderReadRetiredGeneration: request.expectedProviderReadRetiredGeneration, preparedDestinations });
-  if (!task) return changed(res);
-  afterTaskCommit(identity, task, "task_updated");
-  res.json(await mutationResponse(req, task));
+  const { homeID, sent, ...request } = parseTaskUpdate(req);
+  await runTaskWrite(req, res, { operation: "update", taskID, request: sent }, async identity => {
+    const { visible, snapshot } = await visibleSnapshot(req, taskID);
+    if (!visible.canEdit) throw new ForbiddenError("Only the task home permits changing shared content.");
+    if (homeID !== undefined && homeID !== snapshot.originCalendarID) throw new BadRequestError("Use task link or fork to change calendar membership.");
+    if (snapshot.revision !== request.expectedRevision) return null;
+    const patch = normalizeTaskPatch(taskOutboxSnapshot(snapshot, snapshot.calendars), request.patch);
+    const next = taskOutboxSnapshot({ ...snapshot, ...patch, revision: snapshot.revision + 1, sequence: snapshot.sequence + 1 }, snapshot.calendars);
+    const preparedDestinations = await prepareTaskWrites(next, snapshot.calendars.map(calendarID => ({ calendarID, action: "update" })));
+    const task = await updateTask(taskID, patch, { ...identity, expectedRevision: request.expectedRevision,
+      expectedProviderReadRetiredGeneration: request.expectedProviderReadRetiredGeneration, preparedDestinations });
+    if (task) afterTaskCommit(identity, task, "task_updated");
+    return task;
+  }, async task => res.json(await mutationResponse(req, task)));
 }
 async function shareTask(req: Request, res: Response, fork: boolean) {
   const parsed = TaskLinkRequestSchema.safeParse(req.body);
@@ -175,7 +229,7 @@ async function shareTask(req: Request, res: Response, fork: boolean) {
   if (!visible.canShareContent) throw new ForbiddenError("Refresh the task home before sharing its content.");
   if (snapshot.revision !== input.expectedRevision) {
     if (fork && await rejectFork()) return;
-    return changed(res);
+    return changed(req, res, taskID);
   }
   await assertCan(identity.actorID, input.calendarID, "editTasks");
   await assertTaskCapableCalendar(input.calendarID);
@@ -204,7 +258,7 @@ async function shareTask(req: Request, res: Response, fork: boolean) {
   }
   if (!task) {
     if (fork && await rejectFork()) return;
-    return changed(res);
+    return changed(req, res, taskID);
   }
   afterTaskCommit(identity, task, fork ? "task_created" : "task_updated", fork ? [] : snapshot.calendars);
   res.status(fork ? 201 : 200).json(await mutationResponse(req, task));
@@ -214,17 +268,18 @@ export async function handlerForkTask(req: Request, res: Response) { return shar
 export async function handlerRemoveTask(req: Request, res: Response) {
   const parsed = TaskDeleteRequestSchema.safeParse(req.body);
   if (!parsed.success) throw new BadRequestError("The current expectedRevision is required.");
-  const input = parsed.data, taskID = requireUUID(req.params.taskId, "taskId"), identity = taskIdentity(req);
-  const { visible, snapshot } = await visibleSnapshot(req, taskID);
-  if (snapshot.revision !== input.expectedRevision) return changed(res);
-  if (input.unlinkCalendarID) await assertCan(identity.actorID, input.unlinkCalendarID, "editTasks");
-  else if (!visible.canDelete) throw new ForbiddenError("Only the task home permits deleting the shared task.");
-  const actions = (input.unlinkCalendarID ? [input.unlinkCalendarID] : snapshot.calendars).map(calendarID => ({ calendarID, action: "delete" as const }));
-  const preparedDestinations = await prepareTaskWrites(taskOutboxSnapshot(snapshot, snapshot.calendars), actions);
-  const options = { ...identity, expectedRevision: input.expectedRevision,
-    expectedProviderReadRetiredGeneration: input.expectedProviderReadRetiredGeneration, preparedDestinations };
-  const task = input.unlinkCalendarID ? await unlinkTask(taskID, input.unlinkCalendarID, options) : await removeTask(taskID, options);
-  if (!task) return changed(res);
-  afterTaskCommit(identity, task, task.deletedAt ? "task_removed" : "task_updated", snapshot.calendars);
-  res.json({ ...await mutationResponse(req, task), id: task.id, revision: task.revision, removed: Boolean(task.deletedAt) });
+  const input = parsed.data, taskID = requireUUID(req.params.taskId, "taskId");
+  await runTaskWrite(req, res, { operation: "delete", taskID, request: input }, async identity => {
+    const { visible, snapshot } = await visibleSnapshot(req, taskID);
+    if (snapshot.revision !== input.expectedRevision) return null;
+    if (input.unlinkCalendarID) await assertCan(identity.actorID, input.unlinkCalendarID, "editTasks");
+    else if (!visible.canDelete) throw new ForbiddenError("Only the task home permits deleting the shared task.");
+    const actions = (input.unlinkCalendarID ? [input.unlinkCalendarID] : snapshot.calendars).map(calendarID => ({ calendarID, action: "delete" as const }));
+    const preparedDestinations = await prepareTaskWrites(taskOutboxSnapshot(snapshot, snapshot.calendars), actions);
+    const options = { ...identity, expectedRevision: input.expectedRevision,
+      expectedProviderReadRetiredGeneration: input.expectedProviderReadRetiredGeneration, preparedDestinations };
+    const task = input.unlinkCalendarID ? await unlinkTask(taskID, input.unlinkCalendarID, options) : await removeTask(taskID, options);
+    if (task) afterTaskCommit(identity, task, task.deletedAt ? "task_removed" : "task_updated", snapshot.calendars);
+    return task;
+  }, async task => res.json({ ...await mutationResponse(req, task), id: task.id, revision: task.revision, removed: Boolean(task.deletedAt) }));
 }

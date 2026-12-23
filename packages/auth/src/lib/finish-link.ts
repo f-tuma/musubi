@@ -15,9 +15,11 @@ const REASONS: Record<string, string> = {
  * Finishes the connection whose return the app was given to collect, in the
  * app's own session. Does nothing for a request without a claim or with one
  * that was already used. Answers with the `Set-Cookie` value that makes the app
- * forget the claim, and throws when the account was not connected.
+ * forget the claim, and throws when the account was not connected. A claim that
+ * this session may not use is an error only when the request is `connecting` an
+ * account; any other request forgets it, and it stays for whoever may use it.
  */
-export async function finishLink(requestHeaders: Headers, userId: string): Promise<string | null> {
+export async function finishLink(requestHeaders: Headers, userId: string, { connecting }: { connecting: boolean }): Promise<string | null> {
   const { baseURL, createAuthCookie, internalAdapter } = await auth.$context;
   const claimCookie = createAuthCookie(CLAIM_COOKIE).name;
   const claim = parseCookies(requestHeaders.get("cookie") ?? "").get(claimCookie);
@@ -26,8 +28,8 @@ export async function finishLink(requestHeaders: Headers, userId: string): Promi
   // Asked in a way that knows bearer tokens too.
   const session = await auth.api.getSession({ headers: requestHeaders });
   const taken = await takeLinkReturn(userId, hashClaim(claim), async (sealed) => hasStarted(session, JSON.parse((await open(sealed)).started)));
-  if (!taken) throw new BadRequestError(NOT_CONNECTED);
-  if (taken !== "used") {
+  if (!taken && connecting) throw new BadRequestError(NOT_CONNECTED);
+  if (taken && taken !== "used") {
     const kept = await open(taken.sealed);
     const started = JSON.parse(kept.started);
     // The state was used up when the return was kept. It comes back for this one

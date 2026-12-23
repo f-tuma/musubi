@@ -10,11 +10,6 @@ import { ProviderEventDetails } from "./ProviderEventDetails";
 import { hasKnownEventTime, type EventScopeRequest } from "@musubi/types";
 import { eventScopeRequest } from "@musubi/calendar";
 import {
-	requireEventRevision,
-	editedEvent,
-	EventMutationError,
-} from "@musubi/types";
-import {
 	endSeriesBefore,
 	excludeOccurrence,
 	noteParts,
@@ -89,6 +84,7 @@ import {
 	getEventMutationError,
 } from "../event-permissions";
 import type { Notify } from "../notice";
+import { restoredSeries, type SplitRequest } from "../series-split";
 import {
 	eventReminder,
 	inheritedEventReminder,
@@ -121,8 +117,8 @@ export type EventActionHandlers = {
 	onNotice: Notify;
 	onOpenFullEditor?: (values: EventFormValues, event: Event) => void;
 	onRemoveEvent: (event: Event) => Promise<RemoveEventResponse>;
-	/** Creates detached occurrences and split series for scoped recurrence edits. */
-	onRestoreEvent?: (event: Event) => Promise<unknown>;
+	/** Takes an occurrence, or it and the following ones, out of the series; says `message` once all is saved. */
+	onSplitSeries?: (request: SplitRequest, message: string) => Promise<void>;
 	onSetAttendance: (input: {
 		calendarId?: string;
 		eventId: string;
@@ -186,7 +182,7 @@ function CalendarEventDetailsPopover({
 	onNotice,
 	onOpenFullEditor,
 	onRemoveEvent,
-	onRestoreEvent,
+	onSplitSeries,
 	onSetAttendance,
 	onUpdateEvent,
 	onApplyEventScope,
@@ -238,7 +234,7 @@ function CalendarEventDetailsPopover({
   const wasEditing = useRef(false);
   useEffect(() => { if (wasEditing.current && !editing && open) editButtonRef.current?.focus(); wasEditing.current = editing; }, [editing, open]);
   const [discardAction, setDiscardAction] = useState<(() => void)>();
-  const draftDirty = editing && draft?.values && JSON.stringify(draft.values) !== JSON.stringify(eventFormValues(master.recurrence && onRestoreEvent ? occurrence : master));
+  const draftDirty = editing && draft?.values && JSON.stringify(draft.values) !== JSON.stringify(eventFormValues(master.recurrence && onSplitSeries ? occurrence : master));
   function requestExit(after: () => void, closePanel = true) {
     if (pendingEdit || saving || busyAction) return;
     const finish = () => { if (closePanel) handleOpenChange(false, true); else { setEditing(false); setDraft(undefined); } after(); };
@@ -350,7 +346,7 @@ function CalendarEventDetailsPopover({
 		// A series has to be asked which occurrences an edit belongs to — the same
 		// question dragging and deleting one already ask. Answering it before the
 		// write is why the form's own submit hands over rather than saving here.
-		if (master.recurrence && onRestoreEvent) {
+		if (master.recurrence && onSplitSeries) {
 			setPendingEdit(updateEventFromForm(occurrence, values));
 			return;
 		}
@@ -369,7 +365,7 @@ function CalendarEventDetailsPopover({
 	}
 
 	/**
-	 * Apply an edit at the chosen scope. `onRestoreEvent` creates the detached
+	 * Apply an edit at the chosen scope. `onSplitSeries` makes the detached
 	 * occurrence or the split-off series, which is the only new event any scope
 	 * produces.
 	 */
@@ -378,7 +374,6 @@ function CalendarEventDetailsPopover({
 		setPendingEditScope(scope);
 		setActionError(undefined);
 
-		let savedMaster: Event | undefined;
 		try {
 			if (hasKnownEventTime(master)) {
                 if (!onApplyEventScope) throw new Error("Scope editing is unavailable. Refresh before saving.");
@@ -388,60 +383,23 @@ function CalendarEventDetailsPopover({
                 handleOpenChange(false, true);
                 return;
             }
-			const { creates, updates } = withSeriesEditIntent(
-				seriesEditWrites({
-					edited,
-					master,
-					occurrence,
-					scope,
-				}),
-			);
-
-			// Sequential: the update carries the exclusion that keeps the created
-			// event from briefly showing twice.
-			for (const update of updates) {
-				savedMaster = await onUpdateEvent(update);
+			const { creates: [part], updates: [update] } = seriesEditWrites({ edited, master, occurrence, scope });
+			if (part) {
+				await onSplitSeries!(
+					{ master, part, rule: update!.recurrence! },
+					scope === "following" ? "This and following events updated." : "Occurrence updated.",
+				);
+			} else {
+				const saved = await onUpdateEvent(withSeriesEditIntent({ creates: [], updates: [update!] }).updates[0]!);
+				onNotice(
+					scope === "series" ? "Recurring series updated." : "This and following events updated.",
+					"timeEdit" in edited ? undefined : { undo: () => onUpdateEvent(restoredSeries(saved, master)) },
+				);
 			}
-			const created: Event[] = [];
-			for (const create of creates) {
-				created.push((await onRestoreEvent!(create)) as Event);
-			}
-
-			onNotice(
-				scope === "series"
-					? "Recurring series updated."
-					: scope === "following"
-						? "This and following events updated."
-						: "Occurrence updated.",
-				"timeEdit" in edited ? undefined : {
-					undo: async () => {
-						for (const event of created) {
-							await onRemoveEvent(event);
-						}
-						await onUpdateEvent(
-							withSeriesEditIntent({
-								updates: [editedEvent(savedMaster!, master)],
-								creates: [],
-							}).updates[0],
-						);
-					},
-				},
-			);
 			setPendingEdit(undefined);
 			handleOpenChange(false, true);
 		} catch (error) {
-			setActionError(
-				getEventMutationError(
-					savedMaster
-						? new EventMutationError(
-								"Part of this recurring edit was saved. Later delivery was not confirmed. Your draft was kept; refresh and reconcile before retrying.",
-								true,
-							)
-						: error,
-					"update",
-					homeCalendar,
-				),
-			);
+			setActionError(getEventMutationError(error, "update", homeCalendar));
 		} finally {
 			setBusyAction(undefined);
 			setPendingEditScope(undefined);
@@ -481,15 +439,7 @@ function CalendarEventDetailsPopover({
 						: "Following occurrences removed.",
 					// Only the rule changed, so putting the old one back restores the
 					// occurrences exactly.
-					{
-						undo: () =>
-							onUpdateEvent(
-								withSeriesEditIntent({
-									updates: [editedEvent(savedMaster, master)],
-									creates: [],
-								}).updates[0],
-							),
-					},
+					{ undo: () => onUpdateEvent(restoredSeries(savedMaster, master)) },
 				);
 			} else {
 				const result = await onRemoveEvent(master);
@@ -529,14 +479,14 @@ function CalendarEventDetailsPopover({
 				await onLinkEvent({
 					calendarId,
 					eventId: master.id,
-					expectedRevision: requireEventRevision(master),
+					expectedRevision: master.revision,
 				});
 				onNotice("Event linked to calendar.");
 			} else {
 				await onForkEvent({
 					calendarId,
 					eventId: master.id,
-					expectedRevision: requireEventRevision(master),
+					expectedRevision: master.revision,
 				});
 				onNotice("Independent event copy created.");
 			}
@@ -708,14 +658,14 @@ function CalendarEventDetailsPopover({
 							<EventEditorForm
 								rdateMaster={homeCalendar?.provider === "caldav" && !liveMaster.seriesID ? liveMaster : undefined}
 								key={draft?.privacyRevision ?? "initial"}
-								onValuesChange={(values) => setDraft(current => current ? { ...current, values, ownedFields: rememberPrivateEditorChanges(current.values ?? eventFormValues(master.recurrence && onRestoreEvent ? occurrence : master), values, current.ownedFields) } : current)}
+								onValuesChange={(values) => setDraft(current => current ? { ...current, values, ownedFields: rememberPrivateEditorChanges(current.values ?? eventFormValues(master.recurrence && onSplitSeries ? occurrence : master), values, current.ownedFields) } : current)}
 								calendarLocked
 								calendars={calendars}
 								localAccountName={user.name}
 								layout="panel"
 								expandActionContainer={expandActionContainer}
 								initialValues={draft?.values ?? eventFormValues(
-									master.recurrence && onRestoreEvent ? occurrence : master,
+									master.recurrence && onSplitSeries ? occurrence : master,
 								)}
 								onCancel={() => requestExit(() => {}, false)}
 								onExpand={
@@ -724,7 +674,7 @@ function CalendarEventDetailsPopover({
 												// The full editor explicitly edits the master. Carry the
 												// draft's changes, not the occurrence's anchor dates.
 												const expandedDraft =
-													master.recurrence && onRestoreEvent
+													master.recurrence && onSplitSeries
 														? eventFormValues(
 																seriesEditWrites({
 																	edited: updateEventFromForm(occurrence, values),
@@ -875,7 +825,7 @@ function CalendarEventDetailsPopover({
 									</section>
 								) : null}
 
-								{homeCalendar?.provider ? <ProviderEventDetails presentation="panel" providerFlavor={providerFlavor(homeCalendar)} event={event} seriesMaster={!event.seriesID && liveMaster.recurrence ? liveMaster : undefined} revision={event.seriesID ? event.revision : liveMaster.revision} occurrence={!!event.seriesID} eventId={event.seriesID ? event.id : master.id} series={!event.seriesID && !!master.recurrence} userId={user.id} connectionId={homeConnectionId} onRespond={observation => { setOpen(false); setProviderRsvpEditor({ context: providerReminderContext, occurrence: !!event.seriesID, eventId: event.seriesID ? event.id : master.id, observation }); }} onEditReminders={observation => { setOpen(false); setProviderReminderEditor({ context: providerReminderContext, occurrence: !!event.seriesID, eventId: event.seriesID ? event.id : master.id, observation }); }} /> : null}
+								{homeCalendar?.provider && master.revision !== 0 ? <ProviderEventDetails presentation="panel" providerFlavor={providerFlavor(homeCalendar)} event={event} seriesMaster={!event.seriesID && liveMaster.recurrence ? liveMaster : undefined} revision={event.seriesID ? event.revision : liveMaster.revision} occurrence={!!event.seriesID} eventId={event.seriesID ? event.id : master.id} series={!event.seriesID && !!master.recurrence} userId={user.id} connectionId={homeConnectionId} onRespond={observation => { setOpen(false); setProviderRsvpEditor({ context: providerReminderContext, occurrence: !!event.seriesID, eventId: event.seriesID ? event.id : master.id, observation }); }} onEditReminders={observation => { setOpen(false); setProviderReminderEditor({ context: providerReminderContext, occurrence: !!event.seriesID, eventId: event.seriesID ? event.id : master.id, observation }); }} /> : null}
 
 								{reminder ? (
 									<section aria-labelledby={reminderTitleId} className="flex min-h-8 items-center gap-2">

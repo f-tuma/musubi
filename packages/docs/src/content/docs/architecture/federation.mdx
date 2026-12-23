@@ -37,7 +37,7 @@ The alternative — teaching `calendar_members`, event attribution and every per
 
 - `calendar_members` points at the shadow user; the owner promotes/demotes/kicks them with the **existing** member management UI and endpoints.
 - `events.creatorID` / `organizer` attribute to the shadow user — edits show who made them.
-- `assertCan` / `assertCanEditEvent` run unchanged; the origin server enforces its own permissions on every request.
+- `assertCan` / `assertEventContentAccess` run unchanged; the origin server enforces its own permissions on every request.
 - The member list returns them like anyone else (name and avatar; it
   deliberately omits email). The calendar list and detail also carry an address:
   the shadow's `contactEmail`, or the fixed value `unknown@federated.invalid`
@@ -93,7 +93,7 @@ Be precise about what protects what:
   devices.
 - **Your home server holds your tokens** (in `musubi_accounts`, AES-GCM encrypted with the same key as CalDAV passwords) so connections roam across your devices. The deliberate trade-off: a home-server admin with the encryption key could act as you *on the origin calendar* — the same class of trust you already extend by storing CalDAV credentials there. Self-hosters trust themselves; hosted users trust the host.
 - **Authorization is membership, always.** Every route the token reaches still
-  runs `assertCan`/`assertCanEditEvent` against `calendar_members`. A kick cuts
+  runs `assertCan`/`assertEventContentAccess` against `calendar_members`. A kick cuts
   resource access immediately; removing the shadow's last membership also
   deletes its token hashes in the same transaction.
 - **First-contact profile claims are display-only.** v1 does not prove
