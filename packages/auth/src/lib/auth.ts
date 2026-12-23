@@ -100,6 +100,10 @@ export const auth = betterAuth({
     // of that, and whoever takes longer at the provider could not finish.
     cookies: { state: { attributes: { maxAge: 10 * 60 } } },
   },
+  // A session row says within an hour when its person was last here; usage
+  // statistics count active people from it. A sign-in still ends 7 days after
+  // that moment.
+  session: { updateAge: 60 * 60 },
   trustedOrigins: [
     "musubi://",
     // Apple returns the browser flow as a cross-site POST from its own domain
