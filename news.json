@@ -4,7 +4,7 @@
     {
       "id": "2026-12-23",
       "title": "Musubi 0.2.24: Google and Apple access ends with your account",
-      "body": "When you delete your Musubi account, Musubi now also gives up its access at Google, and at Apple if you signed in with Apple on the web. For Microsoft and CalDAV it shows where you can remove the access yourself.\n\nMoving a repeating event to a later time no longer loses its last occurrence.\n\nIf you run a server: this update changes the database. Make a backup and read the release notes first.\n\nThis server and web update works with existing mobile apps.\n\nhttps://github.com/f-tuma/musubi/releases/tag/v0.2.24"
+      "body": "When you delete your Musubi account, Musubi now also gives up its access at Google, and at Apple if you signed in with Apple on the web. For Microsoft and CalDAV it shows where you can remove the access yourself.\n\nMoving a repeating event to a later time no longer loses its last occurrence.\n\nIf you run a server: this update changes the database. Make a backup and read the release notes first. This update also fixes security problems in signing in and connecting accounts. Please update soon.\n\nThis server and web update works with existing mobile apps.\n\nhttps://github.com/f-tuma/musubi/releases/tag/v0.2.24"
     },
     {
       "id": "2026-11-07",
