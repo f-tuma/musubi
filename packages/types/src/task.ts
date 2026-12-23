@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EventMutationError } from "./event";
 
 export const TaskStatusSchema = z.enum([
   "needs-action",
@@ -106,6 +107,11 @@ export const TaskDeleteRequestSchema = z.object({
   expectedProviderReadRetiredGeneration: z.number().int().nonnegative().optional(),
 }).strict();
 
+/** A discard of a refused change, for the task revision its delivery state
+ * was shown at. */
+export const TaskDiscardRequestSchema = z.object({ expectedRevision: z.number().int().positive() }).strict();
+/** A task field as the delivery status names it to the user. */
+export const TaskDeliveryFieldSchema = z.enum(["title", "notes", "status", "start", "due", "all-day", "priority", "repetition", "related-task", "link"]);
 export const TaskDeliveryTargetSchema = z.object({
   operationId: z.uuid(),
   calendarId: z.string(),
@@ -116,6 +122,21 @@ export const TaskDeliveryTargetSchema = z.object({
   revision: z.number().int().positive(),
   owned: z.boolean(),
   issue: z.enum(["reconnect-required", "write-denied", "write-unsupported", "permission-unknown", "conflict", "unconfirmed", "destination-unavailable", "recovery-unavailable", "delivery-failed"]).nullable(),
+  /** Why a blocked delivery was refused, when the user can act on it:
+   * the home calendar cannot store the repetition (the change can be
+   * discarded), a calendar the task is shared with cannot repeat it, or the
+   * calendar holds dates the edit was made without (`unseenDates`). */
+  reason: z.enum(["recurrence-unsupported", "linked-recurrence-unsupported", "unseen-dates"]).nullable().optional(),
+  /** With reason `unseen-dates`: the dates the calendar holds that the
+   * repetition edit was made without, as ISO dates or date-times. Applying the
+   * edit removes them; discarding it takes them into the task. */
+  unseenDates: z.array(z.string()).optional(),
+  /** A refused change to a task the home calendar already holds: the fields
+   * the waiting changes set apart from what the calendar confirmed, which a
+   * discard gives back to the calendar's version. Null when they cannot be
+   * named; absent when nothing can be discarded (the calendar never received
+   * the task). */
+  discardDrops: z.array(TaskDeliveryFieldSchema).nullable().optional(),
   updatedAt: z.coerce.date(),
 });
 export const TaskDeliverySchema = z.object({
@@ -142,6 +163,29 @@ export const TaskDeleteResponseSchema = z.object({
   delivery: TaskDeliverySchema.optional(),
 });
 
+/** `current` is null when the task is gone, and absent when the server does not say. */
+export const TaskMutationFailureSchema = z.object({
+  error: z.string(),
+  code: z.string().startsWith("task-"),
+  localCommitted: z.literal(false),
+  current: TaskSchema.nullish(),
+});
+
+/** A refused task write, with the saved task when the server sent it along. */
+export class TaskMutationError extends EventMutationError {
+  readonly task: Task | null | undefined;
+
+  constructor(
+    failure: z.infer<typeof TaskMutationFailureSchema>,
+    status?: number,
+    retryAt?: number,
+  ) {
+    super(failure.error, false, undefined, failure.code, status, retryAt);
+    this.name = "TaskMutationError";
+    this.task = failure.current;
+  }
+}
+
 export function requireTaskRevision(task: Pick<Task, "revision">): number {
   if (!Number.isSafeInteger(task.revision) || task.revision! < 1)
     throw new Error("Refresh the task before saving; its revision is unavailable.");
@@ -158,4 +202,5 @@ export type TaskMutationResponse = z.infer<typeof TaskMutationResponseSchema>;
 export type TaskDeleteResponse = z.infer<typeof TaskDeleteResponseSchema>;
 export type TaskDelivery = z.infer<typeof TaskDeliverySchema>;
 export type TaskDeliveryTarget = z.infer<typeof TaskDeliveryTargetSchema>;
+export type TaskDeliveryField = z.infer<typeof TaskDeliveryFieldSchema>;
 export type TaskDeliveryInbox = z.infer<typeof TaskDeliveryInboxSchema>;

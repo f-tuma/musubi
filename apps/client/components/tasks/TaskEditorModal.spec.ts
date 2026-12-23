@@ -1,7 +1,7 @@
 import { isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CalendarSchema, TaskSchema, EventMutationError, type Task } from "@musubi/types";
-import { TaskEditorModal } from "./TaskEditorModal";
+import { TaskEditorModal, withTaskAllDay } from "./TaskEditorModal";
 
 const h = vi.hoisted(() => ({
   slots: [] as unknown[], index: 0, platform: "android", timeFormat: "24h", save: vi.fn(), close: vi.fn(),
@@ -122,6 +122,13 @@ describe.each(["Europe/Prague", "America/Los_Angeles"])("native task dates in %s
     control(draw(), "Create").onPress();
     await settle();
     expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ calendarID: personal.id, due: new Date(2026, 8, 25), isAllDay: false }));
+  });
+
+  it("turns the task's extra dates into days and back in the device's zone", () => {
+    const draft = { calendarID: "c", title: "t", status: "needs-action" as const, percentComplete: 0, priority: 0, isAllDay: false, due: new Date(2026, 9, 19, 18), recurrence: "RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261026T233000Z" };
+    const allDay = withTaskAllDay(draft, true);
+    expect(allDay.recurrence).toBe(`RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:${timezone === "Europe/Prague" ? "20261027" : "20261026"}T000000Z`);
+    expect(withTaskAllDay(allDay, false).recurrence).toBe(`RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:${timezone === "Europe/Prague" ? "20261026T230000Z" : "20261026T070000Z"}`);
   });
 
   it("opens an empty all-day date on today in the local zone near UTC midnight", () => {

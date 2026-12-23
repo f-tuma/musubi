@@ -424,6 +424,9 @@ export const taskMutations = pgTable("task_mutations", {
   operation: text("operation").$type<"create" | "update" | "link" | "unlink" | "fork" | "delete" | "calendar-delete">().notNull(),
   forkRequest: jsonb("fork_request").$type<TaskForkMutationRequest>(),
   forkOutcome: text("fork_outcome").$type<"committed" | "not-committed">(),
+  /** Hash of the request that saved this change, so a repeat can be told from
+   * another request that reuses its key. Null when the change cannot be repeated. */
+  fingerprint: text("fingerprint"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [
   primaryKey({ columns: [t.actorID, t.mutationID] }),
@@ -1109,11 +1112,25 @@ export const taskOutbox = pgTable("task_outbox", {
     operationEnvelope?: unknown;
     operationCapture?: unknown;
     projectionBaseline?: Record<string, unknown> | null;
-    providerProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string };
+    providerProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string;
+      /** Preflight found native recurrence lines outside the v1 profile that this change edits. */
+      legacyRecurrence?: true;
+      /** The projection keys the person changed, against the task version
+       * the edit was made from (a pull between edits is not theirs). */
+      edited?: string[] };
     dispatchProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string };
     /** Host-only immutable causal resolution; never rewrites the v1 locator. */
     dispatchResolution?: unknown;
     dispatchProjectionWitness?: string;
+    /** The row's address, ETag and projectionBaseline are the version the
+     * task showed when the change was made, and its delivery base. */
+    shownBase?: true;
+    /** The calendar's dates (recurrence lines) that refused this repetition
+     * edit: the edit was made without them and would remove them. */
+    unseenDates?: string;
+    /** The dates the person applied the edit for: delivery replaces exactly
+     * these and refuses again if the calendar holds others by then. */
+    replaceUnseenDates?: string;
   }>().notNull(),
   status: text("status").$type<"pending" | "attempting" | "completed" | "not-needed" | "conflict" | "not-written" | "unconfirmed" | "retry" | "blocked" | "cancelled">().notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),
@@ -1285,6 +1302,27 @@ export const eventScopeOperations = pgTable("event_scope_operations", {
   result: jsonb("result").$type<EventScopeOutcome>().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, table => [primaryKey({ columns: [table.actorID, table.operationID] })]);
+
+export type EventMutationResult = {
+  id: string;
+  revision: number;
+  calendars: string[];
+  previousCalendars: string[];
+  removed: boolean;
+};
+
+// One saved event write that carried an Idempotency-Key. IDs and revisions only:
+// the answer to a repeat reads the event itself, under the reader's access.
+export const eventMutations = pgTable("event_mutations", {
+  actorID: text("actor_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  mutationID: uuid("mutation_id").notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  result: jsonb("result").$type<EventMutationResult>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, table => [
+  primaryKey({ columns: [table.actorID, table.mutationID] }),
+  index("event_mutations_created_at_idx").on(table.createdAt),
+]);
 
 // Private, bounded bulk intent. Each provider write still has its own existing
 // outbox journal; this row records the preview and partial outcome across them.

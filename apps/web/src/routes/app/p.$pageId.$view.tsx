@@ -7,13 +7,12 @@ import {
   useChildMatches,
 } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { taskForkAttempts } from "~/api/task-fork-attempts";
+import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { useNewerServer } from "~/api/use-newer-server";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
-import { createTask, getEvents, getTasks, linkTask, forkTask, removeTask, updateTask } from "~/api/resources";
+import { getEvents, getTasks } from "~/api/resources";
 import { refreshServerData, useServerStream } from "~/api/realtime";
 import { useReminders } from "~/calendar/use-reminders";
 import { useProviderLinkReturn } from "~/calendar/connections";
@@ -28,6 +27,8 @@ import {
   type PageWorkingDraft,
 } from "~/calendar/components/Workspace";
 import { useEventMutations } from "~/calendar/event-mutations";
+import { useTaskMutations } from "~/calendar/task-mutations";
+import { useTaskStore } from "~/calendar/use-change-store";
 import { usePageMutations } from "~/calendar/page-editor";
 import { useCalendarTransfers } from "~/calendar/calendar-transfers";
 import { useSettingsMutations } from "~/calendar/settings-mutations";
@@ -117,6 +118,13 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
     if (!searchActive) queryClient.removeQueries({ queryKey: ["events", getServerOrigin(), userId, "account-search"], exact: true });
   }, [searchActive, queryClient, userId]);
   const eventMutations = useEventMutations(userId);
+  const taskMutations = useTaskMutations(userId);
+  const { snapshot: taskChanges, store: taskStore } = useTaskStore(userId);
+  const savedTasks = tasksQuery.data?.tasks;
+  const tasks = useMemo(
+    () => taskStore?.overlay(savedTasks ?? [], taskChanges) ?? savedTasks ?? [],
+    [savedTasks, taskChanges, taskStore],
+  );
   const calendarTransfers = useCalendarTransfers(userId);
   const settingsMutations = useSettingsMutations(userId);
   const pageMutations = usePageMutations(userId);
@@ -272,8 +280,8 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       onSearchActiveChange={setSearchActive}
       searchAccount={{
         data: {
-          events: (snapshot.offline ? workspace.events.data?.baseEvents ?? [] : searchEvents.isError ? [] : searchEvents.data?.events ?? []).filter(event => !event.isCanceled),
-          tasks: tasksQuery.isError ? [] : tasksQuery.data?.tasks ?? [],
+          events: (snapshot.offline ? workspace.mergedEvents?.baseEvents ?? [] : searchEvents.isError ? [] : workspace.overlayEvents(searchEvents.data?.events ?? [])).filter(event => !event.isCanceled),
+          tasks: tasksQuery.isError ? [] : tasks,
           calendars: workspace.calendars.isError ? [] : workspace.calendars.data ?? [],
         },
         loading: searchEvents.isFetching || tasksQuery.isFetching,
@@ -288,7 +296,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       pages={workspace.pages.data}
       date={date}
       events={workspace.mergedEvents?.events ?? []}
-      tasks={tasksQuery.data?.tasks ?? []}
+      tasks={tasks}
       calendarsResolved={workspace.calendars.isSuccess && !workspace.calendars.isFetching && !workspace.calendars.isPlaceholderData}
       tasksResolved={tasksQuery.isSuccess && !tasksQuery.isFetching && !tasksQuery.isPlaceholderData}
       isRefreshing={queries.some((query) => query.isFetching)}
@@ -298,47 +306,11 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       snapshotAt={snapshot.savedAt}
       stale={stale}
       onCreateEvent={eventMutations.createEvent}
-      onCreateTask={async (task) => {
-        const created = await createTask(task);
-        await queryClient.invalidateQueries({
-          queryKey: queryKeys.tasks(getServerOrigin(), userId),
-        });
-        await queryClient.invalidateQueries({ queryKey: queryKeys.delivery(getServerOrigin(), userId) });
-        return created;
-      }}
-      onUpdateTask={async (id, task) => {
-        try {
-          return await updateTask(id, task);
-        } finally {
-          await queryClient.invalidateQueries({
-            queryKey: queryKeys.tasks(getServerOrigin(), userId),
-          });
-          await queryClient.invalidateQueries({ queryKey: queryKeys.delivery(getServerOrigin(), userId) });
-        }
-      }}
-      onRemoveTask={async (task, unlinkCalendarID) => {
-        await removeTask(task, unlinkCalendarID);
-        await queryClient.invalidateQueries({
-          queryKey: queryKeys.tasks(getServerOrigin(), userId),
-        });
-        await queryClient.invalidateQueries({ queryKey: queryKeys.delivery(getServerOrigin(), userId) });
-      }}
-      onLinkTask={async (task, calendarID) => {
-        try { return await linkTask(task, calendarID); }
-        finally { await queryClient.invalidateQueries({ queryKey: queryKeys.tasks(getServerOrigin(), userId) }); await queryClient.invalidateQueries({ queryKey: queryKeys.delivery(getServerOrigin(), userId) }); }
-      }}
-      onForkTask={async (task, calendarID) => {
-        const attempt = taskForkAttempts.get(JSON.stringify([getServerOrigin(), userId]), task, calendarID);
-        try {
-          const saved = await forkTask(attempt);
-          taskForkAttempts.acknowledge(attempt.operationId);
-          return saved;
-        } catch (error) {
-          taskForkAttempts.acknowledgeRejection(attempt.operationId, error);
-          throw error;
-        }
-        finally { await queryClient.invalidateQueries({ queryKey: queryKeys.tasks(getServerOrigin(), userId) }); await queryClient.invalidateQueries({ queryKey: queryKeys.delivery(getServerOrigin(), userId) }); }
-      }}
+      onCreateTask={taskMutations.createTask}
+      onUpdateTask={taskMutations.updateTask}
+      onRemoveTask={taskMutations.removeTask}
+      onLinkTask={taskMutations.linkTask}
+      onForkTask={taskMutations.forkTask}
       onAdoptSettings={settingsMutations.adoptSettings}
       onForkEvent={eventMutations.forkEvent}
       onExportCalendar={calendarTransfers.exportCalendar}

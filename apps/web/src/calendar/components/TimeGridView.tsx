@@ -1,3 +1,4 @@
+import { isWaiting } from "../use-change-store";
 import { isCalendarTask } from "@musubi/calendar";
 import { buildDayAxis, singleDayAxis, sharedWeekAxis, coordinateToInstant, coordinateBoundaryInstant, instantToCoordinate, intervalAxisSegments, civilCandidates, utcOffsetLabel, type TimeAxis } from "../day-axis";
 import { availabilityDaySegments, type GridAvailabilityInterval } from "../availability-grid";
@@ -89,7 +90,7 @@ type TimeGridViewProps = EventActionHandlers & {
   availabilityIntervals?: GridAvailabilityInterval[];
 	anchor: Date;
 	/** The event a write is in flight for, so its block can say so. */
-	busyEventId?: string;
+	busyEventIds?: ReadonlySet<string>;
 	calendars: Calendar[];
 	events: Event[];
 	geometry: TimeGeometry;
@@ -472,7 +473,7 @@ export function TimeGridView({
 	onCancelDraft,
 	onCreateAtTime,
 	onMoveEvent,
-	busyEventId,
+	busyEventIds,
 	onMoveDraft,
 	pendingCreate,
 	showWeekend = true,
@@ -1197,11 +1198,7 @@ export function TimeGridView({
 										axis={axis}
 										detailBoundary={detailBoundary}
 										detailInsideTrigger={dayMode}
-										pending={
-											busyEventId !== undefined &&
-											(segment.event.id === busyEventId ||
-												segment.event.id.startsWith(`${busyEventId}_`))
-										}
+										pending={isWaiting(busyEventIds, segment.event)}
 										calendar={calendarsById.get(eventHomeCalendarId(segment.event) ?? "")}
 										calendars={calendars}
 										dayIndex={dayIndex}

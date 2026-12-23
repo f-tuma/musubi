@@ -10,11 +10,12 @@ import { assertExternalCalendarAccess, type ExternalCalendarAccessContext } from
 import { assertNoPendingGraphSeriesCreate } from "./graph-series-create";
 import { caldavSeriesDesired } from "./caldav-series-scope";
 import { expandRecurringEvents } from "@musubi/calendar";
-import { TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
+import { unreadTaskDates, TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, finishTaskOutboxInTransaction, assertTaskOutboxSourceInTransaction, taskOutboxLeaseGuard, getTaskOutboxPredecessorEvidenceInTransaction, assertTaskOutboxPredecessorResolutionInTransaction, TaskOutboxPredecessorError, type TaskOutboxRow, type TaskOutboxPredecessorResolution } from "./task-outbox";
 import { assertLegacyEventTimePatch } from "./event-time-write";
+import { recordEventMutation, reserveKeyedEventMutation, type EventMutation } from "./event-mutations";
 import { appendEventOutbox, reserveEventMutation, type EventOutboxIntent } from "./event-outbox";
 import { retainPendingEventPull, retainUnmappedCreatePull, retainUnsupportedEventPull } from "./event-outbox-pull";
 import { appendInboundEventFanout } from "./event-outbox-fanout";
@@ -74,7 +75,7 @@ type EventValues = {
   url: string | null;
 };
 
-type TaskValues = {
+export type TaskValues = {
   title: string;
   description: string | null;
   status: NonNullable<NewTask["status"]>;
@@ -115,6 +116,7 @@ export async function getUserExternalCalendars(
       supportsTasks: externalCalendars.supportsTasks,
       providerDefaultCalendar: externalCalendars.providerDefaultCalendar,
       calColor: calendars.color,
+      name: calendars.name,
     })
     .from(externalCalendars)
     .innerJoin(calendars, eq(externalCalendars.calendarID, calendars.id))
@@ -527,12 +529,14 @@ export async function patchEventAndCalendarLinks(
   input: EventContentPatch & { calendars?: string[] },
   tombstoneIfOrphaned = false,
   outbox: readonly EventOutboxIntent[] = [],
+  mutation?: EventMutation,
 ): Promise<EventRevisionMutationResult> {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
     throw new TypeError("A positive expected event revision is required");
   }
   return db.transaction(async (tx) => {
     await lockCalendarLifecycle(tx, input.calendars ?? [], "shared");
+    await reserveKeyedEventMutation(tx, mutation);
     await reserveEventMutation(tx, eventID, outbox);
     const result = await patchEventAndCalendarLinksInTransaction(
       tx,
@@ -543,6 +547,8 @@ export async function patchEventAndCalendarLinks(
     );
     if (result.status === "saved" && result.changed)
       await appendEventOutbox(tx, result.event, outbox);
+    if (result.status === "saved")
+      await recordEventMutation(tx, mutation, result.event, result.previous.calendars);
     return result;
   });
 }
@@ -647,11 +653,13 @@ export async function forkEventAtRevision(
   event: NewEvent,
   calendarIDs: string[],
   outbox: readonly EventOutboxIntent[] = [],
+  mutation?: EventMutation,
 ) {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1)
     throw new TypeError("A positive expected event revision is required");
   return db.transaction(async (tx) => {
     await lockCalendarLifecycle(tx, [...calendarIDs, ...(event.originCalendarID ? [event.originCalendarID] : [])], "shared");
+    await reserveKeyedEventMutation(tx, mutation);
     await reserveEventMutation(tx, event.id!, outbox);
     const checked = await patchEventAndCalendarLinksInTransaction(
       tx,
@@ -663,11 +671,10 @@ export async function forkEventAtRevision(
     if (hasKnownEventTime(checked.event))
       throw new BadRequestError("This event requires a time-model-aware copy. No changes were saved.");
     const created = await createEventInTransaction(tx, event, calendarIDs);
-    await appendEventOutbox(tx, { ...created, calendars: calendarIDs }, outbox);
-    return {
-      status: "saved" as const,
-      event: { ...created, calendars: calendarIDs },
-    };
+    const saved = { ...created, calendars: calendarIDs };
+    await appendEventOutbox(tx, saved, outbox);
+    await recordEventMutation(tx, mutation, saved, []);
+    return { status: "saved" as const, event: saved };
   });
 }
 
@@ -1533,11 +1540,30 @@ export async function upsertExternalTask(
   scope?: TaskSyncScope,
   projection?: Record<string, unknown>,
 ): Promise<boolean> {
-  return withSyncReadTransaction(scope?.readWork, async (tx) => {
+  return withSyncReadTransaction(scope?.readWork, tx => upsertExternalTaskInTransaction(tx,
+    { provider, userID, calendarID, externalCalendarID, externalTaskID, values, etag, icalUid, accessContext, scope, projection }));
+}
+
+/** A delete of a task that still holds: every one but a delete the person
+ * discarded after a conflict, which brings the task back as the calendar
+ * has it. */
+const keptTaskDelete = () => sql`${taskOutbox.errorCode} is distinct from 'conflict-discarded'`;
+
+/** One read native task applied as a pull applies it. `reread`: a discard of
+ * a change the calendar refused. The provider's version is taken even when
+ * its etag is the one already accepted, field by field where it differs from
+ * `local`, the task's own projection. */
+export async function upsertExternalTaskInTransaction(tx: DbTransaction, read: {
+  provider: string; userID: string; calendarID: string; externalCalendarID: string; externalTaskID: string; values: TaskValues;
+  etag: string | null; icalUid: string | null; accessContext?: ExternalCalendarAccessContext; scope?: TaskSyncScope;
+  projection?: Record<string, unknown>; reread?: { local: Record<string, unknown> };
+}): Promise<boolean> {
+  const { provider, userID, calendarID, externalCalendarID, externalTaskID, values, etag, icalUid, accessContext, scope, projection } = read;
+  {
     await lockCalendarLifecycle(tx, [calendarID], "shared");
     await assertExternalCalendarAccess(tx, provider, calendarID, accessContext);
     await assertTaskSyncScope(tx, provider, calendarID, externalCalendarID, scope);
-    const [retainedDelete] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.provider, provider), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.externalCalendarID, externalCalendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.accountID, scope.accountID) : undefined, eq(taskOutbox.action, "delete"), sql`(${taskOutbox.externalTaskID} = ${externalTaskID} or ${taskOutbox.resultRef}->>'externalTaskId' = ${externalTaskID} or exists (
+    const [retainedDelete] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.provider, provider), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.externalCalendarID, externalCalendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.accountID, scope.accountID) : undefined, eq(taskOutbox.action, "delete"), keptTaskDelete(), sql`(${taskOutbox.externalTaskID} = ${externalTaskID} or ${taskOutbox.resultRef}->>'externalTaskId' = ${externalTaskID} or exists (
       with recursive previous as (
         select id, predecessor_id, external_task_id, result_ref from task_outbox where id = ${taskOutbox.predecessorID}
         union
@@ -1569,8 +1595,20 @@ export async function upsertExternalTask(
       );
 
     if (mapping) {
-      if (etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
+      const healing = !read.reread && provider === "caldav" && unreadTaskDates(mapping.projectionBaseline, projection);
+      if (!read.reread && !healing && etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
         return false;
+      // A heal waits until no change is open for the task at this calendar:
+      // the open change's delivery treats the unread dates as not known
+      // when it was made, and the next read heals. A repetition change refused
+      // for those dates waits for the person: the heal records the dates for
+      // this calendar and leaves the task's waiting change as it is.
+      if (healing && mapping.etag === etag) {
+        const [open] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID),
+          sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
+          sql`not (${taskOutbox.status} = 'blocked' and ${taskOutbox.errorCode} = 'task-unseen-dates')`)).limit(1);
+        if (open) return false;
+      }
       const [current] = await tx.select().from(tasks).where(eq(tasks.id, mapping.taskID)).for("update");
       const [accepted] = await tx.select().from(externalTasks).where(eq(externalTasks.id, mapping.id)).for("update");
       if (!current || !accepted) return false;
@@ -1579,9 +1617,12 @@ export async function upsertExternalTask(
       let acceptedOriginRevision: number | undefined;
       // A secondary native copy is observation, never the task authority.
       if (current.originCalendarID === calendarID) {
-        const patch = taskOriginPullPatch(provider, values, accepted.projectionBaseline, projection);
+        // A re-read takes every field where the calendar differs from the
+        // task, not only those it changed since the last read: the local
+        // change is being dropped.
+        const patch = taskOriginPullPatch(provider, values, read.reread ? read.reread.local : accepted.projectionBaseline, projection);
         const [pending] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.providerAccessRevision, scope.providerAccessRevision) : undefined, eq(taskOutbox.retiredGeneration, current.providerReadRetiredGeneration ?? 0), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).limit(1);
-        const [localDeletion] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.action, "delete"))).limit(1);
+        const [localDeletion] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.action, "delete"), keptTaskDelete())).limit(1);
         if (!pending && !(current.deletedAt && localDeletion)) {
           acceptedOriginRevision = current.revision;
           const changed = Object.fromEntries(Object.entries(patch).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(current[key as keyof typeof current])));
@@ -1633,7 +1674,7 @@ export async function upsertExternalTask(
       });
     }
     return true;
-  });
+  }
 }
 
 async function retireTaskProjection(tx: DbTransaction, provider: string, calendarID: string, externalTaskID: string, scope?: TaskSyncScope): Promise<boolean> {
@@ -1967,8 +2008,13 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
             Object.prototype.hasOwnProperty.call(row.payload, "projectionBaseline") ? row.payload.projectionBaseline : row.payload.dispatchProjection?.baseline;
           const legacyNullBaseline = !predecessor.hasPredecessorEvidence && mapping?.projectionBaseline == null &&
             row.payload.projectionBaseline == null;
+          // A change applied for dates it was made without: a read healed
+          // the stored state with exactly those dates meanwhile.
+          const healedFor = typeof row.payload.replaceUnseenDates === "string" && expectedBaseline != null
+            ? { ...expectedBaseline, recurrence: row.payload.replaceUnseenDates } : undefined;
           const matchesExpected = !!mapping && sameTaskAcknowledgementRef(mappingRef, mappingExpected) &&
-            (legacyNullBaseline || isDeepStrictEqual(mapping.projectionBaseline ?? null, expectedBaseline ?? null));
+            (legacyNullBaseline || isDeepStrictEqual(mapping.projectionBaseline ?? null, expectedBaseline ?? null)
+              || healedFor !== undefined && isDeepStrictEqual(mapping.projectionBaseline, healedFor));
           const isObservedEcho = !!mapping && !!observation && sameTaskAcknowledgementRef(mappingRef, observation.ref) &&
             isDeepStrictEqual(mapping.projectionBaseline ?? null, observation.projection);
           // An earlier inflight ACK may retain its native result while skipping
@@ -1978,7 +2024,12 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
           const matchesOriginal = !!mapping && originalBaseline !== undefined && predecessor.matchingPredecessorSource && expected?.externalTaskId === row.externalTaskID &&
             sameTaskAcknowledgementRef(mappingRef, { externalTaskId: row.externalTaskID, etag: row.expectedEtag, icalUid: row.icalUid ?? (legacyUncapturedUid ? mapping.icalUid : null) }) &&
             isDeepStrictEqual(mapping.projectionBaseline ?? null, originalBaseline);
-          if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision ||
+          // A repair of the access moves the source's revision before the next
+          // read moves the mapping's. The change was then captured under the
+          // new access from the version it was made against, which delivery
+          // read and compared under that access; the ACK moves the mapping on.
+          const readBeforeRepair = !!mapping && mapping.providerAccessRevision < row.providerAccessRevision && matchesExpected;
+          if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision && !readBeforeRepair ||
               !matchesExpected && !isObservedEcho && !matchesOriginal)) return conflict();
           if (row.action === "delete") {
             if (mapping) await tx.delete(externalTasks).where(eq(externalTasks.id, mapping.id));

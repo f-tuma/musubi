@@ -14,3 +14,23 @@ export function recurrenceDateValues(line: string): string[] {
     return iso;
   });
 }
+
+function zoneOffset(epoch: number, timeZone: string): number {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(epoch).map(part => [part.type, part.value]));
+  return Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!, +parts.hour!, +parts.minute!, +parts.second!) - Math.floor(epoch / 1000) * 1000;
+}
+
+/** Whether the platform's time zone data knows this TZID. */
+export function knownTimeZone(timeZone: string): boolean {
+  try { new Intl.DateTimeFormat("en-US", { timeZone }); return true; } catch { return false; }
+}
+
+/** The exact instant of a wall time (given as UTC fields) in an IANA zone.
+ * RFC 5545 3.3.5: a time in a gap takes the offset before the transition,
+ * a time in a fold its first occurrence. */
+export function zonedWallToInstant(wall: number, timeZone: string): Date {
+  const before = zoneOffset(wall - 86_400_000, timeZone), after = zoneOffset(wall + 86_400_000, timeZone);
+  const valid = [wall - before, wall - after].filter(candidate => candidate + zoneOffset(candidate, timeZone) === wall);
+  return new Date(valid.length ? Math.min(...valid) : wall - before);
+}

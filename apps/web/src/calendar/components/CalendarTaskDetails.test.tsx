@@ -32,7 +32,7 @@ it("opens the existing editor and saves task content without resetting hidden fi
   await user.clear(screen.getByRole("textbox", { name: "Title" }));
   await user.type(screen.getByRole("textbox", { name: "Title" }), "Edited full task");
   await user.click(screen.getByRole("button", { name: "Save task" }));
-  expect(update).toHaveBeenCalledWith(task.id, expect.objectContaining({ title: "Edited full task", url: task.url, relatedTo: task.relatedTo, percentComplete: 50 }));
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ title: "Edited full task", url: task.url, relatedTo: task.relatedTo, percentComplete: 50 }));
 });
 it("requires delete confirmation and disables writes offline", async () => {
   const user = userEvent.setup(); const { remove } = setup();
@@ -56,7 +56,7 @@ it("changes priority in the inspector without changing task progress or content"
   const user = userEvent.setup(); const { update } = setup();
   await user.click(screen.getByRole("combobox", { name: "Task priority" }));
   await user.click(screen.getByRole("option", { name: "Medium (5)" }));
-  expect(update).toHaveBeenCalledWith(task.id, expect.objectContaining({ priority: 5, status: task.status, percentComplete: 50, completedAt: task.completedAt, description: task.description, recurrence: task.recurrence }));
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), expect.objectContaining({ priority: 5, status: task.status, percentComplete: 50, completedAt: task.completedAt, description: task.description, recurrence: task.recurrence }));
   cleanup(); setup(true);
   expect((screen.getByRole("combobox", { name: "Task priority" }) as HTMLButtonElement).disabled).toBe(true);
 });

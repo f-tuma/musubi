@@ -4,9 +4,10 @@ import { providerRetryAfterMs, strongEventEtag } from "./event_write";
 import { jsonTaskProjection } from "@musubi/sync-runtime";
 export { diffTaskProjection, jsonTaskProjection, sameTaskProjection } from "@musubi/sync-runtime";
 
-export type ProviderTaskWriteCode = "task-provider-conflict" | "task-version-unavailable" | "task-write-failed" | "task-conditional-write-unsupported" | "task-recurrence-projection-unsupported" | "task-source-read-only" | "task-create-unconfirmed" | "task-projection-unavailable";
+export type ProviderTaskWriteCode = "task-provider-conflict" | "task-version-unavailable" | "task-write-failed" | "task-conditional-write-unsupported" | "task-recurrence-projection-unsupported" | "task-source-read-only" | "task-create-unconfirmed" | "task-projection-unavailable" | "task-unseen-dates";
 export class ProviderTaskWriteError extends Error {
-  constructor(readonly code: ProviderTaskWriteCode, readonly outcome: "not-written" | "unconfirmed" = "not-written", readonly providerStatus?: number, readonly retryAfterMs?: number) {
+  /** `detail` is a reason the user can read; it never carries provider data. */
+  constructor(readonly code: ProviderTaskWriteCode, readonly outcome: "not-written" | "unconfirmed" = "not-written", readonly providerStatus?: number, readonly retryAfterMs?: number, readonly detail?: string) {
     super(`Task delivery: ${code}.`);
     this.name = "ProviderTaskWriteError";
   }

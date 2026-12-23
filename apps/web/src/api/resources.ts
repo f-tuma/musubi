@@ -1,11 +1,12 @@
 import type { TaskForkAttempt } from "@musubi/calendar";
-import { TaskCreateSchema, TaskUpdateSchema, TaskPatchRequestSchema, TaskMutationResponseSchema, TaskDeleteResponseSchema, TaskDeliverySchema, TaskDeliveryInboxSchema, requireTaskRevision, type Task } from "@musubi/types";
+import { TaskSchema, TaskCreateSchema, TaskUpdateSchema, TaskPatchRequestSchema, TaskMutationResponseSchema, TaskDeleteResponseSchema, TaskDeliverySchema, TaskDeliveryInboxSchema, requireTaskRevision, type Task, type TaskPatchRequest } from "@musubi/types";
 import { ProviderOrganizerCalendarSchema, ProviderRsvpReceiptSchema, type ProviderRsvpEdit, type ProviderOrganizerRequest } from "@musubi/types";
 import { ProviderEventStateResponseSchema, ProviderReminderReceiptSchema, type AnyProviderReminderEdit } from "@musubi/types";
 import {
   EventScopeResponseSchema,
   EventScopeRequestSchema,
   type EventScopeRequest,
+  EXPECTED_USER_HEADER,
   EventDeliverySchema,
   EventDeliveryInboxSchema,
   EventDeliveryConflictSchema,
@@ -51,7 +52,7 @@ import {
 } from "@musubi/types";
 import type { AttendanceChoice } from "~/calendar/attendance";
 import { z } from "zod";
-import { apiRawJsonRequest, apiRequest, apiTextRequest } from "./http";
+import { ApiError, apiRawJsonRequest, apiRequest, apiTextRequest } from "./http";
 
 /**
  * Route a request at a connected Musubi server instead of the home one.
@@ -97,21 +98,35 @@ export function getTasks(signal?: AbortSignal) {
   });
 }
 
-export async function createTask(task: TaskCreate) {
-  const result = await apiRequest("/api/v1/task-mutations", { body: TaskCreateSchema.parse(task), method: "POST", responseSchema: TaskMutationResponseSchema });
+/** One task as it is now, or null when it does not exist for this person. */
+export async function getTask(id: string) {
+  try {
+    return await apiRequest(`/api/v1/tasks/${encodeURIComponent(id)}`, { responseSchema: TaskSchema });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function createTask(task: TaskCreate, attempt?: WriteAttempt) {
+  const result = await apiRequest("/api/v1/task-mutations", { ...attemptHeaders(attempt), body: TaskCreateSchema.parse(task), method: "POST", responseSchema: TaskMutationResponseSchema });
   return result.task;
 }
 
 export async function updateTask(id: string, task: TaskUpdate) {
   const { expectedRevision, expectedProviderReadRetiredGeneration } = TaskUpdateSchema.parse(task);
   const patch = TaskCreateSchema.omit({ calendarID: true, id: true }).parse(task);
-  const body = TaskPatchRequestSchema.parse({ patch, expectedRevision: requireTaskRevision({ revision: expectedRevision }), expectedProviderReadRetiredGeneration });
-  const result = await apiRequest(`/api/v1/task-mutations/${encodeURIComponent(id)}`, { body, method: "PATCH", responseSchema: TaskMutationResponseSchema });
+  return patchTask(id, { patch, expectedRevision: requireTaskRevision({ revision: expectedRevision }), expectedProviderReadRetiredGeneration });
+}
+
+/** Changes only the named fields. */
+export async function patchTask(id: string, request: TaskPatchRequest, attempt?: WriteAttempt) {
+  const result = await apiRequest(`/api/v1/task-mutations/${encodeURIComponent(id)}`, { ...attemptHeaders(attempt), body: TaskPatchRequestSchema.parse(request), method: "PATCH", responseSchema: TaskMutationResponseSchema });
   return result.task;
 }
 
-export function removeTask(task: Task, unlinkCalendarID?: string) {
-  return apiRequest(`/api/v1/task-mutations/${encodeURIComponent(task.id)}`, { body: { expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0, unlinkCalendarID }, method: "DELETE", responseSchema: TaskDeleteResponseSchema });
+export function removeTask(task: Task, unlinkCalendarID?: string, attempt?: WriteAttempt) {
+  return apiRequest(`/api/v1/task-mutations/${encodeURIComponent(task.id)}`, { ...attemptHeaders(attempt), body: { expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0, unlinkCalendarID }, method: "DELETE", responseSchema: TaskDeleteResponseSchema });
 }
 
 export async function linkTask(task: Task, calendarID: string) {
@@ -133,6 +148,14 @@ export function getTaskDeliveryInbox(cursor?: string, signal?: AbortSignal) {
 }
 export function retryTaskDelivery(taskId: string, operationId: string) {
   return apiRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/retry`, { body: {}, method: "POST", responseSchema: TaskDeliverySchema });
+}
+
+/** Drops the changes waiting for the home calendar and takes its version
+ * back, if the task is still at `expectedRevision` (the revision the delivery
+ * state was shown for); returns the new delivery state. */
+export async function discardTaskRecurrence(taskId: string, operationId: string, expectedRevision: number) {
+  const result = await apiRequest(`/api/v1/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/discard-recurrence`, { body: { expectedRevision }, method: "POST", responseSchema: TaskMutationResponseSchema });
+  return result;
 }
 
 export function getPages(signal?: AbortSignal) {
@@ -550,26 +573,40 @@ export function deleteAccount() {
   });
 }
 
-export function createEvent(event: EventWriteRequest, connectionId?: string) {
+export function createEvent(event: EventWriteRequest, connectionId?: string, attempt?: WriteAttempt) {
   const operation = eventCreateOperation(event);
   return apiRequest(route(connectionId, `/api/v1${operation.path}`), {
+    ...attemptHeaders(attempt),
     body: operation.body,
     method: "POST",
     responseSchema: EventSchema,
   });
 }
 
-export function updateEvent(event: Event, connectionId?: string) {
+/**
+ * Who a change was made for, and its key. The server applies the same key with
+ * the same request once, and refuses a change that arrives under the session of
+ * somebody else.
+ */
+export type WriteAttempt = Readonly<{ key: string; userId: string }>;
+
+function attemptHeaders(attempt?: WriteAttempt) {
+  return attempt ? { headers: { [EXPECTED_USER_HEADER]: attempt.userId, "idempotency-key": attempt.key } } : {};
+}
+
+export function updateEvent(event: Event, connectionId?: string, attempt?: WriteAttempt) {
   const operation = eventUpdateOperation(event);
   return apiRequest(route(connectionId, `/api/v1${operation.path}`), {
+    ...attemptHeaders(attempt),
     body: operation.body,
     method: operation.method,
     responseSchema: EventSchema,
   });
 }
 
-export function removeEvent(event: Event, connectionId?: string) {
+export function removeEvent(event: Event, connectionId?: string, attempt?: WriteAttempt) {
   return apiRequest(route(connectionId, "/api/v1/events"), {
+    ...attemptHeaders(attempt),
     body: { id: event.id, expectedRevision: requireEventRevision(event) },
     method: "DELETE",
     responseSchema: RemoveEventResponseSchema,
@@ -667,8 +704,8 @@ export function resolveEventDelivery(eventId: string, operationId: string, body:
   });
 }
 
-export function applyEventScope(event: Event, request: EventScopeRequest, connectionId?: string) {
-  return apiRequest(route(connectionId, `/api/v1/events/${encodeURIComponent(event.id)}/scope`), { body: EventScopeRequestSchema.parse(request), method: "POST", responseSchema: EventScopeResponseSchema });
+export function applyEventScope(event: Event, request: EventScopeRequest, connectionId?: string, attempt?: WriteAttempt) {
+  return apiRequest(route(connectionId, `/api/v1/events/${encodeURIComponent(event.id)}/scope`), { ...attemptHeaders(attempt), body: EventScopeRequestSchema.parse(request), method: "POST", responseSchema: EventScopeResponseSchema });
 }
 
 export function getProviderEventState(eventId: string, signal?: AbortSignal, connectionId?: string) {

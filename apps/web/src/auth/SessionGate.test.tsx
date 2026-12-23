@@ -9,7 +9,9 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   queryClient: {},
   refetch: vi.fn(),
+  session: { user: { id: "signed-in-user" } } as object | null,
   signOutAndReset: vi.fn(),
+  stopChangeStores: vi.fn(),
 }));
 
 vi.mock("./auth-client", () => ({
@@ -17,7 +19,7 @@ vi.mock("./auth-client", () => ({
   authClient: {
     getSession: mocks.getSession,
     useSession: () => ({
-      data: { user: { id: "signed-in-user" } },
+      data: mocks.session,
       isPending: false,
       refetch: mocks.refetch,
     }),
@@ -38,11 +40,17 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("~/calendar/components/AnnouncementDialog", () => ({
   AnnouncementGate: () => null,
 }));
+vi.mock("~/calendar/change-stores", () => ({ stopChangeStores: mocks.stopChangeStores }));
+vi.mock("~/components/route-state", () => ({ RouteState: ({ title }: { title: string }) => <p>{title}</p> }));
 vi.mock("~/offline/sign-out", () => ({
   signOutAndReset: mocks.signOutAndReset,
 }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.session = { user: { id: "signed-in-user" } };
+  mocks.stopChangeStores.mockReturnValue(0);
+});
 
 async function checkSession() {
   render(<SessionGate />);
@@ -92,5 +100,19 @@ describe("SessionGate auth-expired confirmation", () => {
     await checkSession();
     expect(mocks.refetch).toHaveBeenCalledTimes(1);
     expect(mocks.signOutAndReset).not.toHaveBeenCalled();
+  });
+
+  it.each([[2, 2], [0, undefined]])("tells the login page that %i changes were left", async (left, unsaved) => {
+    mocks.getSession.mockResolvedValue({ data: null, error: { status: 401 } });
+    mocks.stopChangeStores.mockReturnValueOnce(left);
+    mocks.signOutAndReset.mockImplementationOnce(async () => {
+      expect(mocks.stopChangeStores).toHaveBeenCalledTimes(1);
+      mocks.session = null;
+    });
+    const view = render(<SessionGate />);
+    act(() => window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT)));
+    await waitFor(() => expect(mocks.invalidate).toHaveBeenCalledTimes(1));
+    view.rerender(<SessionGate />);
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({ replace: true, search: { redirect: "/app", unsaved }, to: "/login" });
   });
 });

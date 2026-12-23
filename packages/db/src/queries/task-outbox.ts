@@ -40,6 +40,30 @@ export function staleNotWrittenTaskOutbox(capture: { providerAccessRevision: num
       or ${taskOutbox.retiredGeneration} <> ${capture.retiredGeneration ?? 0})`;
 }
 
+/** A refused repetition change (one the calendar cannot store, or one made
+ * without dates the calendar holds) that never reached its calendar, and the
+ * operations queued behind it that were never attempted. Each operation
+ * carries the whole task, so a newer revision replaces them where nothing
+ * the calendar holds must be compared with: a refused CREATE, a linked
+ * calendar, which only copies the home, and every refused change at the home
+ * when the newer operation is a delete. An edit never replaces a refused
+ * UPDATE at the home (`exceptUpdates`): the provider may have changed
+ * meanwhile, so only a discard (which reads the provider) ends it.
+ * `conflicts`: a delete at the home also replaces a change found in conflict
+ * before anything was written. Either way the delete is written against the
+ * version the replaced change was made against (`taskDeliveryBase`), so a
+ * calendar change the person has not seen makes it conflict too. */
+export function replaceableRefusedTaskOutbox(taskID: string, externalCalendarLinkID: string, exceptUpdates: boolean, conflicts = false) {
+  const unwritten = (row: string) => sql.raw(`${row}.uncertain = false and ${row}.result_ref is null and ${row}.remote_snapshot is null and ${row}.lease_token is null${exceptUpdates ? ` and ${row}.action = 'create'` : ""}`);
+  const stopped = (row: string) => sql.raw(`(${row}.status = 'blocked' and ${row}.error_code in ('task-recurrence-projection-unsupported', 'task-unseen-dates')${conflicts ? ` or ${row}.status = 'conflict' and ${row}.error_code = 'task-provider-conflict'` : ""})`);
+  return sql`${taskOutbox.taskID} = ${taskID} and ${taskOutbox.externalCalendarLinkID} = ${externalCalendarLinkID} and ${unwritten("task_outbox")}
+    and (${stopped("task_outbox")}
+      or ${taskOutbox.status} = 'pending' and ${taskOutbox.attempts} = 0 and exists (
+        select 1 from task_outbox refused where refused.task_id = ${taskID} and refused.external_calendar_link_id = ${externalCalendarLinkID}
+          and ${stopped("refused")} and ${unwritten("refused")}
+          and (refused.revision, refused.created_at, refused.position) < (task_outbox.revision, task_outbox.created_at, task_outbox.position)))`;
+}
+
 /** Capture addresses under canonical/source admission locks, before removing a
  * link or mapping. The preflight proof is invalidated by every source change. */
 export async function prepareTaskOutboxInTransaction(
@@ -79,6 +103,11 @@ export async function prepareTaskOutboxInTransaction(
     await retireKnownUnwrittenOutboxInTransaction(tx, { ...source, calendarID, externalCalendarLinkID: source.id }, {
       kind: "task", id: task.id, privacyEpoch: `task:${task.providerReadRetiredGeneration ?? 0}`,
     });
+    const home = calendarID === (task.originCalendarID ?? task.calendarID);
+    // Before the CREATE check below, so an edit or delete after a refused
+    // CREATE replaces it instead of waiting behind it.
+    await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
+      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" && home));
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
@@ -106,6 +135,47 @@ export async function prepareTaskOutboxInTransaction(
   return intents;
 }
 
+type TaskBaseRef = { externalTaskID: string | null; expectedEtag: string | null; icalUid: string | null };
+/** The one rule for what a new change is written against: the version of the
+ * calendar's copy the person last saw in Musubi when they made the change.
+ * - A change still waits for this calendar: the new one follows it, against
+ *   its result once it writes, or else against what it was written against.
+ * - Nothing waits: the copy as Musubi last read or wrote it, unless a change
+ *   that ended without writing (dropped, replaced, or found nothing to do) held
+ *   a pull back from the task and the task took no read since. The task then
+ *   still shows the version that change was made against, and a pulled
+ *   version the person never saw must make the new change conflict.
+ * A linked calendar only copies the home, so the task never shows its pulls;
+ * there the copy as last read is the base. `shown` null: follow `predecessor`. */
+async function taskDeliveryBase(tx: DbTransaction, task: Task, intent: TaskOutboxIntent) {
+  const rows = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, intent.externalCalendarLinkID)))
+    .orderBy(desc(taskOutbox.revision), desc(taskOutbox.createdAt), desc(taskOutbox.position));
+  const predecessor = rows.find(row => row.status !== "not-needed" && row.status !== "cancelled");
+  const capture = (row: TaskBaseRef & { payload: TaskOutboxRow["payload"] }) => ({
+    ref: { externalTaskID: row.externalTaskID, expectedEtag: row.expectedEtag, icalUid: row.icalUid }, projectionBaseline: row.payload.projectionBaseline ?? null });
+  if (intent.externalTaskID == null || predecessor && predecessor.status !== "completed") return { predecessor, shown: null };
+  const own = capture(intent as TaskOutboxIntent & TaskBaseRef);
+  const latest = rows[0];
+  if (!latest || latest.status === "completed" || intent.calendarID !== (task.originCalendarID ?? task.calendarID)) return { predecessor, shown: own };
+  const [mapping] = await tx.select({ acceptedRevision: externalTasks.acceptedRevision }).from(externalTasks).where(and(eq(externalTasks.taskID, task.id),
+    eq(externalTasks.calendarID, intent.calendarID), eq(externalTasks.externalTaskID, intent.externalTaskID)));
+  if (!mapping || mapping.acceptedRevision >= latest.revision) return { predecessor, shown: own };
+  // Walk back from the change that ended without writing to the version it
+  // was made against: a shown base, or the result of the change it followed.
+  const byID = new Map(rows.map(row => [row.id, row]));
+  let row: TaskOutboxRow | undefined = latest, shown = own;
+  while (row) {
+    if (row.status === "completed") {
+      if (row.action !== "delete" && row.resultRef?.externalTaskId) shown = { ref: { externalTaskID: row.resultRef.externalTaskId, expectedEtag: row.resultRef.etag ?? null,
+        icalUid: row.resultRef.icalUid ?? null }, projectionBaseline: row.remoteSnapshot ?? null };
+      break;
+    }
+    if (row.payload.shownBase === true || !row.predecessorID) { shown = capture(row); break; }
+    row = byID.get(row.predecessorID);
+  }
+  return { predecessor, shown: shown.ref.externalTaskID === intent.externalTaskID ? shown : own };
+}
+
 /** Append only after the canonical CAS, in the same transaction. Evidence has
  * no task/calendar FK and therefore survives global/home deletion. */
 export async function appendTaskOutbox(tx: DbTransaction, task: Task, intents: readonly TaskOutboxIntent[]) {
@@ -120,15 +190,13 @@ export async function appendTaskOutbox(tx: DbTransaction, task: Task, intents: r
     await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-source-generation", updatedAt: new Date() })
       .where(and(eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, intent.externalCalendarLinkID),
         staleNotWrittenTaskOutbox({ providerAccessRevision: intent.providerAccessRevision, retiredGeneration: intent.retiredGeneration ?? 0 })));
-    const [predecessor] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
-      eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, intent.externalCalendarLinkID),
-      sql`${taskOutbox.status} not in ('not-needed', 'cancelled')`,
-    )).orderBy(desc(taskOutbox.revision), desc(taskOutbox.createdAt), desc(taskOutbox.position)).limit(1);
-    const payload = await admitTaskOperationInTransaction(tx, task, intent, predecessor?.id ?? null);
+    const { predecessor, shown } = await taskDeliveryBase(tx, task, intent);
+    const based = shown ? { ...intent, ...shown.ref, payload: { ...intent.payload, projectionBaseline: shown.projectionBaseline } } : intent;
+    const payload = { ...await admitTaskOperationInTransaction(tx, task, based, predecessor?.id ?? null), ...(shown ? { shownBase: true as const } : {}) };
     let inserted: { id: string } | undefined;
     try {
       [inserted] = await tx.insert(taskOutbox).values({
-        ...intent, revision: task.revision!, predecessorID: predecessor?.id ?? null,
+        ...based, revision: task.revision!, predecessorID: predecessor?.id ?? null,
         createdAt: sql`greatest(clock_timestamp(), coalesce((select max(created_at) + interval '1 microsecond' from task_outbox where task_id = ${task.id} and external_calendar_link_id = ${intent.externalCalendarLinkID}), clock_timestamp()))`,
         payload,
       }).onConflictDoNothing().returning({ id: taskOutbox.id });
@@ -206,13 +274,16 @@ export async function setTaskOutboxProjection(id: string, leaseToken: string,
   return rows.length === 1;
 }
 
-type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextAttemptAt" | "resultRef" | "remoteSnapshot">;
+type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextAttemptAt" | "resultRef" | "remoteSnapshot"> & {
+  /** The dates a refused repetition edit would have removed, kept for the person to see. */
+  unseenDates?: string };
 export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
-  errorCode: string | null = null, details: TaskOutboxFinishDetails = {}) {
+  errorCode: string | null = null, { unseenDates, ...details }: TaskOutboxFinishDetails = {}) {
   const rows = await tx.update(taskOutbox).set({
     status, errorCode, updatedAt: new Date(), leaseToken: null, leaseUntil: null,
     uncertain: status === "unconfirmed", ...details,
+    ...(unseenDates !== undefined ? { payload: sql`${taskOutbox.payload} || jsonb_build_object('unseenDates', ${unseenDates}::text)` } : {}),
   }).where(taskOutboxLeaseGuard(id, leaseToken)).returning({ id: taskOutbox.id });
   return rows.length === 1;
 }
@@ -259,10 +330,10 @@ async function resolveTaskOutboxPredecessorEvidence(row: TaskOutboxRow, read: (i
     return parsed.data;
   };
   const captured = capture(row);
-  while (predecessorID) {
-    if (visited.has(predecessorID)) throw new TaskOutboxPredecessorError();
-    visited.add(predecessorID);
-    const previous = await read(predecessorID);
+  const settled = async (id: string) => {
+    if (visited.has(id)) throw new TaskOutboxPredecessorError();
+    visited.add(id);
+    const previous = await read(id);
     if (!previous || !["completed", "not-needed"].includes(previous.status)) throw new TaskOutboxPredecessorError();
     matchingPredecessorSource &&= previous.taskID === row.taskID && previous.calendarID === row.calendarID &&
       previous.externalCalendarLinkID === row.externalCalendarLinkID && previous.provider === row.provider && previous.userID === row.userID &&
@@ -278,15 +349,36 @@ async function resolveTaskOutboxPredecessorEvidence(row: TaskOutboxRow, read: (i
     // Validate every present capture; an absent legacy capture stays absent.
     const prior = capture(previous);
     if (captured && prior && !isDeepStrictEqual(captured, prior)) throw new TaskOutboxPredecessorError();
+    return previous;
+  };
+  // Made against the version the task showed (taskDeliveryBase): no earlier
+  // change supplies its base, so none is read for it, also across a repair of
+  // the access that changed the source revision. A change it follows whose
+  // result names another native task sends it through the full check below,
+  // and the callers refuse an address that differs from the row's.
+  if (row.payload.shownBase === true && row.externalTaskID !== null) {
+    const previous = predecessorID ? await read(predecessorID) : undefined;
+    if (!previous?.resultRef || previous.resultRef.externalTaskId === row.externalTaskID) return {
+      ref: { externalTaskId: row.externalTaskID, etag: row.expectedEtag, icalUid: row.icalUid }, projectionBaseline: row.payload.projectionBaseline ?? null,
+      hasPredecessorEvidence: false, matchingPredecessorSource: false, originalMappingBaseline: undefined, lineage, evidenceOperationId: null, noTask: false };
+  }
+  while (predecessorID) {
+    const previous = await settled(predecessorID);
     lineage.push(previous);
     if (!evidence && matchingPredecessorSource && previous.externalTaskID === row.externalTaskID && previous.expectedEtag === row.expectedEtag &&
         previous.icalUid === row.icalUid) {
       if (Object.prototype.hasOwnProperty.call(previous.payload, "projectionBaseline")) originalMappingBaseline = previous.payload.projectionBaseline ?? null;
       else if (previous.payload.dispatchProjection) originalMappingBaseline = previous.payload.dispatchProjection.baseline;
     }
-    if (!evidence && previous.resultRef) evidence = previous;
-    predecessorID = previous.predecessorID;
+    // A change that ended without writing leaves its own base to the next.
+    if (!evidence && (previous.resultRef || previous.payload.shownBase === true && previous.externalTaskID !== null)) evidence = previous;
+    // Nothing before a change made against the version the task showed
+    // decides a base after it.
+    predecessorID = previous.payload.shownBase === true && previous.externalTaskID !== null ? null : previous.predecessorID;
   }
+  if (evidence && !evidence.resultRef) return { ref: { externalTaskId: evidence.externalTaskID!, etag: evidence.expectedEtag, icalUid: evidence.icalUid },
+    projectionBaseline: evidence.payload.projectionBaseline ?? null, hasPredecessorEvidence: true,
+    matchingPredecessorSource, originalMappingBaseline, lineage, evidenceOperationId: evidence.id, noTask: false };
   if (evidence) return { ref: evidence.resultRef!, projectionBaseline: evidence.remoteSnapshot, hasPredecessorEvidence: true,
     matchingPredecessorSource, originalMappingBaseline, lineage, evidenceOperationId: evidence.id, noTask: false };
   const terminal = lineage[lineage.length - 1];

@@ -46,8 +46,6 @@ const networkCodes = new Set<unknown>([
 const messages = new Map<string, SyncWorkFailureReason>([
   ["Delivery attempt timeout.", "deadline"],
   ["Sync read work source or claim changed.", "read-work-changed"],
-  ["Sync read source changed.", "read-source-changed"],
-  ["Sync read source or membership changed.", "read-source-changed"],
   ["Connected account not found or not eligible for sync", "read-source-changed"],
   ["Sync read lease lost before budget wait.", "read-lease-lost"],
   ["Sync read source or lease changed during budget wait.", "read-lease-lost"],

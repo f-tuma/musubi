@@ -10,7 +10,6 @@ import { ProviderEventDetails } from "./ProviderEventDetails";
 import { hasKnownEventTime, type EventScopeRequest } from "@musubi/types";
 import { eventScopeRequest } from "@musubi/calendar";
 import {
-	requireEventRevision,
 	editedEvent,
 	EventMutationError,
 } from "@musubi/types";
@@ -529,14 +528,14 @@ function CalendarEventDetailsPopover({
 				await onLinkEvent({
 					calendarId,
 					eventId: master.id,
-					expectedRevision: requireEventRevision(master),
+					expectedRevision: master.revision,
 				});
 				onNotice("Event linked to calendar.");
 			} else {
 				await onForkEvent({
 					calendarId,
 					eventId: master.id,
-					expectedRevision: requireEventRevision(master),
+					expectedRevision: master.revision,
 				});
 				onNotice("Independent event copy created.");
 			}
@@ -875,7 +874,7 @@ function CalendarEventDetailsPopover({
 									</section>
 								) : null}
 
-								{homeCalendar?.provider ? <ProviderEventDetails presentation="panel" providerFlavor={providerFlavor(homeCalendar)} event={event} seriesMaster={!event.seriesID && liveMaster.recurrence ? liveMaster : undefined} revision={event.seriesID ? event.revision : liveMaster.revision} occurrence={!!event.seriesID} eventId={event.seriesID ? event.id : master.id} series={!event.seriesID && !!master.recurrence} userId={user.id} connectionId={homeConnectionId} onRespond={observation => { setOpen(false); setProviderRsvpEditor({ context: providerReminderContext, occurrence: !!event.seriesID, eventId: event.seriesID ? event.id : master.id, observation }); }} onEditReminders={observation => { setOpen(false); setProviderReminderEditor({ context: providerReminderContext, occurrence: !!event.seriesID, eventId: event.seriesID ? event.id : master.id, observation }); }} /> : null}
+								{homeCalendar?.provider && master.revision !== 0 ? <ProviderEventDetails presentation="panel" providerFlavor={providerFlavor(homeCalendar)} event={event} seriesMaster={!event.seriesID && liveMaster.recurrence ? liveMaster : undefined} revision={event.seriesID ? event.revision : liveMaster.revision} occurrence={!!event.seriesID} eventId={event.seriesID ? event.id : master.id} series={!event.seriesID && !!master.recurrence} userId={user.id} connectionId={homeConnectionId} onRespond={observation => { setOpen(false); setProviderRsvpEditor({ context: providerReminderContext, occurrence: !!event.seriesID, eventId: event.seriesID ? event.id : master.id, observation }); }} onEditReminders={observation => { setOpen(false); setProviderReminderEditor({ context: providerReminderContext, occurrence: !!event.seriesID, eventId: event.seriesID ? event.id : master.id, observation }); }} /> : null}
 
 								{reminder ? (
 									<section aria-labelledby={reminderTitleId} className="flex min-h-8 items-center gap-2">

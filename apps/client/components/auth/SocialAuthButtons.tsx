@@ -2,7 +2,7 @@ import { colors, fonts } from "@/constants/theme";
 import { useServer } from "@/contexts/ServerContext";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Platform, Text, View } from "react-native";
+import { Alert, Platform, Text, View } from "react-native";
 import { Btn } from "@/components/ui/Btn";
 import { warn } from "@/lib/haptics";
 import { GoogleSignin, isSuccessResponse } from "@react-native-google-signin/google-signin";
@@ -10,6 +10,7 @@ import * as AppleAuthentication from "expo-apple-authentication";
 import Svg, { Path } from "react-native-svg";
 import { fetchWithTimeout, userFacingError } from "@/lib/network";
 import { takePendingInviteHref } from "@/lib/pendingInvite";
+import { signInsEndedNotice } from "@musubi/types";
 
 GoogleSignin.configure({
   webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
@@ -59,6 +60,13 @@ export default function SocialAuthButtons({ separatorLabel }: { separatorLabel?:
       .catch(() => setSocials([]));
   }, [apiUrl]);
 
+  /** Opens the app and says what else the sign-in ended. */
+  const enter = async (answer: unknown) => {
+    router.replace(await takePendingInviteHref() ?? "/(tabs)");
+    const notice = signInsEndedNotice(answer);
+    if (notice) Alert.alert(notice.title, notice.message);
+  };
+
   const handleGoogle = async () => {
     const wc = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
     setGoogleBusy(true);
@@ -71,7 +79,7 @@ export default function SocialAuthButtons({ separatorLabel }: { separatorLabel?:
           alert(`idToken NULL — webClientId=${wc ?? "UNDEFINED"}`);
           return;
         }
-        const { error } = await authClient.signIn.social({
+        const { data, error } = await authClient.signIn.social({
           provider: "google",
           idToken: { token: response.data.idToken },
         });
@@ -79,7 +87,7 @@ export default function SocialAuthButtons({ separatorLabel }: { separatorLabel?:
           warn();
           alert(userFacingError(error, "Google sign-in failed."));
         } else {
-          router.replace(await takePendingInviteHref() ?? "/(tabs)");
+          await enter(data);
         }
       } else {
         warn();
@@ -115,7 +123,7 @@ export default function SocialAuthButtons({ separatorLabel }: { separatorLabel?:
       const nameProvided = !!(fn?.givenName || fn?.familyName);
       // ponytail: no nonce — signature + audience + 1h maxAge already verified
       // server-side; add a nonce round-trip if replay hardening is needed.
-      const { error } = await authClient.signIn.social({
+      const { data, error } = await authClient.signIn.social({
         provider: "apple",
         idToken: {
           token: credential.identityToken,
@@ -128,7 +136,7 @@ export default function SocialAuthButtons({ separatorLabel }: { separatorLabel?:
         warn();
         alert(userFacingError(error, "Apple sign-in failed."));
       } else {
-        router.replace(await takePendingInviteHref() ?? "/(tabs)");
+        await enter(data);
       }
     } catch (e: any) {
       if (e?.code === "ERR_REQUEST_CANCELED") return; // user backed out — not an error

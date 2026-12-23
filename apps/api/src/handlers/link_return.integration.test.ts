@@ -80,10 +80,10 @@ async function main() {
     assert.equal(response.headers.get("location"), authorizationURL);
     return { state: new URL(authorizationURL).searchParams.get("state")!, cookies: browser };
   }
-  const sync = (jar: Jar, { version = "0.2.23", provider = "google" as Provider, headers = {} as Record<string, string> } = {}) => networkFetch(syncURL, {
+  const sync = (jar: Jar, { version = "0.2.23", provider = "google" as Provider | null, headers = {} as Record<string, string> } = {}) => networkFetch(syncURL, {
     method: "POST",
     headers: { ...appHeaders(jar), "content-type": "application/json", [CLIENT_VERSION_HEADER]: version, ...headers },
-    body: JSON.stringify({ provider }),
+    body: JSON.stringify(provider ? { provider } : {}),
   });
   async function notConnected(response: Response) {
     const text = await response.text();
@@ -319,6 +319,34 @@ async function main() {
         assert.equal((await linked(person.id)).length, 1);
         await refused;
       }
+    });
+    await check("a refresh that names no provider goes on without a claim it may not use, forgets it and leaves it to the starter", async () => {
+      const person = await makeUser();
+      const { phone, landed } = await waiting(person);
+      const [again, stranger] = [await signedIn(person), await signedIn(await makeUser())];
+      for (const other of [again, stranger]) {
+        takeCookies(other, landed);
+        for (const version of APP_VERSIONS) {
+          const answer = await sync(other, { version, provider: null });
+          assert.equal(answer.status, 200, await answer.text());
+          assert.match(answer.headers.get("set-cookie") ?? "", /link_return=; Max-Age=0/, "the app forgets the claim");
+        }
+        await notConnected(await sync(other));
+      }
+      assert.deepEqual(await linked(person.id), []);
+      assert.equal((await sync(phone, { provider: null })).status, 200);
+      assert.equal((await linked(person.id)).length, 1, "a refresh of the starter finishes the connection");
+    });
+    await check("a refresh that uses the claim still says that the connection failed", async () => {
+      const person = await makeUser();
+      const phone = await signedIn(person);
+      const { state, cookies } = await throughProxy(await appStarts(phone, "google"));
+      // The provider does not know this code.
+      const response = await send(`/api/auth/callback/google?${new URLSearchParams({ code: randomUUID(), state })}`, { cookies });
+      takeCookies(phone, response.headers.get("location")!);
+      await notConnected(await sync(phone, { provider: null }));
+      assert.equal((await sync(phone, { provider: null })).status, 200);
+      assert.deepEqual(await linked(person.id), []);
     });
     for (const victimSignedIn of [false, true]) {
       await check(`a confirmation link of another person, opened ${victimSignedIn ? "while signed in" : "without a session"}, does not let their connection finish there`, async () => {

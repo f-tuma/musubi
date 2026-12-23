@@ -74,6 +74,12 @@ starým pořadím. Proto `release()` (odpojí pointer, blok nechá na místě) a
 
 **R8 — Optimisticky, s rollbackem.** Mutace se projeví okamžitě, chyba vrátí
 stav a **řekne to lidsky**: co selhalo, proč, co dělat, že byl stav obnoven.
+U eventů to drží `event-store.ts` nad `@musubi/optimistic`: změna je vrstva nad
+cache, takže nepotvrzená hodnota se nikdy neuloží ani nevydá za potvrzenou.
+Ztracená odpověď není odmítnutí — změna zůstává vidět a posílá se znovu se
+stejným klíčem. Co se neuložilo, má jedno místo (`UnsavedChanges`): jeden toast,
+jedna `aria-live="polite"` oblast a dialog, kde rozepsaná hodnota čeká na
+rozhodnutí. Kalendáře, opakování, lidé a čas série dál čekají na server.
 
 **R9 — Barva nikdy nenese význam sama.** Vždy doplněná textem, ikonou nebo
 borderem. Platí pro kalendáře, stavy i typy.
@@ -689,9 +695,9 @@ Tím je fáze C uzavřená.
 - **`EventMarks`** (R9): opakování `Repeat`, hosté `Users`, read-only `Lock`.
   `aria-hidden`, protože label tlačítka to už říká — je to redundance pro oči,
   ne druhé oznámení. Barva zůstává jen identita kalendáře.
-- **`pending`**: `data-pending` + `aria-busy` na bloku i chipu, dokud je zápis
-  času v letu (`busyEventId` ve Workspace — jedno gesto, jedno id). Puls, který
-  respektuje `prefers-reduced-motion`.
+- **`pending`**: `data-pending` + `aria-busy` na bloku i chipu, dokud změna
+  čeká na server déle než asi sekundu (`useWaitingEvents`). Rychlá odpověď tak
+  nic neproblikne. Puls respektuje `prefers-reduced-motion`.
 - **`read_only`**: `data-readonly` + zámek na bloku, ne až v popoveru.
 - **`error` záměrně nemá stav bloku.** Chyba zápisu se vrátí (rollback) a řekne
   toastem; zaseknutý červený blok by tvrdil, že data jsou v nějakém rozbitém

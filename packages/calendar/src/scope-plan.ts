@@ -1,4 +1,4 @@
-import { isOneOffContentScope, EventSchema, EventScopeRequestSchema, occurrenceKey, type Event, type EventScopeRequest, type OccurrenceIdentity, type OccurrenceStart } from "@musubi/types";
+import { isOneOffContentScope, isRecurrenceRuleLine, EventSchema, EventScopeRequestSchema, occurrenceKey, type Event, type EventScopeRequest, type OccurrenceIdentity, type OccurrenceStart } from "@musubi/types";
 import { expandRecurringEvents } from "./recurrence";
 import { civilToInstant, instantToCivil } from "./time-zone";
 import { resolveEventTimeEdit } from "./time-edit";
@@ -43,10 +43,6 @@ function edit(event: Event, request: Extract<EventScopeRequest, { action: "updat
   return EventSchema.parse({ ...event, ...request.patch, ...(request.time ? resolveEventTimeEdit(request.time) : {}) });
 }
 
-/** Pure write-set planning for a locked, authoritative local family. It does
- * not authorize, persist, enqueue provider work or promise a distributed commit.
- * The DB boundary must reserve operationID and recheck the supplied revisions.
- */
 export type EventScopePlanOptions = {
   /** false plans as servers before UNTIL followed a moved series did: only
    * provider intents those servers queued, which their native bytes and local
@@ -54,6 +50,10 @@ export type EventScopePlanOptions = {
   untilFollowsDates?: boolean;
 };
 
+/** Pure write-set planning for a locked, authoritative local family. It does
+ * not authorize, persist, enqueue provider work or promise a distributed commit.
+ * The DB boundary must reserve operationID and recheck the supplied revisions.
+ */
 export function planEventScope(masterInput: Event, childrenInput: readonly Event[], input: unknown, newID: () => string = () => crypto.randomUUID(), options: EventScopePlanOptions = {}): EventScopePlan {
   const moved = (before: Event, after: Event) => options.untilFollowsDates === false ? after : withMovedUntil(before, after);
   const request = EventScopeRequestSchema.parse(input);
@@ -113,7 +113,7 @@ export function planEventScope(masterInput: Event, childrenInput: readonly Event
   }
   // A single RRULE has an exact count partition. Dated additions/exclusions and
   // RANGE definitions need a richer partition, never a guessed UNTIL rewrite.
-  if (!generated || /[\r\n]/.test(master.recurrence) || !/^(?:RRULE:)?FREQ=/i.test(master.recurrence))
+  if (!generated || /[\r\n]/.test(master.recurrence) || !isRecurrenceRuleLine(master.recurrence))
     throw new Error("Following scope currently requires one RRULE and a generated cut point.");
   if (request.action === "update" && !request.ensureDefinition && unchanged(EventSchema.parse(generated), edit(EventSchema.parse(generated), request))) return empty();
   const prior = expandRecurringEvents<Event & { occurrenceIdentity?: OccurrenceIdentity }>([master], master.start, date, { consumerTimeZone: "UTC" })

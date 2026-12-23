@@ -83,7 +83,9 @@ async function main() {
     exported.replace("DTSTART;VALUE=DATE:20260328", "DTSTART:20260328T000000Z"),
   ]) await assert.rejects(() => handlerImportCalendar({ body: file, query: {}, user: { id: "owner" }, get: () => undefined } as never, {} as never), (error: unknown) => (error as { kind?: string }).kind === "BadRequest");
   assert.throws(() => toVevent({ ...master, isAllDay: false }));
-  for (const line of ["RDATE;TZID=Europe/Prague:20260402T090000", "RDATE;VALUE=PERIOD:20260402T090000Z/PT1H", "EXDATE;VALUE=DATE;TZID=UTC:20260330", "EXDATE:20260230T000000Z"]) assert.throws(() => toVevent({ ...master, recurrence: "RRULE:FREQ=DAILY;COUNT=4\n" + line }));
+  // A zoned date on an all-day series is its local day.
+  assert.match(toVevent({ ...master, recurrence: "RRULE:FREQ=DAILY;COUNT=4\nRDATE;TZID=Europe/Prague:20260402T090000" }).toString(), /RDATE;VALUE=DATE:20260402/);
+  for (const line of ["RDATE;VALUE=PERIOD:20260402T090000Z/PT1H", "EXDATE;VALUE=DATE;TZID=UTC:20260330", "EXDATE:20260230T000000Z"]) assert.throws(() => toVevent({ ...master, recurrence: "RRULE:FREQ=DAILY;COUNT=4\n" + line }));
   // This is the exact legacy update preflight path used by assertEventWrite.
   // Typed refusal survives engine preflight's catch (plain errors become unknown
   // permission); the preserving writer must not return a native PUT payload.
@@ -91,12 +93,18 @@ async function main() {
   for (const line of ['EXDATE;VALUE=DATE:20260230', 'RDATE;VALUE=PERIOD:20260402T090000Z/PT1H', 'EXDATE:20260230T000000Z']) {
     const invalidMaster = { ...master, timeModel: undefined, recurrence: "RRULE:FREQ=DAILY;COUNT=4\n" + line };
     assert.throws(() => toVevent(invalidMaster), unsupported);
-    assert.throws(() => patchEventIcal(exported, invalidMaster, master.id, { title: "Changed title" }), unsupported);
+    // A title edit does not touch the rule: the native one stays, never refused for the stored one.
+    const titled = patchEventIcal(exported, invalidMaster, master.id, { title: "Changed title" });
+    assert.match(titled, /SUMMARY:Changed title/); assert.match(titled, /EXDATE;VALUE=DATE:20260328,20260330/);
+    assert.throws(() => patchEventIcal(exported, invalidMaster, master.id, { recurrence: invalidMaster.recurrence }), unsupported);
   }
   // Existing bare DATE-TIME export behavior remains UTC, including all-day conversion.
   const timed = toVevent({ ...master, isAllDay: false, recurrence: "RRULE:FREQ=DAILY;COUNT=4\nEXDATE:20260330T090000Z\nRDATE:20260402T090000" }).toString();
   assert.match(timed, /EXDATE:20260330T090000Z/); assert.match(timed, /RDATE:20260402T090000Z/);
   assert.match(toVevent({ ...master, recurrence: "RRULE:FREQ=DAILY;COUNT=4\nEXDATE:20260330T000000Z" }).toString(), /EXDATE;VALUE=DATE:20260330/);
+  // A rule in any part order reaches the native object, never dropped.
+  for (const rule of ["RRULE:COUNT=4;FREQ=DAILY", "COUNT=4;INTERVAL=1;FREQ=DAILY", "RRULE:FREQ=DAILY;COUNT=4"])
+    assert.match(toVevent({ ...master, recurrence: rule }).toString(), /^RRULE:.*FREQ=DAILY/m, rule);
   console.log("Calendar DATE export/import serializer: finite COUNT, excluded DTSTART, added dates, exact visible membership, malformed refusal and DATE-TIME compatibility: OK");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

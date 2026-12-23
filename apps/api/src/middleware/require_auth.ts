@@ -6,6 +6,12 @@ import type { NextFunction, Request, Response } from "express";
 import { bearerMemberToken, hashMemberToken } from "../federation_tokens";
 import { logger } from "@musubi/config";
 import { requireClientVersion } from "./require_client_version";
+import { requireExpectedUser } from "./require_expected_user";
+
+/** What every authenticated request must meet, whichever way it signed in. */
+function admit(req: Request, res: Response, next: NextFunction) {
+  requireExpectedUser(req, res, () => requireClientVersion(req, res, next));
+}
 
 /** Whom the request's credential stands for now; null when it stands for nobody. */
 async function identify(req: Request, query?: { disableRefresh: true }) {
@@ -31,7 +37,7 @@ export async function requireAuth(
   if (!user) throw new UnauthorizedError("Unauthorized");
   req.user = user;
   logger.addContext({ userId: user.id });
-  return requireClientVersion(req, res, next);
+  return admit(req, res, next);
 }
 
 /**

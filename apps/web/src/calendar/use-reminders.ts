@@ -17,6 +17,7 @@ import {
   requestReminderPermission,
   scheduleReminders,
 } from "./reminder-scheduler";
+import { getEventStore } from "./event-store";
 import type { ReminderControl } from "./reminder-control";
 import {
   currentSubscription,
@@ -220,6 +221,8 @@ export function useReminders(userId: string) {
               });
             },
             onChange: async (eventId, rule) => {
+              // A new event may be on screen before the server has it.
+              await getEventStore(queryClient, userId).created(eventId);
               await putReminderRule("events", eventId, rule);
               // The server broadcasts `reminders_updated` to this user's other
               // devices, but not back down the socket that caused it.

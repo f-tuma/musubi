@@ -97,6 +97,14 @@ export function getEventMutationError(
     };
   }
 
+  // Nothing was saved: a provider was never asked about an event Musubi refused.
+  if (error instanceof ApiError && error.status === 404 && action !== "create") {
+    return {
+      message: "This event is no longer available. Reload the calendar.",
+      requestId,
+    };
+  }
+
   if (calendar?.provider) {
     return {
       message: `${providerDisplayName(

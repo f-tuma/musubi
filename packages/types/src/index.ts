@@ -19,11 +19,14 @@ export * from "./permissions";
 export * from "./federation";
 export {
   CLIENT_VERSION_HEADER,
+  EXPECTED_USER_HEADER,
   isCompatibleVersion,
   compareVersions,
   MIN_CLIENT_VERSION,
   MIN_PEER_VERSION,
   PRODUCT_VERSION,
+  SESSION_USER_CHANGED_CODE,
+  USER_CHECKED_HEADER,
 } from "./version";
 export * from "./event-scope";
 export * from "./provider-event-state";
@@ -35,4 +38,7 @@ export * from "./availability";
 export * from "./provider-organizer";
 export * from "./outlook-move";
 export * from "./provider-access";
+export * from "./sign-ins-ended";
 export { scrubBreadcrumb, scrubTelemetry, scrubTelemetryString, TELEMETRY_DATA_COLLECTION } from "./telemetry";
+export { anyZoneDateTurn, hasRecurrenceDates, retypeRecurrenceDates, zoneDateTurn } from "./all-day-dates";
+export { isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, unreadTaskDates, withoutUndefinedParts } from "./recurrence-rule";

@@ -6,7 +6,7 @@ process.env.ENVIRONMENT ??= "dev";
 process.env.BETTER_AUTH_URL ??= "http://localhost:7531";
 
 async function main() {
-  const { parseTaskCreateBody, parseTaskUpdateBody, parseTaskPatchBody, normalizeTaskPatch } = await import("./tasks");
+  const { parseTaskCreateBody, parseTaskUpdateBody, parseTaskPatchBody, normalizeTaskPatch, withTaskDatesTurned } = await import("./tasks");
 
   const created = parseTaskCreateBody({
     id: "00000000-0000-4000-8000-000000000001",
@@ -76,6 +76,20 @@ async function main() {
   assert.deepEqual(normalizeTaskPatch(completed, { status: "needs-action" }), { status: "needs-action", completedAt: null, percentComplete: 0 });
   assert.equal(normalizeTaskPatch(completed, { title: "Keep completion" }).percentComplete, 100);
   assert.equal(normalizeTaskPatch({ ...completed, status: "needs-action", completedAt: null }, { status: "completed" }).percentComplete, 100);
+
+  // An older client switches only the due: the dates turn when every zone
+  // the due allows agrees, and the edit is refused when they do not.
+  const timed = TaskSchema.parse({ ...completed, isAllDay: false, start: null, due: new Date("2026-10-19T16:00:00Z"), recurrence: "RDATE:20261025T160000Z" });
+  const toDay = { isAllDay: true, due: new Date("2026-10-19T00:00:00Z") };
+  assert.deepEqual(withTaskDatesTurned(timed, toDay), { ...toDay, recurrence: "RDATE:20261025T000000Z" });
+  assert.throws(() => withTaskDatesTurned({ ...timed, recurrence: "RDATE:20261026T233000Z" }, toDay), /different days depending on the time zone/);
+  assert.throws(() => withTaskDatesTurned({ ...timed, recurrence: "RDATE;VALUE=PERIOD:20261025T160000Z/PT1H" }, toDay), /No changes were saved/);
+  // A client that turned the dates, or a task without dates, passes as sent.
+  const turned = { ...toDay, recurrence: "RDATE:20261027T000000Z" };
+  assert.equal(withTaskDatesTurned({ ...timed, recurrence: "RDATE:20261026T233000Z" }, turned), turned);
+  assert.equal(withTaskDatesTurned({ ...timed, recurrence: null }, toDay), toDay);
+  assert.equal(withTaskDatesTurned(timed, { title: "No switch" }).recurrence, undefined);
+  assert.deepEqual(withTaskDatesTurned(timed, { ...toDay, recurrence: timed.recurrence }), { ...toDay, recurrence: "RDATE:20261025T000000Z" }, "an older web client sends the dates unchanged");
 
   console.log("task handler contract ok");
 }
