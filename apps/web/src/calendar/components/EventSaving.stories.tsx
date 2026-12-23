@@ -9,11 +9,12 @@ import { MonthCalendar } from "./MonthCalendar";
 import { MultiWeekCalendar } from "./MultiWeekCalendar";
 import { TimeGridView } from "./TimeGridView";
 
-/** One calendar per colour a person can pick, and in each a waiting event of two hours, of 15 minutes and of a whole day. */
+/** One calendar per colour a person can pick, and in each a waiting event of two hours, of 15 minutes and of a whole day; the first also has one of three days. */
 const calendars: Calendar[] = MUSUBI_CALENDAR_COLORS.map(({ hex }, index) => ({
   ...fixtureCalendars[0]!, color: hex, id: `calendar-${index}`, name: `Calendar ${index + 1}`,
 }));
 const events: Event[] = calendars.flatMap((calendar, index) => {
+  const day = (offset: number) => new Date(Date.UTC(2026, 6, 13 + index + offset));
   const at = (hour: number, minute = 0) => new Date(2026, 6, 13 + index, hour, minute);
   const event = {
     ...fixtureEvents[0]!,
@@ -24,7 +25,8 @@ const events: Event[] = calendars.flatMap((calendar, index) => {
     { ...event, id: `short-${index}`, title: `Short ${index + 1}`, start: at(8), end: at(8, 15) },
     // The lowest block there is: the end of the day leaves it no room to grow.
     { ...event, id: `last-${index}`, title: `Last ${index + 1}`, start: at(23, 45), end: at(24) },
-    { ...event, id: `day-${index}`, title: `Whole day ${index + 1}`, isAllDay: true, start: new Date(Date.UTC(2026, 6, 13 + index)), end: new Date(Date.UTC(2026, 6, 13 + index)) },
+    { ...event, id: `day-${index}`, title: `Whole day ${index + 1}`, isAllDay: true, start: day(0), end: day(0) },
+    ...(index === 0 ? [{ ...event, id: "days", title: "Three days", isAllDay: true, start: day(0), end: day(2) }] : []),
   ];
 });
 const shared = {
@@ -43,7 +45,9 @@ const meta = {
     const waiting = canvasElement.querySelectorAll('button[aria-busy="true"]');
     await expect(waiting.length).toBeGreaterThan(0);
     for (const button of waiting) {
-      await expect(button.querySelector("[data-event-saving]")).not.toBeNull();
+      // In the month the later days of an event show neither its title nor the mark.
+      const later = button.hasAttribute("data-continues-before") && !button.querySelector("[data-event-title]")?.textContent;
+      await expect(button.querySelector("[data-event-saving]") === null).toBe(later);
       await expect(button).toHaveAccessibleName(/, waiting for the server$/);
       for (let node: Element | null = button.querySelector("[data-event-title]"); node; node = node === button ? null : node.parentElement) {
         await expect(getComputedStyle(node).opacity).toBe("1");

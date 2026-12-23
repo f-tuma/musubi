@@ -425,8 +425,10 @@ const TimelineEvent = memo(function TimelineEvent({
 						? `${axisTimeLabel(axis, dayIndex, startMin, timeFormat)}–${axisTimeLabel(axis, dayIndex, endMin, timeFormat, "end")}`
 						: getEventRangeLabel(event, timeFormat).replace(" – ", "–")}
 				</span>
-				<span className="truncate text-11 leading-tight block-wrap:line-clamp-2 block-wrap:whitespace-normal" data-event-title="">
-					{pending ? <EventSavingMark /> : null}
+				{/* The mark stands in the indent of the first line, so that a title which
+            wraps cannot leave it there alone. */}
+				<span className={cn("truncate text-11 leading-tight block-wrap:line-clamp-2 block-wrap:whitespace-normal", pending && "relative indent-3.5")} data-event-title="">
+					{pending ? <EventSavingMark className="absolute top-px left-0" /> : null}
           {isCalendarTask(event) ? <EventMarks event={event} /> : null}
 					{isCalendarTask(event) && event.calendarTask.status === "completed" ? <s>{event.title}</s> : event.title}
           {!isCalendarTask(event) ? <EventMarks event={event} readOnly={!editable} /> : null}

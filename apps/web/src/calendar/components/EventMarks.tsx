@@ -2,6 +2,7 @@ import { TaskStatusIcon } from "./TaskStatusIcon";
 import { isCalendarTask } from "@musubi/calendar";
 import type { Event } from "@musubi/types";
 import { CloudUpload, Lock, Repeat, Users } from "lucide-react";
+import { cn } from "~/lib/utils";
 
 /** Inline after a title, in the ink of whatever it sits on. */
 const MARKS = "ml-1 inline-flex items-center gap-0.5 align-middle opacity-85";
@@ -48,11 +49,11 @@ export function EventMarks({
  * title, survives forced colours, and cannot be read as a completed task at any
  * height. The button says the same in words with `savingLabel`.
  */
-export function EventSavingMark({ size = 11 }: { size?: number }) {
+export function EventSavingMark({ className, size = 11 }: { className?: string; size?: number }) {
   return (
     <CloudUpload
       aria-hidden="true"
-      className="mr-0.5 inline flex-none align-middle"
+      className={cn("mr-0.5 inline flex-none align-middle", className)}
       data-event-saving=""
       size={size}
       strokeWidth={2}
