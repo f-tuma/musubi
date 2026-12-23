@@ -25,9 +25,12 @@ const WEB_STREAM = resolve(root, "apps/web/src/api/realtime.ts");
 const PHONE_STREAM = resolve(root, "apps/client/hooks/useEventsStream.ts");
 
 /** The functions that put a frame on the wire. */
-// notifyEvent resolves calendar members, then delegates to notifyCalendarMembers.
+// notifyMembersOf resolves calendar members, then delegates to notifyCalendarMembers;
+// notifyEvent and afterTaskCommit get the type from their caller and delegate to it.
 const EMITTERS = [
   "notifyCalendarMembers",
+  "notifyMembersOf",
+  "afterTaskCommit",
   "notifyEvent",
   "notifyPages",
   "notify",

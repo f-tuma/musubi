@@ -83,6 +83,11 @@ export function sseStats() {
   };
 }
 
+/** Everyone who holds at least one stream now. */
+export function connectedUserIDs() {
+  return [...clients.keys()];
+}
+
 export function notifyCalendarMembers(memberIDs: string[], type: string, payload: Record<string, any>) {
   for (const memberID of memberIDs) {
     for (const res of clients.get(memberID) ?? []) {

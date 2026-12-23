@@ -1,5 +1,4 @@
-import { notifyCalendarMembers } from "./stream";
-import { getCalendarMembers } from "@musubi/db";
+import { notifyMembersOf } from "../member_notices";
 import { prepareGraphCreateAdoption } from "../sync/graph_create_adoption";
 import { adoptGraphCreatedFamily, graphCreateAdoptionReplay } from "@musubi/db";
 import { GraphCreateAdoptionRequestSchema } from "@musubi/types";
@@ -83,7 +82,7 @@ export async function handlerResolveEventDelivery(req: Request, res: Response) {
         if (!prepared) throw new EventDeliveryResolutionError("delivery-resolution-unavailable");
         await adoptGraphCreatedFamily(prepared.context, prepared.observation, request);
         // Post-commit refresh only. Delivery retirement must not dispatch a write.
-        void getCalendarMembers(prepared.context.row.calendarID).then(members => notifyCalendarMembers([...new Set([req.user!.id, ...members.map(member => member.userID)])], "external_sync", { calendars: [prepared.context.row.calendarID] })).catch(() => undefined);
+        void notifyMembersOf([prepared.context.row.calendarID], "external_sync", { calendars: [prepared.context.row.calendarID] }, [req.user!.id]).catch(() => undefined);
       }
       return res.json(await getEventDeliveryStatus(req.user!.id, eventID));
     } catch { return res.status(409).json({ error: "The provider family or saved creation changed. Load a fresh comparison before accepting it." }); }

@@ -14,6 +14,8 @@ import { connectionMemberToken } from "./federation_connections";
 // without one SSE connection per server per tab.
 
 const RECONNECT_DELAY_MS = 5_000;
+/** A server that comes back is read by all its users; they spread over this time. */
+const READ_SPREAD_MS = 3_000;
 
 type Subscription = { abort: AbortController };
 
@@ -61,6 +63,11 @@ async function streamOne(
   const origin = canonicalHttpOrigin(connection.server);
   if (!origin) return;
 
+  // What the other server sent while no stream was open is lost: there is no log to replay.
+  let missed = false;
+  let readAgain: NodeJS.Timeout | undefined;
+  abort.signal.addEventListener("abort", () => clearTimeout(readAgain), { once: true });
+
   while (!abort.signal.aborted) {
     try {
       await assertPublicOrigin(origin);
@@ -77,6 +84,14 @@ async function streamOne(
       });
       if (!response.ok || !response.body) {
         throw new Error(`stream responded ${response.status}`);
+      }
+
+      if (missed) {
+        // One that still waits runs after this connect as well, so it is enough.
+        readAgain ??= setTimeout(() => {
+          readAgain = undefined;
+          emit(userID, "federated_sync", { server: origin, upstreamType: "reconnected" });
+        }, Math.random() * READ_SPREAD_MS);
       }
 
       const reader = response.body.getReader();
@@ -114,6 +129,7 @@ async function streamOne(
     }
 
     if (abort.signal.aborted) return;
+    missed = true;
     await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
   }
 }
