@@ -1,5 +1,5 @@
 // Definitions of the usage statistics on a small made-up database, and what
-// reaches a Rustrak: one sample per number and day, with nothing private.
+// reaches a Rustrak: one sample per number and period, with nothing private.
 // Everything happens in March 2001, where no other suite has rows.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -29,12 +29,14 @@ async function main() {
   const { and, eq, inArray, isNotNull } = await import("drizzle-orm");
   const t = await import("@musubi/db");
   const { db } = t;
-  const { recordSyncRun, metricsRegistry } = await import("./metrics");
-  const { countUsageDay } = await import("./usage_day_queries");
-  const { recordUsageDay, ON_TIME_MS } = await import("./usage_day");
+  const { metricsRegistry } = await import("./metrics");
+  const { countUsage } = await import("./usage_day_queries");
+  const { recordUsageSyncRun, watchSyncRuns } = await import("./usage_sync");
+  const { recordUsage, ON_TIME_MS } = await import("./usage_day");
 
   const HOUR = 3600_000, DAY = 24 * HOUR;
-  // Sunday 25 March 2001; Prague moved from 02:00 to 03:00 that night.
+  // Sunday 25 March 2001, and the week from Monday the 19th that ends with it.
+  // Prague moved from 02:00 to 03:00 that night.
   const end = new Date("2001-03-26T00:00:00Z");
   const before = (ms: number) => new Date(end.getTime() - ms);
   const mark = randomUUID();
@@ -67,13 +69,14 @@ async function main() {
   const imported = async (eventID: string, calendarID: string) => db.insert(t.externalEvents)
     .values({ provider: "google", eventID, calendarID, externalCalendarID: "private", externalEventID: randomUUID() });
 
-  type Counts = Awaited<ReturnType<typeof countUsageDay>>;
+  type Counts = Awaited<ReturnType<typeof countUsage>>;
   const pick = (counts: Counts, name: string): Record<string, number[]> => Object.fromEntries(counts.filter(count => count.name === name && count.value)
     .map(count => [Object.keys(count.labels).sort().map(label => count.labels[label]).join(" "), [count.value, count.people]]).sort());
-  const savedCursor = await t.getDispatchCursor("usage-day");
-  const clearCursor = () => db.delete(t.dispatchCursors).where(eq(t.dispatchCursors.name, "usage-day"));
+  const CURSORS = ["usage-day", "usage-week"];
+  const savedCursors = await Promise.all(CURSORS.map(async name => [name, await t.getDispatchCursor(name)] as const));
+  const clearCursors = () => db.delete(t.dispatchCursors).where(inArray(t.dispatchCursors.name, CURSORS));
   try {
-    const prior = await countUsageDay(end, true);
+    const prior = await countUsage("day", end, true);
     /** Numbers without a date hold whatever other suites left; only the change counts. */
     const grown = (counts: Counts, name: string) => {
       const old = pick(prior, name);
@@ -86,6 +89,7 @@ async function main() {
     await seen(ann, before(HOUR), IPHONE);                     // twice, on two devices
     await seen(bob, new Date(end.getTime() + 2_000), ANDROID); // moved past midnight before the count
     await seen(cyd, before(DAY + 1));                          // last moment of the day before
+    await seen(cyd, before(HOUR), null);                       // and a client that does not say what it is
     await seen(dan, before(7 * DAY), null);
     await seen(eve, before(7 * DAY + 1));
     await seen(await person(), before(HOUR), "Googlebot/2.1 (+http://www.google.com/bot.html)");
@@ -94,18 +98,19 @@ async function main() {
     await seen(await person({ isAnonymous: true }), before(HOUR));
     await seen(await person({ homeServer: "https://other.example" }), before(HOUR));
 
-    // --- Joining: returned means seen at least a day after joining ------------
-    await person({ createdAt: before(DAY) });
-    await person({ createdAt: before(1) });
+    // --- Joining: returned means seen in the week and a day after joining -----
+    await person({ createdAt: before(7 * DAY) });      // first moment of the week
+    await person({ createdAt: before(1) });            // and its last
     await person({ createdAt: end });
-    const returned = await person({ createdAt: before(3 * DAY) });
-    await seen(returned, before(2 * DAY));
-    const once = await person({ createdAt: before(3 * DAY) });
-    await seen(once, before(3 * DAY - HOUR));
-    await person({ createdAt: before(7 * DAY) });      // 6 days before the finished day
-    await person({ createdAt: before(30 * DAY) });     // 29
-    await person({ createdAt: before(90 * DAY) });     // 89
-    await person({ createdAt: before(90 * DAY + 1) });
+    const returned = await person({ createdAt: before(7 * DAY + 1) });
+    await seen(returned, before(6 * DAY + 1));
+    const once = await person({ createdAt: before(7 * DAY + 1) });
+    await seen(once, before(6 * DAY + 2));
+    await person({ createdAt: before(14 * DAY) });     // still the week before
+    await person({ createdAt: before(14 * DAY + 1) }); // two weeks before: in no group
+    await person({ createdAt: before(35 * DAY) });     // four weeks before
+    await person({ createdAt: before(85 * DAY) });     // twelve
+    await person({ createdAt: before(91 * DAY + 1) });
     const deleted = await person({ createdAt: before(HOUR) });
     await seen(deleted, before(HOUR));
     await db.delete(t.user).where(eq(t.user.id, deleted));
@@ -132,12 +137,16 @@ async function main() {
     const received1 = await event(ann, { createdAt: before(HOUR) });
     await imported(received1, pair);
     await event(ann, { createdAt: end });
+    await event(ann, { createdAt: before(7 * DAY) });  // Monday the 19th, 01:00 in Prague
+    await event(ann, { createdAt: before(7 * DAY + 1) });
     await event(shadow, { createdAt: before(HOUR) });
     const series = await event(ann, { recurrence: "FREQ=DAILY", start: before(5 * HOUR) });
     await event(ann, { createdAt: before(HOUR), start: before(5 * HOUR), seriesID: series, originalStart: { kind: "instant", instant: before(5 * HOUR).toISOString() } as never });
 
     // --- Planned time: the event's own clock, else its person's ----------------
     await event(ann, { start: new Date("2001-03-25T00:30:00Z") });                       // 01:30 Sunday
+    await event(ann, { start: new Date("2001-03-18T23:00:00Z") });                       // 00:00 Monday the 19th
+    await event(ann, { start: new Date("2001-03-18T22:59:00Z") });                       // 23:59 Sunday, the week before
     await event(ann, { start: new Date("2001-03-25T22:30:00Z") });                       // 00:30 Monday, the next day
     await event(bob, { start: new Date("2001-03-26T03:00:00Z") });                       // 19:00 Sunday
     await event(ann, { start: new Date("2001-03-25T14:00:00Z"), timeModel: { kind: "zoned", timeZone: "Asia/Tokyo", startLocal: "2001-03-25T23:00", endLocal: "2001-03-25T23:30" } });
@@ -149,37 +158,41 @@ async function main() {
     for (const status of ["not-needed", "conflict", "blocked", "not-written", "cancelled", "retry"] as const) await outbox(bob, series, { action: "update", status });
     await outbox(bob, series, { action: "update", createdAt: before(DAY + 1) });
     await db.insert(t.tasks).values({ id: randomUUID(), creatorID: ann, calendarID: pair, title: "Private task", createdAt: before(HOUR) });
-    await db.insert(t.taskMutations).values({ actorID: ann, mutationID: randomUUID(), taskID: randomUUID(), revision: 1, operation: "create", createdAt: before(27 * DAY) });
+    await db.insert(t.taskMutations).values({ actorID: ann, mutationID: randomUUID(), taskID: randomUUID(), revision: 1, operation: "create", createdAt: before(7 * DAY) });
     await db.insert(t.eventUsers).values([{ eventID: series, userID: ann, updatedAt: before(HOUR) }, { eventID: series, userID: cyd, status: "maybe", updatedAt: before(HOUR) }]);
-    await db.insert(t.eventReminders).values({ eventID: series, userID: dan, rule: { minutesBefore: 10 } as never, updatedAt: before(29 * DAY) });
+    await db.insert(t.eventReminders).values({ eventID: series, userID: dan, rule: { minutesBefore: 10 } as never, updatedAt: before(7 * DAY + 1) });
 
-    const counts = await countUsageDay(end, true);
-    assert.deepEqual(pick(counts, "musubi_usage_active_people"), { day: [2, 2], week: [6, 6] });
-    assert.deepEqual(pick(counts, "musubi_usage_active_people_by_client"), { app: [2, 2], unknown: [1, 1], web: [4, 4] });
-    assert.deepEqual(pick(counts, "musubi_usage_new_people"), { "": [2, 2] });
-    assert.deepEqual(pick(counts, "musubi_usage_joined_people"), { "1-6 no": [2, 2], "1-6 yes": [1, 1], "7-29 no": [1, 1], "30-89 no": [1, 1] });
+    const counts = await countUsage("day", end, true), week = await countUsage("week", end, true);
+    assert.deepEqual(pick(counts, "musubi_usage_active_people"), { "": [3, 3] });
+    assert.deepEqual(pick(counts, "musubi_usage_active_people_by_client"), { app: [1, 1], both: [1, 1], unknown: [1, 1] });
+    assert.deepEqual(pick(week, "musubi_usage_new_people"), { "": [2, 2] });
+    assert.deepEqual(pick(week, "musubi_usage_joined_people"), { "1 no": [2, 2], "1 yes": [1, 1], "4 no": [1, 1], "12 no": [1, 1] });
     assert.deepEqual(grown(counts, "musubi_usage_sharing_people"), { "": 3 });
     assert.deepEqual(grown(counts, "musubi_usage_shared_calendars"), { 2: 1, "3-5": 1 });
-    assert.deepEqual(grown(counts, "musubi_usage_connected_people"), { "caldav active": 1, "google active": 1, "google reconnect_required": 1 });
+    assert.deepEqual(grown(counts, "musubi_usage_connected_people"), { caldav: 1, google: 2 });
+    assert.deepEqual(grown(counts, "musubi_usage_reconnect_people"), { google: 1 });
     assert.deepEqual(pick(counts, "musubi_usage_new_events"), { musubi: [4, 2], provider: [1, 1] });
     assert.deepEqual(pick(counts, "musubi_usage_new_tasks"), { musubi: [1, 1] });
-    assert.deepEqual(pick(counts, "musubi_usage_created_events_by_hour"), { "01": [2, 1], "03": [1, 1], 17: [1, 1] }, "the skipped hour stays empty");
-    assert.deepEqual(pick(counts, "musubi_usage_created_events_by_weekday"), { mon: [1, 1], sat: [1, 1], sun: [2, 1] });
-    assert.deepEqual(pick(counts, "musubi_usage_planned_events_by_hour"), { "01": [1, 1], 19: [1, 1], 23: [1, 1] });
-    assert.deepEqual(pick(counts, "musubi_usage_planned_events_by_weekday"), { sun: [3, 2] });
-    assert.deepEqual(pick(counts, "musubi_usage_events_held"), { "": [3, 2] });
+    assert.deepEqual(pick(week, "musubi_usage_created_events_by_hour"), { "01": [3, 1], "03": [1, 1], 17: [1, 1] }, "the skipped hour stays empty");
+    assert.ok(week.filter(count => count.name === "musubi_usage_created_events_by_hour").every(count => count.leftOutBeside), "one of the week's days is small");
+    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_hour"), { "00": [1, 1], "01": [1, 1], 19: [1, 1], 23: [1, 1] });
+    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_weekday"), { mon: [1, 1], sun: [3, 2] });
     assert.deepEqual(pick(counts, "musubi_usage_provider_writes"), {
       "google cancelled": [1, 1], "google conflict": [1, 1], "google done": [2, 2], "google failed": [2, 1], "google open": [1, 1] });
-    assert.deepEqual(pick(counts, "musubi_usage_feature_people"), { events: [2, 2], rsvp: [1, 1], tasks: [1, 1] });
-    const late = await countUsageDay(end, false);
-    assert.deepEqual(late, counts.filter(count => !/active_people|joined_people/.test(count.name)), "a late count leaves out only who was seen");
+    assert.deepEqual(pick(week, "musubi_usage_feature_people"), { events: [2, 2], rsvp: [1, 1], tasks: [1, 1] });
+    assert.deepEqual(await countUsage("day", end, false), counts.filter(count => !/active_people/.test(count.name)), "a late count leaves out only who was seen");
+    assert.deepEqual(await countUsage("week", end, false), week.filter(count => !/joined_people|feature_people/.test(count.name)), "and what keeps only its last use");
+    // Nobody can be counted in two weeks: the next one begins where this one ends.
+    assert.deepEqual(pick(await countUsage("week", new Date(end.getTime() + 7 * DAY), false), "musubi_usage_new_people"), { "": [1, 1] });
 
-    // --- One sample per number and day -----------------------------------------
-    await clearCursor();
-    const record = (now: number, count?: typeof countUsageDay) => Sentry.withIsolationScope(async (scope) => {
+    // --- One sample per number and period --------------------------------------
+    await clearCursors();
+    watchSyncRuns(end.getTime() - HOUR);
+    for (let index = 0; index < 3; index++) await seen(await person(), before(HOUR));
+    const record = (now: number, count?: typeof countUsage, period: "day" | "week" = "day") => Sentry.withIsolationScope(async (scope) => {
       scope.setUser({ id: ann, email: "private@example.test", username: "Private name", ip_address: "192.0.2.1" });
       const from = received.length;
-      const result = await recordUsageDay(new Date(now), count).catch((error: Error) => error.message);
+      const result = await recordUsage(period, new Date(now), count).catch((error: Error) => error.message);
       await Sentry.flush(5_000);
       const samples = received.slice(from);
       assert.equal(new Set(samples.map(item => JSON.stringify([item.name, Object.entries(item.attributes).filter(([key]) => !key.startsWith("sentry."))]))).size, samples.length, "no series twice");
@@ -189,30 +202,40 @@ async function main() {
     const values = (samples: Item[], name: string, label: string) => Object.fromEntries(samples.filter(item => item.name === name).map(item => [item.attributes[label].value, item.value]));
 
     // Two at the same moment: both count, one publishes.
-    const same = await Promise.all([recordUsageDay(new Date(end.getTime() + 5_000)), recordUsageDay(new Date(end.getTime() + 5_000))]);
+    const same = await Promise.all([recordUsage("day", new Date(end.getTime() + 5_000)), recordUsage("day", new Date(end.getTime() + 5_000))]);
     await Sentry.flush(5_000);
     assert.deepEqual(same.sort(), ["done before", "recorded"]);
     assert.deepEqual(complete(received), { people: 1, content: 1, sync: 0 }, "the process did not see the day begin");
-    assert.deepEqual(values(received, "musubi_usage_active_people", "window"), { week: 6 }, "two people on the day are too few to publish");
-    assert.equal(received.filter(item => item.name === "musubi_usage_active_people").length, 1);
-    assert.match(await metricsRegistry.metrics(), /musubi_usage_active_people\{window="week",service="api"\} 6\n/, "Prometheus reads the same number");
+    assert.deepEqual(received.filter(item => item.name === "musubi_usage_active_people").map(item => item.value), [6]);
+    assert.ok(!received.some(item => item.name === "musubi_usage_active_people_by_client"), "three parts of one person and one of three are all too few");
+    assert.match(await metricsRegistry.metrics(), /musubi_usage_active_people\{service="api"\} 6\n/, "Prometheus reads the same number");
     assert.deepEqual(await record(end.getTime() + 60_000), { result: "done before", samples: [] }, "a restart sends nothing");
 
+    // The week goes out once, next to the day and not again on the days after it.
+    const weekly = await record(end.getTime() + 5_000, undefined, "week");
+    assert.equal(weekly.result, "recorded");
+    assert.deepEqual(complete(weekly.samples), { week_people: 1, week_content: 1 });
+    assert.deepEqual(values(weekly.samples, "musubi_usage_feature_people", "feature"), { reminders: 0 }, "one and two people are too few");
+    for (const days of [0, 1, 6]) assert.deepEqual(await record(end.getTime() + days * DAY + 60_000, undefined, "week"), { result: "done before", samples: [] });
+    assert.match(await metricsRegistry.metrics(), /musubi_usage_active_people\{service="api"\} 6\n/, "the week leaves the day's gauges alone");
+
     // The next day: this process saw it begin, so it knows the day's runs.
-    for (let index = 0; index < 5; index++) await link(await person(), "microsoft");
-    for (let index = 0; index < 3; index++) recordSyncRun("microsoft", "success", 1);
+    for (let index = 0; index < 5; index++) recordUsageSyncRun(`runner-${index}`, "microsoft", "success", end.getTime() + HOUR);
+    for (let index = 0; index < 9; index++) recordUsageSyncRun("runner-0", "microsoft", "failed", end.getTime() + HOUR);
     const next = await record(end.getTime() + DAY + 5_000);
     assert.equal(next.result, "recorded");
     assert.deepEqual(complete(next.samples), { people: 1, content: 1, sync: 1 });
-    assert.equal(next.samples.find(item => item.name === "musubi_usage_sync_runs" && item.attributes.provider.value === "microsoft" && item.attributes.outcome.value === "success")?.value, 3);
+    assert.deepEqual(values(next.samples.filter(item => item.attributes.provider?.value === "microsoft"), "musubi_usage_sync_runs", "outcome"),
+      { success: 5, deferred: 0 }, "nine failures of one person are not published");
+    assert.match(await metricsRegistry.metrics(), /musubi_usage_feature_people\{feature="reminders",service="api"\} 0\n/, "the day leaves the week's gauges alone");
 
     // Too late to tell who was seen: those numbers stay empty, and it says so.
     const tardy = await record(end.getTime() + 2 * DAY + ON_TIME_MS + 1);
     assert.equal(tardy.result, "recorded");
-    assert.deepEqual(complete(tardy.samples), { people: 0, content: 1, sync: 0 });
-    assert.ok(!tardy.samples.some(item => /active_people|joined_people|sync_runs/.test(item.name)));
+    assert.deepEqual(complete(tardy.samples), { people: 0, content: 1, sync: 1 });
+    assert.ok(!tardy.samples.some(item => /active_people/.test(item.name)));
     assert.ok(tardy.samples.some(item => item.name === "musubi_usage_new_events"));
-    assert.doesNotMatch(await metricsRegistry.metrics(), /musubi_usage_active_people\{/, "yesterday's number does not stand in for it");
+    assert.match(await metricsRegistry.metrics(), /musubi_usage_active_people\{service="api"\} Nan\n/, "yesterday's number does not stand in for it");
 
     // A failed count is an incomplete day, reported once.
     const failed = await record(end.getTime() + 3 * DAY + 5_000, async () => { throw new Error("statement timeout"); });
@@ -220,20 +243,26 @@ async function main() {
     assert.deepEqual(complete(failed.samples), { people: 0, content: 0, sync: 0 });
     assert.equal(failed.samples.length, 3);
 
+    // A week found days later still says what was made in it.
+    const lateWeek = await record(end.getTime() + 9 * DAY, undefined, "week");
+    assert.equal(lateWeek.result, "recorded");
+    assert.deepEqual(complete(lateWeek.samples), { week_people: 0, week_content: 1 });
+    assert.ok(!lateWeek.samples.some(item => /joined_people|feature_people/.test(item.name)));
+
     // --- Nothing private left --------------------------------------------------
-    const allowed = new Set(["window", "client", "joined_days_ago", "seen", "members", "provider", "state", "origin", "outcome", "result", "feature", "hour", "weekday", "part",
+    const allowed = new Set(["client", "joined_weeks_ago", "seen", "members", "provider", "origin", "outcome", "result", "feature", "hour", "weekday", "part",
       "sentry.release", "sentry.environment", "sentry.sdk.name", "sentry.sdk.version", "sentry.timestamp.sequence"]);
     for (const item of received) for (const key of Object.keys(item.attributes)) assert.ok(allowed.has(key), key);
-    assert.doesNotMatch(JSON.stringify(received), new RegExp(`${mark}|private|example\\.test|192\\.0\\.2`, "i"));
+    assert.doesNotMatch(JSON.stringify(received), new RegExp(`${mark}|private|runner|example\\.test|192\\.0\\.2`, "i"));
 
     // --- A Rustrak that is down changes nothing here -----------------------------
     rustrak.closeAllConnections();
     await new Promise(resolve => rustrak.close(resolve));
     assert.equal((await record(end.getTime() + 4 * DAY + 5_000)).result, "recorded");
-    console.log("usage statistics PostgreSQL integration: definitions, one sample per day, gaps and privacy passed");
+    console.log("usage statistics PostgreSQL integration: definitions, one sample per period, gaps and privacy passed");
   } finally {
-    await clearCursor();
-    if (savedCursor) await t.setDispatchCursor("usage-day", savedCursor);
+    await clearCursors();
+    for (const [name, value] of savedCursors) if (value) await t.setDispatchCursor(name, value);
     // An occurrence points at its series, so it goes first.
     await db.delete(t.events).where(and(inArray(t.events.creatorID, userIDs), eq(t.events.title, "Private title"), isNotNull(t.events.seriesID)));
     await db.delete(t.user).where(inArray(t.user.id, userIDs));

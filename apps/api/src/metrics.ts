@@ -364,10 +364,6 @@ export function recordSyncRun(provider: string, outcome: "success" | "failed" | 
   const labels = { provider: providerFamily(provider), outcome };
   syncRuns.inc(labels); syncDuration.observe(labels, seconds);
 }
-/** Runs since this process started. */
-export async function syncRunTotals() {
-  return (await syncRuns.get()).values;
-}
 export function recordSyncObjects(provider: string, events: number, tasks: number) {
   syncObjects.inc({provider: providerFamily(provider), kind: "event"}, events);
   syncObjects.inc({provider: providerFamily(provider), kind: "task"}, tasks);
