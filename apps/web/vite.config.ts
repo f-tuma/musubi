@@ -19,6 +19,16 @@ export default defineConfig({
 			},
 		},
 	},
+	optimizeDeps: {
+		// TanStack Start excludes every package that peer-depends on it from the
+		// startup scan, Better Auth included. Scan its client entries directly:
+		// their dependencies, found from the browser instead, reload every page.
+		entries: ["better-auth/react", "better-auth/client/plugins"].map((entry) =>
+			fileURLToPath(import.meta.resolve(entry)),
+		),
+		// Shared by the rrule and radix-ui bundles, and missed by the scan.
+		include: ["rrule > tslib"],
+	},
 	plugins: [
 		tailwindcss(),
 		tanstackStart({

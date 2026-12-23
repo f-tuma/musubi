@@ -173,9 +173,9 @@ export function Toolbar({
                 align="end"
                 onCloseAutoFocus={(event) => {
                   if (!availabilityListAfterClose.current) return;
-                  event.preventDefault();
                   availabilityListAfterClose.current = false;
-                  availabilityTriggerRef.current?.focus();
+                  if (!event.defaultPrevented) availabilityTriggerRef.current?.focus();
+                  event.preventDefault();
                   availability.onOpenList(availabilityTriggerRef.current);
                 }}
               >
