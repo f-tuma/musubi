@@ -130,7 +130,7 @@ test("runner keeps only an allowlisted child termination reason and no child out
 });
 test("a failed child keeps its real exit code in the receipt and its redacted output in a file beside it", async () => {
   const { mkdtemp, rm, readdir } = await import("node:fs/promises"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
-  const { redactChildOutput } = await import("../../../scripts/sync-conformance.mjs");
+  const { redactChildOutput } = await import("./redact.mjs");
   const entry = manifest.entries.find(e => e.mode === "deterministic" && e.kind === "module" && e.portable !== false && !e.file.startsWith("apps/api/"));
   const identify = async () => ({ source: { head: "0".repeat(40), tree: "0".repeat(40) } });
   const url = "postgresql://owner:hunter2@127.0.0.1:5432/reference_c10_x", key = "k".repeat(64), directory = await mkdtemp(join(tmpdir(), "conformance-output-"));
@@ -156,7 +156,7 @@ test("a failed child keeps its real exit code in the receipt and its redacted ou
   const forged = new ConformanceError("child-exit-failed"); forged.exitCode = "1; drop"; assert.equal(failedEntryResults(entry, forged, 1)[0].exitCode, null);
 });
 test("child output loses every printed form of a secret", async () => {
-  const { redactChildOutput } = await import("../../../scripts/sync-conformance.mjs");
+  const { redactChildOutput } = await import("./redact.mjs");
   const { inspect } = await import("node:util");
   // The gate's own password is "postgres": another URL's secret must still go.
   const gate = { DATABASE_URL: "postgres://postgres:postgres@127.0.0.1:5432/musubi" };
@@ -175,6 +175,56 @@ test("child output loses every printed form of a secret", async () => {
   for (const printed of [key, key.toUpperCase(), bytes.toString("base64"), bytes.toString("base64url"), inspect(bytes), inspect(Buffer.concat([bytes, bytes, bytes]))]) {
     const output = redactChildOutput(`key=${printed};`, [keyEnv]);
     assert.doesNotMatch(output, /0123|89ab|cdef|01 23|ASNF/i, printed); assert.match(output, /^key=\[(REFERENCE_CREDENTIAL_KEY|buffer)\];$/, output);
+  }
+});
+test("a secret on the cut is redacted before the cut, in the reporter and the runner", async () => {
+  const { redactChildOutput } = await import("./redact.mjs"), { default: report } = await import("./node-reporter.mjs");
+  const { inspect } = await import("node:util"), { mkdtemp, rm, readdir } = await import("node:fs/promises"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
+  const password = 'p4"ss\\word', url = `postgresql://owner:${encodeURIComponent(password)}@127.0.0.1:5432/reference_c10_x`, key = "0123456789abcdef".repeat(4), bytes = Buffer.from(key, "hex");
+  const env = { REFERENCE_DATABASE_URL: url, REFERENCE_CREDENTIAL_KEY: key };
+  const json = text => JSON.stringify(text).slice(1, -1);
+  const forms = [url, json(url), json(json(url)), encodeURIComponent(url), password, json(password), json(json(password)), encodeURIComponent(password),
+    key, key.toUpperCase(), bytes.toString("base64"), bytes.toString("base64url"), inspect(bytes)];
+  // What is left once the padding is gone: labels, perhaps cut, and nothing else.
+  const onlyLabels = (text, form) => assert.match(text.replace(/[xy\n]+/g, ""), /^(?:\[[A-Za-z_-]*\]?)*$/, `${form}: ${text.slice(-120)}`);
+  const saved = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]));
+  Object.assign(process.env, env);
+  const directory = await mkdtemp(join(tmpdir(), "conformance-cut-"));
+  try {
+    for (const form of forms) for (const offset of [1, 2, Math.floor(form.length / 2), form.length - 1]) {
+      // The reporter: the form crosses the 64 000 character bound, split over two writes.
+      const at = 64_000 - offset, text = "x".repeat(at) + form + "y".repeat(200);
+      async function* events() { yield { type: "test:stdout", data: { message: text.slice(0, 64_000) } }; yield { type: "test:stdout", data: { message: text.slice(64_000) } }; }
+      let line = ""; for await (const chunk of report(events())) line += chunk;
+      const value = JSON.parse(line); assert.ok(value.stdout.length <= 64_000); onlyLabels(value.stdout, form);
+      // A failure message that crosses the 8 000 character error bound.
+      async function* failing() { yield { type: "test:fail", data: { name: "case", details: { error: new Error("x".repeat(8_000 - offset) + form) } } }; }
+      line = ""; for await (const chunk of report(failing())) line += chunk;
+      onlyLabels(JSON.parse(line).cases[0].error.replace(/^Error: /, "").split("\n    at ")[0], form);
+      // The runner: a child stopped while it printed the form leaves only part of it.
+      onlyLabels(redactChildOutput("x".repeat(100) + form.slice(0, form.length - offset), [env], { complete: false }), form);
+      onlyLabels(redactChildOutput("x".repeat(100) + form + "y".repeat(offset), [env], { complete: false }), form);
+    }
+    // Through the runner's file, for a child that ran out of output room.
+    const entry = manifest.entries.find(e => e.mode === "deterministic" && e.kind === "module" && e.portable !== false && !e.file.startsWith("apps/api/"));
+    const receipt = join(directory, "receipt.json"), identify = async () => ({ source: { head: "0".repeat(40), tree: "0".repeat(40) } });
+    const run = async () => ({ exitCode: null, groupReaped: true, terminationReason: "output-overflow", stdout: "x".repeat(10) + url.slice(0, -3), stderr: "x" + key.slice(0, 40) });
+    const result = await runConformance(parseArguments(["--mode", "deterministic", "--scenario", entry.id, "--report", receipt]), { identify, run });
+    const output = await readFile(join(`${receipt}.output`, (await readdir(`${receipt}.output`))[0]), "utf8");
+    assert.equal(result.results[0].terminationReason, "output-overflow"); assert.match(output, /terminationReason: output-overflow/);
+    assert.doesNotMatch(output, /owner|p4|0123|cdef|postgres/i, output);
+    // A child killed from outside (no exit code, no reason) mid-password, and
+    // a non-ASCII password printed whole: neither leaves a fragment.
+    const accented = "Žluťoučký-kůň-heslo", killed = join(directory, "killed.json");
+    process.env.REFERENCE_DATABASE_URL = `postgresql://owner:${encodeURIComponent(accented)}@127.0.0.1:5432/reference_c10_x`;
+    const killedRun = async () => ({ exitCode: null, groupReaped: true, stdout: "x".repeat(10) + password.slice(0, -2), stderr: `y ${accented.slice(0, -3)}` });
+    await runConformance(parseArguments(["--mode", "deterministic", "--scenario", entry.id, "--report", killed]), { identify, run: killedRun });
+    const killedOutput = await readFile(join(`${killed}.output`, (await readdir(`${killed}.output`))[0]), "utf8");
+    assert.doesNotMatch(killedOutput, /p4|Žluť|heslo/, killedOutput);
+    assert.equal(redactChildOutput(`a ${accented} b`, [{ DATABASE_URL: process.env.REFERENCE_DATABASE_URL }]), "a [password] b");
+  } finally {
+    for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    await rm(directory, { recursive: true, force: true });
   }
 });
 test("the node reporter keeps why a case failed, bounded, for the output file", async () => {

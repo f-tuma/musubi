@@ -58,6 +58,12 @@ DTOs remain readable but clients require refresh before offering mutations.
 `Idempotency-Key` accepts a mutation UUID. Creation defaults to the task UUID;
 other mutations receive a fresh identity when the header is omitted. The
 `task_mutations` ledger prevents duplicate commits, including native-only copies.
+Create, edit, delete and unlink that a client named (by the header, or a create by
+its task UUID) store a fingerprint of the operation, its task and the validated
+request with the change. An exact repeat commits, delivers and notifies nothing;
+it returns the original success status with a current authorized read, or
+`task:null` when the task is deleted or no longer readable. Only saved changes
+leave a receipt. A stale revision's 409 carries the current authorized task.
 An exact fork retry recovers the same independent copy with HTTP 201, including
 when the original HTTP response was lost or the source later changed revision.
 The actor-scoped receipt binds source ID, destination, expected source revision
@@ -67,7 +73,7 @@ returns `task:null, localCommitted:true`. Source access revocation does not revo
 an already legitimate independent copy. Replay does not enqueue another provider
 write or emit another `task_created` notification. A reused key with a different
 request or operation is a 409; historical receipts without a fingerprint also
-remain 409. Other duplicate mutations remain 409. Clients keep the original
+remain 409. A repeated link remains 409. Clients keep the original
 fork key and source fences through refresh, route navigation and server/account
 round trips until acknowledgement. Only intent identifiers and fences live in
 app memory, separated by server/actor scope; browser reload/app restart is not a
