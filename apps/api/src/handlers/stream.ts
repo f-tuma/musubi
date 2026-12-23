@@ -47,9 +47,15 @@ function openStream(req: Request, res: Response, isSignedIn: typeof isStillSigne
     startFederatedStreams(userID, emitToUser);
   }
 
+  // A slow database gets one question per stream, not one more with every ping.
+  // A session known to have ended asks regardless: an answer still on its way
+  // may be from before that.
+  let asking = false;
   const heartbeat = setInterval(() => {
     if (!res.destroyed && !res.writableEnded) res.write(": ping\n\n");
-    void check();
+    if (asking) return;
+    asking = true;
+    void check().finally(() => { asking = false; });
   }, HEARTBEAT_MS);
 
   let closed = false;

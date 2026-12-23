@@ -73,6 +73,28 @@ async function main() {
     notifyCalendarMembers([req.user.id], "event_updated", { id: "event-1", revision: 2, actorID: "actor" });
     assert.equal(res.writes[res.writes.length - 1], 'data: {"type":"event_updated","payload":{"id":"event-1","revision":2,"actorID":"actor"}}\n\n');
 
+    // While an answer is outstanding the pings do not ask again; a known end does.
+    await new Promise(setImmediate);
+    let asked = 0;
+    let answer!: (signedIn: boolean) => void;
+    signedIn = () => { asked += 1; return new Promise((resolve) => { answer = resolve; }); };
+    heartbeat!();
+    heartbeat!();
+    assert.equal(asked, 1);
+    const answerPing = answer;
+    const known = recheckStreams(req.user.id);
+    assert.equal(asked, 2);
+    answer(true);
+    await known;
+    heartbeat!();
+    assert.equal(asked, 2);
+    answerPing(true);
+    await new Promise(setImmediate);
+    heartbeat!();
+    assert.equal(asked, 3);
+    answer(true);
+    assert.equal(res.writableEnded, false);
+
     // Not being able to ask does not end a stream.
     signedIn = async () => { throw new Error("no database"); };
     await recheckStreams(req.user.id);
