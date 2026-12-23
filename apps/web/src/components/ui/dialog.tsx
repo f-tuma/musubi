@@ -2,9 +2,10 @@ import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { XIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
+import { useComposedRefs } from "radix-ui/internal";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
-import { ElevatedLayerContext } from "~/components/ui/layer";
+import { ElevatedLayerContext, closeAutoFocus } from "~/components/ui/layer";
 
 type FocusTarget = HTMLElement | React.RefObject<HTMLElement | null> | null | undefined;
 
@@ -12,12 +13,21 @@ function resolveFocusTarget(target: FocusTarget) {
   return target && "current" in target ? target.current : target;
 }
 
+/** The trigger, so its content can tell where focus returns to on close. */
+const DialogTriggerContext = React.createContext<React.RefObject<HTMLButtonElement | null> | null>(null);
+
 function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  return (
+    <DialogTriggerContext.Provider value={triggerRef}>
+      <DialogPrimitive.Root data-slot="dialog" {...props} />
+    </DialogTriggerContext.Provider>
+  );
 }
 
-function DialogTrigger(props: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
-  return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
+function DialogTrigger({ ref, ...props }: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
+  const triggerRef = useComposedRefs(ref, React.useContext(DialogTriggerContext));
+  return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} ref={triggerRef} />;
 }
 
 function DialogClose(props: React.ComponentProps<typeof DialogPrimitive.Close>) {
@@ -95,6 +105,7 @@ function DialogContent({
   onInteractOutside,
   ...props
 }: DialogContentProps) {
+  const triggerRef = React.useContext(DialogTriggerContext);
   const content = (
     <DialogPrimitive.Content
       data-slot="dialog-content"
@@ -106,8 +117,8 @@ function DialogContent({
         initialFocus.current.focus();
       }}
       onCloseAutoFocus={(event) => {
-        onCloseAutoFocus?.(event);
         const target = resolveFocusTarget(returnFocus);
+        closeAutoFocus(event, onCloseAutoFocus, { target: target ?? triggerRef?.current });
         if (event.defaultPrevented || !target?.isConnected) return;
         event.preventDefault();
         target.focus();

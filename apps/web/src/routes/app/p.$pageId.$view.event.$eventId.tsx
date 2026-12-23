@@ -7,6 +7,7 @@ import {
     clearEventEditorBaseline,
     handoffEventEditor,
 } from "~/calendar/event-editor-draft";
+import { returnFocusToEvent } from "~/calendar/event-focus";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { isGoogleEditorPrivacyRefresh, isGoogleEditorRestricted, privateEditorFields, refreshPrivateEditorBaseline, refreshPrivateEditorValues, rememberPrivateEditorChanges, type PrivateEditorField } from "~/calendar/event-editor-privacy";
@@ -182,6 +183,11 @@ function EditEventRoute() {
           <DialogContent
             closeLabel="Close event editor"
             initialFocus={titleRef}
+            onCloseAutoFocus={(closeEvent) => {
+                if (closeEvent.defaultPrevented) return;
+                closeEvent.preventDefault();
+                returnFocusToEvent(eventId, event ? eventFormValues(event).date : queryDate);
+            }}
             size="wide"
             tall
             {...(event?.recurrence && editable ? {} : { "aria-describedby": undefined })}

@@ -3,11 +3,11 @@
 The publication workflow builds API/web images for an explicitly approved full
 commit SHA. It reuses the **completed Quality execution for that exact commit
 from a trusted push to main**. PR Quality and post-merge main Quality still run
-all 21 jobs, including real Android APK/AAB builds and both shipped DEX scans.
+every job, including real Android APK/AAB builds and both shipped DEX scans.
 
-The new publication contract is **nine own jobs plus evidence of 21 main
-Quality jobs**. It is neither 29 newly executed publication jobs nor 21 skipped
-tests. Earlier release receipts using the old 29-job contract remain historical
+The new publication contract is **nine own jobs plus evidence of every main
+Quality job**, exactly those named in `QUALITY_JOB_NAMES` of
+`scripts/quality-proof.mjs`. The Quality jobs are neither run again nor skipped. Earlier release receipts using the old 29-job contract remain historical
 evidence and must not be rewritten into this schema.
 
 ## Execution and permissions
@@ -50,7 +50,7 @@ The run, selected candidate and workflow are read again after job enumeration.
 Pending, failed, skipped, missing, duplicate or extra jobs fail closed, as do
 wrong provenance, ambiguous candidates and metadata changing between reads.
 There is no fallback to another green run. A partial rerun cannot borrow green
-jobs from an older attempt; reuse requires all 21 jobs in the accepted current
+jobs from an older attempt; reuse requires every job in the accepted current
 attempt. A later complete attempt is eligible only for a newly collected proof,
 not as a silent replacement for an already pinned attempt.
 
@@ -95,7 +95,7 @@ change does not supply those observations. The GitHub tag remains the reported
 API and web deployment trigger, and an API/web release does not require a native
 store release unless the selected scope promises one.
 
-After the change is merged, its exact main Quality run must finish all 21 jobs
+After the change is merged, its exact main Quality run must finish every job
 before a future authorized publication can use it. No experiment release or
 production tag is required to validate this implementation milestone.
 
@@ -119,7 +119,7 @@ No archive contents are executed or extracted onto the filesystem.
 The verifier requires all nine current-attempt publication jobs, both actual
 same-publication evidence ZIPs, their GitHub archive SHA256 digests, canonical
 contained JSON and exact consumer/source bindings. It checks the linked main
-run/attempt and actual 21 jobs again, the native build/DEX evidence, the pre-tag
+run/attempt and every actual Quality job again, the native build/DEX evidence, the pre-tag
 receipt and the direct commit tag and final GitHub release. Run and artifact
 identities are re-read before the result is accepted. Expired, replaced,
 ambiguous or unavailable artifacts leave verification incomplete; metadata alone

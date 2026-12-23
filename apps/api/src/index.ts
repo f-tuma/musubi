@@ -153,6 +153,8 @@ import { monitored, nonOverlapping } from "./scheduling";
 import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground } from "./sync/background";
 import { acquireApiSingletonLock } from "./singleton";
 import { trustPrivateProxies } from "./middleware/proxy";
+import { middlewareResponseHeaders } from "./middleware/response_headers";
+import { registerAccountDeletionWithdrawal } from "./provider_access";
 
 const app = express();
 // Only infrastructure addresses may supply X-Forwarded-For. Direct public
@@ -185,19 +187,12 @@ function originsFor(path: string) {
     : allowedOrigins;
 }
 
+// Better Auth's own account-deletion route withdraws provider access too.
+registerAccountDeletionWithdrawal();
+
 // ── Middleware ────────────────────────────────────────────────────────────────
 
-// Baseline browser hardening belongs at the HTTP boundary. This deliberately
-// limits CSP to framing so existing inline boot scripts continue to work.
-app.use((_req, res, next) => {
-  res.set({
-    "Content-Security-Policy": "frame-ancestors 'none'",
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-  });
-  next();
-});
+app.use(middlewareResponseHeaders);
 
 // First so even parser/CORS failures are measured and receive a correlation id.
 app.use(middlewareMetrics);

@@ -17,6 +17,7 @@ import { useFocusMode } from "~/design/focus-mode";
 import "~/design/app.css";
 import {
   getAppliedTheme,
+  getAppliedThemeColor,
   subscribeToTheme,
   THEME_BOOTSTRAP_SCRIPT,
 } from "~/design/theme";
@@ -42,7 +43,9 @@ export const Route = createRootRouteWithContext<{
       },
       {
         name: "theme-color",
-        content: "#f4f1e8",
+        // React finds the server's tag by its content, which the bootstrap
+        // script has set to the applied theme by then.
+        content: getAppliedThemeColor(),
       },
       {
         name: "description",

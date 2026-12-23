@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import express from "express";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   createCalendar,
   db,
@@ -12,6 +12,12 @@ import {
   user,
   removeCalendar,
   linkEventToCalendars,
+  importExternalCalendar,
+  removeExternalAccountData,
+  upsertExternalEvent,
+  eventOutbox,
+  externalEvents,
+  purgeDeletedEvents,
 } from "@musubi/db";
 import {
   CLIENT_VERSION_HEADER,
@@ -29,6 +35,95 @@ import {
   handlerLinkEvent,
   handlerForkEvent,
 } from "./events";
+import { handlerStream } from "./stream";
+
+type Send = (method: string, body?: unknown, path?: string) => Promise<{ status: number; body: any }>;
+
+/** Occurrences with another home stay when their imported series leaves with its
+ * account. Each is then unlinked and deleted like a single event. */
+async function checkLeftBehindOccurrences(userID: string, send: Send, openStream: () => Promise<() => Promise<any>>) {
+  const ownCalendar = async (name: string) => (await createCalendar({ creatorID: userID, name, color: "#112233" })).id;
+  const [home, copy] = [await ownCalendar("Kept"), await ownCalendar("Second")];
+  const provider = "google", remote = "series-calendar";
+  const connect = (accountID: string, externalId = remote) =>
+    importExternalCalendar(provider, userID, accountID, accountID, { externalId, name: accountID, color: "#112233" });
+  const pull = async (calendarID: string, externalID: string, originalDay?: number) => {
+    const local = (hour: number) => `2030-01-0${originalDay ?? 1}T${hour}:00:00.000`;
+    const [startLocal, endLocal] = originalDay ? [local(14), local(15)] : [local(10), local(11)];
+    await upsertExternalEvent(provider, userID, calendarID, remote, externalID, {
+      title: externalID, color: "#112233", start: new Date(`${startLocal}Z`), end: new Date(`${endLocal}Z`),
+      isAllDay: false, organizer: userID, description: null, location: null, url: null, recurrence: originalDay ? null : "FREQ=DAILY;COUNT=9",
+    }, `"${externalID}"`, "series@example.test", undefined, {
+      timeModel: { kind: "zoned", timeZone: "UTC", startLocal, endLocal },
+      ...(originalDay ? { externalSeriesID: "series", originalStart: { kind: "instant", value: `${local(10)}Z` } } : {}),
+    });
+    const [mapping] = await db.select().from(externalEvents)
+      .where(and(eq(externalEvents.calendarID, calendarID), eq(externalEvents.externalEventID, externalID)));
+    assert.ok(mapping, `${externalID} was not imported`);
+    return mapping.eventID;
+  };
+  const pullFamily = async (calendarID: string) =>
+    [await pull(calendarID, "series"), await pull(calendarID, "second", 2), await pull(calendarID, "third", 3)] as const;
+  const listed = async () => (await send("GET")).body.events.map((event: { id: string }) => event.id) as string[];
+  const remove = async (id: string, unlinkCalendarID?: string) =>
+    send("DELETE", { id, expectedRevision: (await getEvent(id)).revision, ...(unlinkCalendarID ? { unlinkCalendarID } : {}) });
+  const link = async (id: string, calendarID: string) =>
+    assert.equal((await send("POST", { calendarID, expectedRevision: (await getEvent(id)).revision }, `/events/${id}/link`)).status, 200);
+
+  const mirror = await connect("series-account");
+  const [series, second, third] = await pullFamily(mirror.id);
+  for (const calendarID of [home, copy]) await link(second, calendarID);
+  await link(third, home);
+  // Only an occurrence with another home outlives the calendar of its series.
+  await db.update(events).set({ originCalendarID: home }).where(inArray(events.id, [second, third]));
+
+  // The series still lives in its calendar: its occurrence keeps the family path.
+  const live = await getEvent(second);
+  const refused = await remove(second, home);
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.error, /occurrence-aware/);
+  assert.deepEqual(await getEvent(second), live);
+
+  await removeExternalAccountData(provider, userID, "series-account");
+  assert.ok((await getEvent(series)).deletedAt);
+  assert.ok((await listed()).includes(second));
+
+  const unlinked = await remove(second, copy);
+  assert.equal(unlinked.status, 200, JSON.stringify(unlinked.body));
+  assert.equal(unlinked.body.removed, false);
+  assert.deepEqual(await getEventCalendars(second), [home]);
+  const nextRemoval = await openStream();
+  const deleted = await remove(second);
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+  assert.equal(deleted.body.removed, true);
+  assert.equal((await nextRemoval()).id, second, "other clients are told to drop it");
+  assert.ok((await getEvent(second)).deletedAt);
+  assert.deepEqual((await listed()).filter((id) => [series, second, third].includes(id)), [third]);
+
+  // Reconnecting imports the series anew and leaves what was deleted alone.
+  const tombstone = await getEvent(second);
+  const again = await connect("series-account");
+  const imported = await pullFamily(again.id);
+  assert.ok(![series, second, third].some((id) => imported.includes(id)));
+  assert.deepEqual(await getEvent(second), tombstone);
+  assert.ok(!(await listed()).includes(second));
+
+  // A copy in another provider calendar still needs a time-aware provider write.
+  const sibling = await connect("sibling-account", "sibling-calendar");
+  await linkEventToCalendars(third, [sibling.id]);
+  const held = await getEvent(third);
+  const unsupported = await remove(third);
+  assert.match(unsupported.body.error, /time-model-aware provider write/);
+  assert.deepEqual(await getEvent(third), held);
+  assert.deepEqual((await getEventCalendars(third)).sort(), [home, sibling.id].sort());
+  await removeExternalAccountData(provider, userID, "sibling-account");
+  assert.equal((await remove(third)).status, 200);
+
+  assert.deepEqual(await db.select().from(eventOutbox).where(inArray(eventOutbox.eventID, [series, second, third])), []);
+  await db.update(events).set({ deletedAt: new Date("2020-01-01") }).where(inArray(events.id, [series, second, third]));
+  await purgeDeletedEvents(new Date("2021-01-01"));
+  assert.deepEqual(await db.select().from(events).where(inArray(events.id, [series, second, third])), []);
+}
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
@@ -56,6 +151,7 @@ async function main() {
   const app = express();
   app.use(express.json());
   app.get("/events", requireAuth, handlerGetEvents);
+  app.get("/stream", requireAuth, handlerStream);
   app.post("/events", requireAuth, handlerCreateEvent);
   app.patch("/events", requireAuth, handlerUpdateEvent);
   app.put("/events", requireAuth, handlerUpdateEvent);
@@ -82,6 +178,22 @@ async function main() {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: response.status, body: await response.json() };
+  };
+  /** Connects a client; the returned call resolves with the next event_removed message it receives. */
+  const openStream = async () => {
+    const response = await fetch(`${origin}/stream`, { headers: { authorization: `Bearer ${token.raw}`, [CLIENT_VERSION_HEADER]: PRODUCT_VERSION } });
+    assert.equal(response.status, 200);
+    return async () => {
+      let text = "";
+      for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+        text += chunk;
+        for (const line of text.split("\n\n").slice(0, -1)) {
+          const message = line.startsWith("data: {") ? JSON.parse(line.slice(6)) : null;
+          if (message?.type === "event_removed") return message.payload;
+        }
+      }
+      throw new Error("The stream ended without a removal");
+    };
   };
   try {
     const input = {
@@ -327,6 +439,8 @@ async function main() {
       patch: { title: "Safe title" },
     })).status, 200);
     assert.deepEqual((await getEvent(knownTime.id)).timeModel, beforeKnown.timeModel);
+
+    await checkLeftBehindOccurrences(id, send, openStream);
 
     // Ordinary reminder cleanup failure is intentionally best-effort already.
     const cleanupEvent = { ...input, id: randomUUID() };

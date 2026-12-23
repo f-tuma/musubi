@@ -34,10 +34,59 @@ const SHELL = (title: string, body: string, script: string) => `<!doctype html>
   .hidden{display:none!important}
   footer{margin-top:32px;font-size:13px;color:var(--faint)}
   footer a{color:var(--muted)}
+  .warn a{color:var(--fg)}
 </style></head>
 <body><div class="card">${body}</div>
 <script>${script}</script>
 </body></html>`;
+
+/**
+ * Turns the outcomes of `POST /api/v1/users/delete/confirm` into sentences.
+ *
+ * One line per provider, built with `textContent` and links from this fixed
+ * table only, so nothing the server sent is ever read as markup. A provider
+ * that confirmed the withdrawal needs no action; for every other outcome the
+ * person is told where to remove Musubi's access themselves.
+ */
+const PROVIDER_RESULT_SCRIPT = `
+    var PROVIDERS={
+      google:{name:'Google',links:[['Google Account, third-party access','https://myaccount.google.com/permissions']]},
+      apple:{name:'Apple',links:[['Apple Account, Sign in with Apple','https://account.apple.com']]},
+      microsoft:{name:'Microsoft',links:[['Personal account','https://account.live.com/consent/Manage'],['Work or school account','https://myapps.microsoft.com']]},
+      caldav:{name:'Calendar passwords',links:[['Apple app-specific passwords','https://account.apple.com']]}
+    };
+    var DONE={withdrawn:1,already_invalid:1};
+    function providerLine(key,outcomes){
+      var info=PROVIDERS[key];if(!info)return null;
+      var done=0,shared=0;outcomes.forEach(function(o){if(DONE[o])done++;if(o==='shared'||o==='reconnected')shared++});
+      var li=document.createElement('li'),text;
+      if(done===outcomes.length){li.textContent=info.name+': Musubi\u2019s access has been withdrawn.';return li}
+      if(key==='microsoft')text='Microsoft does not let an app withdraw its own access. Remove Musubi here: ';
+      else if(key==='caldav')text='Musubi cannot withdraw a calendar password. Remove the app-specific password, or change the password at your calendar provider: ';
+      else if(shared)text=info.name+': access was left in place, because another Musubi account on this server uses the same '+info.name+' account. To remove it anyway: ';
+      else text=info.name+': Musubi could not withdraw its access'+(done?' for every connected account':'')+'. Remove it here: ';
+      li.appendChild(document.createTextNode(text));
+      info.links.forEach(function(link,i){
+        if(i)li.appendChild(document.createTextNode(' \u00b7 '));
+        var a=document.createElement('a');a.href=link[1];a.textContent=link[0];a.rel='noopener noreferrer';a.target='_blank';li.appendChild(a);
+      });
+      return li;
+    }
+    function showUnknown(){
+      var ul=document.getElementById('providers'),li=document.createElement('li');
+      li.appendChild(document.createTextNode('Musubi could not check its access at your providers. If you connected an account, remove Musubi there: '));
+      ['google','apple','microsoft'].forEach(function(key,i){
+        if(i)li.appendChild(document.createTextNode(' \u00b7 '));
+        var a=document.createElement('a');a.href=PROVIDERS[key].links[0][1];a.textContent=PROVIDERS[key].name;a.rel='noopener noreferrer';a.target='_blank';li.appendChild(a);
+      });
+      ul.appendChild(li);document.getElementById('access').classList.remove('hidden');
+    }
+    function showProviders(list){
+      var by={};list.forEach(function(e){if(e&&typeof e.provider==='string'&&typeof e.outcome==='string'&&Object.prototype.hasOwnProperty.call(PROVIDERS,e.provider))(by[e.provider]=by[e.provider]||[]).push(e.outcome)});
+      var ul=document.getElementById('providers'),any=false;
+      Object.keys(PROVIDERS).forEach(function(key){if(!by[key])return;var li=providerLine(key,by[key]);if(li){ul.appendChild(li);any=true}});
+      if(any)document.getElementById('access').classList.remove('hidden');
+    }`;
 
 export function handlerResetPasswordPage(_req: Request, res: Response) {
   const body = `
@@ -86,15 +135,20 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
         <li>Shared calendar access for everyone you invited</li>
         <li>Connected external calendar credentials</li>
       </ul>
+      <p style="margin:12px 0 0;color:var(--muted)">Musubi also withdraws its access at Google, and at Apple if you signed in with Apple on the web. If another Musubi server is connected to the same Google account through the same Google app, it loses that access too and has to be connected again.</p>
     </div>
     <p class="err hidden" id="err" role="alert"></p>
     <button class="danger" id="go" type="button">Delete my account permanently</button>
-    <div class="ok hidden" id="done">Your account and all associated data have been permanently deleted.</div>
+    <div class="hidden" id="done">
+      <p class="ok">Your account and all associated data have been permanently deleted.</p>
+      <div class="warn hidden" id="access"><strong>Access at your providers</strong><ul id="providers"></ul></div>
+    </div>
     <footer>Changed your mind? Just close this page — nothing is deleted unless you press the button.</footer>`;
   const script = `
     var p=new URLSearchParams(location.search),token=p.get('token');
     var go=document.getElementById('go'),err=document.getElementById('err');
     function fail(m){err.textContent=m;err.classList.remove('hidden')}
+    ${PROVIDER_RESULT_SCRIPT}
     go.addEventListener('click',async function(){
       err.classList.add('hidden');
       if(!token)return fail('This deletion link is invalid or incomplete. Start again from the app.');
@@ -102,6 +156,8 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
       try{
         var r=await fetch('/api/v1/users/delete/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token})});
         if(!r.ok){var d=await r.json().catch(function(){return{}});throw new Error(d.error||'Something went wrong. Please try again.')}
+        var result=await r.json().catch(function(){return{}});
+        if(result.providersUnknown)showUnknown();else showProviders(Array.isArray(result.providers)?result.providers:[]);
         document.getElementById('lead').classList.add('hidden');document.getElementById('warn').classList.add('hidden');go.classList.add('hidden');document.getElementById('done').classList.remove('hidden');
       }catch(x){fail(x.message||'Something went wrong.');go.disabled=false;go.textContent='Delete my account permanently'}
     });`;
@@ -116,12 +172,28 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
  * set. So this page has one job: tell the person it worked and get them into
  * whichever Musubi they came from. On a full-stack deployment "Open Musubi" is
  * the calendar on this same origin; on an API-only server it is the app.
+ *
+ * A link that was refused lands here too, with `error` in the address, and one
+ * that ended the account's password with `password=ended`.
  */
-export function handlerEmailVerifiedPage(_req: Request, res: Response) {
+export function handlerEmailVerifiedPage(req: Request, res: Response) {
+  if (req.query.error !== undefined) {
+    const body = `
+    <div class="eyebrow">無効 · Account</div>
+    <h1>This link no longer works</h1>
+    <p class="lead">Nothing was changed. Sign in to Musubi and ask for a new link.</p>
+    <a class="btn" href="/">Open Musubi</a>
+    <footer>Using the phone app? <a href="musubi://">Open it here</a>.</footer>`;
+    res.status(400).type("html").send(SHELL("Link no longer works — Musubi", body, ""));
+    return;
+  }
+  const next = req.query.password === "ended"
+    ? "This address was used to sign up more than once, so neither password works now. Set a new one with “Forgot password”."
+    : "Nothing else to do here.";
   const body = `
     <div class="eyebrow">確認済み · Account</div>
     <h1>Email confirmed</h1>
-    <p class="lead">Your address is verified and you are signed in. Nothing else to do here.</p>
+    <p class="lead">Your address is verified and you are signed in. ${next}</p>
     <a class="btn" href="/">Open Musubi</a>
     <footer>Using the phone app? <a href="musubi://">Open it here</a>.</footer>`;
   // No script: everything already happened server-side, and a page that does

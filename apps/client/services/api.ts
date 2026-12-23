@@ -1123,8 +1123,9 @@ export function useApi() {
       return true;
     },
 
-    async disconnectAccount(provider: string, accountId: string) {
-      const { error } = await authClient.$fetch(
+    /** Resolves with the server's answer: what happened to its access at the provider. */
+    async disconnectAccount(provider: string, accountId: string): Promise<unknown> {
+      const { data, error } = await authClient.$fetch(
         `${apiUrl}/api/${apiVersion}/users/connections/disconnect`,
         {
           method: "POST",
@@ -1134,6 +1135,7 @@ export function useApi() {
       );
 
       throwOnError(error);
+      return data;
     },
 
     // Stop syncing ONE external calendar (drop its mirror) without disconnecting
