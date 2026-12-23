@@ -188,6 +188,9 @@ SQLite. Use a **development build** (`expo run:*` or EAS), not Expo Go.
 | Android emulator | `http://10.0.2.2:7531` |
 | Physical phone | `http://<your-computer-LAN-IP>:7531` |
 
+A development build starts at `http://localhost:7531` until you enter another
+server. With `adb reverse tcp:7531 tcp:7531` that address also works on Android.
+
 For a physical phone, the computer and phone must be on the same network. Set
 `BETTER_AUTH_URL` to that same LAN origin before starting the API, for example
 `http://192.168.1.42:7531`. Run the client with `pnpm --filter
