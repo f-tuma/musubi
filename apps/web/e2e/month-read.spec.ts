@@ -8666,7 +8666,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
       writes.push(route.request().postDataJSON()); return respond(route, receipt, 202);
     });
     await page.goto("/app/p/my-calendar/month?date=2026-07-26");
-    await expect(page).toHaveURL(/\/app\/p\/my-calendar\/month\?date=2026-07-26/);
+    await expect(page).toHaveURL(`/app/p/${DEFAULT_PAGE_ID}/month?date=2026-07-26`);
     await expect(page).toHaveTitle(/Musubi/i);
     const trigger = page.getByRole("button", { name: /Following deletion/ }).first();
     await trigger.click(); await page.getByRole("button", { name: "More event actions" }).click(); await page.getByRole("menuitem", { name: "Delivery details", exact: true }).click();
@@ -8722,7 +8722,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     });
     await page.route("**/api/v1/event-deliveries", route => respond(route, { items: [{ eventId: id, savedTitle: "Whole series deletion" }], nextCursor: null }));
     await page.goto("/app/p/my-calendar/month?date=2026-07-26");
-    await expect(page).toHaveURL(/\/app\/p\/my-calendar\/month\?date=2026-07-26/);
+    await expect(page).toHaveURL(`/app/p/${DEFAULT_PAGE_ID}/month?date=2026-07-26`);
     await expect(page).toHaveTitle(/Musubi/i);
     await page.getByRole("button", { name: /^Notifications/ }).click();
     const trigger = page.getByRole("button", { name: /Whole series deletion/ }).first();
@@ -8778,7 +8778,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
       writes.push(route.request().postDataJSON()); return respond(route, receipt, 202);
     });
     await page.goto("/app/p/my-calendar/month?date=2026-07-26");
-    await expect(page).toHaveURL(/\/app\/p\/my-calendar\/month\?date=2026-07-26/);
+    await expect(page).toHaveURL(`/app/p/${DEFAULT_PAGE_ID}/month?date=2026-07-26`);
     await expect(page).toHaveTitle(/Musubi/i);
     const trigger = page.getByRole("button", { name: /Following split/ }).first();
     await trigger.click(); await page.getByRole("button", { name: "More event actions" }).click(); await page.getByRole("menuitem", { name: "Delivery details", exact: true }).click();
@@ -8837,7 +8837,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
       writes.push(route.request().postDataJSON()); return respond(route, receipt, 202);
     });
     await page.goto("/app/p/my-calendar/month?date=2026-07-26");
-    await expect(page).toHaveURL(/\/app\/p\/my-calendar\/month\?date=2026-07-26/);
+    await expect(page).toHaveURL(`/app/p/${DEFAULT_PAGE_ID}/month?date=2026-07-26`);
     await expect(page).toHaveTitle(/Musubi/i);
     const trigger = page.getByRole("button", { name: /Future recovery/ }).first();
     await trigger.click(); await page.getByRole("button", { name: "More event actions" }).click(); await page.getByRole("menuitem", { name: "Delivery details", exact: true }).click();
@@ -11295,6 +11295,7 @@ for (const theme of ["light", "dark"] as const) {
     const refresh = page.getByRole("button", { name: "Refresh from server", exact: true });
     await expect(refresh).toBeVisible();
     await expect(page.getByText("Connected to server", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(`/app/p/${DEFAULT_PAGE_ID}/day?date=2026-07-26`);
     const previousReads = reads, url = page.url();
     refreshing = true;
     await refresh.press("Enter");
