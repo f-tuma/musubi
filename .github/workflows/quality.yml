@@ -342,6 +342,49 @@ jobs:
           path: apps/web/test-results
           retention-days: 7
 
+  radicale:
+    name: Task round trip through Radicale
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: musubi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d musubi"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: scripts/ci.sh step install
+      - name: Install Playwright system dependencies
+        run: scripts/ci.sh step browser-system
+      - name: Install pinned Playwright Chromium
+        run: scripts/ci.sh step browser
+      - name: Start Radicale
+        run: scripts/ci.sh step radicale-start
+      - name: Wait for Radicale to report healthy
+        run: scripts/ci.sh step radicale-healthy
+      - name: Edit a task through the app, the API and CalDAV
+        run: scripts/ci.sh step radicale-round-trip
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: playwright-radicale-report
+          path: apps/web/test-results
+          retention-days: 7
+
   storybook:
     name: Component interaction and accessibility
     runs-on: ubuntu-latest

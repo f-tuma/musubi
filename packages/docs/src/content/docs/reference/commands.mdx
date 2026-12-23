@@ -123,10 +123,10 @@ that has a real `.env` — the actual values in it. CI runs it as its own job.
 ## Continuous integration
 
 [`.github/workflows/quality.yml`](https://github.com/f-tuma/musubi/blob/main/.github/workflows/quality.yml)
-has 21 jobs. One of
-them runs `pnpm check` and verifies that generating Drizzle migrations leaves no
+defines the jobs. One
+of them runs `pnpm check` and verifies that generating Drizzle migrations leaves no
 diff. The others cover database integration (four shards against PostgreSQL),
-web E2E (four shards), Storybook interaction and accessibility, the browser
+web E2E (four shards), a task round trip through Radicale, Storybook interaction and accessibility, the browser
 bundle secret scan, API, web and docs image builds (including arm64), web and
 API container smoke tests, the native Android build, old-client compatibility
 contracts and observability (metrics, log redaction, alert and Prometheus
@@ -147,7 +147,7 @@ same ones, so change a check there and nowhere else.
 
 <Aside type="danger" title="Only for our own branches">
 Never run it for a pull request from a stranger; this repository is public. The
-tested commit's `plan.mjs` runs directly on your machine, six jobs get the Docker
+tested commit's `plan.mjs` runs directly on your machine, seven jobs get the Docker
 socket, which is as good as root, and all jobs write to caches that later runs
 use (pnpm, Gradle, Playwright). The containers are not a security boundary.
 </Aside>

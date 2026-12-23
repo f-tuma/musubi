@@ -56,6 +56,9 @@ test("round-trips a Task Page edit through API, Postgres and Radicale", async ({
   page,
   request,
 }) => {
+  // The API sends an account two provider requests a second, so connecting and
+  // four writes do not fit the default 30 seconds next to a cold web server.
+  test.slow();
   const createCollection = await davRequest(
     request,
     "MKCALENDAR",

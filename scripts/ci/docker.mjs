@@ -24,9 +24,25 @@ const lines = text => text.split("\n").filter(Boolean);
 const docker = (args, options) => exec("docker", args, options);
 
 // Caps of a job's own container, and of its PostgreSQL and each container its
-// steps start. Image builds run in the Docker daemon, outside any cap.
-const limits = (cpus, memory) => ["--cpus", String(cpus), "--memory", memory, "--memory-swap", memory, "--cpu-shares", "512"];
-const JOB_LIMITS = limits(3, "10g"), HELPER_LIMITS = limits(1, "2g");
+// steps start. All of them run on the CPUs of their job. CPU quotas and shares
+// are not used: a sched_ext scheduler, such as scx_lavd, ignores both.
+// Image builds run in the Docker daemon, outside any cap.
+const limits = (cpus, memory) => ["--cpuset-cpus", cpus, "--memory", memory, "--memory-swap", memory];
+const jobLimits = cpus => limits(cpus, "10g"), helperLimits = cpus => limits(cpus, "2g");
+
+// Every other CPU of the machine, dealt out to the jobs that run at once. The
+// containers of a run, and of a `--fast` one next to it, so leave half of the
+// machine alone, half of each kind of core where the kinds are numbered in turn.
+export function cpuSets(online, jobs) {
+  const cpus = online.trim().split(",").flatMap(range => {
+    const [first, last = first] = range.split("-").map(Number);
+    return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  });
+  const half = cpus.filter((_, index) => index % 2 === 0).slice(0, Math.floor(cpus.length / 2));
+  // Docker reads an empty set as every CPU.
+  if (!(half.length >= jobs)) throw new Error(`Half of the CPUs "${online.trim()}" are too few for ${jobs} jobs at once`);
+  return Array.from({ length: jobs }, (_, job) => half.filter((_, index) => index % jobs === job).join(","));
+}
 
 const POSTGRES = `docker-entrypoint.sh postgres >&2 & server=$!
 # Over TCP: the server that initialises the database listens on the socket only.
@@ -79,7 +95,8 @@ async function toolImage(checkout, { log, signal }) {
   return { image, versions };
 }
 
-export async function createDockerExecutor({ checkout, mode, runDir, cacheDir, sha, postgresImage, logDir, signal }) {
+export async function createDockerExecutor({ checkout, mode, runDir, cacheDir, sha, atOnce, postgresImage, logDir, signal }) {
+  const free = cpuSets(await readFile("/sys/devices/system/cpu/online", "utf8"), atOnce);
   const { image, versions } = await toolImage(checkout, { log: join(logDir, "tool-image.log"), signal });
   const user = `${process.getuid()}:${process.getgid()}`;
   const androidHome = process.env.ANDROID_HOME ?? join(homedir(), "Android/Sdk");
@@ -96,12 +113,15 @@ export async function createDockerExecutor({ checkout, mode, runDir, cacheDir, s
     const name = `musubi-ci-${mode}-${job.id}`, database = `${name}-postgres`;
     const own = `${JOB_LABEL}=${mode}-${job.id}`;
     const labels = ["--label", `${LABEL}=${mode}`, "--label", own];
+    const cpus = free.shift();
+    if (!cpus) throw new Error(`More than ${atOnce} jobs at once`);
     const held = [];
     const start = async (container, args) => held.push(await hold("docker", ["run", "--interactive", "--init", "--name", container, ...labels, ...args], limit));
     let order = 0;
     const close = async closing => {
       await removeContainers(own, closing);
       for (const release of held) await release(closing);
+      free.push(cpus);
       for (const path of (job.evidence ?? []).filter(path => existsSync(join(directory, path)))) {
         await mkdir(dirname(join(logs, "evidence", path)), { recursive: true });
         await cp(join(directory, path), join(logs, "evidence", path), { recursive: true });
@@ -113,18 +133,18 @@ export async function createDockerExecutor({ checkout, mode, runDir, cacheDir, s
       // Copies share their blocks with the original where the file system can.
       await exec("cp", ["-a", "--reflink=auto", tree, join(directory, "checkout")], { signal: limit });
       if (job.postgres) {
-        await start(database, [...HELPER_LIMITS, "--tmpfs", "/var/lib/postgresql/data",
+        await start(database, [...helperLimits(cpus), "--tmpfs", "/var/lib/postgresql/data",
           "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=musubi",
           "--entrypoint", "sh", postgresImage, "-c", POSTGRES]);
       }
       const network = `container:${job.postgres ? database : name}`;
-      const args = [...JOB_LIMITS, "--user", user, "--shm-size", "1g", ...(job.postgres ? ["--network", network] : []),
+      const args = [...jobLimits(cpus), "--user", user, "--shm-size", "1g", ...(job.postgres ? ["--network", network] : []),
         "--volume", `${directory}:/work`, "--volume", `${cacheDir}:/cache`, "--workdir", "/work/checkout"];
       const variables = { ...environment };
       if (job.docker) {
         args.push("--volume", `${DOCKER_SOCKET}:${DOCKER_SOCKET}`, "--group-add", String(statSync(DOCKER_SOCKET).gid));
         variables.CI_HOST_WORKSPACE = join(directory, "checkout");
-        variables.CI_CONTAINER_ARGS = [...labels, ...HELPER_LIMITS, "--network", network, "--pid", `container:${name}`].join(" ");
+        variables.CI_CONTAINER_ARGS = [...labels, ...helperLimits(cpus), "--network", network, "--pid", `container:${name}`].join(" ");
       }
       if (job.android) {
         if (!existsSync(join(androidHome, "platforms"))) throw new Error(`no Android SDK in ${androidHome}`);

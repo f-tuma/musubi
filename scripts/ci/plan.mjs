@@ -124,6 +124,18 @@ export const jobs = [
     ],
   },
   {
+    id: "radicale",
+    name: "Task round trip through Radicale",
+    docker: true, postgres: true,
+    evidence: ["checkout/apps/web/test-results"],
+    steps: [
+      browser,
+      step("radicale-start", "Start Radicale"),
+      step("radicale-healthy", "Wait for Radicale to report healthy", { needs: ["radicale-start"] }),
+      step("radicale-round-trip", "Edit a task through the app, the API and CalDAV", { needs: ["browser", "radicale-healthy"] }),
+    ],
+  },
+  {
     id: "storybook",
     name: "Component interaction and accessibility",
     steps: [browser, step("storybook", "Storybook tests", { needs: ["browser"], minutes: 10 })],
