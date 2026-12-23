@@ -271,11 +271,11 @@ async function main() {
         return { status, body };
       };
       const active = await said(key);
-      assert.deepEqual([active.status, active.body.localCommitted], [403, undefined]);
+      assert.deepEqual([active.status, active.body.localCommitted], [404, undefined]);
       assert.deepEqual(active, await said());
       await send("DELETE", "/events", { id, expectedRevision: 2 });
       const deleted = await said(key);
-      assert.deepEqual([deleted.status, deleted.body.localCommitted], [403, undefined]);
+      assert.deepEqual([deleted.status, deleted.body.localCommitted], [404, undefined]);
       assert.deepEqual(deleted, await said());
     },
     "time edits, links and copies replay": () => withTimeEdits(async () => {
