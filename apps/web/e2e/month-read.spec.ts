@@ -7757,6 +7757,7 @@ for (const { provider, width, theme } of [
 				? "https://www.googleapis.com/auth/calendar.events"
 				: "Calendars.ReadWrite",
 		);
+		await settleAnimations(page);
 		const accessibility = await new AxeBuilder({ page })
 			.include('[role="dialog"]')
 			.analyze();
