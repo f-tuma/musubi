@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -123,6 +124,6 @@ async function main() {
       const cli = async (command: string, body: unknown) => { const proc = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./cli.ts", import.meta.url)), command], { env: { PATH: process.env.PATH, REFERENCE_DATABASE_URL: database.href, REFERENCE_CREDENTIAL_KEY: key }, stdio: ["pipe", "pipe", "pipe"] }); children.add(proc); let output = "", error = ""; proc.stdout!.on("data", x => output += x); proc.stderr!.on("data", x => error += x); proc.stdin!.end(JSON.stringify(body)); const [code] = await once(proc, "exit"); children.delete(proc); assert.equal(code, 0, error); assert.equal(output.includes(password), false); return JSON.parse(output); };
       const id = randomUUID(), bindingId = `cli-binding:${id}`, operationId = randomUUID(); ({ resourceUrl, uid } = referenceCaldavCreateIdentity(calendarUrl, operationId)); await cli("seed-caldav-create", { provider: "caldav", endpointProfile: REFERENCE_CALDAV_CREATE_PROFILE, connectionId: `cli-connection:${id}`, objectId: `cli-object:${id}`, bindingId, operationId, calendarUrl, username, password, expiresAt: "2099-01-01T00:00:00.000Z", content }); const op = await cli("admit-caldav-create", { bindingId, expectedRevision: 1, commandId: randomUUID(), operationId }); assert.equal(op.acceptedUid, uid); assert.equal((await cli("show", { operationId })).binding.etag, null); await run("deliver", operationId); await ack(operationId, "accepted"); assert.equal(writes, 1);
     });
-  } finally { for (const proc of children) proc.kill("SIGKILL"); await Promise.all([...children].map(proc => once(proc, "exit").catch(() => {}))); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } }
+  } finally { for (const proc of children) proc.kill("SIGKILL"); await Promise.all([...children].map(proc => once(proc, "exit").catch(() => {}))); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } }
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

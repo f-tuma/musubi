@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -39,6 +39,16 @@ export const CONFORMANCE_ERROR_CODES = Object.freeze(["candidate-identity-mismat
   "source-changed-during-run", "source-symlink-escape", "unclean-source-identity", "unknown-scenario"]);
 const FAILURE_RECEIPT_MAX_BYTES = 2_000_000;
 const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
+/** The booleans and counts of cleanup evidence, which tell why a cleanup did not
+ * complete; names and every other string stay out of the retained record. */
+function cleanupFacts(value, depth = 0) {
+  if (typeof value === "boolean" || value === null || (typeof value === "number" && Number.isFinite(value))) return value;
+  if (depth >= 4) return undefined;
+  if (Array.isArray(value)) return value.slice(0, 64).map(item => cleanupFacts(item, depth + 1) ?? null);
+  if (!plain(value)) return undefined;
+  const entries = Object.entries(value).slice(0, 64).filter(([key]) => /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(key)).map(([key, item]) => [key, cleanupFacts(item, depth + 1)]);
+  return Object.fromEntries(entries.filter(([, item]) => item !== undefined));
+}
 export function verificationErrorRecord(error) {
   const phase = VERIFY_PHASES.includes(error?.id) ? error.id : "unclassified";
   const code = phase !== "unclassified" && EXECUTE_FAILURE_CODES.includes(error?.code) ? error.code : "unclassified";
@@ -72,7 +82,9 @@ export function sanitizeConformanceFailure(report, { mode, manifest, manifestSha
     seen.add(result.id);
     return { id: result.id, status: result.status, durationMs: result.durationMs, exitCode: result.exitCode, skipped: result.skipped, todo: result.todo,
       ...(result.errorCode === undefined ? {} : { errorCode: result.errorCode }), ...(result.terminationReason === undefined ? {} : { terminationReason: result.terminationReason }),
-      cleanup: result.cleanup === null ? null : { required: result.cleanup.required, completed: result.cleanup.completed } };
+      cleanup: result.cleanup === null ? null : { required: result.cleanup.required, completed: result.cleanup.completed },
+      ...(plain(result.cleanupEvidence) ? { cleanupEvidence: cleanupFacts(result.cleanupEvidence) } : {}),
+      ...(typeof result.output === "string" && /^[a-z0-9._-]{1,200}\.log$/.test(result.output) ? { output: result.output } : {}) };
   });
   return { status: report.status, partial: report.partial, errorCode: report.errorCode ?? null, totals: totals(results), results };
 }
@@ -87,7 +99,10 @@ async function retainConformanceFailure({ receipt, path, mode, conformance, mani
   try {
     const record = { schemaVersion: 1, kind: "sync-alpha-conformance-failure", status: "failed", mode, phase: `installed-conformance-${mode}`,
       code: EXECUTE_FAILURE_CODES.includes(failure?.code) ? failure.code : "unclassified", source: { head: manifest.source.commit, tree: manifest.source.tree },
-      candidate: { manifestSha256 }, receipt: "missing", report: null };
+      candidate: { manifestSha256 }, receipt: "missing", report: null, childOutput: null };
+    // The children's redacted output stays beside this record, outside the receipt.
+    try { await cp(`${receipt}.output`, `${path}.output`, { recursive: true, errorOnExist: true, force: false }); record.childOutput = `${path.split("/").pop()}.output`; }
+    catch { /* No child output was written. */ }
     let info; try { info = await lstat(receipt); } catch { info = undefined; }
     if (info) {
       if (info.isFile() && info.size > FAILURE_RECEIPT_MAX_BYTES) record.receipt = "oversize";

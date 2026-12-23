@@ -128,3 +128,41 @@ test("runner keeps only an allowlisted child termination reason and no child out
   const forged = new ConformanceError("child-exit-failed"); forged.terminationReason = "free text";
   assert.equal(Object.hasOwn(failedEntryResults(entry, forged, 1)[0], "terminationReason"), false);
 });
+test("a failed child keeps its real exit code in the receipt and its redacted output in a file beside it", async () => {
+  const { mkdtemp, rm, readdir } = await import("node:fs/promises"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
+  const { redactChildOutput } = await import("../../../scripts/sync-conformance.mjs");
+  const entry = manifest.entries.find(e => e.mode === "deterministic" && e.kind === "module" && e.portable !== false && !e.file.startsWith("apps/api/"));
+  const identify = async () => ({ source: { head: "0".repeat(40), tree: "0".repeat(40) } });
+  const url = "postgresql://owner:hunter2@127.0.0.1:5432/reference_c10_x", key = "k".repeat(64), directory = await mkdtemp(join(tmpdir(), "conformance-output-"));
+  const saved = { REFERENCE_DATABASE_URL: process.env.REFERENCE_DATABASE_URL, REFERENCE_CREDENTIAL_KEY: process.env.REFERENCE_CREDENTIAL_KEY };
+  process.env.REFERENCE_DATABASE_URL = url; process.env.REFERENCE_CREDENTIAL_KEY = key;
+  try {
+    const report = join(directory, "receipt.json");
+    const run = async () => ({ exitCode: 3, groupReaped: true, stdout: JSON.stringify({ cases: [{ name: "case", status: "failed", error: `AssertionError: connect ${url} with ${key}` }] }),
+      stderr: "password hunter2 for postgres://other:secret-pass@db/x" });
+    const result = await runConformance(parseArguments(["--mode", "deterministic", "--scenario", entry.id, "--report", report]), { identify, run });
+    const [failed] = result.results; assert.equal(failed.exitCode, 3); assert.equal(failed.errorCode, "child-exit-failed");
+    assert.doesNotMatch(JSON.stringify(result), /hunter2|secret-pass|postgres|kkkk|AssertionError/);
+    assert.deepEqual(await readdir(`${report}.output`), [failed.output]);
+    const output = await readFile(join(`${report}.output`, failed.output), "utf8");
+    assert.match(output, /exitCode: 3/); assert.match(output, /AssertionError: connect \[REFERENCE_DATABASE_URL\] with \[REFERENCE_CREDENTIAL_KEY\]/);
+    assert.doesNotMatch(output, /hunter2|secret-pass|kkkk|postgres(ql)?:\/\//);
+  } finally {
+    for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    await rm(directory, { recursive: true, force: true });
+  }
+  assert.equal(redactChildOutput("a postgresql://u:p4ss@h/d b", [{}]), "a [database-url] b");
+  const fail = new ConformanceError("child-exit-failed"); fail.exitCode = 1; assert.equal(failedEntryResults(entry, fail, 1)[0].exitCode, 1);
+  const forged = new ConformanceError("child-exit-failed"); forged.exitCode = "1; drop"; assert.equal(failedEntryResults(entry, forged, 1)[0].exitCode, null);
+});
+test("the node reporter keeps why a case failed, bounded, for the output file", async () => {
+  const { default: report } = await import("./node-reporter.mjs");
+  async function* events() {
+    yield { type: "test:fail", data: { name: "case", details: { error: Object.assign(new Error("test failed"), { cause: new Error("expected 0 sessions, got 1") }) } } };
+    yield { type: "test:stderr", data: { message: "warning: slow\n" } }; yield { type: "test:stdout", data: { message: "x".repeat(70_000) } };
+  }
+  let line = ""; for await (const chunk of report(events())) line += chunk;
+  const value = JSON.parse(line);
+  assert.equal(value.failures, 1); assert.match(value.cases[0].error, /expected 0 sessions, got 1/);
+  assert.equal(value.stderr, "warning: slow\n"); assert.ok(value.stdout.length + value.stderr.length <= 64_000);
+});

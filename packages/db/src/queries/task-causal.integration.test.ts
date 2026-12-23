@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+// Test support shared with the reference conformance; pg is the only port it uses.
+import { dropIdleDatabase } from "../../../../apps/sync-reference/conformance/sessions.mjs";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
 import { Pool } from "pg";
@@ -344,8 +346,8 @@ async function main() {
     });
     assert(selected === "all" || inventory.includes(selected), `Unknown causal DB case: ${selected}`); console.log(`Task causal PostgreSQL: ${passed} cases passed`);
   } finally {
-    try { await Promise.all([...pools].map(pool => pool.end())); const sessions = await admin.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=$1", [name]);
-      assert.equal(sessions.rows[0].count, 0); await admin.query(`DROP DATABASE "${name}"`); console.log(`Task causal DB cleanup: ${pools.size} owned pools closed, zero sessions, nonce DB dropped without FORCE: PASS`);
+    try { await Promise.all([...pools].map(pool => pool.end()));
+      await dropIdleDatabase((text, values) => admin.query(text, values), name); console.log(`Task causal DB cleanup: ${pools.size} owned pools closed, zero sessions, nonce DB dropped without FORCE: PASS`);
     } finally { connect.mock.restore(); await admin.end(); }
   }
 }

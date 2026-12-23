@@ -2945,7 +2945,7 @@
         "expanded causal cases and external packaging names are required individually",
         "an omitted side-effect imported runtime test module cannot satisfy index registration",
         "every source-expanded loop assertion is required even in a module with other literal tests",
-        "failed bootstrap reconciliation evidence survives serialization after temporary files are removed"
+        "failed bootstrap reconciliation evidence survives serialization after temporary files are removed", "a failed child keeps its real exit code in the receipt and its redacted output in a file beside it", "the node reporter keeps why a case failed, bounded, for the output file"
       ],
       "requiredLogCases": []
     },

@@ -1,4 +1,5 @@
 import { referenceTestDatabaseName } from "../conformance/database-name.js";
+import { dropIdleDatabase } from "../conformance/sessions.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -85,7 +86,7 @@ before(async () => {
   }
   legacyRows = await oldRows() as Record<string, any[]>; legacyOids = await oldOids(); await events.migrate();
 });
-after(async () => { await pool.end(); try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); } });
+after(async () => { await pool.end(); try { await dropIdleDatabase((text, values) => admin.query(text, values), name); } finally { await admin.end(); } });
 
 test("seven old event profiles/history/sidecars/epochs and fifteen OIDs survive additive repeat task migration", async () => {
   assert.equal((legacyOids as unknown[]).length, 15); await events.migrate(); await events.migrate(); assert.deepEqual(await oldRows(), legacyRows); assert.deepEqual(await oldOids(), legacyOids);

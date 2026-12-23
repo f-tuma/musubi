@@ -1,6 +1,7 @@
 import { closeSync, fsyncSync, openSync, writeSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Client, Pool } from "pg";
+import { remainingSessions } from "./sessions.mjs";
 const allocation = new AsyncLocalStorage();
 export const validNamespace = value => typeof value === "string" && /^reference_c10_[a-f0-9]{16}_$/.test(value);
 export const ownedDatabaseName = (name, namespace) => validNamespace(namespace) && typeof name === "string" && name.startsWith(namespace) && /^[a-f0-9]{32}$/.test(name.slice(namespace.length)) && name.length <= 63;
@@ -47,8 +48,7 @@ export function installDatabaseJournal(path, { afterCreate } = {}) {
     }
     if (drop) {
       if (!owned.has(drop[1])) throw new Error("Only this observed allocation can be dropped");
-      const count = await original.call(this, "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=$1", [drop[1]]);
-      if (count.rows[0].count !== 0) throw new Error("Test-owned database still has clients"); record({ event: "drop-intent", name: drop[1] });
+      if (await remainingSessions((text, values) => original.call(this, text, values), [drop[1]]) !== 0) throw new Error("Test-owned database still has clients"); record({ event: "drop-intent", name: drop[1] });
       const result = await allocation.run(true, () => original.apply(this, args)), absent = await original.call(this, "SELECT 1 FROM pg_database WHERE datname=$1", [drop[1]]);
       record({ event: "dropped", name: drop[1], sessionsBeforeDrop: 0, absent: absent.rowCount === 0 }); owned.delete(drop[1]); return result;
     }

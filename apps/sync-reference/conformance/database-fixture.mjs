@@ -4,10 +4,9 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { Pool } from "pg";
 import { parseAllocationJournal, ownedDatabaseName } from "./db-journal.mjs";
+import { remainingSessions } from "./sessions.mjs";
 async function zeroSessions(admin, names) {
-  const deadline = Date.now() + 2000;
-  do { if ((await admin.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=ANY($1::text[])", [names])).rows[0].count === 0) return true; await pause(20); } while (Date.now() < deadline);
-  return false;
+  return await remainingSessions((text, values) => admin.query(text, values), names) === 0;
 }
 async function issuerGone(observer, applicationName) {
   const deadline = Date.now() + 2000;
