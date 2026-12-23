@@ -11,7 +11,7 @@ import { resetSettingsSync } from "@/services/settingsSync";
 import { showToast } from "@/components/ui/Toast";
 import { mayBeSaved } from "@musubi/calendar/text";
 import { chooseOption } from "@/lib/confirm";
-import { changeCount, endChanges, sendChanges, setChangeOwner, unsavedChanges } from "@/services/changes";
+import { changeCount, endChanges, holdChanges, sendChanges, setChangeOwner, unsavedChanges } from "@/services/changes";
 import { resetFederatedAccounts } from "@/services/federation";
 
 // THE local cleanup — sign-out, session expiry, a server switch and another
@@ -33,25 +33,36 @@ export async function resetLocalAccountState(options: { requireNotificationCance
 type AuthClient = {
   /** Empty when this phone holds no session. */
   getCookie: () => Promise<string> | string;
-  signOut: () => Promise<{ error: unknown }>;
+  signOut: (options: { fetchOptions: { onRequest: () => Promise<void> } }) => Promise<{ error: unknown }>;
 };
 
 /**
  * The phone forgets its session before it tells the server, so without a
- * network the person is signed out here all the same.
+ * network the person is signed out here all the same. `leave` runs as soon as
+ * that is so: the answer can take long, and somebody may sign in meanwhile.
  */
-async function endSession(authClient: AuthClient): Promise<"everywhere" | "here" | "not"> {
+async function endSession(authClient: AuthClient, leave: () => Promise<void>): Promise<"everywhere" | "here" | "not"> {
+  let left: Promise<void> | undefined;
+  const forgotten = async () => {
+    if (left || await authClient.getCookie()) return;
+    left = leave();
+    left.catch(() => {}); // Awaited below, after the request.
+  };
+  let told = false;
   try {
-    const { error } = await authClient.signOut();
-    if (!error) return "everywhere";
-    console.warn("The server did not end the session:", error);
+    const { error } = await authClient.signOut({ fetchOptions: { onRequest: forgotten } });
+    told = !error;
+    if (error) console.warn("The server did not end the session:", error);
   } catch (error) {
     console.warn("The server was not told about the sign-out:", error);
   }
-  return await authClient.getCookie() ? "not" : "here";
+  await forgotten();
+  if (!left) return "not";
+  await left;
+  return told ? "everywhere" : "here";
 }
 
-async function signOutAndReset(authClient: AuthClient) {
+async function leaveAccount() {
   await resetLocalAccountState();
   // Clear the natively-cached Google account so the next sign-in shows the
   // account picker again instead of silently reusing the last account.
@@ -60,15 +71,15 @@ async function signOutAndReset(authClient: AuthClient) {
   } catch {
     /* not signed in via Google */
   }
-  const ended = await endSession(authClient); // must finish before next sign-in, else B links onto A's session
-  if (ended !== "not") router.replace("/(auth)/welcome");
-  return ended;
+  router.replace("/(auth)/welcome");
 }
 
 /** Nobody decided to leave, so what is not saved stays for the same person. */
 export async function recoverExpiredSession(authClient: AuthClient) {
   setChangeOwner(null);
-  if (await signOutAndReset(authClient) === "not") throw new Error("The phone still holds the expired session.");
+  if (await endSession(authClient, leaveAccount) !== "not") return;
+  await resetLocalAccountState();
+  throw new Error("The phone still holds the expired session.");
 }
 
 const LISTED_TITLES = 5;
@@ -82,42 +93,69 @@ function unsavedText({ asked, count, titles }: ReturnType<typeof unsavedChanges>
 
 let asking = false;
 
-/** Resolves with whether to leave. Unsaved changes end only when the person says so. */
-export async function confirmLeaving(title: string, leave: string): Promise<boolean> {
-  if (asking) return false;
+/** Asks until nothing is unsaved or the person has decided. "discard": the unsaved changes are to end. */
+async function askToLeave(title: string, leave: string): Promise<"discard" | "leave" | "stay"> {
+  if (asking) return "stay";
   asking = true;
   try {
     for (let unsaved = unsavedChanges(); unsaved.count; unsaved = unsavedChanges()) {
-      const choice = await new Promise<"leave" | "send" | "stay">((resolve) => chooseOption(title, unsavedText(unsaved), [
+      const choice = await new Promise<"discard" | "send" | "stay">((resolve) => chooseOption(title, unsavedText(unsaved), [
         ...(unsaved.sendable ? [{ label: "Send now", onPress: () => resolve("send") }] : []),
-        { destructive: true, label: leave, onPress: () => resolve("leave") },
+        { destructive: true, label: leave, onPress: () => resolve("discard") },
       ], false, () => resolve("stay")));
-      if (choice === "stay") return false;
-      if (choice === "leave") {
-        try {
-          endChanges();
-        } catch (error) {
-          console.error("Unsaved changes could not be discarded:", error);
-          showToast({ message: "This phone could not discard the changes, so they are still here. Try again." });
-          return false;
-        }
-        return true;
-      }
+      if (choice !== "send") return choice;
       showToast({ message: "Sending…" });
-      if (!await sendChanges()) return false;
+      if (!await sendChanges()) return "stay";
     }
-    return true;
+    return "leave";
   } finally {
     asking = false;
   }
 }
 
-/** Sign-out that the person asked for. */
+/** False when the disk did not let go of them. */
+function discardChanges() {
+  try {
+    endChanges();
+    return true;
+  } catch (error) {
+    console.error("Unsaved changes could not be discarded:", error);
+    return false;
+  }
+}
+
+/** Resolves with whether to leave. Unsaved changes end only when the person says so. */
+export async function confirmLeaving(title: string, leave: string): Promise<boolean> {
+  const choice = await askToLeave(title, leave);
+  if (choice !== "discard") return choice === "leave";
+  if (discardChanges()) return true;
+  showToast({ message: "This phone could not discard the changes, so they are still here. Try again." });
+  return false;
+}
+
+let signingOut = false;
+
+/** Sign-out that the person asked for. Unsaved changes end after the session, so none is lost to a failed sign-out. */
 export async function requestSignOut(authClient: AuthClient) {
-  if (!await confirmLeaving("Sign out?", "Sign out and discard")) return;
-  const ended = await signOutAndReset(authClient);
-  if (ended === "here") showToast({ message: "Signed out on this phone only. The server could not be reached." });
-  if (ended === "not") showToast({ message: "This phone could not sign you out. Restart the app and try again." });
+  if (signingOut) return;
+  signingOut = true;
+  try {
+    const choice = await askToLeave("Sign out?", "Sign out and discard");
+    if (choice === "stay") return;
+    const goOn = holdChanges();
+    let kept = false;
+    const ended = await endSession(authClient, () => {
+      if (choice === "discard") kept = !discardChanges();
+      return leaveAccount();
+    });
+    if (ended === "not") {
+      goOn();
+      showToast({ message: "This phone could not sign you out. Restart the app and try again." });
+    } else if (kept) showToast({ message: "Signed out, but this phone could not discard the changes. Discard them here." });
+    else if (ended === "here") showToast({ message: "Signed out on this phone only. The server could not be reached." });
+  } finally {
+    signingOut = false;
+  }
 }
 
 // ── Session expiry hand-off ───────────────────────────────────────────────────

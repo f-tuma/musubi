@@ -686,3 +686,15 @@ export function setChangeOwner(next: Account | null) {
   signedIn = next !== null;
   if (other) reload();
 }
+
+/**
+ * Nothing more is sent while the person signs out, and no answer is taken in.
+ * What this returns lets the changes go on when the sign-in did not end.
+ */
+export function holdChanges(): () => void {
+  const held = account;
+  if (!held || !signedIn) return () => {};
+  setChangeOwner(null);
+  const during = signIns;
+  return () => { if (during === signIns) setChangeOwner(held); };
+}
