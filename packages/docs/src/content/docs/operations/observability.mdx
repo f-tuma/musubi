@@ -141,6 +141,7 @@ saved change that could not be sent, because the list of calendar members could
 not be read. The change itself is saved. `retrying` means that another try
 follows; `gave_up` means that the tries ran out and every connected client was
 asked to read again. Each one is also logged as `realtime.members.notice_failed`.
+The shipped `MusubiMemberNoticeFailure` alert fires on any `gave_up`.
 
 ## Structured logs
 

@@ -17,7 +17,6 @@ import {
   deleteExternalEvent,
   deleteExternalTask,
   diffEventContent,
-  getCalendarMembers,
   getEventCalendars,
   getExternalEvent,
   getExternalTask,
@@ -47,7 +46,7 @@ import {
   replaceExternalEventResource,
   upsertExternalTask,
 } from "@musubi/db";
-import { notifyCalendarMembers } from "../handlers/stream";
+import { notifyMembersOf, notifyUser } from "../member_notices";
 import type {
   CalendarAdapter,
   EventWriteOperation,
@@ -140,8 +139,7 @@ async function executeTaskDeliveryAndNotify(id: string, adapterFor: (provider: s
   const result = await executeTaskOutbox(id, adapterFor);
   if (result) {
     if (!["completed", "not-needed", "cancelled"].includes(result.status)) recordExternalSyncFailure("push", result.provider);
-    const members = await getCalendarMembers(result.calendarID);
-    notifyCalendarMembers([...new Set([result.userID, ...members.map(member => member.userID)])], "external_sync", { calendars: [result.calendarID] });
+    await notifyMembersOf([result.calendarID], "external_sync", { calendars: [result.calendarID] }, [result.userID]);
   }
   return result;
 }
@@ -173,8 +171,7 @@ async function executeEventDeliveryAndNotify(id: string) {
     if (!result) return;
     if (!["completed", "not-needed", "cancelled"].includes(result.status))
       recordExternalSyncFailure("push", result.provider);
-    const members = await getCalendarMembers(result.calendarID);
-    notifyCalendarMembers([...new Set([result.userID, ...members.map((member) => member.userID)])], "external_sync", { calendars: [result.calendarID] });
+    await notifyMembersOf([result.calendarID], "external_sync", { calendars: [result.calendarID] }, [result.userID]);
     return result;
   } catch {
     // Never log driver-bound JSON or provider content. Persisted work survives.
@@ -284,24 +281,21 @@ export async function reconcileExternalChanges(
 async function reconcileMicrosoftAccessAndNotify(...args: Parameters<typeof reconcileMicrosoftCalendarAccess>) {
   const calendars = await reconcileMicrosoftCalendarAccess(...args);
   if (!calendars) return;
-  const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
-  notifyCalendarMembers([...new Set([args[0], ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
+  await notifyMembersOf(calendars, "external_sync", { calendars }, [args[0]]);
 }
 
 async function reconcileCaldavAccessAndNotify(...args: Parameters<typeof reconcileCaldavReadAccess>) {
   const calendars = await reconcileCaldavReadAccess(...args);
   if (!calendars) return;
-  const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
-  notifyCalendarMembers([...new Set([args[0], ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
+  await notifyMembersOf(calendars, "external_sync", { calendars }, [args[0]]);
 }
 
 async function reconcileGoogleAccessAndNotify(...args: Parameters<typeof reconcileGoogleCalendarAccess>) {
   const calendars = await reconcileGoogleCalendarAccess(...args);
   if (!calendars) return;
-  const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
   // Publish the committed downgrade before any subsequent provider fetch can
   // fail. Linked-calendar readers must refresh the same shared canonical row.
-  notifyCalendarMembers([...new Set([args[0], ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
+  await notifyMembersOf(calendars, "external_sync", { calendars }, [args[0]]);
 }
 
 // A user who lost their last link is absent from subsequent event deltas.
@@ -310,23 +304,8 @@ async function notifyExternalEventUnlinks(
   calendarID: string,
   unlinks: { id: string; revision: number }[],
 ) {
-  if (unlinks.length === 0) return;
-  const previousMembers = await getCalendarMembers(calendarID);
-  for (const { id, revision } of unlinks) {
-    const remainingCalendars = await getEventCalendars(id);
-    const remainingMembers = new Set<string>();
-    for (const calendar of remainingCalendars) {
-      for (const member of await getCalendarMembers(calendar))
-        remainingMembers.add(member.userID);
-    }
-    notifyCalendarMembers(
-      previousMembers
-        .filter((member) => !remainingMembers.has(member.userID))
-        .map((member) => member.userID),
-      "event_removed",
-      { id, revision },
-    );
-  }
+  for (const { id, revision } of unlinks)
+    await notifyMembersOf([calendarID], "event_removed", { id, revision }, [], () => getEventCalendars(id));
 }
 
 // Pull: reconcile calendars, then pull each calendar's changes into Musubi. Scoped
@@ -388,13 +367,13 @@ export async function discoverProviderAccount(
     if (removed.calendarIDs.length) {
       // Memberships were captured before source deletion. Publish the committed
       // invalidation even when a later unrelated calendar fetch fails.
-      notifyCalendarMembers(removed.userIDs, "external_sync", { calendars: removed.calendarIDs });
+      await notifyMembersOf([], "external_sync", { calendars: removed.calendarIDs }, removed.userIDs);
       changedCalendarIDs.push(...removed.calendarIDs);
     }
   }
   if (availabilityContext && availabilityCalendars) {
     await reconcileAvailabilitySources(userID, availabilityContext, availabilityCalendars, account.label, readWork);
-    notifyCalendarMembers([userID], "external_sync", {});
+    notifyUser(userID, "external_sync", {});
   }
   for (const link of absent) {
     if (!["google", "microsoft", "caldav"].includes(provider) || provider !== "caldav" && !link.supportsEvents) await removeCalendar(link.calendarID, readWork);
@@ -588,8 +567,7 @@ export async function syncProviderCollection(
     await notifyExternalEventUnlinks(link.calendarID, committed.unlinks);
     if (committed.changed) {
       const calendars = [...new Set([link.calendarID, ...await getGoogleMirrorReadCalendars(link.calendarID)])];
-      const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
-      notifyCalendarMembers([...new Set([userID, ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
+      await notifyMembersOf(calendars, "external_sync", { calendars }, [userID]);
       changedCalendarIDs.push(...calendars);
     }
     recordSyncObjects(provider, changes.filter(({ kind }) => kind === "event").length, 0);
@@ -677,10 +655,9 @@ export async function syncProviderCollection(
     await notifyExternalEventUnlinks(link.calendarID, unlinkedEventIDs);
     if (googleReadChanged) {
       const calendars = [...new Set([...await getGoogleMirrorReadCalendars(link.calendarID), ...await getTaskMirrorReadCalendars(link.calendarID)])];
-      const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
       // Include committed partial reads if a later item fails. A linked-only
       // reader must hear about restoration as well as the earlier redaction.
-      notifyCalendarMembers([...new Set([userID, ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
+      await notifyMembersOf(calendars, "external_sync", { calendars }, [userID]);
       changedCalendarIDs.push(...calendars);
     }
   }
@@ -918,13 +895,7 @@ export async function syncUser(
   );
 
   if (changedCalendarIDs.length > 0) {
-    const memberIDs = new Set<string>();
-    for (const cal of changedCalendarIDs) {
-      for (const m of await getCalendarMembers(cal)) memberIDs.add(m.userID);
-    }
-    notifyCalendarMembers([...memberIDs], "external_sync", {
-      calendars: changedCalendarIDs,
-    });
+    await notifyMembersOf(changedCalendarIDs, "external_sync", { calendars: changedCalendarIDs });
   }
   return changedCalendarIDs;
 }

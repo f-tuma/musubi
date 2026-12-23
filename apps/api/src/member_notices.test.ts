@@ -67,6 +67,20 @@ test("a failed notice is reported to the caller, and later asks the members to r
   assert.equal(await failures("retrying") - before, 2);
 });
 
+test("members of the calendars that still hold an event do not hear of its removal", async () => {
+  const it = await server(0);
+  await it.tell(["family"], "event_removed", { id: "e" }, [], async () => ["work"]);
+  assert.deepEqual(it.sent, [[["ann"], "event_removed", { id: "e" }]]);
+});
+
+test("when it is unknown who still holds the event, nobody hears of a removal and all members read again", async () => {
+  const it = await server(0);
+  await assert.rejects(it.tell(["family"], "event_removed", { id: "e" }, [], async () => { throw new Error("no connection"); }), noConnection);
+  assert.deepEqual(it.sent, []);
+  await it.next();
+  assert.deepEqual(it.sent, [[["ann", "bob"], "external_sync", { calendars: ["family"] }]]);
+});
+
 test("changes that fail while a retry waits share it", async () => {
   const it = await server(3);
   await assert.rejects(it.tell(["family"], "event_updated", {}), noConnection);

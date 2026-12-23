@@ -36,7 +36,7 @@ import {
 	NotFoundError,
 	type User,
 } from "@musubi/types";
-import { notifyCalendarMembers } from "./stream";
+import { notifyMembersOf, notifyUser } from "../member_notices";
 import { assertCan } from "../permissions";
 import { getAdapter, prepareEventWrites } from "../sync/engine";
 import { buildInvitePreview } from "../invite_preview";
@@ -185,15 +185,8 @@ export async function handlerRemoveCalendar(req: Request, res: Response) {
 	if (removedCalendar) {
 		const result = { ...removedCalendar, members: [] };
 
-		const memberIDSeen = new Set<string>();
-
-		for (const member of members) {
-			if (!memberIDSeen.has(member.userID)) {
-				memberIDSeen.add(member.userID);
-			}
-		}
-
-		notifyCalendarMembers([...memberIDSeen], "calendar_removed", result);
+		// The calendar has no members any more; these were read before.
+		await notifyMembersOf([], "calendar_removed", result, members.map((member) => member.userID));
 
 		return res.status(200).json(result);
 	}
@@ -228,17 +221,7 @@ export async function handlerUpdateCalendar(req: Request, res: Response) {
 	if (updatedCalendar) {
 		const result = { ...updatedCalendar, members: calendar.members };
 
-		const memberIDSeen = new Set<string>();
-
-		const members = await getCalendarMembers(calendar.id);
-
-		for (const member of members) {
-			if (!memberIDSeen.has(member.userID)) {
-				memberIDSeen.add(member.userID);
-			}
-		}
-
-		notifyCalendarMembers([...memberIDSeen], "calendar_updated", result);
+		await notifyMembersOf([calendar.id], "calendar_updated", result);
 
 		return res.status(200).json(result);
 	}
@@ -500,7 +483,7 @@ export async function handlerLeaveCalendar(req: Request, res: Response) {
 		throw new NotFoundError("Member not found on this calendar...");
 	}
 	// Tell the leaver's other devices to drop the calendar (mirrors kick below).
-	notifyCalendarMembers([req.user!.id], "calendar_removed", { id: calendarID });
+	notifyUser(req.user!.id, "calendar_removed", { id: calendarID });
 
 	res.sendStatus(200);
 }
@@ -529,7 +512,7 @@ export async function handlerKickMember(req: Request, res: Response) {
 		throw new NotFoundError("Member not found on this calendar...");
 	}
 	// Tell the removed user's client to drop the calendar.
-	notifyCalendarMembers([targetUserID], "calendar_removed", { id: calendarID });
+	notifyUser(targetUserID, "calendar_removed", { id: calendarID });
 
 	res.sendStatus(200);
 }
@@ -604,11 +587,11 @@ export async function handlerSetMemberRole(req: Request, res: Response) {
 			throw new NotFoundError("Member not found on this calendar...");
 		}
 		// Role is per-user → personalized payloads, so open clients update live.
-		notifyCalendarMembers([targetUserID], "calendar_updated", {
+		notifyUser(targetUserID, "calendar_updated", {
 			...transfer.calendar,
 			role: "owner",
 		});
-		notifyCalendarMembers([req.user!.id], "calendar_updated", {
+		notifyUser(req.user!.id, "calendar_updated", {
 			...transfer.calendar,
 			role: "editor",
 		});
@@ -635,7 +618,7 @@ export async function handlerSetMemberRole(req: Request, res: Response) {
 	}
 
 	// Tell the affected user right away — no reload needed to gain/lose edit UI.
-	notifyCalendarMembers([targetUserID], "calendar_updated", {
+	notifyUser(targetUserID, "calendar_updated", {
 		...calendar,
 		role,
 	});

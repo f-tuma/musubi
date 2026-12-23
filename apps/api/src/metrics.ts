@@ -75,6 +75,10 @@ const memberNoticeFailures = new Counter({
   registers: [registry],
 });
 
+// increase() does not see the step from "no series" to 1, so the first failure
+// after a start would raise no alert.
+for (const outcome of ["gave_up", "retrying"]) memberNoticeFailures.inc({ outcome }, 0);
+
 export function recordMemberNoticeFailure(outcome: "gave_up" | "retrying") {
   memberNoticeFailures.inc({ outcome });
 }

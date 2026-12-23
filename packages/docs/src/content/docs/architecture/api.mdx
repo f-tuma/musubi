@@ -239,7 +239,7 @@ membership revokes token hashes transactionally.
 
 <Steps>
 
-1. **Write the handler** in the right `handlers/*.ts` file. Follow the mutation boundary — validate (throw `BadRequestError`), authorise (`assertCan*` → `ForbiddenError`), persist (a `@musubi/db` query, throw `NotFoundError` on missing), prepare provider writes before commit, persist their `deliver.outbox` in the local transaction, then claim and deliver with truthful committed receipts, broadcast (`notifyCalendarMembers`), respond (`201` create / `200` update).
+1. **Write the handler** in the right `handlers/*.ts` file. Follow the mutation boundary — validate (throw `BadRequestError`), authorise (`assertCan*` → `ForbiddenError`), persist (a `@musubi/db` query, throw `NotFoundError` on missing), prepare provider writes before commit, persist their `deliver.outbox` in the local transaction, then claim and deliver with truthful committed receipts, broadcast (`notifyMembersOf` for the members of calendars, `notifyUser` for one user; `pnpm check:contracts` refuses a direct `notifyCalendarMembers`), respond (`201` create / `200` update).
 
 2. **Add a query function** in `packages/db/src/queries/*.ts` if you need new DB access — never inline `db.select` in a handler.
 

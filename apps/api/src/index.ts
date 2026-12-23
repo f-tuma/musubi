@@ -252,7 +252,7 @@ app.get("/api/v1/server/ok", handlerServerStatus);
 
 // Realtime — Server-Sent Events. Kept outside /api/v1 to match the client's
 // EventSource URL (`${apiUrl}/api/stream`). Holds the connection open and
-// registers it for notifyCalendarMembers() broadcasts.
+// registers it for the messages of member_notices.ts.
 app.get("/api/stream", requireAuth, wrap(handlerStream));
 
 // Federation (Musubi ↔ Musubi) — cross-server invite accept (public: the invite

@@ -73,15 +73,21 @@ export function createMemberNotices(ports: Ports) {
    * Tell the members of the calendars, and the users in `also`. It rejects when
    * this try fails, for a caller whose answer says so; the later tries are
    * arranged by then and need nothing from the caller.
+   *
+   * Members of the calendars that `except` finds are left out. It runs here, so
+   * that its failure counts as one of the message.
    */
   return async function notifyMembersOf(
     calendarIDs: readonly string[],
     type: string,
     payload: Record<string, unknown>,
     also: readonly string[] = [],
+    except?: () => Promise<readonly string[]>,
   ) {
     try {
-      ports.notify(await audience(calendarIDs, also), type, payload);
+      const told = await audience(calendarIDs, also);
+      const leftOut = except && new Set(await audience(await except(), []));
+      ports.notify(leftOut ? told.filter((id) => !leftOut.has(id)) : told, type, payload);
     } catch (error) {
       failed("retrying", error);
       for (const id of calendarIDs) calendars.add(id);
@@ -100,3 +106,11 @@ export const notifyMembersOf = createMemberNotices({
   // A server that stops drops its connections, and that makes the clients read.
   wait: (ms, run) => void setTimeout(run, ms).unref(),
 });
+
+/**
+ * Tell one user whose ID the caller already has, on all their devices. Members
+ * of a calendar are told by `notifyMembersOf`, because reading them can fail.
+ */
+export function notifyUser(userID: string, type: string, payload: Record<string, unknown>) {
+  notifyCalendarMembers([userID], type, payload);
+}
