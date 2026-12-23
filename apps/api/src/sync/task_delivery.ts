@@ -101,7 +101,10 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     // Preserve the historical complete-writer-return boundary independently of
     // dispatch. A void DELETE may have returned after observing native absence.
     const definiteRejection = !facts.writerFulfilled && providerError?.outcome === "not-written" && providerError.providerStatus != null && providerError.providerStatus < 500;
-    const uncertain = row.reconciling || providerError?.outcome === "unconfirmed" || facts.possibleDispatch && !definiteRejection;
+    // A read after a lost response found a version that holds none of this
+    // change, before writing again: a conflict the person can discard.
+    const readConflict = row.reconciling && code === "task-provider-conflict" && providerError?.outcome === "not-written" && !facts.possibleDispatch && !facts.writerFulfilled;
+    const uncertain = !readConflict && (row.reconciling || providerError?.outcome === "unconfirmed" || facts.possibleDispatch && !definiteRejection);
     const status = uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry";
     await finishTaskOutbox(row.id, token, status, code, { uncertain, resultRef: facts.resultRef ?? row.resultRef,
       ...(facts.acknowledgementProjection === undefined ? {} : { remoteSnapshot: facts.acknowledgementProjection }),
