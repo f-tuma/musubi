@@ -1,16 +1,17 @@
 import { Feather } from "@expo/vector-icons";
 import { isCalendarTask } from "@musubi/calendar";
-import type { Event } from "@musubi/types";
+import type { Event, Task } from "@musubi/types";
 import { useStore } from "zustand";
 import { colors } from "@/constants/theme";
 import { eventChanges } from "@/services/eventChanges";
 import { taskChanges } from "@/services/taskChanges";
 
-type Shown = Event | Readonly<{ id: string }>;
+type Shown = Event | Task;
 
 /** What the changes call the item: an occurrence stands for its series, a deadline for its task. */
-function changedId(item: Shown) {
-  if (!("start" in item)) return item.id;
+export function changedId(item: Shown) {
+  // A task can have a start too.
+  if (!("calendars" in item)) return item.id;
   if (isCalendarTask(item)) return item.calendarTask.id;
   const occurrence = `_${item.start.getTime()}`;
   return item.id.endsWith(occurrence) ? item.id.slice(0, -occurrence.length) : item.id;
