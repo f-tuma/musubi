@@ -9,6 +9,7 @@ import { getEventDateLabel, getEventRangeLabel } from "../calendar-math";
 import { withFields, type ShownField } from "../event-fields";
 import { getEventMutationError } from "../event-permissions";
 import type { EventStore, EventStoreSnapshot, FailedChange } from "../event-store";
+import { changeCount } from "../unsaved-news";
 
 const FIELD_LABELS: Record<ShownField, string> = {
   color: "Colour",
@@ -22,10 +23,6 @@ const FIELD_LABELS: Record<ShownField, string> = {
 /** The first repeat is automatic and quick; after it the person is told. */
 const QUIET_ATTEMPTS = 2;
 
-function plural(count: number) {
-  return count === 1 ? "1 change" : `${count} changes`;
-}
-
 function reasonOf({ op }: FailedChange) {
   if (op.state === "gone") return "Deleted elsewhere.";
   if (op.state === "refused") return op.reason ?? "The server did not accept this change.";
@@ -38,10 +35,10 @@ function summary(failed: readonly FailedChange[], { state }: EventStoreSnapshot)
     const [change] = failed;
     return { message: `“${change!.event.title}” was not saved. ${reasonOf(change!)}`, review: true };
   }
-  if (failed.length > 1) return { message: `${plural(failed.length)} were not saved.`, review: true };
+  if (failed.length > 1) return { message: `${changeCount(failed.length)} were not saved.`, review: true };
   const waiting = unsaved(state).filter((op) => op.state === "unanswered" || op.attempts > QUIET_ATTEMPTS || state.paused);
   if (waiting.length === 0) return undefined;
-  return { message: `Waiting for the server. ${plural(waiting.length)} not saved yet.`, review: false };
+  return { message: `Waiting for the server. ${changeCount(waiting.length)} not saved yet.`, review: false };
 }
 
 function fieldText(event: Event, field: ShownField, value: unknown, timeFormat: Settings["timeFormat"]) {

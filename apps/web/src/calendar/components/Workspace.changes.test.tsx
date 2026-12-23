@@ -9,7 +9,7 @@ import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import type * as resources from "~/api/resources";
 import { applyEventScope, createEvent, removeEvent, updateEvent } from "~/api/resources";
 import { useEventMutations } from "../event-mutations";
-import { getEventStore, stopEventStores } from "../event-store";
+import { getEventStore, stopEventStore } from "../event-store";
 import { fixtureCalendars, fixtureEvents } from "../fixtures";
 import { useEventStore } from "../use-event-store";
 import { Workspace } from "./Workspace";
@@ -18,6 +18,7 @@ vi.mock("~/api/resources", async (original) => ({
   ...(await original<typeof resources>()),
   applyEventScope: vi.fn(), createEvent: vi.fn(), removeEvent: vi.fn(), updateEvent: vi.fn(),
 }));
+vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: async () => true, isSessionOwner: () => true }));
 vi.mock("../federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: undefined }) }));
 
 const USER = "alex";
@@ -73,7 +74,7 @@ beforeEach(() => {
   onSignOut.mockReset();
   for (const write of [applyEventScope, createEvent, removeEvent, updateEvent]) vi.mocked(write).mockReset().mockReturnValue(new Promise<never>(() => {}));
 });
-afterEach(() => stopEventStores(client));
+afterEach(() => stopEventStore(client));
 
 describe("a change that was not saved", () => {
   it("is explained once, keeps what was entered and can be sent again", async () => {
@@ -120,6 +121,18 @@ describe("a change that was not saved", () => {
     expect(vi.mocked(createEvent).mock.calls[0]![0]).toMatchObject({ calendars: ["studio"], title: "Planning" });
     await waitFor(() => expect(region().textContent).toBe(""));
   });
+});
+
+it("says once that another account's changes were left, and not what they were", async () => {
+  client.setQueryData(listKey, { deletedIds: [], events: [saved], serverTime: "now" });
+  const other = getEventStore(client, "someone-else");
+  client.setQueryData(queryKeys.calendars(getServerOrigin(), "someone-else"), fixtureCalendars);
+  client.setQueryData(["events", getServerOrigin(), "someone-else", "range"], { deletedIds: [], events: [saved], serverTime: "now" });
+  expect(other.update(editedEvent(saved, { ...saved, title: "Planning" }))).toBeTruthy();
+  const store = open(saved);
+  expect(await screen.findByText("You are signed in to another account. 1 change may not have been saved.")).toBeTruthy();
+  expect(screen.queryByText("Planning")).toBeNull();
+  expect(store.getSnapshot().news).toBeUndefined();
 });
 
 describe("while something is not saved", () => {

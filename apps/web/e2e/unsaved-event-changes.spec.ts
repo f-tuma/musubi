@@ -130,3 +130,36 @@ test("a lost answer keeps the change on screen and asks with the same key", asyn
   expect(new Set(keys).size).toBe(1);
   expect(keys[0]).toBeTruthy();
 });
+
+test("a repeat that an older server refuses does not hide that the change was saved", async ({ page }) => {
+  let writes = 0;
+  await open(page, (route, held) => {
+    if (++writes > 1) return route.fulfill({ json: { error: "You can no longer edit this calendar." }, status: 403 });
+    held.event = { ...saved, ...(route.request().postDataJSON() as { patch: Partial<Saved> }).patch, revision: 2 };
+    return route.abort("connectionreset");
+  });
+  await rename(page, "Planning");
+  await expect.poll(() => writes).toBe(2);
+  await expect(news(page)).toHaveText("");
+  await expect(block(page)).toContainText("Planning");
+});
+
+test("another account in the same browser neither sends nor sees a waiting change", async ({ page }) => {
+  let writes = 0;
+  await open(page, (route) => {
+    writes += 1;
+    return route.abort("connectionreset");
+  });
+  await rename(page, "Planning");
+  await expect(news(page)).toHaveText("Waiting for the server. 1 change not saved yet.");
+  const sent = writes;
+  await page.route("**/api/auth/get-session", (route) => route.fulfill({ json: {
+    session: { id: "other-session", userId: "other-user", createdAt: stamp, updatedAt: stamp, expiresAt: "2030-01-01T00:00:00Z", token: "fixture" },
+    user: { id: "other-user", name: "Other", email: "other@example.invalid", emailVerified: true, createdAt: stamp, updatedAt: stamp, image: null },
+  } }));
+  await page.getByRole("button", { name: "Try now" }).click();
+  await expect(page.getByText("You are signed in to another account. 1 change may not have been saved.")).toBeVisible();
+  await expect(block(page)).toContainText("Design review");
+  await expect(page.getByText("Planning")).toHaveCount(0);
+  expect(writes).toBe(sent);
+});

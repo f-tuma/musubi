@@ -611,11 +611,15 @@ export function Workspace({
     setSeenFailure(newestFailure);
     if (newestFailure) setNotice(undefined);
   }
-  const [seenDelivery, setSeenDelivery] = useState(changes.delivery);
-  if (changes.delivery !== seenDelivery) {
-    setSeenDelivery(changes.delivery);
-    if (changes.delivery) notify(changes.delivery.message, { tone: "error" });
+  const { news } = changes;
+  const [seenNews, setSeenNews] = useState<typeof news>();
+  if (news !== seenNews) {
+    setSeenNews(news);
+    if (news) notify(news.message, { tone: "error" });
   }
+  useEffect(() => {
+    if (news) changeStore?.told();
+  }, [changeStore, news]);
   const unsavedCount = unsaved(changes.state).length + failedChanges.length;
   const [signOutOpen, setSignOutOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);

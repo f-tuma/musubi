@@ -86,6 +86,17 @@ export function shownScopePatch(request: EventScopeRequest): Fields | undefined 
   return contentFields(request.patch);
 }
 
+const DAY_MS = 86_400_000;
+
+/** The days around an event before and after a change, to read it again. */
+export function eventSpan(event: Event, patch: Fields | null): { end: Date; start: Date } {
+  const both = [event, patch ? withFields(event, patch) : event];
+  return {
+    end: new Date(Math.max(...both.map(({ end }) => end.getTime())) + DAY_MS),
+    start: new Date(Math.min(...both.map(({ start }) => start.getTime())) - DAY_MS),
+  };
+}
+
 export function timeEditOf(event: Event): EventTimeEdit | undefined {
   if (!hasKnownEventTime(event)) return undefined;
   if (event.timeModel!.kind !== "all-day") return event.timeModel as EventTimeEdit;

@@ -21,15 +21,17 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { EventsResponse, RemoveEventResponse } from "~/api/contracts";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
-import { applyEventScope, removeEvent, updateEvent } from "~/api/resources";
+import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
+import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
 import { applyCurrent, applyRemoval, captureReceipt, eventQueryPrefix, upsertEvent } from "./event-cache";
-import { eventDocument, eventWrite, shownPatch, shownScopePatch, timeEditOf, withFields } from "./event-fields";
+import { eventDocument, eventSpan, eventWrite, shownPatch, shownScopePatch, timeEditOf, withFields } from "./event-fields";
 import { getEventMutationError } from "./event-permissions";
+import { unsavedNews } from "./unsaved-news";
 
 /** Everything a render needs; replaced as a whole on every change. */
 export type EventStoreSnapshot = Readonly<{
-  /** Saved here, but something after the save needs the person's attention. */
-  delivery: Readonly<{ message: string }> | undefined;
+  /** Something the person must be told that is not about a change in `state`. */
+  news: Readonly<{ message: string }> | undefined;
   /** Shown even where a cached answer does not list them yet. */
   held: ReadonlySet<string>;
   state: State;
@@ -40,7 +42,7 @@ export type FailedChange = Readonly<{ event: Event; op: Op }>;
 
 export type EventStore = ReturnType<typeof createEventStore>;
 
-const idle: EventStoreSnapshot = { delivery: undefined, held: new Set(), state: { documents: {}, ops: [], paused: false } };
+const idle: EventStoreSnapshot = { news: undefined, held: new Set(), state: { documents: {}, ops: [], paused: false } };
 
 function revisionOf(event: Event) {
   return event.revision ?? 0;
@@ -50,8 +52,11 @@ function revisionOf(event: Event) {
  * The person's unconfirmed event changes on this server and account, laid over
  * the cached answers when they are read. The query cache, and with it the copy
  * on disk, only ever holds what the server sent.
+ *
+ * `left` is how many changes the account before this one did not save here.
  */
-function createEventStore(queryClient: QueryClient, userId: string) {
+function createEventStore(queryClient: QueryClient, userId: string, left: number) {
+  const origin = getServerOrigin();
   const prefix = eventQueryPrefix(userId);
   const listeners = new Set<() => void>();
   /** The whole event behind each document; the machine holds only its fields. */
@@ -60,11 +65,20 @@ function createEventStore(queryClient: QueryClient, userId: string) {
   const scoped = new Set<string>();
   /** `id@revision` -> the revision this queue's own write made of it. */
   const written = new Map<string, number>();
-  let snapshot = idle;
+  let stopped = false;
+  let untold = left;
+  let snapshot: EventStoreSnapshot = left
+    ? { ...idle, news: { message: unsavedNews(left, "You are signed in to another account.") } }
+    : idle;
+
+  function notifyListeners() {
+    for (const listener of listeners) listener();
+  }
 
   function publish(change: Partial<EventStoreSnapshot>) {
+    if (stopped) return;
     snapshot = { ...snapshot, ...change };
-    for (const listener of listeners) listener();
+    notifyListeners();
   }
 
   const queue = createQueue({
@@ -130,6 +144,7 @@ function createEventStore(queryClient: QueryClient, userId: string) {
 
   function remove(saved: Event): RemoveEventResponse {
     observe(saved);
+    hold(saved.id);
     const rejected = queue.dispatch({ entity: saved.id, type: "remove" });
     if (rejected) throw new Error("This event is already deleted.");
     return { calendars: [], id: saved.id, removed: true, revision: saved.revision };
@@ -137,11 +152,24 @@ function createEventStore(queryClient: QueryClient, userId: string) {
 
   /** Without edit rights in every calendar, deleting only takes it out of some. */
   function deletesWhole(event: Event) {
-    const calendars = queryClient.getQueryData<Calendar[]>(queryKeys.calendars(getServerOrigin(), userId)) ?? [];
+    const calendars = queryClient.getQueryData<Calendar[]>(queryKeys.calendars(origin, userId)) ?? [];
     return event.calendars.every((id) => can(calendars.find((calendar) => calendar.id === id)?.role, "editEvents"));
   }
 
+  /**
+   * A change belongs to the account and server it was made for. A repeat always
+   * asks, because losing the answer may have been the end of the session.
+   */
+  function mayBeSent(attempts: number): boolean | Promise<boolean> {
+    if (getServerOrigin() !== origin) return false;
+    return attempts === 1 && isSessionOwner(userId) ? true : checkSessionOwner(userId);
+  }
+
   async function send(request: Request): Promise<Answer> {
+    const { attempts } = opOf(request);
+    const allowed = mayBeSent(attempts);
+    // Waiting for a known answer would put every request off for nothing.
+    if (!(typeof allowed === "boolean" ? allowed : await allowed) || stopped) return { type: "lost" };
     const guard = captureReceipt(queryClient, userId);
     const event = events.get(request.entity)!;
     try {
@@ -152,7 +180,10 @@ function createEventStore(queryClient: QueryClient, userId: string) {
       refresh();
       return answer;
     } catch (error) {
-      const answer = failure(error, request, guard);
+      const duplicate = error instanceof EventMutationError && error.code === "event-mutation-duplicate";
+      let answer = failure(error, request, guard);
+      if (answer.type === "refused" && (attempts > 1 || duplicate)) answer = await readAgain(event, request, answer);
+      if (answer.type === "conflicted" && !answer.current.fields) tellEditsWentToo(request);
       // A read that works would only restart a write that does not.
       if (answer.type !== "lost") refresh();
       return answer;
@@ -161,6 +192,37 @@ function createEventStore(queryClient: QueryClient, userId: string) {
 
   function refresh() {
     void queryClient.invalidateQueries({ queryKey: prefix });
+  }
+
+  function opOf({ key }: Request) {
+    return queue.getState().ops.find((op) => op.key === key)!;
+  }
+
+  /**
+   * An earlier attempt may have been saved although this one is refused: not
+   * every server remembers what it saved under a key. The event itself tells.
+   */
+  async function readAgain(event: Event, request: Request, refused: Answer): Promise<Answer> {
+    let current: Event | undefined;
+    try {
+      const { events: list } = await getEvents(eventSpan(event, request.patch));
+      current = list.find((item) => item.id === request.entity);
+    } catch {
+      return { type: "lost" };
+    }
+    if (!current) return request.patch ? refused : { current: { fields: null, rev: request.baseRev }, type: "conflicted" };
+    if (revisionOf(current) <= request.baseRev) return refused;
+    events.set(current.id, current);
+    return { current: eventDocument(current, revisionOf(current)), type: "conflicted" };
+  }
+
+  /** Someone else deleted it before the person's own delete and last edits. */
+  function tellEditsWentToo(request: Request) {
+    const removal = queue.getState().ops.find((op) => op.entity === request.entity && isActive(op) && !op.patch);
+    // A repeated delete may only meet its own earlier success.
+    if (!removal || (removal.key === request.key && removal.attempts > 1)) return;
+    if (!request.patch && !removal.replaced.some(isActive)) return;
+    publish({ news: { message: `“${events.get(request.entity)!.title}” was already deleted elsewhere. Your last changes to it were not saved.` } });
   }
 
   type Accepted = Extract<Answer, { type: "accepted" }>;
@@ -176,7 +238,7 @@ function createEventStore(queryClient: QueryClient, userId: string) {
 
   async function sendEdit(event: Event, request: Request, guard: Guard): Promise<Accepted> {
     // The machine keeps what the person saw; one key always gives one body.
-    const { was } = queue.getState().ops.find((op) => op.key === request.key)!;
+    const { was } = opOf(request);
     if (scoped.has(event.id)) {
       return { rev: await sendScope(event, request, { action: "update", patch: request.patch }), type: "accepted" };
     }
@@ -213,7 +275,7 @@ function createEventStore(queryClient: QueryClient, userId: string) {
         if (!current.deletedAt) events.set(current.id, current);
       }
       if (error.localCommitted) {
-        publish({ delivery: { message: error.message } });
+        publish({ news: { message: error.message } });
         // Asking again with the same key returns the saved change.
         return document ? { document, rev: document.rev, type: "accepted" } : { type: "lost" };
       }
@@ -242,17 +304,39 @@ function createEventStore(queryClient: QueryClient, userId: string) {
     }
     if (event.action.manual) return;
     if (!paused && ops.some((op) => op.state === "unanswered")) queue.dispatch({ type: "resume" });
-    if (snapshot.held.size && queryClient.isFetching({ queryKey: prefix }) === 0) release();
+    if (Object.keys(documents).length && queryClient.isFetching({ queryKey: prefix }) === 0) release((query.state.data as EventsResponse).events);
   });
 
   /** Fresh answers list what was saved, so only unsaved events stay held. */
-  function release() {
+  function release(fresh: Event[]) {
     const waiting = new Set(unsaved(queue.getState()).map((op) => op.entity));
     const held = new Set([...snapshot.held].filter((id) => waiting.has(id)));
     if (held.size !== snapshot.held.size) publish({ held });
+    forget(fresh);
   }
 
+  /**
+   * Let go of events that no change and no older cached answer refers to. An
+   * event that was not found but is listed again was only out of reach.
+   */
+  function forget(fresh: Event[]) {
+    const { documents, ops } = queue.getState();
+    const lists = queryClient.getQueriesData<EventsResponse>({ queryKey: prefix }).flatMap(([, data]) => data ? [data.events] : []);
+    const settled = Object.entries(documents).filter(([id, { fields, rev }]) =>
+      !snapshot.held.has(id) && !ops.some((op) => op.entity === id) &&
+      ((!fields && fresh.some((event) => event.id === id && revisionOf(event) >= rev)) ||
+      !lists.some((list) => list.some((event) => event.id === id && (!fields || revisionOf(event) < rev)))));
+    if (settled.length === 0) return;
+    queue.dispatch(...settled.map(([entity]) => ({ entity, type: "forget" }) as const));
+    for (const [id] of settled) {
+      events.delete(id);
+      scoped.delete(id);
+    }
+  }
+
+  // Coming back to the tab says nothing about a server that asked for time.
   const resume = () => {
+    if (queue.getState().paused) return;
     if (document.visibilityState === "visible" && navigator.onLine) queue.dispatch({ type: "resume" });
   };
   window.addEventListener("online", resume);
@@ -279,13 +363,8 @@ function createEventStore(queryClient: QueryClient, userId: string) {
     },
     resume: () => queue.dispatch({ type: "resume" }),
     /** Send a refused change again, as a new one. */
-    retry({ op }: FailedChange) {
-      const again = op.patch
-        ? queue.dispatch({ entity: op.entity, patch: op.patch, type: "edit" })
-        : queue.dispatch({ entity: op.entity, type: "remove" });
-      if (again) queue.dispatch({ id: op.id, type: "dismiss" });
-    },
-    /** The same for a request to the scope endpoint. */
+    retry: ({ op }: FailedChange) => queue.dispatch({ id: op.id, type: "retry" }),
+    /** Shows a request to the scope endpoint now, or returns false. */
     scope(event: Event, request: EventScopeRequest) {
       const saved = ready(event);
       if (!saved || saved.seriesID || request.expectedRevision !== event.revision) return false;
@@ -304,6 +383,10 @@ function createEventStore(queryClient: QueryClient, userId: string) {
       const open = () => unsaved(queue.getState()).filter((op) => op.entity === id);
       await new Promise<void>((resolve, reject) => {
         const check = () => {
+          if (stopped) {
+            reject(new Error("The session ended before this change was sent."));
+            return;
+          }
           const ops = open();
           if (ops.length && !ops.some((op) => op.state === "unanswered")) return;
           listeners.delete(check);
@@ -315,20 +398,37 @@ function createEventStore(queryClient: QueryClient, userId: string) {
       });
       return latestRevision(id, revision);
     },
+    /**
+     * Nothing more is sent or shown. Returns how many changes were not saved
+     * and are not told yet. Listeners hear of it later: the next account's
+     * store may be asked for in the middle of a render.
+     */
     stop() {
+      const { ops } = queue.getState();
+      const count = untold + ops.filter((op) => op.state !== "accepted").length;
+      stopped = true;
       queue.stop();
       unsubscribeQueue();
       unsubscribeCache();
       window.removeEventListener("online", resume);
       document.removeEventListener("visibilitychange", resume);
-      publish(idle);
-      listeners.clear();
+      snapshot = idle;
+      queueMicrotask(() => {
+        notifyListeners();
+        listeners.clear();
+      });
+      return count;
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
+    },
+    /** The person has seen the news. */
+    told() {
+      untold = 0;
+      if (snapshot.news) publish({ news: undefined });
     },
     /** Shows the edit now, or returns nothing when the server must go first. */
     update(event: Event): Event | undefined {
@@ -366,22 +466,27 @@ function createEventStore(queryClient: QueryClient, userId: string) {
   }
 }
 
-const stores = new WeakMap<QueryClient, Map<string, EventStore>>();
+const stores = new WeakMap<QueryClient, { name: string; store: EventStore }>();
 
-/** One queue per account, whichever screen asks. */
+/**
+ * One queue per tab, for the account and server it shows now. Asking for
+ * another account ends the one before: its changes cannot be sent under the new
+ * session, so the new store says how many were not saved, and not what they were.
+ */
 export function getEventStore(queryClient: QueryClient, userId: string): EventStore {
-  let accounts = stores.get(queryClient);
-  if (!accounts) stores.set(queryClient, (accounts = new Map()));
   const name = JSON.stringify([getServerOrigin(), userId]);
-  let store = accounts.get(name);
-  if (!store) accounts.set(name, (store = createEventStore(queryClient, userId)));
+  const current = stores.get(queryClient);
+  if (current?.name === name) return current.store;
+  const store = createEventStore(queryClient, userId, current?.store.stop() ?? 0);
+  stores.set(queryClient, { name, store });
   return store;
 }
 
-/** After signing out nothing more is sent or shown for that account. */
-export function stopEventStores(queryClient: QueryClient) {
-  for (const store of stores.get(queryClient)?.values() ?? []) store.stop();
+/** The session is over. Returns how many changes were not saved. */
+export function stopEventStore(queryClient: QueryClient): number {
+  const count = stores.get(queryClient)?.store.stop() ?? 0;
   stores.delete(queryClient);
+  return count;
 }
 
 export const emptyEventStoreSnapshot = idle;

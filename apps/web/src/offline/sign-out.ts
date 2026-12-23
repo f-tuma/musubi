@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { closeRealtimeStream } from "~/api/realtime";
 import { authClient } from "~/auth/auth-client";
-import { stopEventStores } from "~/calendar/event-store";
+import { stopEventStore } from "~/calendar/event-store";
 import { clearAllSnapshots } from "./persister";
 import { clearSessionMarker } from "./session-marker";
 
@@ -28,7 +28,7 @@ export async function signOutAndReset({
 }) {
   closeRealtimeStream();
   // A change still on its way must not answer into the cleared cache.
-  stopEventStores(queryClient);
+  stopEventStore(queryClient);
   // In-flight reads would otherwise land after the clear and refill the cache.
   await queryClient.cancelQueries();
   queryClient.clear();

@@ -21,7 +21,7 @@ vi.mock("./persister", () => ({
   },
 }));
 vi.mock("~/calendar/event-store", () => ({
-  stopEventStores: () => order.push("stop-changes"),
+  stopEventStore: () => order.push("stop-changes"),
 }));
 vi.mock("./session-marker", () => ({
   clearSessionMarker: () => order.push("clear-marker"),

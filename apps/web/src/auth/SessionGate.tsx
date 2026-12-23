@@ -7,6 +7,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { AnnouncementGate } from "~/calendar/components/AnnouncementDialog";
+import { stopEventStore } from "~/calendar/event-store";
 import { signOutAndReset } from "~/offline/sign-out";
 import { RouteState } from "~/components/route-state";
 import { AUTH_EXPIRED_EVENT, authClient } from "./auth-client";
@@ -19,6 +20,8 @@ export function SessionGate() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const redirecting = useRef(false);
+  // Changes that ended with a session nobody chose to end. The login page tells.
+  const unsaved = useRef(0);
   // The session cannot be confirmed with no network, and treating that as "not
   // signed in" would send someone with a perfectly good cookie to the login
   // page — where there is nothing to log in against either. The last known
@@ -40,9 +43,9 @@ export function SessionGate() {
           // Only an explicit 401 or a successful empty response confirms that
           // the session is gone; a failed check must not erase local state.
           if (result.error && result.error.status !== 401) return;
-          return result.data
-            ? session.refetch()
-            : signOutAndReset({ queryClient });
+          if (result.data) return session.refetch();
+          unsaved.current += stopEventStore(queryClient);
+          return signOutAndReset({ queryClient });
         })
         .catch(() => undefined)
         .finally(() => router.invalidate());
@@ -63,9 +66,13 @@ export function SessionGate() {
     }
 
     redirecting.current = true;
+    unsaved.current += stopEventStore(queryClient);
     void navigate({
       replace: true,
-      search: { redirect: `${location.pathname}${location.searchStr}` },
+      search: {
+        redirect: `${location.pathname}${location.searchStr}`,
+        unsaved: unsaved.current || undefined,
+      },
       to: "/login",
     });
   }, [
@@ -73,6 +80,7 @@ export function SessionGate() {
     location.searchStr,
     navigate,
     offlineSession,
+    queryClient,
     session.data,
     session.isPending,
   ]);
