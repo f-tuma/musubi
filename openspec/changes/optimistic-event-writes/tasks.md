@@ -12,6 +12,6 @@
 ## 3. Web
 
 - [ ] 3.1 Measure edit, move and delete on a production build before the change
-- [ ] 3.2 Edit, move and delete run on the machine (OW-01, OW-02, OW-07)
-- [ ] 3.3 Refusals, conflicts, the live region and the warning before closing (OW-03, OW-04, OW-08)
+- [x] 3.2 Edit, move and delete run on the machine (OW-01, OW-02, OW-07)
+- [x] 3.3 Refusals, conflicts, the live region and the warning before closing (OW-03, OW-04, OW-08)
 - [ ] 3.4 Measure again and compare

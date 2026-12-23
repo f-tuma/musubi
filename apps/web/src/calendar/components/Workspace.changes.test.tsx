@@ -1,0 +1,193 @@
+import { editedEvent, type Event } from "@musubi/types";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "~/api/http";
+import { getServerOrigin, queryKeys } from "~/api/query-keys";
+import type * as resources from "~/api/resources";
+import { applyEventScope, createEvent, removeEvent, updateEvent } from "~/api/resources";
+import { useEventMutations } from "../event-mutations";
+import { getEventStore, stopEventStores } from "../event-store";
+import { fixtureCalendars, fixtureEvents } from "../fixtures";
+import { useEventStore } from "../use-event-store";
+import { Workspace } from "./Workspace";
+
+vi.mock("~/api/resources", async (original) => ({
+  ...(await original<typeof resources>()),
+  applyEventScope: vi.fn(), createEvent: vi.fn(), removeEvent: vi.fn(), updateEvent: vi.fn(),
+}));
+vi.mock("../federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: undefined }) }));
+
+const USER = "alex";
+const listKey = ["events", getServerOrigin(), USER, "range"];
+const saved: Event = { ...fixtureEvents.find((event) => event.id === "project-sync")!, revision: 1 };
+const zoned: Event = {
+  ...saved,
+  end: new Date("2026-07-06T09:00:00Z"),
+  start: new Date("2026-07-06T08:00:00Z"),
+  timeModel: { endLocal: "2026-07-06T10:00:00.000", kind: "zoned", startLocal: "2026-07-06T09:00:00.000", timeZone: "Europe/London" },
+};
+const refused = new ApiError("You can no longer edit this calendar.", 403);
+const page = {
+  config: {
+    calendarVisibility: { hiddenCalendarIds: [], mode: "all" as const }, filters: [], icon: "house" as const, schemaVersion: 1 as const,
+    view: { configVersion: 1 as const, id: "month" as const, showAdjacentDays: true },
+  },
+  createdAt: new Date("2026-07-01T00:00:00Z"), id: "my-calendar", isDefault: true, name: "My calendar", position: 0, revision: 1,
+  updatedAt: new Date("2026-07-01T00:00:00Z"),
+};
+const onSignOut = vi.fn();
+let client: QueryClient;
+
+function App({ view = "month" }: { view?: "day" | "month" }) {
+  const { data = [] } = useQuery<{ events: Event[] }, Error, Event[]>({ enabled: false, queryKey: listKey, select: (answer) => answer.events });
+  const { snapshot, store } = useEventStore(USER);
+  const mutations = useEventMutations(USER);
+  const props = {
+    activeView: view, calendars: fixtureCalendars, date: "2026-07-06", events: store ? store.overlay(data, snapshot) : data, isRefreshing: false,
+    onApplyEventScope: mutations.applyEventScope, onCreateEvent: mutations.createEvent, onCreatePage: vi.fn(), onDateChange: vi.fn(),
+    onPageChange: vi.fn(), onRemoveEvent: mutations.removeEvent, onSavePage: vi.fn(), onSignOut, onUpdateEvent: mutations.updateEvent,
+    onViewChange: vi.fn(), pageId: page.id, pages: [page],
+    settings: { dateFormat: "dmy", defaultCalendarView: "month", notificationsOnByDefault: true, theme: "system", timeFormat: "24h", weekStartsOn: "monday" },
+    user: { email: "alex@example.com", id: USER, name: "Alex" },
+  } as unknown as ComponentProps<typeof Workspace>;
+  return <Workspace {...props} />;
+}
+
+function open(event: Event, view?: "day" | "month") {
+  client.setQueryData(listKey, { deletedIds: [], events: [event], serverTime: "now" });
+  render(<QueryClientProvider client={client}><App view={view} /></QueryClientProvider>);
+  return getEventStore(client, USER);
+}
+
+const rename = (store: ReturnType<typeof open>, title: string) =>
+  act(async () => void store.update(editedEvent(saved, { ...saved, title })));
+const region = () => document.querySelector("[data-unsaved-changes]")!;
+
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["server-capabilities", getServerOrigin()], { googleAvailability: false });
+  client.setQueryData(queryKeys.calendars(getServerOrigin(), USER), fixtureCalendars);
+  onSignOut.mockReset();
+  for (const write of [applyEventScope, createEvent, removeEvent, updateEvent]) vi.mocked(write).mockReset().mockReturnValue(new Promise<never>(() => {}));
+});
+afterEach(() => stopEventStores(client));
+
+describe("a change that was not saved", () => {
+  it("is explained once, keeps what was entered and can be sent again", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    expect(region().textContent).toBe("");
+    vi.mocked(updateEvent).mockRejectedValueOnce(refused);
+    await rename(store, "Planning");
+    expect(screen.getByText("Project sync")).toBeTruthy();
+    expect(region().textContent).toMatch(/^“Project sync” was not saved\. ./);
+    expect(region().getAttribute("aria-live")).toBe("polite");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Unsaved changes" }));
+    expect(dialog.getByText("Planning")).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Try again: Project sync" }));
+    expect(updateEvent).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Planning")).toBeTruthy();
+    expect(document.activeElement?.tagName).toBe("MAIN");
+    expect(region().textContent).toBe("");
+  });
+
+  it("shares one notice with the others", async () => {
+    const store = open(saved);
+    const other: Event = { ...fixtureEvents.find((event) => event.id === "client-call")!, revision: 1 };
+    client.setQueryData(listKey, { deletedIds: [], events: [saved, other], serverTime: "now" });
+    vi.mocked(updateEvent).mockRejectedValue(refused);
+    await rename(store, "Planning");
+    await act(async () => void store.update(editedEvent(other, { ...other, title: "Call" })));
+    expect(region().textContent).toBe("2 changes were not saved.");
+    expect(screen.getAllByRole("button", { name: "Review" })).toHaveLength(1);
+  });
+
+  it("creates the event again when it was deleted meanwhile", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    vi.mocked(updateEvent).mockRejectedValueOnce(new ApiError("Not found", 404));
+    vi.mocked(createEvent).mockImplementation(async (event) => event);
+    await rename(store, "Planning");
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await user.click(screen.getByRole("button", { name: "Create it again: Project sync" }));
+    expect(vi.mocked(createEvent).mock.calls[0]![0]).toMatchObject({ calendars: ["studio"], title: "Planning" });
+    await waitFor(() => expect(region().textContent).toBe(""));
+  });
+});
+
+describe("while something is not saved", () => {
+  const leave = () => {
+    const event = new window.Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it("asks before the tab closes, and only then", async () => {
+    const store = open(saved);
+    expect(leave()).toBe(false);
+    let answer!: (event: Event) => void;
+    vi.mocked(updateEvent).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await rename(store, "Planning");
+    expect(leave()).toBe(true);
+    await act(async () => answer({ ...saved, revision: 2, title: "Planning" }));
+    expect(leave()).toBe(false);
+  });
+
+  it("asks before signing out", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    await rename(store, "Planning");
+    await user.click(screen.getByRole("button", { name: /Alex/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
+    const question = within(await screen.findByRole("dialog", { name: "Sign out without saving?" }));
+    expect(onSignOut).not.toHaveBeenCalled();
+    await user.click(question.getByRole("button", { name: "Sign out" }));
+    expect(onSignOut).toHaveBeenCalledOnce();
+  });
+});
+
+describe("moving an event with a civil time", () => {
+  const block = (id: string) => document.querySelector<HTMLElement>(`[data-time-event="${id}"]`)!;
+  const nudge = async (id: string) => {
+    const target = block(id);
+    await act(async () => void fireEvent.keyDown(target, { altKey: true, key: "ArrowDown" }));
+  };
+
+  it("sends the new time in the event's own zone", async () => {
+    open(zoned, "day");
+    await nudge(zoned.id);
+    const [sent] = vi.mocked(updateEvent).mock.calls[0]!;
+    expect(sent).toMatchObject({ timeEdit: { kind: "zoned", startLocal: "2026-07-06T09:15:00.000", timeZone: "Europe/London" } });
+    expect(await screen.findByText(/^Project sync now /)).toBeTruthy();
+  });
+
+  it("moves one occurrence through its series and waits for the server", async () => {
+    const series: Event = { ...zoned, recurrence: "RRULE:FREQ=DAILY;COUNT=1" };
+    open(series, "day");
+    await nudge(series.id);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "This event" }));
+    expect(vi.mocked(applyEventScope).mock.calls[0]![1]).toMatchObject({
+      action: "update", expectedRevision: 1, scope: "occurrence", time: { startLocal: "2026-07-06T09:15:00.000", timeZone: "Europe/London" },
+    });
+    expect(updateEvent).not.toHaveBeenCalled();
+    expect(screen.queryByText(/^Project sync now /)).toBeNull();
+  });
+
+  it("puts the reason in the place of the acknowledgement when refused", async () => {
+    open(zoned, "day");
+    let refuse!: (cause: unknown) => void;
+    vi.mocked(updateEvent).mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+    await nudge(zoned.id);
+    expect(await screen.findByText(/^Project sync now /)).toBeTruthy();
+    await act(async () => refuse(refused));
+    expect(screen.queryByText(/^Project sync now /)).toBeNull();
+    expect(region().textContent).toMatch(/was not saved/);
+  });
+});
