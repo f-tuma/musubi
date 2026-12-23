@@ -14,6 +14,8 @@ export type UsageCount = {
   people: number;
   /** A small part of the same total was left out of another number, so one part has to stay out here too. */
   leftOutBeside?: boolean;
+  /** The week's active people by the day they were last seen on, Monday first. */
+  lastSeen?: number[];
 };
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,6 +53,15 @@ person as (
   union all select 'musubi_usage_active_people_by_client',
     jsonb_build_object('client', case when web and app then 'both' when web then 'web' when app then 'app' else 'unknown' end), count(*) from person group by 2
 ) select name, labels, people::float8 as value, people::float8 as people from counted`;
+
+/** Whoever moved past midnight before the count was seen on the last day. */
+const seenInWeek = (start: number) => sql`with ${people()}, ${seen(start)},
+person as (
+  select id, least(floor(extract(epoch from max(seen_at) - ${at(start)}) / 86400), 6) as day from seen group by id
+), last_seen as (
+  select days.day, count(person.id) as people from generate_series(0, 6) as days(day) left join person using (day) group by days.day
+) select 'musubi_usage_active_people_week' as name, '{}'::jsonb as labels, sum(people)::float8 as value, sum(people)::float8 as people,
+  jsonb_agg(people order by day) as "lastSeen" from last_seen`;
 
 /** Whoever joined in one week is followed as one group: 1, 4 and 12 weeks later. */
 const returningPeople = (start: number) => sql`with ${people()}, ${seen(start)},
@@ -177,7 +188,7 @@ export async function countUsage(period: UsagePeriod, end: Date, onTime: boolean
     const from = until - PERIOD_MS[period];
     const statements: SQL[] = period === "day"
       ? [...(onTime ? [seenPeople(from)] : []), sharingAndConnections(), newItems(from, until), providerWrites(from, until)]
-      : [...(onTime ? [returningPeople(from), features(from, until)] : []), newPeopleAndHours(from, until), planned(from, until)];
+      : [...(onTime ? [seenInWeek(from), returningPeople(from), features(from, until)] : []), newPeopleAndHours(from, until), planned(from, until)];
     return await drizzle(pool).transaction(async (tx) => {
       await tx.execute(sql`select set_config('statement_timeout', ${String(USAGE_STATEMENT_LIMIT_MS)}, true)`);
       const counts: UsageCount[] = [];

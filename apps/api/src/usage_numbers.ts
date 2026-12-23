@@ -21,7 +21,8 @@ type UsageNumber = {
   /**
    * The finished UTC day, or the finished week from Monday to Sunday UTC. A
    * quantity has one period, so no two windows of it overlap and subtracting
-   * them gives back nothing that was left out.
+   * them gives back nothing that was left out. Active people have both, because
+   * the week is not the sum of its days; usage_week.ts says when it stays out.
    */
   period: UsagePeriod;
   labels: Record<string, readonly string[]>;
@@ -65,6 +66,9 @@ export const USAGE_NUMBERS = {
   musubi_usage_provider_writes: {
     help: "Changes to events and tasks made on the finished day for a provider, by their result when they were counted.",
     period: "day", labels: { provider: PROVIDERS, result: ["done", "conflict", "failed", "cancelled", "open"] },
+  },
+  musubi_usage_active_people_week: {
+    help: "People seen in the finished week; somebody seen on several days counts once.", period: "week", onTime: true, labels: {},
   },
   musubi_usage_new_people: { help: "People whose account was created in the finished week.", period: "week", labels: {} },
   musubi_usage_joined_people: {

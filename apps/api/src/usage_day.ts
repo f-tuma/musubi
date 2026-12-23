@@ -10,6 +10,7 @@ import { monitored } from "./scheduling";
 import { countUsage, DAY_MS, PERIOD_MS, type UsageCount } from "./usage_day_queries";
 import { SMALLEST_GROUP, USAGE_NUMBERS, usageNumber, usageSeries, type UsageLabels, type UsageName, type UsagePeriod, type UsageSample } from "./usage_numbers";
 import { takeSyncRuns, watchSyncRuns } from "./usage_sync";
+import { rememberActiveDay, takeWeekDays, weekSettlesDay, weekSettlesGroup, type WeekGroup } from "./usage_week";
 
 /** After midnight the numbers settle before they are read. */
 const START_DELAY_MS = 5_000;
@@ -40,6 +41,10 @@ const starts: Record<UsagePeriod, Gauge> = {
 
 const COMPLETE = "musubi_usage_snapshot_complete";
 const SYNC = "musubi_usage_sync_runs";
+const ACTIVE = "musubi_usage_active_people";
+const ACTIVE_WEEK = "musubi_usage_active_people_week";
+const NEW = "musubi_usage_new_people";
+const JOINED = "musubi_usage_joined_people";
 /** What the database counts for the period. */
 const counted = (period: UsagePeriod, onTime: boolean) => NAMES.filter(name =>
   name !== COMPLETE && name !== SYNC && usageNumber(name).period === period && (onTime || !usageNumber(name).onTime));
@@ -102,6 +107,29 @@ export function publishable(counts: UsageCount[], names: readonly UsageName[]): 
   return samples.map(({ name, labels, value }) => ({ name, labels, value }));
 }
 
+/**
+ * The week's samples, without its active people when they would settle a value
+ * that was left out: a day's active people, or how many of the new people or of
+ * those who joined in one earlier week were seen.
+ */
+export function publishableWeek(start: number, counts: UsageCount[], samples: UsageSample[]): UsageSample[] {
+  const week = counts.find(({ name }) => name === ACTIVE_WEEK);
+  if (!week) return samples;
+  if (!week.lastSeen) throw new Error("The week's active people came without their days");
+  const peopleIn = (name: UsageName, labels: UsageLabels) => counts.find(count => seriesKey(count.name, count.labels) === seriesKey(name, labels))?.people ?? 0;
+  const group = (name: UsageName, labels: UsageLabels, least: number): WeekGroup => {
+    const sample = samples.find(({ name: other, labels: own }) => seriesKey(other, own) === seriesKey(name, labels));
+    return sample ? { published: sample.value } : { least };
+  };
+  const groups = [group(NEW, {}, 1), ...usageNumber(JOINED).labels.joined_weeks_ago.map((joined_weeks_ago) => {
+    // Of 5 or more who joined, a hidden part means that at least one was seen. Of fewer, maybe nobody.
+    const joined = peopleIn(JOINED, { joined_weeks_ago, seen: "yes" }) + peopleIn(JOINED, { joined_weeks_ago, seen: "no" });
+    return group(JOINED, { joined_weeks_ago, seen: "yes" }, joined < SMALLEST_GROUP ? 0 : 1);
+  })];
+  const settled = weekSettlesDay(takeWeekDays(start, week.lastSeen)) || weekSettlesGroup(week.people, groups);
+  return settled ? samples.filter(({ name }) => name !== ACTIVE_WEEK) : samples;
+}
+
 function publish(period: UsagePeriod, start: number, samples: UsageSample[]) {
   clearGauges(period);
   starts[period].set(start / 1000);
@@ -125,12 +153,14 @@ export async function recordUsage(period: UsagePeriod, now = new Date(), count =
   const last = await getDispatchCursor(CURSOR[period]);
   if (last && last.getTime() >= start) return "done before";
 
+  let counts: UsageCount[] = [];
   let samples: UsageSample[] = [];
   let failure: unknown;
   const sync = period === "day" ? takeSyncRuns(start) : null;
   try {
-    const counts = await count(period, new Date(end), onTime);
+    counts = await count(period, new Date(end), onTime);
     samples = publishable([...counts, ...sync ?? []], [...counted(period, onTime), ...(sync ? [SYNC] as const : [])]);
+    if (period === "week") samples = publishableWeek(start, counts, samples);
   } catch (error) {
     failure = error;
   }
@@ -139,6 +169,8 @@ export async function recordUsage(period: UsagePeriod, now = new Date(), count =
     ? { people: done && onTime, content: done, sync: done && sync !== null }
     : { week_people: done && onTime, week_content: done };
   if (!await claimDispatchCursor(CURSOR[period], new Date(start))) return "done before";
+  const active = failure ? undefined : counts.find(({ name }) => name === ACTIVE);
+  if (active) rememberActiveDay(start, active.people);
   publish(period, start, [...samples, ...Object.entries(complete).map(([part, yes]) =>
     ({ name: COMPLETE, labels: { part }, value: Number(yes) }) as const)]);
   if (failure) throw failure;

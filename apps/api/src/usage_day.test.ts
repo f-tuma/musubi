@@ -63,6 +63,50 @@ async function main() {
   assert.deepEqual(hours(false), [["08", 40], ["09", 12]]);
   assert.deepEqual(hours(true), [["08", 40]]);
 
+  // The week's active people next to its days. Every possible week of three days
+  // is grouped by what somebody outside would see of it, a restart included:
+  // no hidden day may have the same value in all weeks that look alike.
+  const { weekSettlesDay, weekSettlesGroup } = await import("./usage_week");
+  const small = (people: number) => people > 0 && people < SMALLEST_GROUP;
+  const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => from + index);
+  /** How many views give a hidden value away. */
+  const settledViews = (worlds: { hidden: (number | null)[]; view: string }[]) => {
+    const views = new Map<string, Set<number>[]>();
+    for (const { hidden, view } of worlds) {
+      const values = views.get(view) ?? hidden.map(() => new Set<number>());
+      views.set(view, values);
+      hidden.forEach((value, index) => { if (value !== null) values[index].add(value); });
+    }
+    return [...views.values()].filter(values => values.some(({ size }) => size === 1)).length;
+  };
+  type Rule = (days: { active: number | undefined; lastSeen: number }[]) => boolean;
+  const weeks = (staysOut: Rule) => {
+    const worlds: { hidden: (number | null)[]; view: string }[] = [];
+    // Whoever was seen on a day was seen last on it or on a later one.
+    for (const c of range(0, 6)) for (const lastB of range(0, 6)) for (const b of range(lastB, Math.min(6, lastB + c)))
+      for (const lastA of range(0, 6)) for (const a of range(lastA, Math.min(6, lastA + lastB + c))) for (const restart of range(0, 3)) {
+        const days = [[a, lastA], [b, lastB], [c, c]].map(([active, lastSeen], index) => ({ active: index < restart ? undefined : active, lastSeen }));
+        const week = lastA + lastB + c;
+        const out = small(week) || staysOut(days);
+        worlds.push({ hidden: [a, b, c].map(day => small(day) ? day : null), view: JSON.stringify([restart, [a, b, c].map(day => small(day) ? "hidden" : day), out ? "hidden" : week]) });
+      }
+    return settledViews(worlds);
+  };
+  assert.equal(weeks(weekSettlesDay), 0);
+  assert.ok(weeks(() => false) > 0, "a week that always goes out gives days away");
+  assert.ok(weeks(days => days.some(day => small(day.active ?? 0)) && days.every(({ active, lastSeen }) => (small(active ?? 0) ? 4 : active) === lastSeen)) > 0,
+    "a week that stays out only when it settles a day says so by staying out");
+  assert.equal(weekSettlesDay([{ active: 30, lastSeen: 2 }, { active: 3, lastSeen: 1 }, { active: 20, lastSeen: 20 }]), false, "an ordinary week with a small day goes out");
+
+  // The same for the new people and those of eight who joined earlier and came back, in weeks of up to 25.
+  const groups = (rule: typeof weekSettlesGroup) => settledViews(range(0, 8).flatMap(back => range(0, 6).flatMap(fresh => range(0, 25 - back - fresh).map((others) => {
+    const week = back + fresh + others, backHidden = small(back) || small(8 - back);
+    const out = small(week) || rule(week, [backHidden ? { least: 1 } : { published: back }, small(fresh) ? { least: 1 } : { published: fresh }]);
+    return { hidden: [backHidden ? back : null, small(fresh) ? fresh : null], view: JSON.stringify([backHidden ? "hidden" : back, small(fresh) ? "hidden" : fresh, out ? "hidden" : week]) };
+  }))));
+  assert.equal(groups(weekSettlesGroup), 0);
+  assert.ok(groups(() => false) > 0, "a week that always goes out gives groups away");
+
   // Sync runs keep who is behind them, only while this process sees the whole day.
   const { recordUsageSyncRun, takeSyncRuns, watchSyncRuns } = await import("./usage_sync");
   const DAY = 24 * 3600_000;

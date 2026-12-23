@@ -165,6 +165,9 @@ async function main() {
     const counts = await countUsage("day", end, true), week = await countUsage("week", end, true);
     assert.deepEqual(pick(counts, "musubi_usage_active_people"), { "": [3, 3] });
     assert.deepEqual(pick(counts, "musubi_usage_active_people_by_client"), { app: [1, 1], both: [1, 1], unknown: [1, 1] });
+    // Ann, Bob and Cyd on Sunday, Dan at the first moment of Monday, two who joined earlier on Monday too; Eve came too early.
+    assert.deepEqual(pick(week, "musubi_usage_active_people_week"), { "": [6, 6] });
+    assert.deepEqual(week.find(count => count.name === "musubi_usage_active_people_week")!.lastSeen, [3, 0, 0, 0, 0, 0, 3]);
     assert.deepEqual(pick(week, "musubi_usage_new_people"), { "": [2, 2] });
     assert.deepEqual(pick(week, "musubi_usage_joined_people"), { "1 no": [2, 2], "1 yes": [1, 1], "4 no": [1, 1], "12 no": [1, 1] });
     assert.deepEqual(grown(counts, "musubi_usage_sharing_people"), { "": 3 });
@@ -181,7 +184,7 @@ async function main() {
       "google cancelled": [1, 1], "google conflict": [1, 1], "google done": [2, 2], "google failed": [2, 1], "google open": [1, 1] });
     assert.deepEqual(pick(week, "musubi_usage_feature_people"), { events: [2, 2], rsvp: [1, 1], tasks: [1, 1] });
     assert.deepEqual(await countUsage("day", end, false), counts.filter(count => !/active_people/.test(count.name)), "a late count leaves out only who was seen");
-    assert.deepEqual(await countUsage("week", end, false), week.filter(count => !/joined_people|feature_people/.test(count.name)), "and what keeps only its last use");
+    assert.deepEqual(await countUsage("week", end, false), week.filter(count => !/active_people|joined_people|feature_people/.test(count.name)), "and what keeps only its last use");
     // Nobody can be counted in two weeks: the next one begins where this one ends.
     assert.deepEqual(pick(await countUsage("week", new Date(end.getTime() + 7 * DAY), false), "musubi_usage_new_people"), { "": [1, 1] });
 
@@ -216,6 +219,8 @@ async function main() {
     assert.equal(weekly.result, "recorded");
     assert.deepEqual(complete(weekly.samples), { week_people: 1, week_content: 1 });
     assert.deepEqual(values(weekly.samples, "musubi_usage_feature_people", "feature"), { reminders: 0 }, "one and two people are too few");
+    // This process counted only the Sunday of 6. The week's 9 would show that a small day before it had 3 or 4.
+    assert.ok(!weekly.samples.some(item => item.name === "musubi_usage_active_people_week"));
     for (const days of [0, 1, 6]) assert.deepEqual(await record(end.getTime() + days * DAY + 60_000, undefined, "week"), { result: "done before", samples: [] });
     assert.match(await metricsRegistry.metrics(), /musubi_usage_active_people\{service="api"\} 6\n/, "the week leaves the day's gauges alone");
 
@@ -247,7 +252,7 @@ async function main() {
     const lateWeek = await record(end.getTime() + 9 * DAY, undefined, "week");
     assert.equal(lateWeek.result, "recorded");
     assert.deepEqual(complete(lateWeek.samples), { week_people: 0, week_content: 1 });
-    assert.ok(!lateWeek.samples.some(item => /joined_people|feature_people/.test(item.name)));
+    assert.ok(!lateWeek.samples.some(item => /active_people|joined_people|feature_people/.test(item.name)));
 
     // --- Nothing private left --------------------------------------------------
     const allowed = new Set(["client", "joined_weeks_ago", "seen", "members", "provider", "origin", "outcome", "result", "feature", "hour", "weekday", "part",

@@ -9,6 +9,8 @@ import type { UsageLabels, UsageName } from "./usage_numbers";
 
 const HOUR = 3600_000, DAY = 24 * HOUR, DAYS = 60;
 const FIRST = Date.parse("2001-07-02T00:00:00Z"); // a Monday
+/** Weeks whose people come on one day only, with how many come on the small day. */
+const TIGHT: Record<number, number> = { 2: 4, 5: 3 };
 
 /** Unknown counts by name; a cell is the sum of some of them. */
 type Cell = { key: string; total: string; atoms: string[]; people: Set<string> | number };
@@ -108,9 +110,12 @@ async function main() {
     const office = week % 2 === 1, late = week === 1 && day === weekOf(day) + 2 * DAY, quiet = week === 3 && day === weekOf(day) + 3 * DAY;
     const mood = office ? quiet ? 0 : 0.6 : random() < 0.4 ? 0.06 : 0.35;
     const here = people.filter(person => person.createdAt < day);
+    // In two weeks everybody comes on one day only, and exactly 3 or 4 on Wednesday.
+    const tight = TIGHT[Math.floor((day - FIRST) / (7 * DAY))], weekday = Math.floor((day - FIRST) / DAY) % 7;
     seenOn.push([]);
+    if (tight) seenOn[seenOn.length - 1].push(...here.slice(weekday * 7, weekday * 7 + (weekday === 2 ? tight : 7)).map(person => person.id));
     for (const person of here) {
-      if (random() < mood + person.habit / 3) seenOn[seenOn.length - 1].push(person.id);
+      if (random() < mood + person.habit / 3 && !tight) seenOn[seenOn.length - 1].push(person.id);
       const lone = late && person === here[1] || quiet && person === here[1];
       if (!lone && (random() > mood || office && person.offset)) continue;
       for (let index = upTo(3); index >= 0; index--) {
@@ -185,6 +190,7 @@ async function main() {
       await keep(period, start, counts);
       return { counts, start };
     };
+    const activeWeeks: { start: number; people: number }[] = [];
     const truth = (counts: UsageCount[], start: number, names: string[]) => {
       // The count and this model agree, so the model's sums are the published ones.
       for (const { name, labels, value, people: behind } of counts) {
@@ -211,6 +217,7 @@ async function main() {
       truth(daily.counts, daily.start, ["active_people", "active_people_by_client", "new_events"]);
       if ((index + 1) % 7) continue;
       const weekly = await play("week", day + DAY);
+      activeWeeks.push({ start: weekly.start, people: weekly.counts.find(count => count.name === "musubi_usage_active_people_week")!.value });
       truth(weekly.counts, weekly.start, ["created_events_by_hour", "planned_events_by_hour", "planned_events_by_weekday"]);
       for (const person of people) {
         const ago = (weekly.start - weekOf(person.createdAt)) / (7 * DAY);
@@ -258,7 +265,9 @@ async function main() {
     const hidden = all.filter(cell => !outside.has(cell.key));
     // Working connections are no number of their own: large ones may be worked out, small ones may not.
     const secret = (keys: string[]) => keys.filter(key => !(key.endsWith(" working") && size(cells.get(key)!) >= SMALLEST_GROUP));
-    const known = zeroes(published);
+    // The week's active people are no sum of anything; their own attack follows.
+    const WEEK = "musubi_usage_active_people_week";
+    const known = zeroes(new Map([...published].filter(([key]) => JSON.parse(key)[0] !== WEEK)));
     assert.deepEqual(secret(broken(known, outside)), [], "sums and differences give back values that were left out");
 
     // Nor is what remains of a total a small group in disguise.
@@ -271,6 +280,43 @@ async function main() {
       const behind = new Set(rest.flatMap(cell => [...cell.people as Set<string>]));
       assert.ok(behind.size >= SMALLEST_GROUP, `${total}: the rest stands for ${behind.size} people`);
     }
+
+    // --- The week's active people --------------------------------------------------
+    // They are no sum, so here the attack tries every value of the hidden days,
+    // and it knows the rule by which the week itself is left out.
+    const weekAttack = (shown: (week: number, days: number, hidden: number) => boolean) => activeWeeks.flatMap(({ start, people: week }) => {
+      const days = Array.from({ length: 7 }, (_, index) => start + index * DAY);
+      const visible = days.flatMap(day => published.get(cellKey("musubi_usage_active_people", {}, day)) ?? []);
+      const hiddenDays = 7 - visible.length, sum = visible.reduce((total, value) => total + value, 0);
+      if (!hiddenDays) return [];
+      const goesOut = shown(week, sum, hiddenDays);
+      const possible = [1, 2, 3, 4].filter((value) => {
+        const most = sum + value + 4 * (hiddenDays - 1), least = Math.max(value, ...visible);
+        return goesOut ? week <= most : Array.from({ length: most - least + 1 }, (_, index) => least + index).some(other => !shown(other, sum, hiddenDays));
+      });
+      assert.ok(possible.length, `the attack found no value for the week of ${new Date(start).toISOString()}`);
+      return possible.length === 1 ? [start] : [];
+    });
+    const goesOut = (week: number, sum: number, hiddenDays: number) => week >= SMALLEST_GROUP && week < sum + 4 * hiddenDays - 1;
+    for (const { start, people: week } of activeWeeks) {
+      const sizes = Array.from({ length: 7 }, (_, index) => published.get(cellKey("musubi_usage_active_people", {}, start + index * DAY)));
+      const hiddenDays = sizes.filter(value => value === undefined).length;
+      const expected = !hiddenDays || goesOut(week, sizes.reduce<number>((sum, value) => sum + (value ?? 0), 0), hiddenDays);
+      assert.equal(published.get(cellKey(WEEK, {}, start)), expected ? week : undefined, "the week goes out unless it would settle a day");
+    }
+    assert.deepEqual(weekAttack(goesOut), [], "the week gives a hidden day back");
+    assert.deepEqual(weekAttack(() => true), [FIRST + 2 * 7 * DAY], "a week that always goes out gives the day of 4 back");
+    assert.deepEqual(weekAttack((week, sum, hiddenDays) => week < sum + 4 * hiddenDays), [FIRST + 2 * 7 * DAY], "so does one that stays out only then");
+    // From below: separate groups seen in the week cannot be more than the week.
+    for (const { start, people: week } of activeWeeks) {
+      if (!published.has(cellKey(WEEK, {}, start))) continue;
+      const groups = [cellKey("musubi_usage_new_people", {}, start), ...["1", "4", "12"].map(joined_weeks_ago => cellKey("musubi_usage_joined_people", { joined_weeks_ago, seen: "yes" }, start))];
+      const shown = groups.reduce((sum, key) => sum + (published.get(key) ?? 0), 0), left = groups.filter(key => !published.has(key)).length;
+      assert.ok(week >= shown + left, "the model's groups are not separate");
+      assert.ok(!left || week - shown - left > 0, "the week gives a hidden group back");
+    }
+    const weeksOut = activeWeeks.filter(({ start }) => !published.has(cellKey(WEEK, {}, start))).length;
+    assert.equal(weeksOut, 2);
 
     // --- The attack works: it breaks the two ways that leak --------------------
     const large = all.filter(cell => size(cell) >= SMALLEST_GROUP && !cell.key.endsWith(" working"));
@@ -294,9 +340,9 @@ async function main() {
     assert.ok(remainders > 10, "few totals had a known rest");
     // A new number has to be put in the model, or named as one that shares nothing.
     const modelled = new Set<string>([...all.map(cell => JSON.parse(cell.key.replace(/ working$/, ""))[0]), ...alone,
-      "musubi_usage_feature_people", "musubi_usage_new_tasks", "musubi_usage_sync_runs", "musubi_usage_provider_writes", "musubi_usage_shared_calendars", "musubi_usage_sharing_people", "musubi_usage_snapshot_complete"]);
+      "musubi_usage_feature_people", "musubi_usage_new_tasks", "musubi_usage_sync_runs", "musubi_usage_provider_writes", "musubi_usage_shared_calendars", "musubi_usage_sharing_people", WEEK, "musubi_usage_snapshot_complete"]);
     assert.deepEqual(Object.keys(USAGE_NUMBERS).filter(name => !modelled.has(name)), []);
-    console.log(`usage statistics privacy: 60 days, ${published.size} samples, ${hidden.length} left out, none worked out; the same attack breaks ${onlySmall.length} without a second part and ${overlapping.length} with overlapping weeks`);
+    console.log(`usage statistics privacy: 60 days, ${published.size} samples, ${hidden.length} left out, none worked out; the same attack breaks ${onlySmall.length} without a second part and ${overlapping.length} with overlapping weeks; ${activeWeeks.length - weeksOut} of ${activeWeeks.length} weeks show their active people`);
   } finally {
     await clearCursors();
     for (const [name, value] of savedCursors) if (value) await t.setDispatchCursor(name, value);
