@@ -70,7 +70,7 @@ it("says after a restart that a change waits, and sends it when the person tries
 it.each([
   ["from a backup", () => secure.values().clear(), "1 change from a backup was not taken over. Discard it to make new ones.", "1 change of m•••@e•••.test"],
   ["of a newer app", () => disk.sql(FILE, "PRAGMA user_version = 9"), "A newer version of the app stored changes here. Update the app to send them.", "All unsent changes in the file"],
-  ["that make no sense", () => disk.sql(FILE, "UPDATE queue SET content = '{}'"), "The unsent changes on this phone are damaged and cannot be sent. Discard them to make new ones.", "All unsent changes in the file"],
+  ["that make no sense", () => disk.sql(FILE, "UPDATE change SET content = '{}'"), "The unsent changes on this phone are damaged and cannot be sent. Discard them to make new ones.", "All unsent changes in the file"],
 ])("says why changes %s are not in use, and deletes them only after a question", async (_, alter, notice, what) => {
   alter();
   app = await start();
@@ -78,7 +78,7 @@ it.each([
   app.unsaved().discard!();
   const [{ message }, discard] = h.confirm.mock.calls[0];
   expect(message).toBe(`${what} will be deleted from this phone. What the server has stays as it is.`);
-  expect([app.unsaved().notice, disk.sql(FILE, "SELECT * FROM queue").length]).toEqual([notice, 1]);
+  expect([app.unsaved().notice, disk.sql(FILE, "SELECT * FROM change").length]).toEqual([notice, 1]);
   discard();
   expect(app.unsaved()).toMatchObject({ discard: undefined, notice: undefined });
   expect(await app.edit("Supper")).toBe("saved");

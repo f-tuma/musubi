@@ -24,7 +24,7 @@ const fresh = { ...saved, id: "33333333-3333-4333-8333-333333333333", title: "Ne
 const server = changesServer("task");
 const sent = () => h.fetch.mock.calls.flatMap(([url, { body, headers, method = "GET" } = {} as RequestInit]) => method === "GET" ? [] : [{ body, headers, method, url }]);
 const outcome = (promise: Promise<unknown>) => promise.then(() => "stored", (error: Error) => error.message);
-const stored = () => disk.exists("changes.db") ? disk.sql("changes.db", "SELECT kind, count FROM queue") : [];
+const stored = () => disk.exists("changes.db") ? disk.sql("changes.db", "SELECT kind, count(*) AS count FROM change GROUP BY kind") : [];
 let stop = () => {};
 
 /** Starts the app anew on the same phone; `list` answers its first read of the tasks. */

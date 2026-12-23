@@ -3,17 +3,18 @@ import { CalendarSchema, editedEvent, EventSchema, type Event } from "@musubi/ty
 import { changesServer, held, lostBefore, refuse } from "@/test/changesServer";
 import { AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY } from "expo-secure-store";
 import { disk, secure, wipePhone } from "@/test/phone";
+import type { Reminder } from "./storedChanges";
 
 const h = vi.hoisted(() => ({
   cache: { remove: vi.fn(async (_ids: string[]) => {}), upsert: vi.fn(async (_events: unknown[]) => {}) },
-  fetch: vi.fn(), refresh: vi.fn(async () => {}), toast: vi.fn(),
+  fetch: vi.fn(), refresh: vi.fn(async () => {}), remind: vi.fn(), toast: vi.fn(),
 }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: "https://home.test", authClient: { $fetch: h.fetch } }) }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: h.toast }));
 vi.mock("@/hooks/useRefreshData", () => ({ refreshEventData: h.refresh }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
 vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => null }));
-vi.mock("@/services/notifications", () => ({ cancelEventNotification: vi.fn(async () => {}), setReminderWriter: vi.fn(), syncScheduledReminders: vi.fn(async () => {}) }));
+vi.mock("@/services/notifications", () => ({ cancelEventNotification: vi.fn(async () => {}), setEventReminderRule: h.remind, setReminderWriter: vi.fn(), syncScheduledReminders: vi.fn(async () => {}) }));
 vi.mock("@/services/eventsCache", () => ({ cacheDeleteEvents: h.cache.remove, cacheUpsertEvents: h.cache.upsert }));
 
 const calendar = CalendarSchema.parse({ id: "00000000-0000-4000-8000-000000000001", color: "red", creatorID: "me", members: [], name: "Home", role: "owner" });
@@ -36,10 +37,14 @@ const titles = (events: Event[]) => events.map((event) => event.title).sort();
 const outcome = (promise: Promise<unknown>) => promise.then(() => "stored", (error: Error) => error.message);
 /** The writes that this process handed to the network, to the letter. */
 const sent = () => h.fetch.mock.calls.flatMap(([url, { body, headers, method = "GET" } = {} as RequestInit]) => method === "GET" ? [] : [{ body, headers, method, url }]);
-const stored = () => disk.exists(FILE) ? disk.sql(FILE, "SELECT owner, email, count FROM queue ORDER BY owner") : [];
-const content = () => JSON.parse(String(disk.sql(FILE, "SELECT content FROM queue")[0].content));
+const stored = () => disk.exists(FILE) ? disk.sql(FILE, "SELECT owner, email, sum(waiting) AS count FROM change GROUP BY owner ORDER BY owner") : [];
+const content = () => JSON.parse(String(disk.sql(FILE, "SELECT content FROM change")[0].content));
 /** What the server says the time is. */
 let now: Date;
+/** The reminder of each event as the server has it. */
+let reminders: Map<string, Reminder>;
+const tenMinutes = { allDay: null, minutesBefore: 10 };
+const anHour = { allDay: null, minutesBefore: 60 };
 /** The events that the phone cached; a process that was killed does not write to it. */
 let cache: Map<string, Event>;
 
@@ -55,6 +60,7 @@ async function start(account: typeof me | null = me, closedFor = CLOSED_MS) {
   h.fetch.mockImplementation(server.fetch);
   h.cache.upsert.mockImplementation(async (events) => { for (const event of events as Event[]) cache.set(event.id, event); });
   h.cache.remove.mockImplementation(async (ids) => { for (const id of ids) cache.delete(id); });
+  h.remind.mockImplementation(async ({ id }: Event, rule: Reminder) => { reminders.set(id, rule); });
   const { useApi } = await import("./api");
   const changes = await import("./changes");
   const events = await import("./eventChanges");
@@ -75,11 +81,12 @@ async function start(account: typeof me | null = me, closedFor = CLOSED_MS) {
   const ops = () => eventChanges.store.getState().state.ops;
   return {
     api, changes, eventChanges, ops,
-    add: (event = fresh) => events.addEvent(event, api),
+    add: (event = fresh, reminder?: Reminder) => events.addEvent(event, api, { reminder }),
     blocked: () => eventChanges.store.getState().blocked,
-    edit: (patch: Partial<Event>, seen = saved) => events.updateEvent(editedEvent(seen, { ...seen, ...patch }), api),
+    edit: (patch: Partial<Event>, seen = saved, reminder?: Reminder) => events.updateEvent(editedEvent(seen, { ...seen, ...patch }), api, { reminder }),
     failed: () => eventChanges.failed(eventChanges.store.getState().state),
     idle: () => vi.waitFor(() => expect(ops().filter((op) => ["queued", "sending", "unanswered"].includes(op.state))).toEqual([])),
+    recreate: (failed: ReturnType<typeof eventChanges.failed>[number]) => events.recreateEvent(failed, api),
     refresh: async () => { await read(); eventChanges.ready(api); },
     remove: (event = saved) => events.removeEvent(event, api),
     shown: () => titles(events.shownEvents()),
@@ -95,7 +102,7 @@ beforeEach(async () => {
   vi.spyOn(Math, "random").mockReturnValue(0);
   wipePhone();
   vi.clearAllMocks(); vi.spyOn(console, "error").mockImplementation(() => {});
-  server.reset(); tombstones.clear();
+  server.reset(); tombstones.clear(); reminders = new Map();
   now = new Date("2026-08-01T08:00:00Z");
   cache = new Map([[saved.id, saved]]);
   server.rows.set(saved.id, JSON.parse(JSON.stringify(saved)));
@@ -135,7 +142,7 @@ const killPoints = {
   },
   "after the cache, before the change leaves the disk": async (make: () => Promise<unknown>) => {
     const reached = vi.fn();
-    disk.beforeWrite((sql) => { if (sql.startsWith("DELETE FROM queue")) { reached(); throw new Error("killed"); } });
+    disk.beforeWrite((sql) => { if (sql.startsWith("DELETE FROM change")) { reached(); throw new Error("killed"); } });
     void outcome(make());
     await vi.waitFor(() => expect(reached).toHaveBeenCalled());
   },
@@ -438,8 +445,8 @@ it("says that the file is damaged and leaves it where it is", async () => {
 it.each([
   ["is cut off", (text: string) => text.slice(0, -20)],
   ["has a state that is not known", (text: string) => text.replace(/"state":"(unanswered|queued|sending)"/, '"state":"later"')],
-  ["has lost its item", (text: string) => JSON.stringify({ ...JSON.parse(text), items: {} })],
-  ["has lost what its first request was made from", (text: string) => JSON.stringify({ ...JSON.parse(text), asked: {} })],
+  ["has lost its item", (text: string) => JSON.stringify({ ...JSON.parse(text), item: undefined })],
+  ["has lost what its first request was made from", (text: string) => JSON.stringify({ ...JSON.parse(text), asked: undefined })],
   ["has an item that is no event", (text: string) => text.replace(/"start":"[^"]*"/g, '"start":"some day"')],
 ])("keeps a stored change that %s, says so, and sends nothing", async (_, damage) => {
   server.next = [lostBefore, lostBefore];
@@ -448,7 +455,7 @@ it.each([
   const text = JSON.stringify(content());
   const damaged = damage(text);
   expect(damaged).not.toBe(text);
-  disk.sql(FILE, "UPDATE queue SET content = ?", damaged);
+  disk.sql(FILE, "UPDATE change SET content = ?", damaged);
   app = await start();
   await app.refresh();
   app.changes.resumeChanges();
@@ -545,7 +552,7 @@ it("refuses a change that the full disk does not take, and shows and sends nothi
 });
 
 it("writes nothing more under a change whose answer could not be stored, and repeats it after a restart", async () => {
-  disk.beforeWrite((sql) => { if (sql.startsWith("DELETE FROM queue")) throw new Error("disk I/O error"); });
+  disk.beforeWrite((sql) => { if (sql.startsWith("DELETE FROM change")) throw new Error("disk I/O error"); });
   expect(await outcome(app.edit({ title: "Mine" }))).toBe("stored");
   expect([server.writes, stored().length]).toEqual([1, 1]);
   const [{ key }] = server.seen;
@@ -630,6 +637,127 @@ it("sends an old edit only against the revision it was made on", async () => {
   await app.refresh();
   await app.idle();
   expect([server.rows.get(saved.id)!.title, server.writes, server.seen.at(-1)!.body.expectedRevision]).toEqual(["Mine", 1, 1]);
+});
+
+const changesWithReminder = {
+  create: { id: fresh.id, make: () => app.add(fresh, tenMinutes) },
+  edit: { id: saved.id, make: () => app.edit({ title: "Mine" }, saved, tenMinutes) },
+};
+const reminderKills = {
+  ...killPoints,
+  "before the reminder arrived": async (make: () => Promise<unknown>) => {
+    h.remind.mockImplementation(never);
+    void outcome(make());
+    await vi.waitFor(() => expect(h.remind).toHaveBeenCalled());
+  },
+  "after the reminder arrived": async (make: () => Promise<unknown>) => {
+    h.remind.mockImplementation(({ id }: Event, rule: Reminder) => { reminders.set(id, rule); return never(); });
+    void outcome(make());
+    await vi.waitFor(() => expect(h.remind).toHaveBeenCalled());
+  },
+};
+it.each(Object.keys(reminderKills).flatMap((point) => Object.keys(changesWithReminder).map((change) =>
+  ({ change: change as keyof typeof changesWithReminder, point: point as keyof typeof reminderKills }))),
+)("sets the reminder of a $change when the app is killed $point", async ({ change, point }) => {
+  const { id, make } = changesWithReminder[change];
+  await reminderKills[point](make);
+  const lost = point === "before the write";
+  app = await start();
+  await app.refresh();
+  await app.idle();
+  expect([...reminders]).toEqual(lost ? [] : [[id, tenMinutes]]);
+  expect([server.writes, stored(), app.eventChanges.reminderOf(id)]).toEqual([lost ? 0 : 1, [], undefined]);
+});
+
+it("sets the reminder of a waiting event only when the event is saved, and says nothing about it", async () => {
+  server.next = [lostBefore, lostBefore];
+  expect(await outcome(app.add(fresh, tenMinutes))).toBe("stored");
+  expect([h.remind.mock.calls, app.eventChanges.reminderOf(fresh.id)]).toEqual([[], tenMinutes]);
+  h.toast.mockClear();
+  app.changes.resumeChanges();
+  await app.idle();
+  expect(h.remind).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: fresh.id, revision: 1 }), tenMinutes);
+  expect(h.toast).not.toHaveBeenCalled();
+});
+
+it("takes the reminder that was chosen last for an event that waits, also the one of its calendar", async () => {
+  server.next = [lostBefore, lostBefore];
+  await app.edit({ title: "Mine" }, saved, tenMinutes);
+  // The title is what already waits, so only the reminder is new.
+  await app.edit({ title: "Mine" }, saved, anHour);
+  expect([app.ops().length, content().reminder]).toEqual([1, anHour]);
+  await app.edit({ title: "Mine" }, saved, null);
+  app = await start();
+  expect(app.eventChanges.reminderOf(saved.id)).toBeNull();
+  await app.refresh();
+  await app.idle();
+  expect([...reminders]).toEqual([[saved.id, null]]);
+});
+
+it("sets the newer reminder too when it is chosen while the older one is on its way", async () => {
+  const gate = Promise.withResolvers<void>();
+  h.remind.mockImplementationOnce(async ({ id }: Event, rule: Reminder) => { await gate.promise; reminders.set(id, rule); });
+  const first = app.edit({ title: "Mine" }, saved, tenMinutes);
+  await vi.waitFor(() => expect(h.remind).toHaveBeenCalledOnce());
+  const second = app.edit({ title: "Mine" }, saved, anHour);
+  gate.resolve();
+  await Promise.all([first, second]);
+  await app.idle();
+  expect([reminders.get(saved.id), server.writes, stored()]).toEqual([anHour, 1, []]);
+});
+
+it("asks again for a reminder whose answer was lost, and does not save the event twice", async () => {
+  h.remind.mockRejectedValueOnce(new TypeError("Network request failed"));
+  await app.edit({ title: "Mine" }, saved, tenMinutes);
+  await app.idle();
+  expect([reminders.get(saved.id), server.writes, h.remind.mock.calls.length]).toEqual([tenMinutes, 1, 2]);
+});
+
+it("says that the server refused the reminder, and does not hold the saved event back", async () => {
+  h.remind.mockRejectedValue(new Error("No."));
+  expect(await outcome(app.edit({ title: "Mine" }, saved, tenMinutes))).toBe("stored");
+  await app.idle();
+  expect([server.writes, stored(), h.remind.mock.calls.length]).toEqual([1, [], 1]);
+  expect(h.toast).toHaveBeenCalledExactlyOnceWith({ message: "Event saved, but the reminder could not be scheduled." });
+});
+
+it("sets no reminder for a change that is not saved, and makes the new copy with it", async () => {
+  server.next = [lostBefore, lostBefore, () => { server.remove(saved.id); return refuse(404)(); }];
+  await app.edit({ title: "Mine" }, saved, tenMinutes);
+  app.changes.resumeChanges();
+  await vi.waitFor(() => expect(app.failed()).toHaveLength(1));
+  expect(h.remind).not.toHaveBeenCalled();
+  const [failed] = app.failed();
+  await app.recreate(failed);
+  expect([...reminders.values()]).toEqual([tenMinutes]);
+  expect(reminders.has(saved.id)).toBe(false);
+  app.eventChanges.dismiss(failed.op);
+  expect([app.eventChanges.reminderOf(saved.id), stored()]).toEqual([undefined, []]);
+});
+
+it("sets the reminder of an old new event that it finds on the server", async () => {
+  server.next = [(run) => { run(); return never(); }];
+  void outcome(app.add(fresh, tenMinutes));
+  await vi.waitFor(() => expect(server.writes).toBe(1));
+  now = new Date(now.getTime() + 31 * DAY);
+  app = await start();
+  await app.refresh();
+  await app.idle();
+  expect([[...reminders], server.writes]).toEqual([[[fresh.id, tenMinutes]], 1]);
+});
+
+it("takes neither the change nor its reminder when the disk is full", async () => {
+  disk.beforeWrite(() => { throw new Error("database or disk is full"); });
+  expect(await outcome(app.edit({ title: "Mine" }, saved, tenMinutes))).toContain("could not store the change");
+  expect(app.eventChanges.reminderOf(saved.id)).toBeUndefined();
+  disk.beforeWrite(undefined);
+  await app.edit({ title: "Mine" });
+  expect(h.remind).not.toHaveBeenCalled();
+});
+
+it("sets a reminder at once when nothing else of the event was changed", async () => {
+  await app.edit({}, saved, tenMinutes);
+  expect([[...reminders], server.seen]).toEqual([[[saved.id, tenMinutes]], []]);
 });
 
 it("takes a new event for older, never for younger, when the time of the server could not be stored", async () => {

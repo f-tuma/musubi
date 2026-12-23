@@ -1,6 +1,7 @@
 import * as SecureStore from "expo-secure-store";
 import { deleteDatabaseSync, openDatabaseSync, type SQLiteDatabase } from "expo-sqlite";
 import { uuidv7 } from "uuidv7";
+import { STEPS, TABLES, UnreadableChanges } from "./changesFormat";
 
 /**
  * The unsent changes of everybody who uses this phone, apart from the cache,
@@ -11,8 +12,7 @@ import { uuidv7 } from "uuidv7";
  * changes that may have been sent long ago, so it is never read out.
  */
 const FILE = "changes.db";
-/** Raise it together with a step that reads the older format. */
-const FORMAT = 1;
+const FORMAT = STEPS.length + 1;
 const KEY = "musubi.changes.installation";
 const HERE: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
 
@@ -32,11 +32,14 @@ type Opened = Readonly<{
 
 /** Whose changes wait here, and how many. */
 export type Waiting = Readonly<{ count: number; email: string; owner: string }>;
-export type StoredRow = Readonly<{ content: string; count: number; email: string }>;
+/** One change; `position` orders those of one kind. */
+export type ChangeRow = Readonly<{ content: string; id: string; position: number; waiting: boolean }>;
+/** Whose changes, and to what. */
+type Queue = Readonly<{ email: string; kind: string; owner: string }>;
 
 let opened: Opened | undefined;
 
-/** Throws while the phone is locked: the key is then unknown, not lost. */
+/** Throws while the phone is locked: the key is then unknown, not lost. So it does when an older file cannot be brought up now. */
 function open(): Opened {
   opened ??= examine(SecureStore.getItem(KEY, HERE));
   return opened;
@@ -52,15 +55,36 @@ function examine(key: string | null): Opened {
       const empty = number(database, "SELECT count(*) FROM sqlite_master") === 0;
       return empty ? { bound: false, database } : { bound: true, database, problem: "unreadable" };
     }
+    if (version < FORMAT) bringUp(database, version);
     const row = database.getFirstSync<{ key: string }>("SELECT key FROM installation");
     if (!row) return { bound: true, database, problem: "unreadable" };
     if (row.key === key) return { bound: true, database };
     // Nothing in it can be sent twice.
-    if (number(database, "SELECT count(*) FROM queue") === 0) return { bound: false, database };
+    if (number(database, "SELECT count(*) FROM change") === 0) return { bound: false, database };
     return { bound: true, database, problem: "backup" };
   } catch (error) {
+    if (error instanceof NotNow) {
+      database?.closeSync();
+      throw error;
+    }
     console.error("The file of unsent changes could not be read:", error);
     return { bound: true, database, problem: "unreadable" };
+  }
+}
+
+/** The file is whole, and still of the older form; a later try may do it. */
+class NotNow extends Error {}
+
+/** One form after the other; all of them, or none. */
+function bringUp(database: SQLiteDatabase, version: number) {
+  try {
+    database.withTransactionSync(() => {
+      for (const step of STEPS.slice(version - 1)) step(database);
+      database.execSync(`PRAGMA user_version = ${FORMAT}`);
+    });
+  } catch (cause) {
+    if (cause instanceof UnreadableChanges) throw cause;
+    throw new NotNow("The file of unsent changes could not be brought up to date.", { cause });
   }
 }
 
@@ -81,13 +105,7 @@ function writable(): SQLiteDatabase {
   }
   const mine = key;
   database.withTransactionSync(() => {
-    database.execSync(`
-      CREATE TABLE IF NOT EXISTS installation (key TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS queue (
-        owner TEXT NOT NULL, kind TEXT NOT NULL, email TEXT NOT NULL, count INTEGER NOT NULL, content TEXT NOT NULL,
-        PRIMARY KEY (owner, kind)
-      );
-      CREATE TABLE IF NOT EXISTS server_time (owner TEXT PRIMARY KEY NOT NULL, at TEXT NOT NULL);
+    database.execSync(`${TABLES}
       DELETE FROM installation;
       PRAGMA user_version = ${FORMAT};
     `);
@@ -103,33 +121,43 @@ function readable(): SQLiteDatabase | undefined {
   return bound && !problem ? database : undefined;
 }
 
-export function readQueue(owner: string, kind: string): StoredRow | null {
-  return readable()?.getFirstSync<StoredRow>("SELECT content, count, email FROM queue WHERE owner = ? AND kind = ?", owner, kind) ?? null;
+/** In the order in which they were made. */
+export function readChanges(owner: string, kind: string): Omit<ChangeRow, "waiting">[] {
+  return readable()?.getAllSync<Omit<ChangeRow, "waiting">>(
+    "SELECT id, position, content FROM change WHERE owner = ? AND kind = ? ORDER BY position", owner, kind,
+  ) ?? [];
 }
 
-/** When this returns, the row is on the disk. */
-export function writeQueue(owner: string, kind: string, { content, count, email }: StoredRow) {
-  writable().runSync(
-    "INSERT OR REPLACE INTO queue (owner, kind, email, count, content) VALUES (?, ?, ?, ?, ?)", owner, kind, email, count, content,
-  );
+/** When this returns, all of it is on the disk; when it throws, none of it. */
+export function writeChanges({ email, kind, owner }: Queue, changed: readonly ChangeRow[], gone: readonly string[]) {
+  const database = writable();
+  database.withTransactionSync(() => {
+    for (const { content, id, position, waiting } of changed) {
+      database.runSync(
+        "INSERT OR REPLACE INTO change (owner, kind, id, position, email, waiting, content) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        owner, kind, id, position, email, waiting ? 1 : 0, content,
+      );
+    }
+    for (const id of gone) database.runSync("DELETE FROM change WHERE owner = ? AND kind = ? AND id = ?", owner, kind, id);
+  });
 }
 
-export function deleteQueue(owner: string, kind: string) {
-  readable()?.runSync("DELETE FROM queue WHERE owner = ? AND kind = ?", owner, kind);
+export function deleteChanges(owner: string, kind: string) {
+  readable()?.runSync("DELETE FROM change WHERE owner = ? AND kind = ?", owner, kind);
 }
 
 /** Everything that this phone holds for somebody. */
 export function deleteOwner(owner: string) {
   const database = readable();
   database?.withTransactionSync(() => {
-    database.runSync("DELETE FROM queue WHERE owner = ?", owner);
+    database.runSync("DELETE FROM change WHERE owner = ?", owner);
     database.runSync("DELETE FROM server_time WHERE owner = ?", owner);
   });
 }
 
 export function waitingOwners(): Waiting[] {
   return readable()?.getAllSync<Waiting>(
-    "SELECT owner, max(email) AS email, sum(count) AS count FROM queue GROUP BY owner ORDER BY email",
+    "SELECT owner, max(email) AS email, sum(waiting) AS count FROM change GROUP BY owner ORDER BY email",
   ) ?? [];
 }
 
@@ -147,7 +175,7 @@ export function fileProblem(): { count: number | null; emails: string[]; problem
   const { database, problem } = open();
   if (!problem) return null;
   if (problem !== "backup") return { count: null, emails: [], problem };
-  const rows = database!.getAllSync<{ count: number; email: string }>("SELECT email, sum(count) AS count FROM queue GROUP BY email ORDER BY email");
+  const rows = database!.getAllSync<{ count: number; email: string }>("SELECT email, sum(waiting) AS count FROM change GROUP BY email ORDER BY email");
   return { count: rows.reduce((sum, row) => sum + row.count, 0), emails: rows.map((row) => row.email), problem };
 }
 

@@ -8,7 +8,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
  * outside the modules, so that a test can load the app anew (`vi.resetModules`)
  * and find the same phone. The files are real SQLite files.
  */
-type Phone = { beforeWrite?: (sql: string) => void; directory: string; handles: Set<DatabaseSync>; locked: boolean; secure: Map<string, string>; secureOptions: Map<string, unknown> };
+type Phone = { beforeWrite?: (sql: string, params: readonly SQLInputValue[]) => void; directory: string; handles: Set<DatabaseSync>; locked: boolean; secure: Map<string, string>; secureOptions: Map<string, unknown> };
 
 const KEY = Symbol.for("musubi.test.phone");
 const holder = globalThis as unknown as Record<symbol, Phone | undefined>;
@@ -31,7 +31,7 @@ export const disk = {
     phone().handles.clear();
   },
   /** Runs before a statement that writes; what it throws stops the statement. */
-  beforeWrite(run?: (sql: string) => void) { phone().beforeWrite = run; },
+  beforeWrite(run?: (sql: string, params: readonly SQLInputValue[]) => void) { phone().beforeWrite = run; },
   exists: (name: string) => existsSync(fileOf(name)),
   /** From now on every open file is as large as the disk lets it be. */
   fill(full = true) {
@@ -42,6 +42,15 @@ export const disk = {
   },
   /** Deletes a file behind the app's back. */
   lose: (name: string) => unlinkSync(fileOf(name)),
+  /** Runs a whole script behind the app's back. */
+  run(name: string, script: string) {
+    const database = new DatabaseSync(fileOf(name));
+    try {
+      database.exec(script);
+    } finally {
+      database.close();
+    }
+  },
   /** Reads or changes a file behind the app's back. */
   sql(name: string, statement: string, ...params: SQLInputValue[]) {
     const database = new DatabaseSync(fileOf(name));
@@ -107,7 +116,7 @@ export function sqliteFilesPlatform() {
         getAllSync: (sql: string, ...params: SQLInputValue[]) => database.prepare(sql).all(...params),
         getFirstSync: (sql: string, ...params: SQLInputValue[]) => database.prepare(sql).get(...params) ?? null,
         runSync(sql: string, ...params: SQLInputValue[]) {
-          phone().beforeWrite?.(sql);
+          phone().beforeWrite?.(sql, params);
           return database.prepare(sql).run(...params);
         },
         withTransactionSync(task: () => void) {

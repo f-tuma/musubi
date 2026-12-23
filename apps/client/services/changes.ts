@@ -1,6 +1,6 @@
 import { counted } from "@musubi/calendar/text";
 import {
-  createQueue, isActive,
+  contains, createQueue, isActive,
   type Answer, type Document, type Event as Change, type Fields, type Op, type Request, type State,
 } from "@musubi/optimistic";
 import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
@@ -11,7 +11,8 @@ import {
   deleteOwner, discardFile, fileProblem, readServerTime, reopenFile, waitingOwners, writeServerTime,
   type FileProblem, type Waiting,
 } from "./changesFile";
-import { storedChanges, UnreadableChanges, type Account, type Asked } from "./storedChanges";
+import { UnreadableChanges } from "./changesFormat";
+import { storedChanges, type Account, type Asked, type Reminder } from "./storedChanges";
 
 /** What can be changed here: an event or a task. */
 export type Item = { id: string; revision?: number; title: string };
@@ -55,6 +56,8 @@ export type Kind<T extends Item, C> = Readonly<{
   parse: (value: unknown) => T;
   /** The newest saved copy on this phone. */
   saved: (id: string) => T | undefined;
+  /** For items that remind; the same rule may be set again. */
+  setReminder?: (item: T, rule: Reminder) => Promise<void>;
   /** Shows a short message when no editor is open to show it. */
   tell: (message: string) => void;
   withFields: (item: T, fields: Fields) => T;
@@ -89,6 +92,9 @@ const lost = (error: unknown): Answer => ({ retryAt: retryAtOf(error), type: "lo
 /** Each kind for itself, so that many changes do not go out in one burst after a start. */
 const REQUESTS_AT_ONCE = 4;
 
+/** `reminder`: chosen in the same form; set once the change is saved, however long that takes. */
+type Options = Readonly<{ keep?: boolean; reminder?: Reminder }>;
+
 const isPending = (op: Op) => isActive(op) && op.state !== "accepted";
 const revisionOf = (item: Item) => item.revision ?? 0;
 
@@ -101,6 +107,7 @@ const LONGEST_TIMER_MS = 2 ** 31 - 1;
 /** Why the stored changes are not in use. Nothing new is taken in until they are. */
 export type Blocked = FileProblem | "unavailable";
 
+const REMINDER_NOT_SET = "Event saved, but the reminder could not be scheduled.";
 const NOT_IN_USE = "This phone cannot read its unsent changes, so nothing new was changed.";
 const NOT_STORED = "This phone could not store the change, so it was not made. Free some space and try again.";
 
@@ -149,6 +156,10 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     /** `op.id` -> what its editor has to say although the change is saved. */
     notes: Map<string, string>;
     queue: ReturnType<typeof createQueue>;
+    /** Item -> the reminder that is set once a change of it is saved. */
+    reminders: Map<string, Reminder>;
+    /** Throws when the disk does not take it. */
+    save: (next: State) => void;
     /** What happened while the changes were held; it counts as soon as they go on. */
     sign: "reconnected" | "resume" | undefined;
     /** `id` -> the foreign revision the person was told about. */
@@ -187,10 +198,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       now: () => Date.now(),
       random: Math.random,
       report: (error) => console.error(error),
-      save(next) {
-        if (!disk || blocked) throw new Error("There is nowhere to store changes.");
-        opened.asked = disk.save(next, (id) => itemOf(opened, id), opened.asked);
-      },
+      save: (next) => opened.save(next),
       send: (request) => send(opened, request),
       wake(at, run) {
         const timer = setTimeout(run, Math.min(Math.max(0, at - Date.now()), LONGEST_TIMER_MS));
@@ -198,10 +206,18 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       },
     });
     const opened: Session = {
+      save(next) {
+        if (!disk || blocked) throw new Error("There is nowhere to store changes.");
+        opened.asked = disk.save(next, (id) => itemOf(opened, id), opened.reminders, opened.asked);
+      },
       asked: stored?.asked ?? new Map(), blocked, context: undefined, discard: () => disk?.remove(),
-      editors: new Set(), held: Boolean(stored), items: stored?.items ?? new Map(), notes: new Map(), queue, sign: undefined, told: new Map(), written: new Map(),
+      editors: new Set(), held: Boolean(stored), items: stored?.items ?? new Map(), notes: new Map(), queue,
+      reminders: stored?.reminders ?? new Map(), sign: undefined, told: new Map(), written: new Map(),
     };
     queue.subscribe(() => {
+      // A reminder goes with the last change of its item.
+      for (const id of opened.reminders.keys())
+        if (!queue.getState().ops.some((op) => op.entity === id)) opened.reminders.delete(id);
       if (opened !== session) return;
       store.setState(shown());
     });
@@ -211,10 +227,12 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   const itemOf = (from: Session, id: string) => kind.saved(id) ?? from.items.get(id)!;
 
   /** What a person does. Throws when the disk does not take it; then nothing has changed. */
-  function decide(...events: readonly Change[]) {
+  const decide = (...events: readonly Change[]) => taken(() => session.queue.dispatch(...events));
+
+  function taken<R>(write: () => R): R {
     if (session.blocked || !account) throw new ChangeError(NOT_IN_USE, "failed");
     try {
-      return session.queue.dispatch(...events);
+      return write();
     } catch (error) {
       console.error("A change could not be stored:", error);
       throw new ChangeError(NOT_STORED, "failed");
@@ -230,6 +248,23 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
 
   function recordWrite(id: string, from: number, to: number) {
     if (to > from) session.written.set(`${id}@${from}`, to);
+  }
+
+  /** Runs `decision` with the reminder that was chosen with it: the disk takes both or neither. */
+  function withReminder(id: string, reminder: Reminder | undefined, decision: () => string | null): string | null {
+    const { reminders } = session;
+    if (reminder === undefined) return decision();
+    const before = reminders.get(id);
+    const undo = () => { if (before === undefined) reminders.delete(id); else reminders.set(id, before); };
+    reminders.set(id, reminder);
+    try {
+      const rejected = decision();
+      if (rejected) undo();
+      return rejected;
+    } catch (error) {
+      undo();
+      throw error;
+    }
   }
 
   const opsOf = (id: string) => session.queue.getState().ops.filter((op) => op.entity === id);
@@ -274,17 +309,35 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
    * unsaved ones, and one that waits rejects; without it the caller holds the
    * draft and shows the reason.
    */
-  async function edit(seen: T, patch: Fields, context: C, { keep = false } = {}): Promise<T> {
+  async function edit(seen: T, patch: Fields, context: C, { keep = false, reminder }: Options = {}): Promise<T> {
     if (isHeld(seen.id, patch)) {
       session.context = context;
+      if (opsOf(seen.id).some(isPending)) withReminder(seen.id, reminder, () => {
+        taken(() => session.save(session.queue.getState()));
+        return null;
+      });
+      else await setReminder(seen, reminder);
       return answerTo(seen, keep);
     }
     compare(seen, patch);
     session.context = context;
     observe(seen.id);
-    if (decide({ entity: seen.id, patch, type: "edit" }))
+    if (withReminder(seen.id, reminder, () => decide({ entity: seen.id, patch, type: "edit" })))
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
+    if (!opsOf(seen.id).some(isPending)) await setReminder(seen, reminder);
     return answerTo(seen, keep);
+  }
+
+  /** For a reminder that no change takes along. The item is saved, whatever becomes of it. */
+  async function setReminder({ id }: T, rule: Reminder | undefined) {
+    const item = kind.saved(id);
+    if (rule === undefined || !item) return;
+    try {
+      await kind.setReminder!(item, rule);
+    } catch (error) {
+      console.warn("A reminder could not be set:", error);
+      kind.tell(REMINDER_NOT_SET);
+    }
   }
 
   /** Is this what the item will be, or already is? Then nothing more is sent. */
@@ -296,15 +349,15 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     return Object.entries(patch).every(([field, value]) => JSON.stringify(held[field]) === JSON.stringify(value));
   }
 
-  async function create(item: T, context: C): Promise<T> {
+  async function create(item: T, context: C, options: Options = {}): Promise<T> {
     session.context = context;
     const fields = kind.document(item, 0).fields!;
     // The same form saved again: its first request may be on its way, or done.
-    if (kind.saved(item.id) || opsOf(item.id).some(isPending)) return edit(item, fields, context);
+    if (kind.saved(item.id) || opsOf(item.id).some(isPending)) return edit(item, fields, context, options);
     for (const op of opsOf(item.id)) if (!isActive(op)) decide({ id: op.id, type: "dismiss" });
     observe(item.id);
     session.items.set(item.id, item);
-    if (decide({ entity: item.id, fields, type: "create" }))
+    if (withReminder(item.id, options.reminder, () => decide({ entity: item.id, fields, type: "create" })))
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
     return answerTo(item, false);
   }
@@ -318,10 +371,12 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       throw new ChangeError(`This ${kind.name} is no longer available.`, "failed");
   }
 
-  /** Nothing is sent until the server can be reached again; the changes of one item go one after the other. */
+  /** Not sent until the server can be reached again; the changes of one item go one after the other. */
   function isWaiting(op: Op, { ops, paused } = session.queue.getState()) {
-    return op.state === "unanswered"
-      || (op.state === "queued" && (paused || ops.some((other) => other.entity === op.entity && other.state === "unanswered")));
+    if (op.state !== "queued") return op.state === "unanswered";
+    // Behind the others, none of which gets an answer.
+    const full = ops.filter((other) => other.state === "sending").length >= REQUESTS_AT_ONCE;
+    return paused || ops.some((other) => other.state === "unanswered" && (full || other.entity === op.entity));
   }
 
   /** Runs `check` on every change of the queue until it is done. */
@@ -399,6 +454,37 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     if (!signedIn || asked.held || !context) return { type: "lost" };
     const during = signIns;
     const op = asked.queue.getState().ops.find(({ key }) => key === request.key)!;
+    const answer = await ask(asked, op, request, context);
+    const isSaved = answer.type === "accepted"
+      || (answer.type === "conflicted" && (op.creates ? answer.current.fields !== null : contains(answer.current, op.patch)));
+    if (during !== signIns || !isSaved || !op.patch) return answer;
+    // Somebody deleted it since.
+    if (answer.type === "accepted" && !kind.saved(op.entity)) return answer;
+    return await remind(asked, op) ?? answer;
+  }
+
+  /**
+   * Sets the reminder that was chosen with a change which the server has now.
+   * The change stays on the disk until then: without an answer both are asked
+   * for again, and the change is known by its key.
+   */
+  async function remind(asked: Session, { entity }: Op): Promise<Answer | undefined> {
+    const { reminders } = asked;
+    // Another one may be chosen while this one is on its way.
+    for (let rule = reminders.get(entity); rule !== undefined; rule = reminders.get(entity)) {
+      try {
+        await kind.setReminder!(itemOf(asked, entity), rule);
+      } catch (error) {
+        if (isUnanswered(error)) return lost(error);
+        console.warn("The server did not take a reminder:", error);
+        kind.tell(REMINDER_NOT_SET);
+      }
+      if (reminders.get(entity) === rule) reminders.delete(entity);
+    }
+  }
+
+  async function ask(asked: Session, op: Op, request: Request, context: C): Promise<Answer> {
+    const during = signIns;
     const { at, item } = asked.asked.get(op.key)!;
     if (kind.missing && op.creates && op.attempts > 1) {
       const now = serverTime();
@@ -562,7 +648,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
 
   queues.add({ blocked: () => session.blocked, discard: () => session.discard(), reconnected, reload, resume, sent, unsaved });
   return {
-    apply, create, edit, latestRevision, ready, recordWrite, remove, resume, settled, store,
+    apply, create, edit, latestRevision, ready, recordWrite, remove, resume, setReminder, settled, store,
     name: kind.name,
     dismiss: (op: Op) => decide({ id: op.id, type: "dismiss" }),
     insist: (op: Op) => decide({ id: op.id, type: "insist" }),
@@ -573,6 +659,8 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       const item = kind.saved(op.entity) ?? session.items.get(op.entity);
       return item ? [{ item, op }] : [];
     }),
+    /** The reminder that is set once the changes of this item are saved. */
+    reminderOf: (id: string) => session.reminders.get(id),
     isWaitingFor: (id: string) => opsOf(id).filter(isPending).some((op) => isWaiting(op)),
     /** Each change that waits for a server that does not answer, by its item. */
     waiting: (state: State) => state.ops.flatMap((op) =>

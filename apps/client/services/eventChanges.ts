@@ -1,6 +1,6 @@
 import { eventDocument, eventWrite, isShownWhenNew, movedEvent, shownPatch, timeEditOf, withFields } from "@musubi/calendar/event-fields";
 import type { Op } from "@musubi/optimistic";
-import { can, editedEvent, EventMutationError, EventSchema, hasKnownEventTime, type Event, type EventWriteRequest } from "@musubi/types";
+import { can, editedEvent, EventMutationError, EventSchema, hasKnownEventTime, sameRule, type Event, type EventWriteRequest, type ReminderRule } from "@musubi/types";
 import { useMemo } from "react";
 import { useStore } from "zustand";
 import { showToast } from "@/components/ui/Toast";
@@ -10,7 +10,9 @@ import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { confirmedEvents } from "@/store/unconfirmedEvents";
 import { useEventsStore } from "@/store/useEventsStore";
 import { uuidv7 } from "uuidv7";
+import { effectiveReminderRule, inheritedReminderRule, reminderRules, setEventReminderRule } from "./notifications";
 import { createChanges, type Accepted, type Attempt, type Failed, type Sent, type Verdict } from "./changes";
+import type { Reminder } from "./storedChanges";
 
 type Api = ReturnType<typeof useApi>;
 
@@ -40,6 +42,7 @@ export const eventChanges = createChanges<Event, Api>({
   name: "event",
   parse: (value) => EventSchema.parse(value),
   saved: savedEvent,
+  setReminder: (event, rule) => setEventReminderRule(event, rule),
   tell: (message) => showToast({ message }),
   withFields,
 });
@@ -88,19 +91,46 @@ async function afterChanges<R>(event: Event, write: (event: Event) => Promise<R>
   return write({ ...event, revision: revision || undefined });
 }
 
+/** The reminder that was chosen in the same form: set when the event is saved, now or later. */
+export type WithReminder = Readonly<{ reminder?: Reminder }>;
+
+/** The reminder of an event as the person last chose it, saved or not. */
+export function shownReminder(event: Event): ReminderRule {
+  const waiting = eventChanges.reminderOf(event.id);
+  return waiting ?? (waiting === null ? inheritedReminderRule(event) : effectiveReminderRule(event));
+}
+
+/**
+ * What to set so that `event` reminds by `rule`; nothing when it already does.
+ * A rule that the event would inherit is not stored as its own: a later change
+ * of the calendar's rule would then not reach it.
+ */
+export function reminderChange(event: Event, rule: ReminderRule): Reminder | undefined {
+  const chosen = sameRule(rule, inheritedReminderRule(event)) ? null : rule;
+  const rules = reminderRules();
+  const waiting = eventChanges.reminderOf(event.id);
+  if (waiting === undefined && !rules) return chosen;
+  const now = waiting === undefined ? rules!.events[event.id] ?? null : waiting;
+  return now === chosen || (now && chosen && sameRule(now, chosen)) ? undefined : chosen;
+}
+
 /** Shows a new event now and resolves when it is saved. */
-export async function addEvent(event: EventWriteRequest, api: Api): Promise<void> {
-  if (isShownWhenNew(event)) await eventChanges.create({ ...event, revision: undefined }, api);
-  else await useEventsStore.getState().addEvent(event, api);
+export async function addEvent(event: EventWriteRequest, api: Api, options?: WithReminder): Promise<void> {
+  if (isShownWhenNew(event)) await eventChanges.create({ ...event, revision: undefined }, api, options);
+  else {
+    await useEventsStore.getState().addEvent(event, api);
+    await eventChanges.setReminder(event, options?.reminder);
+  }
 }
 
 /** Shows an edit now where it can be, and resolves with the saved event. */
-export async function updateEvent(edited: EventWriteRequest, api: Api, options?: { keep: boolean }): Promise<Event> {
+export async function updateEvent(edited: EventWriteRequest, api: Api, options?: WithReminder & { keep?: boolean }): Promise<Event> {
   const patch = shownPatch(savedEvent(edited.id) ?? edited, edited);
   if (patch) return eventChanges.edit(edited, patch, api, options);
   return afterChanges(edited, async (event) => {
     const saved = await useEventsStore.getState().updateEvent(event, api);
     eventChanges.recordWrite(event.id, event.revision ?? 0, saved.revision ?? 0);
+    await eventChanges.setReminder(saved, options?.reminder);
     return saved;
   });
 }
@@ -119,7 +149,7 @@ export const undoMove = (saved: Event, before: Event, api: Api) => moveEvent(sav
 export function recreateEvent({ item, op }: Failed<Event>, api: Api) {
   const event = { ...withFields(item, { ...op.was, ...op.patch }), id: uuidv7(), revision: undefined };
   const timeEdit = timeEditOf(event);
-  return addEvent(timeEdit ? { ...event, timeEdit } : event, api);
+  return addEvent(timeEdit ? { ...event, timeEdit } : event, api, { reminder: eventChanges.reminderOf(item.id) });
 }
 
 /** Without edit rights in every calendar, deleting only takes it out of some. */
