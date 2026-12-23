@@ -115,6 +115,19 @@ it("routes the same atomic time draft through home and federated transports", as
   }
 });
 
+it("sends each kind of event change with its key and the user it was made for", async () => {
+  const { applyEventScope, removeEvent, updateEvent } = await import("./resources");
+  const event = { calendars: ["home"], color: "red", end: new Date(), id: "00000000-0000-4000-8000-000000000151", revision: 1, start: new Date(), title: "Old" } as unknown as Event;
+  const fetch = vi.fn<(url: RequestInfo | URL, options?: RequestInit) => Promise<Response>>(async () => new Response("{}", { status: 500 }));
+  vi.stubGlobal("fetch", fetch);
+  const attempt = { key: "attempt", userId: "user" };
+  const scope = { action: "delete" as const, expectedRevision: 1, operationID: "00000000-0000-4000-8000-000000000152", scope: "series" as const };
+  await Promise.allSettled([updateEvent(event, undefined, attempt), removeEvent(event, undefined, attempt), applyEventScope(event, scope, undefined, attempt), removeEvent(event)]);
+  const sent = fetch.mock.calls.map(([, options]) => new Headers(options?.headers));
+  expect(sent.map((headers) => headers.get("idempotency-key"))).toEqual(["attempt", "attempt", "attempt", null]);
+  expect(sent.map((headers) => headers.get("x-musubi-expected-user"))).toEqual(["user", "user", "user", null]);
+});
+
 it("posts one scope intent through home and federation routes", async () => {
   const { applyEventScope } = await import("./resources");
   const event = { id: "00000000-0000-4000-8000-000000000151" } as Event;

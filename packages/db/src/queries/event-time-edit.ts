@@ -11,6 +11,7 @@ import {
   eventOutbox,
 } from "../schema";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
+import { recordEventMutation, reserveKeyedEventMutation, type EventMutation } from "./event-mutations";
 
 type Snapshot = typeof events.$inferSelect & { calendars: string[] };
 export type LocalEventTimeEditResult =
@@ -28,6 +29,7 @@ export async function replaceLocalEventTimeAtRevision(
   intent: unknown,
   actorID: string,
   contentPatch: unknown = {},
+  mutation?: EventMutation,
 ): Promise<LocalEventTimeEditResult> {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1)
     throw new TypeError("A positive expected event revision is required");
@@ -50,6 +52,7 @@ export async function replaceLocalEventTimeAtRevision(
       ]),
     ];
     await lockCalendarLifecycle(tx, fenced, "shared");
+    await reserveKeyedEventMutation(tx, mutation);
     const [current] = await tx
       .select()
       .from(events)
@@ -150,19 +153,18 @@ export async function replaceLocalEventTimeAtRevision(
       current.isAllDay !== time.isAllDay ||
       JSON.stringify(oldModel) !== JSON.stringify(time.timeModel) ||
       Object.entries(patch).some(([key, value]) => current[key as keyof typeof patch] !== value);
-    if (!changed)
+    if (!changed) {
+      await recordEventMutation(tx, mutation, previous, calendarIDs);
       return { status: "saved", changed: false, previous, event: previous };
+    }
     const [updated] = await tx
       .update(events)
       .set({ ...patch, ...time, revision: sql`${events.revision} + 1` })
       .where(and(eq(events.id, eventID), eq(events.revision, expectedRevision)))
       .returning();
     if (!updated) throw new Error("Locked event revision changed unexpectedly");
-    return {
-      status: "saved",
-      changed: true,
-      previous,
-      event: { ...updated, calendars: calendarIDs },
-    };
+    const event = { ...updated, calendars: calendarIDs };
+    await recordEventMutation(tx, mutation, event, calendarIDs);
+    return { status: "saved", changed: true, previous, event };
   });
 }

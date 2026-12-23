@@ -16,6 +16,8 @@ export type TaskWriteOptions = {
   actorID: string;
   expectedRevision: number;
   mutationID: string;
+  /** Kept with the change: a repeat of the same request is answered from it. */
+  fingerprint?: string;
   expectedProviderReadRetiredGeneration?: number;
   preparedDestinations?: readonly TaskPreparedDestination[];
 };
@@ -145,6 +147,11 @@ export async function reserveTaskMutation(tx: DbTransaction, actorID: string, mu
     .where(and(eq(taskMutations.actorID, actorID), eq(taskMutations.mutationID, mutationID))).limit(1);
   if (existing) throw new DuplicateTaskMutationError();
 }
+export async function getTaskMutationReceipt(actorID: string, mutationID: string) {
+  const [receipt] = await db.select().from(taskMutations)
+    .where(and(eq(taskMutations.actorID, actorID), eq(taskMutations.mutationID, mutationID))).limit(1);
+  return receipt;
+}
 function taskForkMutationRequest(sourceTaskID: string, targetCalendarID: string,
   options: Pick<TaskWriteOptions, "expectedRevision" | "expectedProviderReadRetiredGeneration">): TaskForkMutationRequest {
   return { sourceTaskID: sourceTaskID.toLowerCase(), targetCalendarID: targetCalendarID.toLowerCase(),
@@ -157,8 +164,7 @@ function taskForkMutationRequest(sourceTaskID: string, targetCalendarID: string,
  * A changed source revision cannot invalidate an already committed copy. */
 export async function getTaskForkReplay(sourceTaskID: string, targetCalendarID: string,
   options: Pick<TaskWriteOptions, "actorID" | "mutationID" | "expectedRevision" | "expectedProviderReadRetiredGeneration">) {
-  const [previous] = await db.select().from(taskMutations)
-    .where(and(eq(taskMutations.actorID, options.actorID), eq(taskMutations.mutationID, options.mutationID))).limit(1);
+  const previous = await getTaskMutationReceipt(options.actorID, options.mutationID);
   if (!previous) return null;
   const request = taskForkMutationRequest(sourceTaskID, targetCalendarID, options);
   if (previous.operation !== "fork" || !previous.forkRequest ||
@@ -190,9 +196,9 @@ export async function rejectTaskFork(sourceTaskID: string, targetCalendarID: str
 }
 
 async function recordMutation(tx: DbTransaction, task: TaskSnapshot,
-  options: Pick<TaskWriteOptions, "actorID" | "mutationID">, operation: typeof taskMutations.$inferInsert["operation"],
+  options: Pick<TaskWriteOptions, "actorID" | "mutationID" | "fingerprint">, operation: typeof taskMutations.$inferInsert["operation"],
   forkRequest?: TaskForkMutationRequest) {
-  await tx.insert(taskMutations).values({ actorID: options.actorID, mutationID: options.mutationID, taskID: task.id, revision: task.revision, operation, forkRequest, forkOutcome: forkRequest ? "committed" : undefined });
+  await tx.insert(taskMutations).values({ actorID: options.actorID, mutationID: options.mutationID, taskID: task.id, revision: task.revision, operation, fingerprint: options.fingerprint, forkRequest, forkOutcome: forkRequest ? "committed" : undefined });
 }
 
 /** Permission rows remain share-locked through commit. Caller already holds
@@ -241,12 +247,12 @@ async function lockedSnapshot(tx: DbTransaction, id: string): Promise<TaskSnapsh
   return { ...task, calendars: links.map((link) => link.calendarID) };
 }
 async function saveWithDelivery(tx: DbTransaction, task: TaskSnapshot, actions: TaskDeliveryAction[],
-  options: Pick<TaskWriteOptions, "actorID" | "mutationID" | "preparedDestinations">,
+  options: Pick<TaskWriteOptions, "actorID" | "mutationID" | "fingerprint" | "preparedDestinations">,
   operation: typeof taskMutations.$inferInsert["operation"], forkRequest?: TaskForkMutationRequest) {
   const wire = taskOutboxSnapshot(task, task.calendars);
   const intents = await prepareTaskOutboxInTransaction(tx, wire, actions, options, options.preparedDestinations);
   await appendTaskOutbox(tx, wire, intents);
-  await recordMutation(tx, task, { actorID: options.actorID, mutationID: options.mutationID }, operation, forkRequest);
+  await recordMutation(tx, task, options, operation, forkRequest);
   return task;
 }
 

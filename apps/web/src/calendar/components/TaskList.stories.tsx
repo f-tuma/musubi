@@ -103,7 +103,7 @@ function TaskListExample({ offline = false, initialLayout = "list" }: { offline?
     return task;
   }
 
-  async function update(id: string, input: TaskUpdate): Promise<Task> {
+  async function update({ id }: Task, input: TaskUpdate): Promise<Task> {
     const existing = tasks.find((task) => task.id === id);
     if (!existing) throw new Error("Task not found");
     const task = { ...existing, ...input };

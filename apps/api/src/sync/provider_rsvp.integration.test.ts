@@ -124,7 +124,7 @@ async function main() {
           assert.equal((await post(request, "invalid-token")).status, 401);
           assert.equal((await post(request, credential.raw, original.id, "0.0.1")).status, 426);
           assert.equal((await post(request, credential.raw, "not-a-uuid")).status, 400);
-          assert.equal((await post(request, credential.raw, randomUUID())).status, 403);
+          assert.equal((await post(request, credential.raw, randomUUID())).status, 404);
           for (const invalid of [{ ...request, sendUpdates: "none" }, { ...request, selfEmail: "host@example.test" }, { ...request, response: "needsAction" }, { ...request, expectedStateVersion: "stale" }]) assert.equal((await post(invalid)).status, 400);
           config.api.providerRsvpEditsEnabled = false;
           assert.equal((await post(request)).status, 403);
