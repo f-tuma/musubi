@@ -1,8 +1,10 @@
 import type { BetterAuthOptions, GenericEndpointContext } from "better-auth";
-import { APIError, createAuthMiddleware, getOAuthState, isAPIError } from "better-auth/api";
+import { APIError, createAuthMiddleware, getOAuthState, getSessionFromCtx, isAPIError } from "better-auth/api";
+import { setSessionCookie } from "better-auth/cookies";
 import { verifyJWT } from "better-auth/crypto";
 import { forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, isAwaitingConversion, noteSecondSignUp, proveUserAddress } from "@musubi/db";
 import { getUnconfirmedAccountHtml, sendEmail } from "@musubi/emails";
+import { isStartingSession, LINK_NOT_YOURS } from "./link-return";
 import { ACCOUNT_NOT_READY, refuseUnfinished } from "./unfinished-account";
 import { accountDeletionObserver } from "./provider-access-observer";
 import { VERIFIED_LANDING } from "./verified_landing";
@@ -35,6 +37,7 @@ type HookContext = GenericEndpointContext | null | undefined;
 const SIGN_IN_BY_CODE = "/sign-in/email-otp";
 // Requests that write a session after proving the mailbox themselves.
 const PROVES_MAILBOX = new Set(["/verify-email", SIGN_IN_BY_CODE, "/email-otp/verify-email"]);
+const SIGNS_IN_BY_PROVIDER = new Set(["/callback/:id", "/sign-in/social"]);
 const RESET_BY_LINK = "/reset-password";
 const RESET_BY_CODE = "/email-otp/reset-password";
 // Requests that use up what was mailed before they reach the account.
@@ -48,8 +51,15 @@ type RequestNotes = {
   resetUserId?: string;
   /** Its proof of the address ended the account's password. */
   passwordEnded?: boolean;
+  /** Whose address its link confirmed, and the session the link was opened with. */
+  confirmedUserId?: string;
+  openedWith?: { userId: string; token: string };
   /** The emailed code or reset token it used up. */
   spent?: { identifier: string; value: string; expiresAt: Date };
+  /** The provider account it signs in with. */
+  signInAccount?: { id: string; userId: string };
+  /** It proved the address itself, so its own session is newer than the proof. */
+  proved?: boolean;
 };
 const begun = new WeakMap<Request, RequestNotes>();
 
@@ -58,14 +68,17 @@ const begun = new WeakMap<Request, RequestNotes>();
  * connects it (linkSocial), a sign-in matches a user by address, or a sign-in
  * creates one. The last two rest on the address alone, so the provider must have
  * verified it. The OAuth state carries `link` only for linkSocial, and clients
- * cannot set it.
+ * cannot set it. Whoever comes back from the provider must bring the session that
+ * started it: the state alone shows neither whose provider account this is nor
+ * who chose to connect it.
  */
-export const validateProviderUser: NonNullable<UserOptions["validateUserInfo"]> = async ({ user, source }) => {
+export const validateProviderUser: NonNullable<UserOptions["validateUserInfo"]> = async ({ user, source }, ctx) => {
   if (source.method !== "oauth") return;
   let allowed = source.action === "sign-in" || user.emailVerified === true;
-  if (!allowed && source.action === "link-account") {
-    const link = (await getOAuthState())?.link;
-    allowed = link !== undefined && link.userId === user.id;
+  const started = source.action === "link-account" ? await getOAuthState() : null;
+  if (started?.link) {
+    allowed = started.link.userId === user.id && ctx != null && await isStartingSession(ctx, started);
+    if (!allowed) return { error: LINK_NOT_YOURS.code, errorDescription: LINK_NOT_YOURS.message };
   }
   if (!allowed) return { error: NOT_LINKED.code, errorDescription: NOT_LINKED.message };
   // Only somebody who would get in learns that the account waits. Nothing of it
@@ -78,7 +91,11 @@ export const validateProviderUser: NonNullable<UserOptions["validateUserInfo"]> 
 /** What Better Auth's own answer leaves out or says differently. */
 export const finishRequest = createAuthMiddleware(async (ctx) => {
   const { returned, responseHeaders } = ctx.context;
-  if (ctx.path === "/sign-up/email") return noticeSecondSignUp(ctx, returned);
+  if (ctx.path === "/sign-up/email") {
+    await rememberSignUp(ctx, returned);
+    return noticeSecondSignUp(ctx, returned);
+  }
+  if (ctx.path === "/verify-email") await signInWhereSignedUp(ctx);
   if (!isAPIError(returned)) return;
   const spent = ctx.request && begun.get(ctx.request)?.spent;
   if (spent && returned.body?.code === ACCOUNT_NOT_READY.code) await giveBack(ctx, spent);
@@ -108,7 +125,7 @@ export const finishRequest = createAuthMiddleware(async (ctx) => {
     return Response.json(NOT_LINKED, { status: 403 });
   }
   const landing = ctx.path === "/callback/:id" ? location : null;
-  if (landing && [NOT_LINKED, ACCOUNT_NOT_READY].some((refusal) => landing.includes(`error=${refusal.code}&error_description=`))) {
+  if (landing && [NOT_LINKED, ACCOUNT_NOT_READY, LINK_NOT_YOURS, SIGN_IN_AGAIN].some((refusal) => landing.includes(`error=${refusal.code}&error_description=`))) {
     throw ctx.redirect(landing.replace(/&error_description=[^&#]*/, ""));
   }
 });
@@ -130,12 +147,16 @@ async function giveBack({ context: { internalAdapter } }: GenericEndpointContext
   if (!await internalAdapter.findVerificationValue(spent.identifier)) await internalAdapter.createVerificationValue(spent);
 }
 
-/** Notes when a request began and, while its token still exists, whose password a reset link sets. */
+/**
+ * Notes when a request began and what its own proof takes away: whose password a
+ * reset link sets, and the session a confirmation link was opened with.
+ */
 export const noteRequestStart = createAuthMiddleware(async (ctx) => {
   // Reading a session is by far the most frequent request and never creates one.
   if (!ctx.request || begun.has(ctx.request) || ctx.path === "/get-session") return;
   const start: RequestNotes = { at: await getDatabaseTime() };
   begun.set(ctx.request, start);
+  if (ctx.path === "/verify-email") start.openedWith = (await getSessionFromCtx(ctx, { disableRefresh: true }))?.session;
   if (ctx.path !== RESET_BY_LINK) return;
   const token = ctx.body?.token || ctx.query?.token;
   if (token) start.resetUserId = (await ctx.context.internalAdapter.findVerificationValue(`reset-password:${token}`))?.value;
@@ -149,7 +170,7 @@ export const noteRequestStart = createAuthMiddleware(async (ctx) => {
  */
 async function refuseIfProvedMeanwhile(userId: string, ctx: HookContext, undo: (ctx: GenericEndpointContext) => Promise<void>) {
   const start = ctx?.request && begun.get(ctx.request);
-  if (!ctx || !start || PROVES_MAILBOX.has(ctx.path)) return;
+  if (!ctx || !start || start.proved || PROVES_MAILBOX.has(ctx.path)) return;
   const proof = await getRecentAddressProof(userId);
   if (!proof || proof.at < start.at) return;
   await undo(ctx);
@@ -180,7 +201,7 @@ async function proveBeforeReset(ctx: HookContext, password: unknown) {
  * the mailbox's holder, and Musubi must not keep a grant it no longer shows.
  * The withdrawal starts after the proof has committed and is not waited for.
  */
-async function proveAndWithdraw(userId: string, options?: { clearPassword: boolean }) {
+async function proveAndWithdraw(userId: string, options?: { clearPassword: boolean; keepAccountId?: string }) {
   const result = await proveUserAddress(userId, EMAIL_LINK_SECONDS, options);
   if (result.removedAccounts.length) accountDeletionObserver()?.removed(result.removedAccounts);
   return result;
@@ -256,14 +277,75 @@ export async function addressProved(user: { id: string }, request?: Request) {
   if (notes) notes.passwordEnded = passwordEnded;
 }
 
+/** Notes whose address a followed link has confirmed. */
+export async function addressConfirmed(user: { id: string }, request?: Request) {
+  const notes = request && begun.get(request);
+  if (notes) notes.confirmedUserId = user.id;
+}
+
+const signedUpCookie = (ctx: GenericEndpointContext) => ctx.context.createAuthCookie("signed_up", { maxAge: EMAIL_LINK_SECONDS });
+
+/** Marks the browser that signed up without a session while the account waits for its link. */
+async function rememberSignUp(ctx: GenericEndpointContext, returned: unknown) {
+  if (isAPIError(returned)) return;
+  const { token, user } = returned as { token: string | null; user: { id: string } };
+  if (token) return;
+  // An address that already has an account is answered with a made-up id, which
+  // no link confirms, so the cookie tells the two apart no more than the answer.
+  const { name, attributes } = signedUpCookie(ctx);
+  await ctx.setSignedCookie(name, user.id, ctx.context.secret, attributes);
+}
+
 /**
- * Two changes of a user that no other option reports before they are stored: a
- * sign-in by emailed code proves the address, also of a user without any
- * account to remove (guardAccountRemoval), and a link requested before the
+ * The link signs in only the browser that signed up, or that was signed in to
+ * the account until the proof ended its sessions. Whoever else opens it may have
+ * been sent it by the account's maker, and would go on in an account that is not
+ * theirs. A session that still works is never replaced.
+ */
+async function signInWhereSignedUp(ctx: GenericEndpointContext) {
+  const { confirmedUserId: userId, openedWith } = (ctx.request && begun.get(ctx.request)) ?? {};
+  if (!userId) return;
+  const { name, attributes } = signedUpCookie(ctx);
+  const signedUpHere = await ctx.getSignedCookie(name, ctx.context.secret) === userId;
+  if (signedUpHere) ctx.setCookie(name, "", { ...attributes, maxAge: 0 });
+  if (!signedUpHere && openedWith?.userId !== userId) return;
+  if (openedWith && await ctx.context.internalAdapter.findSession(openedWith.token)) return;
+  const user = await ctx.context.internalAdapter.findUserById(userId);
+  if (!user) return;
+  await setSessionCookie(ctx, { session: await ctx.context.internalAdapter.createSession(userId), user });
+}
+
+/** Notes the provider account of a sign-in: Better Auth stores its new tokens before anything else. */
+export function noteProviderAccount({ id, userId }: { id: string; userId: string }, ctx: HookContext) {
+  const notes = ctx?.request && begun.get(ctx.request);
+  if (notes && SIGNS_IN_BY_PROVIDER.has(ctx.path)) notes.signInAccount = { id, userId };
+}
+
+/**
+ * The provider has verified that the person who signs in holds the address of an
+ * unconfirmed account. Only the provider account they used is known to be
+ * theirs, whoever connected it: it stays, with its grant, and everything else
+ * ends. The password too, because nothing shows who chose it.
+ */
+async function proveByProvider(ctx: GenericEndpointContext) {
+  const notes = ctx.request && begun.get(ctx.request);
+  const used = notes?.signInAccount;
+  const proved = used && (await proveAndWithdraw(used.userId, { clearPassword: true, keepAccountId: used.id })).proved;
+  // Another proof came first and may have taken this provider account away.
+  if (!proved) throw new APIError("UNAUTHORIZED", SIGN_IN_AGAIN);
+  notes.proved = true;
+}
+
+/**
+ * Three changes of a user that no other option reports before they are stored: a
+ * sign-in through a provider can prove the address, a sign-in by emailed code
+ * proves it, also of a user without any account to remove (guardAccountRemoval),
+ * and a link requested before the
  * proof must not move the account to an address chosen by its previous user.
  */
 export const guardUserUpdate: UpdateUserHook = async (changes, ctx) => {
   if (!ctx) return;
+  if (SIGNS_IN_BY_PROVIDER.has(ctx.path) && changes.emailVerified === true) await proveByProvider(ctx);
   if (ctx.path === SIGN_IN_BY_CODE && changes.emailVerified === true) {
     const found = await ctx.context.internalAdapter.findUserByEmail(ctx.body.email);
     if (found) await addressProved(found.user);

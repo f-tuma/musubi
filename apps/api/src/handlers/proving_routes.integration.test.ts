@@ -8,12 +8,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { checks, setUp } from "./social_account.fixture";
+import { CALLBACK, checks, setUp, type Provider } from "./social_account.fixture";
 import { watchWithdrawals } from "./provider_withdrawal.fixture";
 
 const PROVES = ["/verify-email", "/email-otp/verify-email", "/sign-in/email-otp", "/reset-password", "/email-otp/reset-password"] as const;
 
-/** The provider vouches for the address of an account it is already linked to. */
+/** The provider vouches for the address of an account it is already linked to; that account stays. */
 const CONFIRMED_BY_PROVIDER = ["/sign-in/social", "/callback/:id"];
 
 /** Would confirm an address, but the option that opens it is not set. */
@@ -101,16 +101,48 @@ async function main() {
       }
     }
 
-    await check("a sign-in with an attached provider account confirms the same address and removes nothing", async () => {
-      const person = await makeUser(false);
-      const subject = randomUUID();
-      await link(person.id, "google", subject);
-      seen.begin(subject);
-      await ok(post("/sign-in/social", { provider: "google", idToken: { token: idToken("google", { email: person.email, email_verified: true }, subject) } }));
-      assert.equal(await isVerified(person.id), true);
-      assert.deepEqual(await linked(person.id), ["google"]);
-      assert.deepEqual(seen.records, []);
-    });
+    // Nothing shows who connected the account or chose the password. The provider
+    // vouches for the person who signs in now, so only their account stays.
+    const byToken = (provider: Provider, token: string) => ok(post("/sign-in/social", { provider, idToken: { token } }));
+    const byRedirect = async (provider: Provider, token: string) => assert.equal(await server.roundTrip("/sign-in/social", provider, token), CALLBACK);
+    for (const [way, signIn] of Object.entries({ "/sign-in/social": byToken, "/callback/:id": byRedirect })) {
+      for (const provider of ["google", "microsoft", "apple"] as const) {
+        await check(`${way}: ${provider} proves the address, and only the account signed in with and its new session stay`, async () => {
+          const person = await makeUser(false);
+          const [subject, other] = [randomUUID(), randomUUID()];
+          await link(person.id, "credential", person.id, { password: "not-a-hash" });
+          await link(person.id, provider, subject, { refreshToken: "1//before" });
+          await link(person.id, "google", other, { refreshToken: `1//${other}` });
+          const earlier = await server.newSession(person.id);
+          const [calendar] = await db.insert(t.calendars).values({ name: "Shared", color: "#000000", creatorID: person.id }).returning();
+          await db.insert(t.calendarInvites).values({ calendarID: calendar.id, createdBy: person.id, expiresAt: new Date(Date.now() + 60_000) });
+          const kept = (await server.accountsOf(person.id)).find((row) => row.accountId === subject)!;
+          seen.begin(other);
+          await signIn(provider, idToken(provider, { email: person.email, email_verified: true }, subject));
+          assert.equal(await isVerified(person.id), true);
+          const rows = await server.accountsOf(person.id);
+          assert.deepEqual(rows.filter((row) => row.providerId !== "credential").map(({ id, accountId }) => [id, accountId]), [[kept.id, subject]]);
+          assert.equal(rows.find((row) => row.providerId === "credential")?.password, null);
+          const sessions = await db.select().from(t.session).where(eq(t.session.userId, person.id));
+          assert.deepEqual([sessions.length, sessions.some((row) => row.token === earlier)], [1, false]);
+          assert.equal(await db.$count(t.calendarInvites, eq(t.calendarInvites.createdBy, person.id)), 0);
+          assert.equal((await seen.next("provider_access.withdrawal")).outcome, "withdrawn");
+          assert.deepEqual(seen.revoked.map(({ token }) => token), [`1//${other}`], "the grant signed in with is kept");
+        });
+      }
+      await check(`${way}: an address proved before keeps the password, sessions and other accounts`, async () => {
+        const person = await makeUser(true);
+        const subject = randomUUID();
+        await link(person.id, "credential", person.id, { password: "not-a-hash" });
+        await link(person.id, "google", subject);
+        await link(person.id, "microsoft", randomUUID());
+        await server.newSession(person.id);
+        await signIn("google", idToken("google", { email: person.email, email_verified: true }, subject));
+        assert.deepEqual((await linked(person.id)).sort(), ["credential", "google", "microsoft"]);
+        assert.equal((await server.accountsOf(person.id)).find((row) => row.providerId === "credential")?.password, "not-a-hash");
+        assert.equal(await server.sessions(person.id), 2);
+      });
+    }
 
     await check(`${SWITCHED_OFF} is switched off`, async () => {
       const person = await makeUser(false);

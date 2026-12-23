@@ -84,8 +84,7 @@ async function main() {
         const refused = await overtake(account.id, await confirmation(account.email), () => begin(account));
         assert.deepEqual(await answer(refused), refusal);
         assert.deepEqual(await linked(account.id), ["credential"]);
-        // The one session is the owner's, from the confirmation itself.
-        assert.equal(await sessions(account.id), 1);
+        assert.equal(await sessions(account.id), 0);
       });
     }
     await check("a password sign-in overtaken by a reset leaves no session", async () => {
@@ -103,7 +102,7 @@ async function main() {
         const late = await behind("LOCK TABLE verification IN SHARE MODE", [], prove, () => begin(account));
         assert.deepEqual(await answer(late), refusal);
         assert.deepEqual(await linked(account.id), ["credential"]);
-        assert.equal(await sessions(account.id), 1);
+        assert.equal(await sessions(account.id), 0);
       });
     }
     await check("a link through the provider's page begun before the proof attaches nothing", async () => {
@@ -124,7 +123,7 @@ async function main() {
         assert.equal(landed.pathname, "/failed");
         assert.deepEqual(landed.searchParams.getAll("error"), ["oauth", "SIGN_IN_AGAIN"]);
         assert.deepEqual(await linked(account.id), ["credential"]);
-        assert.equal(await sessions(account.id), 1);
+        assert.equal(await sessions(account.id), 0);
       });
     }
     await check("a Google account linked across a confirmation is deleted again and its grant given back", async () => {

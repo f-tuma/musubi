@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { createRequire } from "node:module";
+import { makeSignature } from "better-auth/crypto";
 import { eq, inArray } from "drizzle-orm";
 
 // The real auth factory, its routes and PostgreSQL. Only what lies outside the
@@ -120,10 +121,14 @@ export async function setUp() {
     return response;
   }
   const post = (path: string, body: unknown, bearer?: string) => send(`/api/auth${path}`, { body, bearer });
+  /** The cookie of a browser that is signed in with this session. */
+  async function sessionCookie(token: string): Promise<[string, string]> {
+    return [ctx.authCookies.sessionToken.name, encodeURIComponent(`${token}.${await makeSignature(token, ctx.secret)}`)];
+  }
   /** Starts a browser round trip; the state waits in the provider's address and in the browser's cookies. */
   async function start(path: string, provider: Provider, extra: Claims = {}, bearer?: string) {
-    const cookies: Cookies = new Map();
-    const response = await send(`/api/auth${path}`, { body: { provider, callbackURL: CALLBACK, errorCallbackURL: `${ORIGIN}/failed`, ...extra }, bearer, cookies });
+    const cookies: Cookies = new Map(bearer ? [await sessionCookie(bearer)] : []);
+    const response = await send(`/api/auth${path}`, { body: { provider, callbackURL: CALLBACK, errorCallbackURL: `${ORIGIN}/failed`, ...extra }, cookies });
     assert.equal(response.status, 200, await response.clone().text());
     const { url } = await response.json() as { url: string };
     return { state: new URL(url).searchParams.get("state")!, cookies };
@@ -170,7 +175,7 @@ export async function setUp() {
   const accountsOf = (id: string) => db.select().from(account).where(eq(account.userId, id));
   return {
     newAddress, makeUser, findUser, idToken, send, post, start, comeBack, roundTrip, linked, sessions, assertUntouched,
-    cleanUp, newSession, accountsOf, mails, mailTo, linkIn, db, tables,
+    cleanUp, newSession, sessionCookie, accountsOf, mails, mailTo, linkIn, db, tables, secret: ctx.secret,
   };
 }
 
