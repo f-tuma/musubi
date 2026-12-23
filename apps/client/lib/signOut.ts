@@ -9,17 +9,15 @@ import { resetOnboardingRoute } from "@/lib/onboardingState";
 import { clearAgendaWidget } from "@/services/agendaWidget";
 import { resetSettingsSync } from "@/services/settingsSync";
 import { showToast } from "@/components/ui/Toast";
-import { confirm } from "@/lib/confirm";
-import { changeCount, endChanges, unsavedCount } from "@/services/changes";
+import { chooseOption } from "@/lib/confirm";
+import { changeCount, endChanges, sendChanges, setChangeOwner, unsavedChanges } from "@/services/changes";
 import { resetFederatedAccounts } from "@/services/federation";
 
-// THE sign-out sequence — Settings (user action), account delete and session
-// expiry recovery all route through here so no path forgets a cleanup step:
-// stores → launcher widget → SQLite mirror → scheduled notifications → native
-// Google session → Better Auth session → welcome screen.
+// THE local cleanup — sign-out, session expiry, a server switch and another
+// account all route through here so no path forgets a step: stores → launcher
+// widget → SQLite mirror → scheduled notifications. Unsaved changes are not
+// part of it: who leaves decides about them, and an expired session keeps them.
 export async function resetLocalAccountState(options: { requireNotificationCancellation?: boolean } = {}) {
-  const unsaved = endChanges();
-  if (unsaved) showToast({ message: `${changeCount(unsaved)} may not have been saved.` });
   resetSettingsSync();
   await resetFederatedAccounts();
   useCalendarsStore.getState().loadCalendars([]);
@@ -31,9 +29,9 @@ export async function resetLocalAccountState(options: { requireNotificationCance
   await clearAllEventNotifications({ requireCancellation: options.requireNotificationCancellation });
 }
 
-export async function signOutAndReset(authClient: {
-  signOut: () => Promise<unknown>;
-}) {
+type AuthClient = { signOut: () => Promise<unknown> };
+
+async function signOutAndReset(authClient: AuthClient) {
   await resetLocalAccountState();
   // Clear the natively-cached Google account so the next sign-in shows the
   // account picker again instead of silently reusing the last account.
@@ -46,19 +44,51 @@ export async function signOutAndReset(authClient: {
   router.replace("/(auth)/welcome");
 }
 
-/** Sign-out that the person asked for: unsaved changes end only when they agree. */
-export function requestSignOut(authClient: Parameters<typeof signOutAndReset>[0]) {
-  const unsaved = unsavedCount();
-  if (!unsaved) return signOutAndReset(authClient);
-  const [are, them] = unsaved === 1 ? ["is", "it"] : ["are", "them"];
-  confirm({
-    title: "Sign out?",
-    message: `${changeCount(unsaved)} ${are} not saved yet. Signing out discards ${them}.`,
-    confirmLabel: "Sign out",
-  }, () => {
-    endChanges(); // Agreed to, so it is not told again.
-    void signOutAndReset(authClient);
-  });
+/** Nobody decided to leave, so what is not saved stays for the same person. */
+export async function recoverExpiredSession(authClient: AuthClient) {
+  setChangeOwner(null);
+  const { count } = unsavedChanges();
+  if (count) showToast({ message: `Sign in again to save ${changeCount(count)}.` });
+  await signOutAndReset(authClient);
+}
+
+const LISTED_TITLES = 5;
+
+function unsavedText({ count, titles }: ReturnType<typeof unsavedChanges>) {
+  const more = titles.length - LISTED_TITLES;
+  const listed = titles.slice(0, LISTED_TITLES).map((title) => `“${title}”`).join(", ");
+  return `${changeCount(count)} ${count === 1 ? "is" : "are"} not saved yet: ${listed}${more > 0 ? ` and ${more} more` : ""}.`;
+}
+
+let asking = false;
+
+/** Resolves with whether to leave. Unsaved changes end only when the person says so. */
+export async function confirmLeaving(title: string, leave: string): Promise<boolean> {
+  if (asking) return false;
+  asking = true;
+  try {
+    for (let unsaved = unsavedChanges(); unsaved.count; unsaved = unsavedChanges()) {
+      const choice = await new Promise<"leave" | "send" | "stay">((resolve) => chooseOption(title, unsavedText(unsaved), [
+        ...(unsaved.sendable ? [{ label: "Send now", onPress: () => resolve("send") }] : []),
+        { destructive: true, label: leave, onPress: () => resolve("leave") },
+      ], false, () => resolve("stay")));
+      if (choice === "stay") return false;
+      if (choice === "leave") {
+        endChanges();
+        return true;
+      }
+      showToast({ message: "Sending…" });
+      if (!await sendChanges()) return false;
+    }
+    return true;
+  } finally {
+    asking = false;
+  }
+}
+
+/** Sign-out that the person asked for. */
+export async function requestSignOut(authClient: AuthClient) {
+  if (await confirmLeaving("Sign out?", "Sign out and discard")) await signOutAndReset(authClient);
 }
 
 // ── Session expiry hand-off ───────────────────────────────────────────────────

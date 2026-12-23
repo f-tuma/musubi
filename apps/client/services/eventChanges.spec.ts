@@ -15,7 +15,7 @@ vi.mock("@/services/eventsCache", () => ({ cacheDeleteEvents: vi.fn(async () => 
 const { useApi } = await import("./api");
 const { cacheDeleteEvents, cacheUpsertEvents } = await import("./eventsCache");
 const { cancelEventNotification } = await import("./notifications");
-const { endChanges, resumeChanges, setChangeOwner, unsavedCount } = await import("./changes");
+const { endChanges, resumeChanges, setChangeOwner, unsavedChanges } = await import("./changes");
 const { addEvent, eventChanges, linkEvent, removeEvent, shownEvents, updateEvent } = await import("./eventChanges");
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
 const { confirmedEvents } = await import("@/store/unconfirmedEvents");
@@ -42,7 +42,7 @@ const refresh = async () => store().loadEvents(serverRows(), { reconciled: true 
 const idle = () => vi.waitFor(() => expect(eventChanges.store.getState().state.ops.filter((op) => ["queued", "sending"].includes(op.state))).toEqual([]));
 
 beforeEach(() => {
-  endChanges(); setChangeOwner(undefined); setChangeOwner("me");
+  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
   server.reset(); store().resetEvents(); vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   h.fetch.mockImplementation(server.fetch); h.refresh.mockImplementation(refresh);
@@ -192,24 +192,26 @@ it("names the account with every write, and takes a changed session for no answe
 it("never sends the changes of one account for another", async () => {
   server.next = [lostBefore, lostBefore];
   await outcome(edit({ title: "Mine" }));
-  setChangeOwner("other");
+  setChangeOwner({ id: "other@home", userId: "other" });
   resumeChanges();
   await edit({ location: "Prague" });
   expect(server.seen.slice(2)).toEqual([expect.objectContaining({ body: expect.objectContaining({ patch: { location: "Prague" } }), user: "other" })]);
   expect(shown()).toEqual(["Saved"]);
 });
 
-it("tells how many changes end with the session, and takes no late answer", async () => {
+it("sends nothing after the changes end, and takes no late answer", async () => {
   const gate = held();
   server.next = [gate.fault];
   const edited = outcome(edit({ title: "Mine" }));
   await vi.waitFor(() => expect(server.seen).toHaveLength(1));
-  expect([unsavedCount(), unsavedCount(), endChanges(), unsavedCount()]).toEqual([1, 1, 1, 0]);
+  expect(unsavedChanges()).toEqual({ count: 1, sendable: true, titles: ["Mine"] });
+  endChanges();
+  expect(unsavedChanges().count).toBe(0);
   expect(await edited).toContain("The session ended");
   store().resetEvents();
   gate.release();
   await new Promise((resolve) => setTimeout(resolve));
-  expect([store().events, vi.mocked(cacheUpsertEvents).mock.calls, endChanges()]).toEqual([[], [], 0]);
+  expect([store().events, vi.mocked(cacheUpsertEvents).mock.calls]).toEqual([[], []]);
 });
 
 it("keeps the draft when the event was saved but not delivered, and says so", async () => {

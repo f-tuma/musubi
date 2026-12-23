@@ -3,6 +3,7 @@ import { useAccountCacheReady } from "./useAccountCacheReady";
 
 const h = vi.hoisted(() => ({
   slots: [] as any[], cursor: 0, effects: [] as (() => void)[],
+  owners: [] as unknown[],
   requests: [] as { owner: string | null; resolve: () => void; reject: (error: Error) => void }[],
 }));
 vi.mock("react", async original => ({
@@ -27,6 +28,7 @@ vi.mock("react", async original => ({
   },
 }));
 vi.mock("expo-secure-store", () => ({}));
+vi.mock("@/services/changes", () => ({ setChangeOwner: (owner: unknown) => { h.owners.push(owner); } }));
 vi.mock("@/lib/signOut", () => ({ resetLocalAccountState: vi.fn() }));
 vi.mock("@/lib/accountCache", async original => ({
   ...await original<typeof import("@/lib/accountCache")>(),
@@ -44,7 +46,7 @@ function render(props: Account = account) {
 }
 function unmount() { h.slots.forEach(slot => slot?.cleanup?.()); }
 async function settle() { for (let i = 0; i < 6; i++) await Promise.resolve(); }
-beforeEach(() => { h.slots = []; h.cursor = 0; h.effects = []; h.requests = []; });
+beforeEach(() => { h.slots = []; h.cursor = 0; h.effects = []; h.requests = []; h.owners = []; });
 
 it("waits for SQL migration and a resolved session before preparing any owner", async () => {
   expect(render({ ...account, migrated: false })).toBe(false);
@@ -100,4 +102,15 @@ it("keeps the current scope closed after cleanup failure and ignores unmounted c
   h.requests[1].resolve(); await settle();
   expect(h.slots[1]).toBeNull();
   log.mockRestore();
+});
+
+it("says whose the unsaved changes are before the signed-in UI opens, and not while that is unknown", async () => {
+  const id = (userId: string) => JSON.stringify(["https://home.example.test", userId]);
+  render({ ...account, isPending: true });
+  expect(h.owners).toEqual([]);
+  expect(render()).toBe(false);
+  render({ ...account, userId: undefined });
+  expect(render({ ...account, userId: "account-b" })).toBe(false);
+  expect(h.owners).toEqual([{ id: id("account-a"), userId: "account-a" }, null, { id: id("account-b"), userId: "account-b" }]);
+  unmount();
 });

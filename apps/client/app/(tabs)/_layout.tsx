@@ -15,10 +15,9 @@ import { getEventLifecycle, useEventsStore } from '@/store/useEventsStore';
 import { useCalendarsStore } from '@/store/useCalendarsStore';
 import { cacheGetAllEvents, cacheGetCalendars, getLastSync } from '@/services/eventsCache';
 import { select } from '@/lib/haptics';
-import { onSessionExpired, signOutAndReset } from '@/lib/signOut';
+import { onSessionExpired, recoverExpiredSession } from '@/lib/signOut';
 import { GlobalEventModals } from '@/components/calendar/GlobalEventModals';
 import { UnsavedChanges } from '@/components/UnsavedChanges';
-import { setChangeOwner } from '@/services/changes';
 import { startAgendaWidgetSync } from '@/services/agendaWidget';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi } from '@/services/api';
@@ -34,15 +33,13 @@ export default function TabLayout() {
   const api = useApi();
   const apiRef = useRef(api);
   useEffect(() => { apiRef.current = api; }, [api]);
-  useEffect(() => { setChangeOwner(actorId); }, [actorId]);
   const insets = useSafeAreaInsets();
   const tabBarLabels = useSettingsStore(s => s.tabBarLabels);
   const bottomInset = tabBarBottomInset(insets.bottom, tabBarLabels);
 
-  // Expired session → any API call 401s → run the full sign-out flow once and
-  // land on welcome, instead of every screen failing silently.
+  // Expired session → any API call 401s → clean up once and land on welcome, instead of every screen failing silently.
   useEffect(() => onSessionExpired(() => {
-    signOutAndReset(authClient).catch(e => console.warn("Session expiry recovery failed:", e));
+    recoverExpiredSession(authClient).catch(e => console.warn("Session expiry recovery failed:", e));
   }), [authClient]);
   const refresh = useRefreshData();
   const refreshRef = useRef(refresh);

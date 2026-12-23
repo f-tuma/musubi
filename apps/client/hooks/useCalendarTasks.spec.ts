@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { CalendarSchema, TaskSchema, type Task } from "@musubi/types";
 import { useTaskRefreshStore } from "@/store/useTaskRefreshStore";
 import { useCalendarTasks } from "./useCalendarTasks";
-import { endChanges } from "@/services/changes";
+import { endChanges, setChangeOwner } from "@/services/changes";
 import { resetTaskCollection } from "@/services/taskCollection";
 
 const h = vi.hoisted(() => ({
@@ -70,7 +70,7 @@ async function openTask() {
 beforeEach(() => {
   for (const effect of h.effects) effect.cleanup?.();
   h.effects = []; h.effectIndex = 0; h.slots = []; h.index = 0; h.actor = "owner"; h.url = "https://home.test";
-  endChanges(); resetTaskCollection();
+  endChanges(); setChangeOwner({ id: "me@home", userId: "me" }); resetTaskCollection();
   vi.clearAllMocks(); h.api.getTasks.mockResolvedValue([task]);
 });
 

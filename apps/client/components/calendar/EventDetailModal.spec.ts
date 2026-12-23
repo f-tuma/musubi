@@ -99,7 +99,7 @@ vi.mock("@/store/useEventsStore", async (original) => {
 
 const { default: EventDetailModal } = await import("./EventDetailModal");
 const { useEventsStore } = await import("@/store/useEventsStore");
-const { endChanges } = await import("@/services/changes");
+const { endChanges, setChangeOwner } = await import("@/services/changes");
 const { eventChanges, shownEvents } = await import("@/services/eventChanges");
 const { useApi } = await import("@/services/api");
 const { applySeriesEdit } = await import("@/lib/seriesEdit");
@@ -138,7 +138,7 @@ function deleteButton(node: ReactNode): (() => void) | undefined {
   return deleteButton(node.props.children);
 }
 beforeEach(() => {
-  endChanges();
+  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
   vi.clearAllMocks();
   mocks.provider = undefined;
   mocks.choose.mockReset();

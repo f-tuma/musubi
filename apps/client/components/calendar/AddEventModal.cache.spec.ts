@@ -213,7 +213,7 @@ vi.mock("@/store/useEventDetailStore", async (original) => {
 });
 const { GlobalEventModals } = await import("./GlobalEventModals");
 const { useEventsStore } = await import("@/store/useEventsStore");
-const { endChanges } = await import("@/services/changes");
+const { endChanges, setChangeOwner } = await import("@/services/changes");
 const { useEditComposerStore } = await import("@/store/useEventDetailStore");
 const master = EventSchema.parse({
   revision: 1,
@@ -301,7 +301,7 @@ let patchResult: () => Promise<unknown>;
 let initialBoot = true;
 
 beforeEach(async () => {
-  endChanges();
+  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
   if (initialBoot) {
     await migrate(db, {
       ...migrations,

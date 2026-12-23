@@ -239,7 +239,7 @@ vi.mock("@/store/useEventDetailStore", async (original) => {
 const { GlobalEventModals } = await import("./GlobalEventModals");
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
 const { useEventsStore } = await import("@/store/useEventsStore");
-const { endChanges } = await import("@/services/changes");
+const { endChanges, setChangeOwner } = await import("@/services/changes");
 const { useEditComposerStore, useEventDetailStore, presentEventDetail } = await import("@/store/useEventDetailStore");
 const master = EventSchema.parse({
   revision: 1,
@@ -320,7 +320,7 @@ function saveButton(node: ReactNode): Props | undefined {
   return saveButton(node.props.children);
 }
 beforeEach(() => {
-  endChanges();
+  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
   state.platform = "android";
   state.persistent = false; state.refs = []; state.dependencies = [];
 

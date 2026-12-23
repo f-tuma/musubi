@@ -70,10 +70,18 @@ const QUIET_ATTEMPTS = 2;
 const isPending = (op: Op) => isActive(op) && op.state !== "accepted";
 const revisionOf = (item: Item) => item.revision ?? 0;
 
-/** The account whose changes are sent, for servers that check it. */
-let owner: string | undefined;
+type Account = Readonly<{ id: string; userId: string }>;
 
-const queues = new Set<{ end: () => number; resume: () => void; unsaved: () => number }>();
+/** Whose the changes are. They outlive an expired session, but never go to somebody else. */
+let account: Account | undefined;
+/** Nothing is sent while nobody is signed in. */
+let signedIn = false;
+/** Counts the ends of sign-ins: an answer from before one is not taken in. */
+let signIns = 0;
+
+type Unsaved = Readonly<{ sendable: boolean; title: string }>;
+
+const queues = new Set<{ end: () => void; resume: () => void; sent: () => Promise<void>; unsaved: () => Unsaved[] }>();
 
 /**
  * The person's unconfirmed changes to one kind of item, kept in memory only.
@@ -291,17 +299,22 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   }
 
   async function send(asked: Session, request: Request): Promise<Answer> {
+    if (!signedIn) return { type: "lost" };
+    const during = signIns;
     const op = asked.queue.getState().ops.find(({ key }) => key === request.key)!;
     const context = asked.context!;
     const item = kind.saved(request.entity) ?? asked.items.get(request.entity)!;
     asked.items.set(item.id, item);
-    const attempt = asked.attempts.get(op.key) ?? kind.attempt(item, op, { key: op.key, userId: owner }, context);
+    const attempt = asked.attempts.get(op.key) ?? kind.attempt(item, op, { key: op.key, userId: account?.userId }, context);
     asked.attempts.set(op.key, attempt);
     try {
       const answer = await attempt.save();
+      if (during !== signIns) return { type: "lost" };
       if (asked === session) recordWrite(request.entity, request.baseRev, answer.rev);
       return answer;
     } catch (error) {
+      // The stores were emptied since. The same person asks again with the same key.
+      if (during !== signIns) return { type: "lost" };
       const answer = await failure(asked, error, op, attempt);
       const duplicate = error instanceof EventMutationError && error.code === kind.duplicate;
       if (answer.type !== "refused" || !(op.attempts > 1 || duplicate)) return answer;
@@ -362,19 +375,34 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     return [...rows, ...created].flatMap(change);
   }
 
-  const unsaved = () => session.queue.getState().ops.filter((op) => op.state !== "accepted").length;
+  /** Every change that the server does not have, whatever became of it. */
+  function unsaved(): Unsaved[] {
+    const ops = session.queue.getState().ops.filter((op) => op.state !== "accepted");
+    return ops.map((op) => {
+      const item = kind.saved(op.entity) ?? session.items.get(op.entity)!;
+      const patches = ops.filter((other) => other.entity === op.entity).map((other) => other.patch);
+      return { sendable: isPending(op), title: kind.withFields(item, Object.assign({}, ...patches)).title };
+    });
+  }
 
-  /** The account ends here. Returns how many changes were not saved. */
-  function end(): number {
+  /** Resolves when nothing is on its way any more: answered, or waiting again. */
+  const sent = () => new Promise<void>((resolve) => {
+    until(() => {
+      const done = session.queue.getState().ops.filter(isPending).every(isWaiting);
+      if (done) resolve();
+      return done;
+    });
+  });
+
+  /** Nothing of this is sent or shown any more. */
+  function end() {
     const ended = session;
-    const count = unsaved();
     session = open();
     ended.queue.stop();
     store.setState({ state: session.queue.getState() });
-    return count;
   }
 
-  queues.add({ end, resume, unsaved });
+  queues.add({ end, resume, sent, unsaved });
   return {
     apply, create, edit, latestRevision, recordWrite, remove, resume, settled, store,
     name: kind.name,
@@ -397,18 +425,37 @@ export function resumeChanges() {
   for (const queue of queues) queue.resume();
 }
 
-/** How many changes the server does not have, whatever became of them. */
-export function unsavedCount(): number {
-  return [...queues].reduce((count, queue) => count + queue.unsaved(), 0);
+/** What would be lost if the changes ended now. */
+export function unsavedChanges() {
+  const unsaved = [...queues].flatMap((queue) => queue.unsaved());
+  return {
+    count: unsaved.length,
+    /** Some only wait to be sent; the others need a decision. */
+    sendable: signedIn && unsaved.some((change) => change.sendable),
+    titles: [...new Set(unsaved.map((change) => change.title))],
+  };
 }
 
-/** The account ends here and nothing more is sent. Returns how many changes were not saved. */
-export function endChanges(): number {
-  return [...queues].reduce((count, queue) => count + queue.end(), 0);
+/** Sends what can be sent and waits for the answers. False when the sign-in ended meanwhile. */
+export async function sendChanges(): Promise<boolean> {
+  const during = signIns;
+  resumeChanges();
+  await Promise.all([...queues].map((queue) => queue.sent()));
+  return during === signIns;
 }
 
-/** The account that the next changes belong to. Another one never sends them. */
-export function setChangeOwner(userId: string | undefined) {
-  if (owner && userId && owner !== userId) endChanges();
-  owner = userId;
+/** The changes end here and nothing more is sent. */
+export function endChanges() {
+  for (const queue of queues) queue.end();
+}
+
+/**
+ * Who is signed in. Without anybody the changes are kept and nothing is sent.
+ * The same account on the same server goes on with them; another one ends them.
+ */
+export function setChangeOwner(next: Account | null) {
+  if (next && account && next.id !== account.id) endChanges();
+  if (next) account = next;
+  else signIns += 1;
+  signedIn = next !== null;
 }

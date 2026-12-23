@@ -1,56 +1,182 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { CalendarSchema, editedEvent, EventSchema, type Event } from "@musubi/types";
+import { changesServer, lostBefore, refuse } from "@/test/changesServer";
 
-const h = vi.hoisted(() => ({
-  confirm: vi.fn<(options: { message?: string }, onConfirm: () => void) => void>(), end: vi.fn(() => 0), replace: vi.fn(), toast: vi.fn(), unsaved: vi.fn(() => 0),
-}));
+type Option = { label: string; onPress: () => void };
+type Dialog = { cancel: () => void; message: string; options: Option[]; title: string };
+const h = vi.hoisted(() => ({ dialogs: [] as Dialog[], fetch: vi.fn(), replace: vi.fn(), toast: vi.fn() }));
 vi.mock("@react-native-google-signin/google-signin", () => ({ GoogleSignin: { signOut: vi.fn(async () => {}) } }));
 vi.mock("expo-router", () => ({ router: { replace: h.replace } }));
+vi.mock("expo-secure-store", () => ({}));
 vi.mock("@/components/ui/Toast", () => ({ showToast: h.toast }));
-vi.mock("@/lib/confirm", () => ({ confirm: h.confirm }));
+vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: "https://home.test", authClient: { $fetch: h.fetch } }) }));
+vi.mock("@/hooks/useRefreshData", () => ({ refreshEventData: vi.fn(async () => {}) }));
+vi.mock("@/lib/confirm", () => ({ chooseOption: (title: string, message: string, options: Option[], _quiet: boolean, cancel: () => void) => { h.dialogs.push({ cancel, message, options, title }); } }));
 vi.mock("@/lib/onboardingState", () => ({ resetOnboardingRoute: vi.fn() }));
 vi.mock("@/services/agendaWidget", () => ({ clearAgendaWidget: vi.fn(async () => {}) }));
-vi.mock("@/services/changes", () => ({
-  changeCount: (count: number) => (count === 1 ? "1 change" : `${count} changes`), endChanges: h.end, unsavedCount: h.unsaved,
+vi.mock("@/services/eventsCache", () => ({ cacheClearAll: vi.fn(async () => {}), cacheDeleteEvents: vi.fn(async () => {}), cacheUpsertEvents: vi.fn(async () => {}) }));
+vi.mock("@/services/federation", () => ({ remoteForCalendar: () => null, resetFederatedAccounts: vi.fn(async () => {}), setHomeRequester: vi.fn() }));
+vi.mock("@/services/notifications", () => ({
+  cancelEventNotification: vi.fn(async () => {}), clearAllEventNotifications: vi.fn(async () => {}), setReminderWriter: vi.fn(), syncScheduledReminders: vi.fn(async () => {}),
 }));
-vi.mock("@/services/eventsCache", () => ({ cacheClearAll: vi.fn(async () => {}) }));
-vi.mock("@/services/federation", () => ({ resetFederatedAccounts: vi.fn(async () => {}) }));
-vi.mock("@/services/notifications", () => ({ clearAllEventNotifications: vi.fn(async () => {}) }));
 vi.mock("@/services/settingsSync", () => ({ resetSettingsSync: vi.fn() }));
-vi.mock("@/store/useCalendarsStore", () => ({ useCalendarsStore: { getState: () => ({ loadCalendars: vi.fn() }) } }));
 vi.mock("@/store/useEventDetailStore", () => ({ resetEventModalSnapshots: vi.fn() }));
-vi.mock("@/store/useEventsStore", () => ({ useEventsStore: { getState: () => ({ resetEvents: vi.fn() }) } }));
 
-const { requestSignOut, signOutAndReset } = await import("./signOut");
+const { useApi } = await import("@/services/api");
+const { endChanges, resumeChanges, setChangeOwner, unsavedChanges } = await import("@/services/changes");
+const { eventChanges, removeEvent, shownEvents, updateEvent } = await import("@/services/eventChanges");
+const { useCalendarsStore } = await import("@/store/useCalendarsStore");
+const { useEventsStore } = await import("@/store/useEventsStore");
+const { confirmLeaving, recoverExpiredSession, requestSignOut } = await import("./signOut");
+
+const calendar = CalendarSchema.parse({ id: "00000000-0000-4000-8000-000000000001", color: "red", creatorID: "me", members: [], name: "Home", role: "owner" });
+const event = (last: number, title: string) => EventSchema.parse({
+  calendars: [calendar.id], color: "#7A8BA3", creatorID: "me", description: null, end: "2026-09-01T10:00:00Z", id: `00000000-0000-4000-8000-0000000001${last}`,
+  isAllDay: false, isCanceled: false, location: null, organizer: "me", originCalendarID: calendar.id, recurrence: null, revision: 1,
+  start: "2026-09-01T09:00:00Z", title, url: null,
+});
+const [lunch, report] = [event(10, "Lunch"), event(11, "Report")];
+const me = { id: "me@home", userId: "me" };
+const server = changesServer("event");
+const api = useApi();
 const signOut = vi.fn(async () => {});
-
-/** The changes that are there until they are ended. */
-function holdChanges(count: number) {
-  let held = count;
-  h.unsaved.mockImplementation(() => held);
-  h.end.mockImplementation(() => { const ended = held; held = 0; return ended; });
+const rename = (seen: Event, title: string) => updateEvent(editedEvent(seen, { ...seen, title }), api, { keep: true }).catch(() => {});
+const turn = () => new Promise((resolve) => setTimeout(resolve));
+const dialog = async (count: number) => { await vi.waitFor(() => expect(h.dialogs).toHaveLength(count)); return h.dialogs[count - 1]; };
+const labels = ({ options }: Dialog) => options.map(({ label }) => label);
+const press = ({ options }: Dialog, label: string) => options.find((option) => option.label === label)!.onPress();
+function load(events: Event[]) {
+  useCalendarsStore.setState({ calendars: [calendar] });
+  useEventsStore.getState().loadEvents(events);
+}
+/** A change that got no answer. */
+async function waitingChange() {
+  server.next = [lostBefore, lostBefore];
+  await rename(lunch, "Dinner");
+  server.seen = [];
 }
 
-beforeEach(() => { vi.clearAllMocks(); holdChanges(0); });
+beforeEach(() => {
+  endChanges(); setChangeOwner(me); server.reset(); h.dialogs = []; vi.clearAllMocks();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  h.fetch.mockImplementation(server.fetch);
+  for (const row of [lunch, report]) server.rows.set(row.id, JSON.parse(JSON.stringify(row)));
+  load([lunch, report]);
+});
 
 it("signs out at once when everything is saved", async () => {
   await requestSignOut({ signOut });
-  expect([h.confirm.mock.calls.length, signOut.mock.calls.length, h.replace.mock.calls]).toEqual([0, 1, [["/(auth)/welcome"]]]);
+  expect([h.dialogs, signOut.mock.calls.length, h.replace.mock.calls]).toEqual([[], 1, [["/(auth)/welcome"]]]);
 });
 
-it("asks before it ends unsaved changes, and ends nothing until then", async () => {
-  holdChanges(2);
-  await requestSignOut({ signOut });
-  expect(h.confirm.mock.calls[0][0].message).toBe("2 changes are not saved yet. Signing out discards them.");
-  expect([h.end.mock.calls.length, signOut.mock.calls.length]).toEqual([0, 0]);
-
-  h.confirm.mock.calls[0][1]();
-  await vi.waitFor(() => expect(h.replace).toHaveBeenCalledWith("/(auth)/welcome"));
-  expect([signOut.mock.calls.length, h.toast.mock.calls]).toEqual([1, []]);
+it("asks with the count and the titles, and changes nothing when the person stays", async () => {
+  server.next = [refuse(422, { message: "Too long." })];
+  await rename(report, "Long report");
+  await waitingChange();
+  const asked = requestSignOut({ signOut });
+  const { cancel, message, title } = await dialog(1);
+  expect([title, message, labels(h.dialogs[0])]).toEqual(["Sign out?", "2 changes are not saved yet: “Long report”, “Dinner”.", ["Send now", "Sign out and discard"]]);
+  cancel();
+  await asked;
+  expect([signOut.mock.calls.length, unsavedChanges().count]).toEqual([0, 2]);
 });
 
-it("says what may be lost when the session ends by itself", async () => {
-  holdChanges(1);
-  await signOutAndReset({ signOut });
-  expect(h.confirm).not.toHaveBeenCalled();
-  expect(h.toast).toHaveBeenCalledWith({ message: "1 change may not have been saved." });
+it("ends the changes when the person leaves, and never sends them", async () => {
+  await waitingChange();
+  const asked = requestSignOut({ signOut });
+  expect((await dialog(1)).message).toBe("1 change is not saved yet: “Dinner”.");
+  press(h.dialogs[0], "Sign out and discard");
+  await asked;
+  expect(signOut).toHaveBeenCalledOnce();
+  setChangeOwner(null); setChangeOwner(me); resumeChanges();
+  await turn();
+  expect([server.seen, unsavedChanges().count]).toEqual([[], 0]);
+});
+
+it("sends first and then signs out", async () => {
+  await waitingChange();
+  const asked = requestSignOut({ signOut });
+  press(await dialog(1), "Send now");
+  await asked;
+  expect([server.rows.get(lunch.id)!.title, server.writes, signOut.mock.calls.length, h.dialogs.length]).toEqual(["Dinner", 1, 1, 1]);
+});
+
+it("asks again when sending did not help, and offers no sending of what was refused", async () => {
+  await waitingChange();
+  const asked = requestSignOut({ signOut });
+  server.next = [refuse(422, { message: "Too long." })];
+  press(await dialog(1), "Send now");
+  expect(labels(await dialog(2))).toEqual(["Sign out and discard"]);
+  expect(await confirmLeaving("Sign out?", "Sign out and discard")).toBe(false); // One question at a time.
+  h.dialogs[1].cancel();
+  await asked;
+  expect([signOut.mock.calls.length, unsavedChanges().count]).toEqual([0, 1]);
+});
+
+it("keeps the changes of an expired session for the same person, unsent until they sign in again", async () => {
+  await waitingChange();
+  await recoverExpiredSession({ signOut });
+  expect([h.dialogs, h.toast.mock.calls]).toEqual([[], [[{ message: "Sign in again to save 1 change." }]]]);
+  resumeChanges();
+  await turn();
+  expect([server.seen, unsavedChanges()]).toEqual([[], { count: 1, sendable: false, titles: ["Dinner"] }]);
+
+  setChangeOwner(me);
+  load([lunch, report]);
+  expect(shownEvents().map(({ title }) => title)).toContain("Dinner");
+  resumeChanges();
+  await vi.waitFor(() => expect(server.rows.get(lunch.id)!.title).toBe("Dinner"));
+  await vi.waitFor(() => expect(unsavedChanges().count).toBe(0));
+  expect([server.writes, eventChanges.failed(eventChanges.store.getState().state)]).toEqual([1, []]);
+});
+
+it("asks again with the same key when the session expired before the answer came", async () => {
+  const gate = Promise.withResolvers<void>();
+  server.next = [async (run) => { const reply = run(); await gate.promise; return reply; }];
+  const renamed = rename(lunch, "Dinner");
+  await vi.waitFor(() => expect(server.seen).toHaveLength(1));
+  await recoverExpiredSession({ signOut });
+  gate.resolve();
+  await renamed;
+  expect([useEventsStore.getState().events, unsavedChanges().count]).toEqual([[], 1]);
+  setChangeOwner(me);
+  load([lunch, report]);
+  resumeChanges();
+  await vi.waitFor(() => expect(unsavedChanges().count).toBe(0));
+  expect([server.writes, new Set(server.seen.map(({ key }) => key)).size, shownEvents().map(({ title }) => title).sort()]).toEqual([1, 1, ["Dinner", "Report"]]);
+});
+
+it("does not count a deletion as done when its answer came after the session expired", async () => {
+  const gate = Promise.withResolvers<void>();
+  server.next = [async (run) => { const reply = run(); await gate.promise; return reply; }];
+  await removeEvent(lunch, api);
+  await vi.waitFor(() => expect(server.seen).toHaveLength(1));
+  await recoverExpiredSession({ signOut });
+  gate.resolve();
+  await turn();
+  expect(unsavedChanges().count).toBe(1);
+  setChangeOwner(me);
+  load([lunch, report]); // A read from before the deletion.
+  resumeChanges();
+  await vi.waitFor(() => expect(unsavedChanges().count).toBe(0));
+  expect([server.writes, new Set(server.seen.map(({ key }) => key)).size, shownEvents().map(({ title }) => title)]).toEqual([1, 1, ["Report"]]);
+});
+
+it("ends the changes of an expired session when somebody else signs in", async () => {
+  await waitingChange();
+  await recoverExpiredSession({ signOut });
+  setChangeOwner({ id: "other@home", userId: "other" });
+  load([lunch, report]);
+  resumeChanges();
+  await turn();
+  expect([server.seen, unsavedChanges().count, shownEvents().map(({ title }) => title)]).toEqual([[], 0, ["Lunch", "Report"]]);
+});
+
+it("asks before a server switch ends the changes of an expired session, and cannot send them", async () => {
+  await waitingChange();
+  await recoverExpiredSession({ signOut });
+  const asked = confirmLeaving("Switch server?", "Switch and discard");
+  expect(labels(await dialog(1))).toEqual(["Switch and discard"]);
+  press(h.dialogs[0], "Switch and discard");
+  expect([await asked, unsavedChanges().count]).toEqual([true, 0]);
 });

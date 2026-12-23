@@ -41,7 +41,7 @@ const idle = () => vi.waitFor(() => expect(eventChanges.store.getState().state.o
 const edit = (patch: Partial<Event>) => updateEvent(editedEvent(saved, { ...saved, ...patch }), api, { keep: true }).catch(() => {});
 
 beforeEach(() => {
-  endChanges(); setChangeOwner(undefined); setChangeOwner("me");
+  endChanges(); setChangeOwner({ id: "me@home", userId: "me" });
   server.reset(); useEventsStore.getState().resetEvents(); resetTaskCollection(); vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   h.fetch.mockImplementation(server.fetch);
