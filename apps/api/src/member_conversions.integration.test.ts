@@ -193,7 +193,8 @@ async function main() {
       await ctx.internalAdapter.createVerificationValue({ identifier: `delete-account-${token}`, value: account.id, expiresAt: new Date(Date.now() + 3_600_000) });
       const confirm = async () => {
         let status = 0;
-        await handlerConfirmDeleteUser({ body: { token } } as Request, { sendStatus: (sent: number) => { status = sent; } } as unknown as PageResponse);
+        const res = { sendStatus: (sent: number) => { status = sent; }, status: (sent: number) => { status = sent; return res; }, json: () => res };
+        await handlerConfirmDeleteUser({ body: { token } } as Request, res as unknown as PageResponse);
         return status;
       };
       await assert.rejects(confirm(), (error: { statusCode?: number; body?: unknown }) => error.statusCode === 423);
