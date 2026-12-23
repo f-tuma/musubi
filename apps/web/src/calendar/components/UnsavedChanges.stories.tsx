@@ -11,7 +11,7 @@ const insist = fn();
 function change(id: string, state: Op["state"], entry: Pick<UnsavedEntry, "fields" | "kind" | "title">, reason: string | null = null): UnsavedEntry {
   const op: Op = {
     acceptedRev: null, attempts: 1, baseRev: 1, creates: false, entity: id, id, key: id, patch: {},
-    reason, rebases: 0, replaced: [], since: 0, state, was: {},
+    failures: 0, notBefore: 0, reason, rebases: 0, replaced: [], signalled: false, since: 0, state, was: {},
   };
   return { createAgain: async () => undefined, dismiss: fn(), errorText: () => "Try again.", insist, key: id, op, retry: fn(), ...entry };
 }

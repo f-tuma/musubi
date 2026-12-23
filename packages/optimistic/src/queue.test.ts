@@ -8,9 +8,11 @@ function setup() {
   const reported: unknown[] = [];
   const timers = new Map<number, () => void>();
   let keys = 0;
+  let time = 0;
   const queue = createQueue({
     key: () => `k${++keys}`,
-    now: () => 0,
+    now: () => time,
+    random: () => 0,
     report: error => reported.push(error),
     send: () => new Promise((resolve, reject) => answers.push({ reject, resolve })),
     wake(at, run) {
@@ -21,7 +23,9 @@ function setup() {
   const seen: unknown[] = [];
   queue.dispatch({ document: { fields: { title: "old" }, rev: 1 }, entity: "e", type: "observed" });
   queue.subscribe(() => seen.push(view(queue.getState(), "e")?.fields?.title));
-  return { answers, queue, reported, seen, timers };
+  /** The timer that is set for a time runs at that time. */
+  const reach = (at: number) => { time = at; timers.get(at)!(); };
+  return { answers, queue, reach, reported, seen };
 }
 const answered = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -46,12 +50,12 @@ test("a fault in the program is reported and never drops the change", async () =
 });
 
 test("the queue goes on at the time the server named", async () => {
-  const { answers, queue, timers } = setup();
+  const { answers, queue, reach } = setup();
   queue.dispatch({ entity: "e", patch: { title: "mine" }, type: "edit" });
   answers[0]!.resolve({ retryAt: 30, type: "lost" });
   await answered();
   assert.equal(answers.length, 1);
-  timers.get(30)!();
+  reach(30);
   assert.equal(answers.length, 2);
 });
 

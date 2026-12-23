@@ -46,7 +46,7 @@ export function createQueue(ports: QueuePorts): Queue {
           requests.push(effect.request);
         } else {
           cancelWake?.();
-          cancelWake = ports.wake(effect.at, () => dispatch({ type: "resume" }));
+          cancelWake = ports.wake(effect.at, () => dispatch({ type: "wake" }));
         }
       }
     }

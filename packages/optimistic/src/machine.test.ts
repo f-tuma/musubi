@@ -6,10 +6,11 @@ import { emptyState, reduce, unsaved, view, type Document, type Event, type Fiel
 function world(fields: Fields = { color: "red", place: "Brno", title: "old" }) {
   let state: State = emptyState;
   let clock = 0;
+  let skipped = 0;
   let keys = 0;
   const sent: Request[] = [];
   const wakes: number[] = [];
-  const ports = { key: () => `k${++keys}`, now: () => ++clock };
+  const ports = { key: () => `k${++keys}`, now: () => ++clock + skipped, random: () => 0 };
   const self = {
     does(event: Event) {
       const step = reduce(state, event, ports);
@@ -23,6 +24,7 @@ function world(fields: Fields = { color: "red", place: "Brno", title: "old" }) {
     },
     edit: (patch: Fields) => self.does({ entity: "e", patch, type: "edit" }),
     observed: (rev: number, value: Fields | null) => self.does({ document: { fields: value, rev }, entity: "e", type: "observed" }),
+    later: (ms: number) => (skipped += ms, self),
     ops: () => state.ops.map(({ patch, state: at }) => [at, patch]),
     ports,
     remove: () => self.does({ entity: "e", type: "remove" }),
@@ -166,6 +168,78 @@ test("a server that asks for time stops every change, not only one", () => {
   assert.deepEqual([it.sent.length, it.wakes], [1, [50]]);
   it.does({ type: "resume" });
   assert.deepEqual(it.sent.map(request => request.key), ["k1", "k1", "k2"]);
+});
+
+/** One change that got no answer twice, so it rests for 2 s. */
+const resting = () => reach.unanswered();
+const signal = { type: "signal" } as const;
+const wake = { type: "wake" } as const;
+const lostAgain = { key: "k1", type: "lost" } as const;
+
+test("signs before the pause is over send nothing, and the change goes out at its end", () => {
+  const it = resting();
+  for (let turn = 0; turn < 20; turn++) it.does(signal);
+  assert.equal(it.sent.length, 2);
+  const { notBefore } = it.state.ops[0]!;
+  assert.deepEqual(new Set(it.wakes), new Set([notBefore]));
+  it.later(2_000).does(wake);
+  assert.equal(it.sent.length, 3);
+  assert.equal(it.sent[2]!.key, "k1");
+});
+
+test("a timer without a sign sends nothing", () => {
+  const it = resting().later(600_000).does(wake);
+  assert.equal(it.sent.length, 2);
+  assert.equal(it.does(signal).sent.length, 3);
+});
+
+test("the pause doubles with every lost answer, whatever is read between, and ends at 2.5 min without the random part", () => {
+  const it = resting();
+  const pauses: number[] = [];
+  for (let turn = 0; turn < 9; turn++) {
+    const { notBefore } = it.state.ops[0]!;
+    pauses.push(Math.round((notBefore - it.ports.now()) / 1_000));
+    it.observed(1, server).later(300_000).does(signal).does(lostAgain);
+  }
+  assert.deepEqual(pauses, [2, 4, 8, 16, 32, 64, 128, 150, 150]);
+});
+
+test("asking by hand sends at once and starts the pauses anew", () => {
+  const it = resting().later(9_000).does(signal).does(lostAgain).does({ type: "resume" });
+  assert.equal(it.sent.length, 4);
+  it.does(lostAgain).later(2_000).does(signal);
+  assert.equal(it.sent.length, 5);
+});
+
+test("a saved change ends the pause of the others", () => {
+  const other = { document: { fields: server, rev: 1 }, entity: "other", type: "observed" } as const;
+  const save = (it: ReturnType<typeof world>) => it.does(other).does({ entity: "other", patch: { title: "x" }, type: "edit" }).does({ key: "k2", rev: 2, type: "accepted" });
+  const signalled = save(resting().does(signal));
+  assert.equal(signalled.sent.at(-1)!.key, "k1");
+  const quiet = save(resting());
+  assert.equal(quiet.sent.length, 3);
+  quiet.does(signal).does(lostAgain).later(2_000).does(signal);
+  assert.equal(quiet.sent.length, 5);
+});
+
+test("the time named for one change does not cut short the longer time named for another", () => {
+  const it = resting().does({ type: "resume" }).does({ key: "k1", retryAt: 60_000, type: "lost" });
+  it.does({ document: { fields: server, rev: 1 }, entity: "other", type: "observed" }).does({ entity: "other", patch: { title: "x" }, type: "edit" });
+  // The time of the other change is over.
+  it.later(10_000).does(wake);
+  assert.deepEqual(it.sent.map(({ key }) => key), ["k1", "k1", "k1", "k2"]);
+  assert.equal(it.wakes.at(-1), 60_000);
+  assert.equal(it.later(50_000).does(wake).sent.at(-1)!.key, "k1");
+});
+
+test("the first repeat waits for the time the server named, and a longer pause is not cut short by it", () => {
+  const first = world().edit({ title: "mine" }).does({ key: "k1", retryAt: 1_000, type: "lost" }).does(signal);
+  assert.equal(first.sent.length, 1);
+  assert.equal(first.later(1_000).does(wake).sent.length, 2);
+  const it = resting().does({ type: "resume" }).does({ key: "k1", retryAt: 10, type: "lost" }).later(10).does(wake);
+  assert.equal(it.sent.length, 3);
+  assert.equal(it.wakes.at(-1), it.state.ops[0]!.notBefore);
+  assert.equal(it.later(4_000).does(wake).sent.length, 4);
 });
 
 test("edits made while one is on its way join into one that follows it", () => {

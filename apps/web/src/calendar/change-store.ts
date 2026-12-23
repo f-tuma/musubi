@@ -28,6 +28,11 @@ export function isUnanswered(error: unknown) {
   return error.status >= 500 || [401, 408, 425, 429].includes(error.status);
 }
 
+/** Not known to be saved; the server may have named a time to come back. */
+function lost(error: unknown): Answer {
+  return { retryAt: error instanceof ApiError || error instanceof EventMutationError ? error.retryAt : undefined, type: "lost" };
+}
+
 /** Everything a render needs; replaced as a whole on every change. */
 export type ChangeSnapshot = Readonly<{
   /** Something the person must be told that is not about a change in `state`. */
@@ -112,7 +117,8 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
 
   const queue = createQueue({
     key: () => crypto.randomUUID(),
-    now: Date.now,
+    now: () => Date.now(),
+    random: Math.random,
     report: (error) => console.error(error),
     send,
     wake(at, run) {
@@ -215,7 +221,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       if (answer.type === "refused" && (op.attempts > 1 || duplicate)) answer = await readAgain(item, request, answer);
       if (answer.type === "refused" && kind.refused) answer = await kind.refused(op, answer.reason).then(
         (reason): Answer => ({ reason, type: "refused" }),
-        (): Answer => ({ type: "lost" }),
+        lost,
       );
       if (answer.type === "conflicted" && !answer.current.fields) tellEditsWentToo(request);
       // A read that works would only restart a write that does not.
@@ -232,8 +238,8 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     let current: T | null | undefined;
     try {
       current = await kind.find(item, request);
-    } catch {
-      return { type: "lost" };
+    } catch (error) {
+      return lost(error);
     }
     if (!current) return request.patch ? refused : { current: { fields: null, rev: request.baseRev }, type: "conflicted" };
     if (revisionOf(current) <= request.baseRev) return refused;
@@ -259,26 +265,23 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     if (error instanceof ApiError && error.status === 404 && !op.creates) {
       return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
     }
-    if (isUnanswered(error)) {
-      const retryAt = error instanceof ApiError || error instanceof EventMutationError ? error.retryAt : undefined;
-      return { retryAt, type: "lost" };
-    }
+    if (isUnanswered(error)) return lost(error);
     return { reason: kind.reason(error, op), type: "refused" };
   }
 
   // Every server answer is a chance to settle; an answer also proves that the
-  // server is reachable again. A pause the server asked for still runs its time.
+  // server is reachable again. The queue still keeps the pause between tries.
   const unsubscribeCache = queryClient.getQueryCache().subscribe(({ query, type, ...event }) => {
     if (type !== "updated" || !("action" in event) || event.action.type !== "success") return;
     if (!prefix.every((part, index) => query.queryKey[index] === part)) return;
-    const { documents, ops, paused } = queue.getState();
+    const { documents, ops } = queue.getState();
     const listed = kind.itemsOf(query.state.data);
     for (const item of listed) {
       const known = documents[item.id];
       if (known && revisionOf(item) > known.rev) observe(item);
     }
     if (event.action.manual) return;
-    if (!paused && ops.some((op) => op.state === "unanswered")) queue.dispatch({ type: "resume" });
+    if (ops.some((op) => op.state === "unanswered")) queue.dispatch({ type: "signal" });
     if (Object.keys(documents).length && queryClient.isFetching({ queryKey: prefix }) === 0) release(listed);
   });
 
@@ -309,15 +312,14 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     }
   }
 
-  // Coming back to the tab says nothing about a server that asked for time.
-  const resume = () => {
-    if (!queue.getState().paused && navigator.onLine) queue.dispatch({ type: "resume" });
+  const signal = () => {
+    if (navigator.onLine) queue.dispatch({ type: "signal" });
   };
-  const resumeSeen = () => {
-    if (document.visibilityState === "visible") resume();
+  const signalSeen = () => {
+    if (document.visibilityState === "visible") signal();
   };
-  window.addEventListener("online", resume);
-  document.addEventListener("visibilitychange", resumeSeen);
+  window.addEventListener("online", signal);
+  document.addEventListener("visibilitychange", signalSeen);
 
   /** Sent once more because the session was confirmed right after a refusal. */
   const askedAgain = new Set<string>();
@@ -330,7 +332,8 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     const waiting = queue.getState().ops.filter((op) => op.state === "unanswered" && !askedAgain.has(op.key));
     if (waiting.length === 0) return;
     for (const { key } of waiting) askedAgain.add(key);
-    resume();
+    // A session says nothing about a server that asked for time.
+    if (!queue.getState().paused && navigator.onLine) queue.dispatch({ type: "resume" });
   });
 
   /** Resolves when the server has these changes, rejects when it does not answer. */
@@ -393,8 +396,8 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     queue.stop();
     unsubscribeQueue();
     unsubscribeCache();
-    window.removeEventListener("online", resume);
-    document.removeEventListener("visibilitychange", resumeSeen);
+    window.removeEventListener("online", signal);
+    document.removeEventListener("visibilitychange", signalSeen);
     unsubscribeSession();
     snapshot = idleSnapshot;
     queueMicrotask(() => {

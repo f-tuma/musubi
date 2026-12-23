@@ -304,7 +304,8 @@ export async function handlerCreateEventTime(req: Request, res: Response) {
     try {
       const receipt = await readGraphSeriesCreateReceipt(req.user!.id, queued.operationID);
       if (receipt.kind !== "active") return res.status(409).json({ code: "event-create-no-longer-active", error: "This creation was saved, but its event is no longer available here. Refresh before continuing.", localCommitted: true });
-      await notifyEvent(receipt.event.calendars, "event_created", receipt.event, req.user!.id);
+      // A repeat changes nothing, and a message would only make clients read again.
+      if (!queued.replayed) await notifyEvent(receipt.event.calendars, "event_created", receipt.event, req.user!.id);
       return res.status(202).json({ ...receipt.event, localCommitted: true });
     } catch (error) {
       const failure = committedFailure(error, [queued.event]);
