@@ -31,7 +31,7 @@ export async function handlerSyncConnections(req: Request, res: Response) {
     throw new BadRequestError("Invalid provider/account sync request");
   // The phone app asks for this right after the provider's page, and only its
   // own session may complete that connection.
-  const forgetClaim = await finishLink(fromNodeHeaders(req.headers), req.user!.id);
+  const forgetClaim = await finishLink(fromNodeHeaders(req.headers), req.user!.id, { connecting: parsed.data.provider !== undefined });
   if (forgetClaim) res.append("set-cookie", forgetClaim);
   try {
     await syncUser(req.user!.id, { ...parsed.data, throwOnError: true });
