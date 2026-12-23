@@ -2,7 +2,7 @@
 
 A task imported before Musubi read a VTODO's dates without a rule (RDATE
 alone) stores `recurrence: null`, and so does its stored state of the calendar
-(the baseline), while the calendar holds the dates. Migration 0089 reads every
+(the baseline), while the calendar holds the dates. Migration 0091 reads every
 CalDAV task calendar again, and that read heals the task once: the dates come
 into the task and the baseline. A change can reach delivery before that.
 
@@ -11,7 +11,12 @@ was made (`unknownDates` in `apps/api/src/sync/task_delivery.ts`): a calendar
 version that differs from the baseline only in them is no conflict, and the
 change is sent against that version with its etag check. A change that leaves
 the repetition alone keeps the dates (an all-day switch writes them as days,
-a timed switch at the due time); a delete removes the task. A change that sets
+a timed switch at the due time); a delete removes the task and never asks
+about the dates: they were part of the task the person saw as long as the
+calendar kept the etag of the stored state, and once it changed Musubi cannot
+tell those dates from ones added later, so the etag check makes the delete
+conflict, as it does for any change, and a discard brings the task back as
+the calendar has it. A change that sets
 a repetition would remove dates the person never saw, so it is not written:
 it waits as refused (`task-unseen-dates`), the delivery status names the dates
 (`unseenDates`), and a read meanwhile heals the stored state. The person then
@@ -39,7 +44,10 @@ follows and the same holds again, with the title in every calendar.
   reader did not see the dates and its legacy writer ran). *Before the heal*:
   the calendar was down when the user edited, so no read healed it first.
   *After the heal*: after a read healed it.
-- **Changes.** *Create refused before*: at the home, a new task with a
+- **Changes.** *Rule edit, delete*: a daily rule and then a delete, both
+  queued before delivery. *Delete after refused rule*: the rule is delivered
+  first (and refused where the calendar holds unseen dates), then the delete is
+  queued. *Create refused before*: at the home, a new task with a
   repetition the calendar cannot store; at a mirror, the link of the task.
   Its exit is an edit that removes the repetition. At the home the new task
   is another task beside the old import, so the row's state does not change
@@ -55,18 +63,18 @@ follows and the same holds again, with the title in every calendar.
   person applied a change refused for unseen dates). A mirror only copies a task without a repetition, so once the home
   healed the task, the mirror refuses until the repetition is removed.
 
-| Calendar | Task state, change queued | title edit | rule edit | all-day | complete | delete | create refused before |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| CalDAV home | healed, queued after the heal | written, dates kept; healed | written, rule | written, dates kept; healed | written, dates kept; healed | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
-| CalDAV home | not healed, queued before the upgrade | written, dates kept; healed | refused update (unseen-dates); exit: applied, written | written, dates kept; healed | written, dates kept; healed | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
-| CalDAV home | not healed, queued before the heal | written, dates kept; healed | refused update (unseen-dates); exit: applied, written | written, dates kept; healed | written, dates kept; healed | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
-| CalDAV home | heal waiting, queued before the upgrade | written, dates kept; healed | refused update (unseen-dates); exit: applied, written | written, dates kept; healed | written, dates kept; healed | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
-| CalDAV home | heal waiting, queued before the heal | written, dates kept; healed | refused update (unseen-dates); exit: applied, written | written, dates kept; healed | written, dates kept; healed | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
-| CalDAV mirror | healed, queued after the heal | refused create (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused create (linked-recurrence-unsupported); home written, rule; exit: repetition removed, written | refused create (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused create (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | refused create (linked-recurrence-unsupported); healed; exit: repetition removed, written |
-| CalDAV mirror | not healed, queued before the upgrade | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); home refused update (unseen-dates); home exit: applied, written; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | refused update (linked-recurrence-unsupported); healed; exit: repetition removed, written |
-| CalDAV mirror | not healed, queued before the heal | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); home refused update (unseen-dates); home exit: applied, written; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | refused update (linked-recurrence-unsupported); healed; exit: repetition removed, written |
-| CalDAV mirror | heal waiting, queued before the upgrade | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); home refused update (unseen-dates); home exit: applied, written; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | refused update (linked-recurrence-unsupported); healed; exit: repetition removed, written |
-| CalDAV mirror | heal waiting, queued before the heal | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); home refused update (unseen-dates); home exit: applied, written; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | refused update (linked-recurrence-unsupported); healed; exit: repetition removed, written |
+| Calendar | Task state, change queued | title edit | rule edit | all-day | complete | delete | rule edit, delete | delete after refused rule | create refused before |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CalDAV home | healed, queued after the heal | written, dates kept; healed | written, rule | written, dates kept; healed | written, dates kept; healed | deleted | deleted | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
+| CalDAV home | not healed, queued before the upgrade | written, dates kept; healed | refused update (unseen-dates); exit: applied, written | written, dates kept; healed | written, dates kept; healed | deleted | deleted | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
+| CalDAV home | not healed, queued before the heal | written, dates kept; healed | refused update (unseen-dates); exit: applied, written | written, dates kept; healed | written, dates kept; healed | deleted | deleted | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
+| CalDAV home | heal waiting, queued before the upgrade | written, dates kept; healed | refused update (unseen-dates); exit: applied, written | written, dates kept; healed | written, dates kept; healed | deleted | deleted | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
+| CalDAV home | heal waiting, queued before the heal | written, dates kept; healed | refused update (unseen-dates); exit: applied, written | written, dates kept; healed | written, dates kept; healed | deleted | deleted | deleted | refused create (recurrence-unsupported); healed; exit: edit written |
+| CalDAV mirror | healed, queued after the heal | refused create (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused create (linked-recurrence-unsupported); home written, rule; exit: repetition removed, written | refused create (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused create (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | deleted | deleted | refused create (linked-recurrence-unsupported); healed; exit: repetition removed, written |
+| CalDAV mirror | not healed, queued before the upgrade | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); home refused update (unseen-dates); home exit: applied, written; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | deleted | deleted | refused update (linked-recurrence-unsupported); healed; exit: repetition removed, written |
+| CalDAV mirror | not healed, queued before the heal | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); home refused update (unseen-dates); home exit: applied, written; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | deleted | deleted | refused update (linked-recurrence-unsupported); healed; exit: repetition removed, written |
+| CalDAV mirror | heal waiting, queued before the upgrade | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); home refused update (unseen-dates); home exit: applied, written; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | deleted | deleted | refused update (linked-recurrence-unsupported); healed; exit: repetition removed, written |
+| CalDAV mirror | heal waiting, queued before the heal | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); home refused update (unseen-dates); home exit: applied, written; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | refused update (linked-recurrence-unsupported); healed; home written, dates kept; exit: repetition removed, written | deleted | deleted | deleted | refused update (linked-recurrence-unsupported); healed; exit: repetition removed, written |
 
 A mirror whose own copy holds dates its stored state never read (written
 there by someone else, with the same etag) is covered after the table: an

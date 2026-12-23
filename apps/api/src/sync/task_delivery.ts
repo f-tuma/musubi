@@ -72,6 +72,12 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
   // repetition alone keeps them. The read is otherwise compared and the
   // write sent against its etag as always. `datesSeen` holds the dates once
   // a read had them.
+  //
+  // A delete never asks about them: it removes the task the person saw, and
+  // the dates were part of it as long as the calendar kept the stored etag.
+  // Once the calendar changed, Musubi cannot tell dates that were there from
+  // dates added later; they count as unseen, and the etag check makes the
+  // delete conflict as any change does.
   let unknownDates: { baseline: unknown; target: unknown } | null = null, datesSeen: string | null = null;
   const readTask = async (ref: Parameters<NonNullable<CalendarAdapter["readTask"]>>[3], signal: AbortSignal) => {
     const read = await native().readTask!(row.userID, row.accountID, row.externalCalendarID, ref, signal);
@@ -81,7 +87,7 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     datesSeen = dates;
     // A repetition edit made without these dates would remove them: it waits
     // until the person, shown them, applies it for exactly these dates.
-    if ((unknownDates.target as { recurrence?: unknown }).recurrence != null && row.payload.replaceUnseenDates !== dates)
+    if (row.action !== "delete" && (unknownDates.target as { recurrence?: unknown }).recurrence != null && row.payload.replaceUnseenDates !== dates)
       throw new ProviderTaskWriteError("task-unseen-dates");
     return { ...read, projection: { ...read.projection, recurrence: null } };
   };

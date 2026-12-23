@@ -163,7 +163,7 @@ async function main() {
         assert.equal(shown.status, "blocked"); return `refused ${shown.action} (${shown.reason})`;
       }
       const mapping = await mappingAt(taskID, calendarID), resource = mapping && resources.get(pathOf(mapping.externalTaskID));
-      if (!resource) return op === "delete" ? "deleted" : "none";
+      if (!resource) return op.includes("delete") ? "deleted" : "none";
       if (effect[op]) assert.match(resource.data, effect[op]!, `${op} written`);
       const rule = /RRULE/.test(resource.data), dates = /RDATE/.test(resource.data);
       return [effect[op] ? "written" : "unchanged", rule && dates ? "rule and dates" : rule ? "rule" : dates ? "dates kept" : "no dates"].join(", ");
@@ -231,6 +231,11 @@ async function main() {
       if (op === "create refused before") {
         if (home) taskID = await queued(time, { collection: collectionOf(s.calendarID) }, () => create(s.calendarID));
         else await queued(time, { collection: collectionOf(mirror!) }, () => link(s.taskID, mirror!));
+      } else if (op === "rule edit, delete") await queued(time, paths, async () => { await edit(s.taskID, { recurrence: daily }); await remove(s.taskID); });
+      else if (op === "delete after refused rule") {
+        await queued(time, paths, () => edit(s.taskID, { recurrence: daily }));
+        await deliverAll(s.taskID);
+        await queued(time, paths, () => remove(s.taskID));
       } else await queued(time, paths, () => op === "delete" ? remove(s.taskID) : edit(s.taskID, op === "title edit" ? { title: "Edited" } : op === "rule edit" ? { recurrence: daily } : op === "all-day" ? { isAllDay: true, due: new Date("2026-10-19T00:00:00.000Z") } : { status: "completed" }));
       // A read while a change waits at the home: the heal is held back. A
       // new task or a link waits elsewhere, so the old import heals.
@@ -279,7 +284,7 @@ async function main() {
     const doc = readFileSync(new URL("../../../../docs/testing/task-old-import-cases.md", import.meta.url), "utf8");
     const [header, , ...lines] = doc.split("\n").filter(line => line.startsWith("| "));
     const ops = header!.split("|").slice(3, -1).map(cell => cell.trim());
-    assert.deepEqual(ops, ["title edit", "rule edit", "all-day", "complete", "delete", "create refused before"]);
+    assert.deepEqual(ops, ["title edit", "rule edit", "all-day", "complete", "delete", "rule edit, delete", "delete after refused rule", "create refused before"]);
     const seen: string[] = [], mismatches: string[] = [];
     for (const line of lines) {
       const [place, state, ...cells] = line.split("|").slice(1, -1).map(cell => cell.trim());
@@ -364,7 +369,30 @@ async function main() {
       assert.deepEqual((await getTaskDeliveryStatus(owner, s.taskID)).targets[0]!.unseenDates, ["2026-10-25T16:00:00Z", "2026-10-26T16:00:00Z"]);
       assert.doesNotMatch(resources.get(s.path)!.data, /RRULE/);
     }
-    console.log(`CalDAV old imports: ${seen.length * ops.length} cells end written, healed or refused with an exit, then agree after a read and a second change; second changes after a heal, unseen dates applied, discarded and refused again: OK`);
+    // A delete never asks about the dates; it conflicts once the calendar
+    // changed after the version the person saw: a new title, or dates added
+    // to an import not healed yet. The conflict is discarded, which brings
+    // the task back as the calendar has it.
+    const changedCalendar: Record<string, (data: string) => string> = {
+      title: data => data.replace("SUMMARY:Water", "SUMMARY:Calendar"),
+      "added dates": data => data.replace(rdate, `${rdate},20261026T160000Z`),
+    };
+    for (const [name, change] of Object.entries(changedCalendar)) for (const refused of [false, true]) {
+      const s = await oldImport(), label = `delete after a calendar change (${name}${refused ? ", rule refused, pulled" : ""})`;
+      const paths = { resource: s.path, collection: collectionOf(s.calendarID) };
+      if (refused) { await queued("before the heal", paths, () => edit(s.taskID, { recurrence: daily })); await deliverAll(s.taskID); }
+      const held = resources.get(s.path)!;
+      resources.set(s.path, { etag: `${held.etag.slice(0, -1)}-changed"`, data: change(held.data) });
+      if (refused) await pull(s);
+      await queued("before the heal", paths, () => remove(s.taskID)); await deliverAll(s.taskID);
+      const open = (await rows(s.taskID)).filter(row => !done.includes(row.status));
+      assert.deepEqual(open.map(row => `${row.action} ${row.status} ${row.errorCode}`), ["delete conflict task-provider-conflict"], label);
+      assert.ok(resources.get(s.path), `${label}: the calendar keeps the task`);
+      await discardTaskChangeFromCalendar(await taskOf(s.taskID), open[0]!.id, s.calendarID);
+      const task = await agree(s, new Map(), `${label}, discarded`);
+      assert.equal(task.title, name === "title" ? "Calendar" : "Water", `${label}: the task is back as the calendar has it`);
+    }
+    console.log(`CalDAV old imports: ${seen.length * ops.length} cells end written, healed or refused with an exit, then agree after a read and a second change; second changes after a heal, unseen dates applied, discarded and refused again; deletes after a calendar change conflict and are discarded: OK`);
   } finally {
     globalThis.fetch = originalFetch;
     await db.delete(taskOutbox).where(eq(taskOutbox.userID, owner));
