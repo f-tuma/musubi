@@ -165,6 +165,24 @@ it("locks the open picker while saving, like the other task controls", () => {
 });
 
 
+describe.each([["Europe/Prague", false], ["Europe/London", true], ["UTC", true]] as const)("an all-day switch of a task with extra dates in %s", (timezone, kept) => {
+  beforeEach(() => vi.stubEnv("TZ", timezone));
+
+  it("sends the dates as this zone turns them, and keeps a draft it cannot turn", async () => {
+    const task = TaskSchema.parse({ revision: 1, id: "task", creatorID: "owner", calendarID: personal.id, title: "Water", isAllDay: true, due: new Date("2026-10-19T00:00:00Z"), recurrence: "RDATE:20261116T000000Z" });
+    control(render(task), "All-day task").onValueChange(false);
+    control(render(task), "Save").onPress(); await settle();
+    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ isAllDay: false, recurrence: kept ? task.recurrence : "RDATE:20261115T230000Z" }));
+    h.slots = []; h.save.mockClear();
+    const period = TaskSchema.parse({ ...task, recurrence: "RDATE;VALUE=PERIOD:20261116T000000Z/PT1H" });
+    control(render(period), "All-day task").onValueChange(false);
+    control(render(period), "Save").onPress(); await settle();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(nodes(render(period)).find(node => node.props.accessibilityRole === "alert")?.props.children)
+      .toBe("Musubi could not move this task's extra dates in your time zone. Switch it back to save your other changes.");
+  });
+});
+
 it("keeps the title draft open after an explicit 426 upgrade rejection", async () => {
   h.save.mockRejectedValue(EventMutationError.from({
     error: "Update Musubi to save tasks. Your task changes have not been saved.",

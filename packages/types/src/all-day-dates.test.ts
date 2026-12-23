@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { anyZoneDateTurn, hasRecurrenceDates, retypeRecurrenceDates, zoneDateTurn } from "./all-day-dates";
+import { anyZoneDateTurn, hasRecurrenceDates, retypeRecurrenceDates, taskDatesLeftUnturned, zoneDateTurn } from "./all-day-dates";
 
 // The person's zone: a time becomes its local day (stored as its UTC
 // midnight), a day local midnight, one zone across the daylight saving
@@ -24,4 +24,14 @@ assert.equal(retypeRecurrenceDates("RDATE:20261027T000000Z", anyZoneDateTurn(new
 assert.equal(anyZoneDateTurn(new Date(0), false, new Date(0), false)(new Date(0)), null);
 
 assert.deepEqual(["RDATE:20261025T160000Z", "EXDATE;VALUE=DATE:20261025", "RRULE:FREQ=DAILY", null].map(hasRecurrenceDates), [true, true, false, false]);
+// A client switch that sends the dates as they were: fine only where the
+// turn leaves them as they were (London in winter), never when it would
+// change them, cannot turn a line, or meets a skipped local midnight.
+const allDay = { isAllDay: true, recurrence: "RDATE:20261116T000000Z" }, timed = { isAllDay: false, recurrence: allDay.recurrence };
+assert.equal(taskDatesLeftUnturned(allDay, timed, "Europe/London"), false);
+assert.equal(taskDatesLeftUnturned(allDay, timed, "Europe/Prague"), true);
+assert.equal(taskDatesLeftUnturned(allDay, { isAllDay: false, recurrence: "RDATE:20261115T230000Z" }, "Europe/Prague"), false);
+assert.equal(taskDatesLeftUnturned(allDay, allDay, "Europe/Prague"), false);
+assert.equal(taskDatesLeftUnturned({ isAllDay: false, recurrence: "RDATE;VALUE=PERIOD:20261025T160000Z/PT1H" }, { isAllDay: true, recurrence: "RDATE;VALUE=PERIOD:20261025T160000Z/PT1H" }, "UTC"), true);
+assert.equal(taskDatesLeftUnturned({ isAllDay: true, recurrence: "RDATE:20260906T000000Z" }, { isAllDay: false, recurrence: "RDATE:20260906T000000Z" }, "America/Santiago"), true);
 console.log("all-day dates test: OK");

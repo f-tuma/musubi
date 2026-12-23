@@ -4,7 +4,7 @@ import { logger } from "@musubi/config";
 import {
   BadRequestError, ForbiddenError, NotFoundError, calendarSupportsTaskLinks, TaskCreateSchema, TaskDeleteRequestSchema,
   TASK_FORK_NOT_COMMITTED_CODE, TaskDiscardRequestSchema, TaskLinkRequestSchema, TaskPatchRequestSchema, TaskSchema, TaskUpdateSchema,
-  anyZoneDateTurn, hasRecurrenceDates, retypeRecurrenceDates, type Task, type TaskContentPatch, type TaskCreate, type TaskUpdate,
+  anyZoneDateTurn, CLIENT_VERSION_HEADER, hasRecurrenceDates, isCompatibleVersion, retypeRecurrenceDates, TASK_DATES_TURNED_SINCE, type Task, type TaskContentPatch, type TaskCreate, type TaskUpdate,
 } from "@musubi/types";
 import {
   createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getCalendarMembers, getExternalLinkForCalendar, getTaskDeliveryStatus,
@@ -59,16 +59,22 @@ export function normalizeTaskPatch(existing: Task, patch: TaskContentPatch): Tas
   return patch;
 }
 /** A switch between all-day and timed that leaves the task's extra dates as
- * they were: an older client, which turned only the due. Musubi turns each
- * date only when every zone the old and new due allow gives the same day or
- * time, and otherwise refuses rather than store a guessed day. A client that
- * turned the dates in the person's zone sends them changed. */
-export function withTaskDatesTurned(existing: Task, patch: TaskContentPatch): TaskContentPatch {
+ * they were. A client from TASK_DATES_TURNED_SINCE on turned them in the
+ * person's zone, and the same text means that zone left them as they were
+ * (it refuses a switch it cannot turn). An older client turned only the due:
+ * Musubi turns each date only when every zone the old and new due allow gives
+ * the same day or time, and otherwise refuses rather than store a guessed day.
+ * A date with a duration (PERIOD) or a zone kept as the calendar wrote it has
+ * no turn for any client. */
+export function withTaskDatesTurned(existing: Task, patch: TaskContentPatch, clientVersion: string | undefined): TaskContentPatch {
   const allDay = patch.isAllDay ?? existing.isAllDay;
   if (allDay === existing.isAllDay || patch.recurrence !== undefined && (patch.recurrence ?? null) !== (existing.recurrence ?? null) || !hasRecurrenceDates(existing.recurrence)) return patch;
+  if (retypeRecurrenceDates(existing.recurrence!, value => value) === null)
+    throw new BadRequestError("This task's extra dates cannot become all-day or timed: one has a duration or its own time zone. No changes were saved.");
+  if (isCompatibleVersion(clientVersion, TASK_DATES_TURNED_SINCE)) return patch;
   const before = existing.start ?? existing.due, after = (patch.start === undefined ? existing.start : patch.start) ?? (patch.due === undefined ? existing.due : patch.due);
   const turned = before && after ? retypeRecurrenceDates(existing.recurrence!, anyZoneDateTurn(before, existing.isAllDay, after, allDay)) : null;
-  if (turned === null) throw new BadRequestError(`The task's extra dates would fall on different ${allDay ? "days" : "times"} depending on the time zone. Reload Musubi and switch again. No changes were saved.`);
+  if (turned === null) throw new BadRequestError("Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.");
   return { ...patch, recurrence: turned };
 }
 function taskIdentity(req: Request, fallback: string = randomUUID()) {
@@ -207,7 +213,7 @@ export async function handlerUpdateTask(req: Request, res: Response) {
     if (!visible.canEdit) throw new ForbiddenError("Only the task home permits changing shared content.");
     if (homeID !== undefined && homeID !== snapshot.originCalendarID) throw new BadRequestError("Use task link or fork to change calendar membership.");
     if (snapshot.revision !== request.expectedRevision) return null;
-    const existing = taskOutboxSnapshot(snapshot, snapshot.calendars), patch = withTaskDatesTurned(existing, normalizeTaskPatch(existing, request.patch));
+    const existing = taskOutboxSnapshot(snapshot, snapshot.calendars), patch = withTaskDatesTurned(existing, normalizeTaskPatch(existing, request.patch), req.get(CLIENT_VERSION_HEADER));
     const next = taskOutboxSnapshot({ ...snapshot, ...patch, revision: snapshot.revision + 1, sequence: snapshot.sequence + 1 }, snapshot.calendars);
     // An edit that changes the repetition is refused when the home calendar
     // cannot store it; one that leaves it alone never is, and a discard puts

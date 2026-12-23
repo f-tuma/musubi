@@ -19,6 +19,15 @@ export const PRODUCT_VERSION = "0.2.24";
 export const MIN_CLIENT_VERSION = "0.2.0";
 export const CLIENT_VERSION_HEADER = "x-musubi-client-version";
 
+/**
+ * The first web and phone release that turns a task's extra dates itself when
+ * the task becomes all-day or timed. Every product request carries its client
+ * version, so a request from this release or newer sends the dates as the
+ * person's zone gives them, even when that leaves the text as it was (London
+ * or Lisbon in winter, UTC). Older clients send the dates as they were.
+ */
+export const TASK_DATES_TURNED_SINCE = "0.2.25";
+
 /** Optional: the ID of the user a request was made for. The server refuses the
  * request with 412 and this code when the session belongs to somebody else. */
 export const EXPECTED_USER_HEADER = "x-musubi-expected-user";

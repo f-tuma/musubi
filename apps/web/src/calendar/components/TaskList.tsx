@@ -10,7 +10,7 @@ import {
   splitRecurrence,
 } from "@musubi/calendar/rrule-editor";
 import { Fragment, useId, useLayoutEffect, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { providerFlavor, retypeRecurrenceDates, zoneDateTurn } from "@musubi/types";
+import { providerFlavor, retypeRecurrenceDates, TASK_DATES_UNTURNED_MESSAGE, taskDatesLeftUnturned, zoneDateTurn } from "@musubi/types";
 import type {
   Calendar,
   Settings,
@@ -342,6 +342,8 @@ export function TaskList({
     try {
       const calendar = calendars.find(calendar => calendar.id === draft.calendarID);
       const input = { ...withTaskAllDay(draft, calendar?.provider === "google" || draft.isAllDay), title: draft.title.trim() };
+      // The server stores the dates as sent; dates this zone could not turn stay here.
+      if (editing && taskDatesLeftUnturned(editing, input, Intl.DateTimeFormat().resolvedOptions().timeZone)) { setError(TASK_DATES_UNTURNED_MESSAGE); return; }
       if (editing) await onUpdate(editing, input);
       else await onCreate({ ...input, id: draft.id });
       resetEditor();
