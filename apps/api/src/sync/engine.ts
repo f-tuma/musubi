@@ -66,6 +66,7 @@ import {
 import { recordExternalSyncFailure, recordSyncRun, recordSyncObjects, recordSyncDeferral } from "../metrics";
 import { SyncWorkDeferred, observeSyncRun, observeSyncFailure } from "./sync_outcome";
 import { awaitCollectionReads } from "./collection_reads";
+import { CalendarReadAccessLost, type CalendarReadReport } from "./read_access_lost";
 export { SyncWorkDeferred } from "./sync_outcome";
 import { ProviderEventWriteError, requireEventPatch } from "./event_write";
 import { withDeliveryDeadline, type DeliveryAttemptOptions } from "./delivery_policy";
@@ -79,7 +80,7 @@ import type { WorkExecutionResult } from "@musubi/sync-runtime";
 import {
   ackSyncDiscoveryWork, requestSyncReadWork, claimSyncReadWork, renewSyncReadWork,
   deferSyncReadWork, getSyncReadWorkStatus, prepareGraphReadConfiguration,
-  postponeSyncReadWork,
+  postponeSyncReadWork, SyncReadWorkChanged,
   type SyncReadWorkAddress, type SyncWorkReference, type SyncWorkFamily,
 } from "@musubi/db";
 import { providerDeferral } from "@musubi/sync-runtime";
@@ -704,26 +705,24 @@ export async function syncProviderCollection(
 
 
 type DiscoveryReceipt = Awaited<ReturnType<typeof discoverProviderAccount>>;
+type CollectionRead = { workID: string; requestedGeneration: string; sourceID: string; name: string };
 type ReadReceipt = {
   generation: string; bindingToken: string;
   changedCalendarIDs: string[];
   discovery?: DiscoveryReceipt;
-  collections?: { workID: string; requestedGeneration: string }[];
+  collections?: CollectionRead[];
   optionalUnavailable?: true;
 };
 // Request waiters consume local result details; only DB generations grant
 // completion. Bounded receipts contain no native payloads or credentials.
 const readReceipts = new Map<string, ReadReceipt>();
-// The error of the last failed read. The work row stores only that it failed;
-// the generation tells a waiter whether that read covered its request.
+// The error of the last read that failed in this process. The work row decides
+// whether it still counts: another process may have read the source since.
 type ReadFailure = { generation: string; bindingToken: string; error: unknown };
 const readFailures = new Map<string, ReadFailure>();
 function saveBounded<T>(saved: Map<string, T>, workID: string, value: T) {
   saved.delete(workID); saved.set(workID, value);
   while (saved.size > 2000) saved.delete(saved.keys().next().value!);
-}
-function saveReadReceipt(workID: string, receipt: ReadReceipt) {
-  readFailures.delete(workID); saveBounded(readReceipts, workID, receipt);
 }
 function readConfiguration(provider: string, stream: SyncReadWorkAddress["stream"]) {
   if (provider === "microsoft" && stream === "events") return graphReadConfigurationFingerprint();
@@ -769,30 +768,32 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
         const account = (await adapter.listAccounts(binding.userID, binding.accountID)).find(value => value.id === binding.accountID);
         if (!account) throw new Error("Connected account not found or not eligible for sync");
         const discovery = await discoverProviderAccount(adapter, binding.userID, account, execution);
-        const collections: { workID: string; requestedGeneration: string }[] = [];
+        const collections: CollectionRead[] = [];
         for (const link of discovery.links) {
           signal.throwIfAborted();
           if (binding.provider === "caldav" && caldavHasRead(link.providerAccessRole) === false) continue;
-          collections.push(await requestCollectionRead(adapter, binding.userID, binding.accountID, link));
+          collections.push({ ...await requestCollectionRead(adapter, binding.userID, binding.accountID, link), sourceID: link.sourceID, name: link.name });
           attempt.progress();
         }
         signal.throwIfAborted();
         await ackSyncDiscoveryWork(execution);
-        saveReadReceipt(workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken,
+        saveBounded(readReceipts, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken,
           changedCalendarIDs: discovery.changedCalendarIDs, discovery, collections });
         return { kind: "settled", changedCalendarIDs: discovery.changedCalendarIDs };
       }
       const link = (await getUserExternalCalendars(binding.provider, binding.userID, binding.accountID)).find(value => value.sourceID === binding.source?.id);
-      if (!link) throw new Error("Sync read source changed.");
+      if (!link) throw new SyncReadWorkChanged();
       const result = await syncProviderCollection(adapter, binding.userID, { id: binding.accountID, label: binding.accountID }, link, execution);
-      if (result.kind !== "complete") {
+      // Access was lost after the claim. The next claim retires this work.
+      if (result.kind === "read-unavailable") throw new SyncReadWorkChanged();
+      if (result.kind === "optional-unavailable") {
         const retryAtMs = Date.now() + 15_000;
-        if (!await deferSyncReadWork(capture, retryAtMs, { reason: result.kind === "optional-unavailable" ? "optional-unavailable" : "failure" })) return { kind: "skipped", reason: "lost-lease" };
-        if (result.kind === "optional-unavailable") saveReadReceipt(workID, { generation: capture.capturedGeneration,
+        if (!await deferSyncReadWork(capture, retryAtMs, { reason: "optional-unavailable" })) return { kind: "skipped", reason: "lost-lease" };
+        saveBounded(readReceipts, workID, { generation: capture.capturedGeneration,
           bindingToken: capture.bindingToken, changedCalendarIDs: result.changedCalendarIDs, optionalUnavailable: true });
         return { kind: "deferred", retryAtMs, changedCalendarIDs: result.changedCalendarIDs };
       }
-      saveReadReceipt(workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken,
+      saveBounded(readReceipts, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken,
         changedCalendarIDs: result.changedCalendarIDs });
       return { kind: "settled", changedCalendarIDs: result.changedCalendarIDs };
     }, { signal, purpose: binding.stream === "discovery" ? "discovery" : "pull", onProgress: attempt.progress,
@@ -817,32 +818,50 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
   } finally { attempt.dispose(); }
 }
 /** Settles with the result of a read that covers the request, whoever ran it:
- * its receipt, or its failure. Only a request no read has answered is deferred,
- * also when an older read failed and its retry time still holds. */
+ * its receipt, or its failure while no later read has started or succeeded.
+ * A request no read has answered is deferred, also when an older read failed
+ * and its retry time still holds. A source that changed or can no longer be
+ * read is SyncReadWorkChanged. */
 export async function awaitReadGeneration(request: { workID: string; requestedGeneration: string }): Promise<ReadReceipt> {
   const before = await getSyncReadWorkStatus(request.workID);
-  if (before?.retiredAt) throw new Error("Sync read source or membership changed.");
+  if (before?.retiredAt) throw new SyncReadWorkChanged();
   if (before?.lastDeferralKind === "optional-unavailable" && before.notBeforeEpochMs > Date.now())
     return { generation: request.requestedGeneration, bindingToken: before.bindingToken,
       changedCalendarIDs: [], optionalUnavailable: true } satisfies ReadReceipt;
   const result = await submitSyncWork({ family: "pull", id: request.workID });
   const status = await getSyncReadWorkStatus(request.workID), receipt = readReceipts.get(request.workID);
-  if (status?.retiredAt) throw new Error("Sync read source or membership changed.");
+  if (status?.retiredAt) throw new SyncReadWorkChanged();
   if (status && receipt?.bindingToken === status.bindingToken && BigInt(receipt.generation) >= BigInt(request.requestedGeneration) &&
       (BigInt(status.completedGeneration) >= BigInt(request.requestedGeneration) || receipt.optionalUnavailable)) return receipt;
   const failure = readFailures.get(request.workID);
   if (status?.lastDeferralKind === "failure" && failure?.bindingToken === status.bindingToken &&
-      BigInt(failure.generation) >= BigInt(request.requestedGeneration)) throw failure.error;
+      BigInt(failure.generation) >= BigInt(request.requestedGeneration) &&
+      BigInt(failure.generation) > BigInt(status.completedGeneration)) throw failure.error;
   if (result.kind === "deferred") throw new SyncWorkDeferred(result.retryAtMs);
   throw new SyncWorkDeferred(Math.max(Date.now() + 1000, status?.notBeforeEpochMs ?? 0, status?.leaseUntilEpochMs ?? 0));
 }
-async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string }) {
+async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string }, report?: CalendarReadReport) {
   const provider = adapter.provider as SyncReadWorkAddress["provider"];
   const receipt = await awaitReadGeneration(await requestSyncReadWork({ userID, provider, accountID: account.id,
     stream: "discovery", configurationFingerprint: readConfiguration(provider, "discovery"), policyFingerprint: readPolicy() }));
   if (!receipt.discovery || !receipt.collections) throw new Error("Sync discovery receipt is unavailable.");
   const changed = [...receipt.changedCalendarIDs];
-  changed.push(...await awaitCollectionReads(receipt.collections, awaitReadGeneration));
+  changed.push(...await awaitCollectionReads(receipt.collections, async collection => {
+    try {
+      const result = await awaitReadGeneration(collection);
+      if (report) report.read++;
+      return result;
+    } catch (error) {
+      // Discovery passes over a calendar that it cannot read. One that became
+      // unreadable or was removed since then is passed over as well.
+      if (!(error instanceof SyncReadWorkChanged)) throw error;
+      const link = (await getUserExternalCalendars(provider, userID, account.id)).find(value => value.sourceID === collection.sourceID);
+      if (link && caldavHasRead(link.providerAccessRole) !== false) throw error;
+      logger.info("sync.calendar.access_lost", { provider, userId: userID, accountId: account.id, sourceId: collection.sourceID });
+      report?.lost.push(collection.name);
+      return { changedCalendarIDs: [] };
+    }
+  }));
   if (receipt.discovery.eventCalendarDiscoveryError) throw receipt.discovery.eventCalendarDiscoveryError;
   return [...new Set(changed)];
 }
@@ -865,9 +884,10 @@ async function syncProviderImpl(
   adapter: CalendarAdapter,
   userID: string,
   account: { id: string; label: string },
+  report?: CalendarReadReport,
 ) {
   const startedAt = performance.now();
-  if (syncWorkCoordinatorEnabled()) return syncProviderQueued(adapter, userID, account);
+  if (syncWorkCoordinatorEnabled()) return syncProviderQueued(adapter, userID, account, report);
   const discovery = await discoverProviderAccount(adapter, userID, account);
   const changedCalendarIDs = [...discovery.changedCalendarIDs];
   for (const link of discovery.links) {
@@ -901,12 +921,13 @@ export async function syncUser(
   userID: string,
   options: ProviderSyncOptions = {},
 ) {
+  const report: CalendarReadReport = { read: 0, lost: [] };
   const changedCalendarIDs = await runProviderSyncs(
     Object.values(adapters),
     userID,
     options,
     {
-      syncAccount: syncProvider,
+      syncAccount: (adapter, owner, account) => syncProvider(adapter, owner, account, report),
       metadataOnly: syncWorkCoordinatorEnabled(),
       concurrent: syncWorkCoordinatorEnabled(),
       onFailure: failure => observeSyncFailure(failure, userID, {
@@ -926,6 +947,9 @@ export async function syncUser(
       calendars: changedCalendarIDs,
     });
   }
+  // Every account is done and its calendars are saved. Only a person who asked
+  // for this sync is told; a scheduled one goes on like discovery does.
+  if (options.throwOnError && report.lost.length > 0) throw new CalendarReadAccessLost(report);
   return changedCalendarIDs;
 }
 

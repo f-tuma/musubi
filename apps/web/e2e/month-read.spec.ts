@@ -1924,7 +1924,7 @@ test("moves and resizes an event by dragging it", async ({ page }) => {
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText(
 		"Event moved.",
 	);
-	expect(writes).toHaveLength(1);
+	await expect.poll(() => writes.length).toBe(1);
 	// Moved later in the day, and the duration is preserved.
 	const moved = writes[0]!;
 	expect(new Date(moved.start).getTime()).toBeGreaterThan(
@@ -1951,7 +1951,7 @@ test("moves and resizes an event by dragging it", async ({ page }) => {
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText(
 		"Event resized.",
 	);
-	expect(writes).toHaveLength(2);
+	await expect.poll(() => writes.length).toBe(2);
 	const resized = writes[1]!;
 	expect(resized.start).toBeUndefined(); // PATCH must omit the unchanged start.
 	expect(new Date(resized.end).getTime()).toBeGreaterThan(
@@ -2281,7 +2281,7 @@ test("moves an event to another day in the month grid", async ({ page }) => {
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText(
 		"Event moved.",
 	);
-	expect(writes).toHaveLength(1);
+	await expect.poll(() => writes.length).toBe(1);
 	// The date moved by a day and the time of day is preserved.
 	const moved = writes[0]!;
 	expect(new Date(moved.start).toISOString()).toContain("2026-07-27");
@@ -2439,7 +2439,7 @@ test("moves a timed multi-day event grabbed by its middle without collapsing the
 
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText("Event moved.");
 	// No clock change lies between these weeks; this proves the day shift only.
-	expect(writes.map(write => [new Date(write.start).toISOString(), new Date(write.end).toISOString()])).toEqual([["2026-11-16T09:00:00.000Z", "2026-11-22T15:00:00.000Z"]]);
+	await expect.poll(() => writes.map(write => [new Date(write.start).toISOString(), new Date(write.end).toISOString()])).toEqual([["2026-11-16T09:00:00.000Z", "2026-11-22T15:00:00.000Z"]]);
 });
 
 test("keeps a timed multi-day event's start time when its middle is dragged across a clock change", async ({ page }) => {
@@ -2469,7 +2469,7 @@ test("keeps a timed multi-day event's start time when its middle is dragged acro
 	await page.mouse.up();
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText("Event moved.");
 	// Two days later at the same wall-clock times: 10:00 CEST to 16:00 CET.
-	expect(writes.map(write => [new Date(write.start).toISOString(), new Date(write.end).toISOString()])).toEqual([["2026-10-22T08:00:00.000Z", "2026-10-30T15:00:00.000Z"]]);
+	await expect.poll(() => writes.map(write => [new Date(write.start).toISOString(), new Date(write.end).toISOString()])).toEqual([["2026-10-22T08:00:00.000Z", "2026-10-30T15:00:00.000Z"]]);
 });
 
 test("moves an event with the keyboard", async ({ page }) => {
@@ -5268,7 +5268,7 @@ for (const reload of [false, true]) {
 				expect(writes).toEqual([]);
 				return;
 			}
-			expect(writes).toHaveLength(1);
+			await expect.poll(() => writes.length).toBe(1);
 			await expect(page).toHaveURL(/\/month\?date=2026-07-26/);
 			await expect(
 				page.getByRole("button", { name: /Client call revised/ }).first(),
@@ -5920,7 +5920,7 @@ test("moves a bar grabbed by its middle to where the preview drew it", async ({
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText(
 		"Event moved.",
 	);
-	expect(writes).toHaveLength(1);
+	await expect.poll(() => writes.length).toBe(1);
 	expect(writes[0]!.start).toContain("2026-07-19");
 	expect(writes[0]!.end).toContain("2026-07-24");
 });
@@ -7436,12 +7436,27 @@ test("stays inside its box with twenty calendars", async ({ page }) => {
 	await expectNoSidewaysScroll("quick create");
 });
 
-test("keeps the time on a chip while the cell can hold one", async ({
-	page,
-}) => {
-	await mockAuthenticatedReads(page);
-	const chipState = () =>
-		page.evaluate(() => {
+// 1023px is where the sidebar becomes a drawer, so the cells get *wider* than
+// they are on a 1200px desktop. Keyed to the viewport, the time was dropped
+// there (137px cells) and kept on the desktop (122px cells).
+for (const { width, height, timeShown } of [
+	{ width: 1023, height: 900, timeShown: true },
+	{ width: 760, height: 900, timeShown: true },
+	// Narrow enough that a time would leave no title: it goes, and the chip
+	// stays one row tall.
+	{ width: 600, height: 844, timeShown: false },
+	{ width: 390, height: 844, timeShown: false },
+]) {
+	test(`${timeShown ? "keeps" : "drops"} the time on a chip at ${width}px`, async ({
+		page,
+	}) => {
+		await mockAuthenticatedReads(page);
+		await page.setViewportSize({ height, width });
+		await page.goto(`/app/p/${DEFAULT_PAGE_ID}/month?date=2026-07-23`);
+		await expect(
+			page.getByRole("button", { name: /Weekly review/ }).first(),
+		).toBeVisible();
+		const state = await page.evaluate(() => {
 			// The first cell with something in it: an empty day has no chip to read,
 			// and the month opens on one.
 			const cell = [...document.querySelectorAll("[data-day-events]")].find(
@@ -7463,36 +7478,12 @@ test("keeps the time on a chip while the cell can hold one", async ({
 				timeShown: time ? window.getComputedStyle(time).display !== "none" : false,
 			};
 		});
-
-	// 1023px is where the sidebar becomes a drawer, so the cells get *wider* than
-	// they are on a 1200px desktop. Keyed to the viewport, the time was dropped
-	// here (137px cells) and kept there (122px cells).
-	for (const width of [1023, 760]) {
-		await page.setViewportSize({ height: 900, width });
-		await page.goto(`/app/p/${DEFAULT_PAGE_ID}/month?date=2026-07-23`);
-		await expect(
-			page.getByRole("button", { name: /Weekly review/ }).first(),
-		).toBeVisible();
-		const state = await chipState();
-		expect(state.cell).toBeGreaterThan(95);
-		expect(state.timeShown).toBe(true);
+		if (timeShown) expect(state.cell).toBeGreaterThan(95);
+		else expect(state.cell).toBeLessThan(95);
+		expect(state.timeShown).toBe(timeShown);
 		expect(state.heights).toHaveLength(1);
-	}
-
-	// Narrow enough that a time would leave no title: it goes, and the chip stays
-	// one row tall.
-	for (const width of [600, 390]) {
-		await page.setViewportSize({ height: 844, width });
-		await page.goto(`/app/p/${DEFAULT_PAGE_ID}/month?date=2026-07-23`);
-		await expect(
-			page.getByRole("button", { name: /Weekly review/ }).first(),
-		).toBeVisible();
-		const state = await chipState();
-		expect(state.cell).toBeLessThan(95);
-		expect(state.timeShown).toBe(false);
-		expect(state.heights).toHaveLength(1);
-	}
-});
+	});
+}
 
 test("finds events and actions without filtering the calendar", async ({
 	page,
@@ -8981,7 +8972,8 @@ for (const [width, theme] of [[390, "dark"], [1280, "light"]] as const) {
   });
 
   for (const mode of ["zoned", "all-day"] as const) {
-    test(`creation draft identity survives lost response and reload ${mode} ${theme}`, async ({ page }) => {
+    /** Opens a filled-in new event whose first save gets no answer, and tries to save it. */
+    async function loseFirstSave(page: Page) {
       await page.setViewportSize({ width, height: 900 });
       await setTestTheme(page, theme);
       const calendarID = "00000000-0000-4000-8000-000000000155";
@@ -9006,7 +8998,11 @@ for (const [width, theme] of [[390, "dark"], [1280, "light"]] as const) {
       await page.getByRole("button", { name: "Create", exact: true }).click();
       await expect(page.getByRole("alert")).toBeVisible();
       expect(writes).toHaveLength(1);
-      const id = (writes[0].event ?? writes[0]).id;
+      return { id: (writes[0].event ?? writes[0]).id as string, writes };
+    }
+
+    test(`creation draft identity survives lost response and reload ${mode} ${theme}`, async ({ page }) => {
+      const { id, writes } = await loseFirstSave(page);
       await expect(page).toHaveURL(new RegExp(`createID=${id}`));
       await page.reload();
       await expect(page.getByRole("textbox", { name: "Event title" })).toHaveValue("Creation retry");
@@ -9018,6 +9014,13 @@ for (const [width, theme] of [[390, "dark"], [1280, "light"]] as const) {
       expect(writes[1].time.kind).toBe(mode);
       expect(writes[1].event.recurrence).toBe("RRULE:FREQ=DAILY;COUNT=4");
       expect(writes[1].event.createID).toBeUndefined();
+    });
+
+    test(`a new form does not take over the identity of a saved creation draft ${mode} ${theme}`, async ({ page }) => {
+      const { id, writes } = await loseFirstSave(page);
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await expect(page.getByRole("textbox", { name: "Event title" })).toHaveCount(0);
+      expect(writes).toHaveLength(2);
       await page.goto(`/app/p/${DEFAULT_PAGE_ID}/week/event/new?date=2026-07-30&view=week`);
       await expect(page.getByRole("textbox", { name: "Event title" })).toBeVisible();
       expect(new URL(page.url()).searchParams.get("createID")).not.toBe(id);

@@ -1,5 +1,5 @@
 import {
-  getCalendar, getCaldavAccountsByUser, getEventCalendars, getEventOrigin,
+  getCalendar, getCaldavAccountsByUser, getEventEditScope,
   getExternalLinkForCalendar, getOAuthCredentials, getUserRoleForCalendar,
 } from "@musubi/db";
 import { can, EventWriteError, NotFoundError } from "@musubi/types";
@@ -28,17 +28,21 @@ export async function assertEventCalendarAccess(userID: string, calendarID: stri
   }
 }
 
+/** An event the person has nothing to do with takes the work and gets the answer
+ * of one that does not exist. An editor of its home calendar still reaches a
+ * deleted event, so a late edit learns about the deletion. */
 export async function assertEventContentAccess(userID: string, eventID: string) {
-  const origin = await getEventOrigin(eventID);
-  if (!origin) throw new NotFoundError("Event not found...");
-  if (origin.originCalendarID) {
-    await assertEventCalendarAccess(userID, origin.originCalendarID);
-    return;
-  }
+  const event = await getEventEditScope(userID, eventID);
   // Preserve the existing legacy local-origin fallback, never prefer a copy.
-  if (origin.creatorID === userID) return;
-  for (const calendarID of await getEventCalendars(eventID)) {
-    if (can(await getUserRoleForCalendar(userID, calendarID), "editEvents")) return;
+  if (event && !event.originCalendarID && event.creatorID === userID) return;
+  if (event?.seen || event?.inHome) {
+    if (event.originCalendarID) {
+      if (await hasEventCalendarAccess(userID, event.originCalendarID)) return;
+    } else {
+      for (const calendarID of event.calendars)
+        if (can(await getUserRoleForCalendar(userID, calendarID), "editEvents")) return;
+    }
   }
+  if (!event?.seen) throw new NotFoundError("Event not found...");
   throw new EventWriteError("event-write", "denied");
 }

@@ -174,10 +174,10 @@ Three gate functions:
 
 - `assertCan(userID, calendarID, action)` — throws `ForbiddenError` if not allowed. The default gate.
 - `canDo(userID, calendarID, action): Promise<boolean>` — non-throwing, for branching (e.g. "unlink only the calendars you *can* edit").
-- `assertCanEditEvent(userID, eventID)` — the **home-calendar** gate. Edit rights follow `originCalendarID`, not whichever calendar you're viewing the event through. Falls back to the creator if the home calendar was deleted.
+- `assertEventContentAccess(userID, eventID)` — the **home-calendar** gate. Edit rights follow `originCalendarID`, not whichever calendar you're viewing the event through. Falls back to the creator if the home calendar was deleted.
 
 <Aside type="caution">
-The single most important permission rule: **an event is editable only through its home calendar.** A shared event visible in five calendars can only be edited by editors/owners of its `originCalendarID`. This is what prevents conflicting edits across shared views. Any new event-mutating endpoint must call `assertCanEditEvent`, not a plain `assertCan` on the viewing calendar.
+The single most important permission rule: **an event is editable only through its home calendar.** A shared event visible in five calendars can only be edited by editors/owners of its `originCalendarID`. This is what prevents conflicting edits across shared views. Any new event-mutating endpoint must call `assertEventContentAccess`, not a plain `assertCan` on the viewing calendar.
 </Aside>
 
 ## Link vs Fork

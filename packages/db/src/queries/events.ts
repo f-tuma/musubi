@@ -89,7 +89,7 @@ export function createEvent(event: NewEvent, calendars: string[], outbox: readon
 }
 
 // Who governs editing this event's shared content: its home calendar (+ creator
-// as legacy fallback when origin is null). Used by assertCanEditEvent.
+// as legacy fallback when origin is null).
 export async function getEventOrigin(
 	eventID: string,
 ): Promise<{ originCalendarID: string | null; creatorID: string } | undefined> {
@@ -111,6 +111,43 @@ export async function getEventCalendars(eventID: string): Promise<string[]> {
 		.from(calendarEvents)
 		.where(eq(calendarEvents.eventID, eventID));
 	return rows.map((r) => r.calendarID);
+}
+
+/** The event's calendars when the person is a member of one of them. One query,
+ * so an event they cannot see takes the same work as one that does not exist. */
+export async function getEventCalendarsSeenBy(userID: string, eventID: string): Promise<string[] | undefined> {
+	const rows = await db
+		.select({ calendarID: calendarEvents.calendarID, member: calendarMembers.userID })
+		.from(calendarEvents)
+		.leftJoin(calendarMembers, and(eq(calendarMembers.calendarID, calendarEvents.calendarID), eq(calendarMembers.userID, userID)))
+		.where(eq(calendarEvents.eventID, eventID));
+	return rows.some((row) => row.member) ? rows.map((row) => row.calendarID) : undefined;
+}
+
+/** What decides whether the person may edit the event, in one query for the same
+ * reason. A deleted event is in no calendar any more, but it still has its home. */
+export async function getEventEditScope(userID: string, eventID: string) {
+	const rows = await db
+		.select({
+			originCalendarID: events.originCalendarID, creatorID: events.creatorID,
+			calendarID: calendarEvents.calendarID, memberOf: calendarMembers.calendarID,
+		})
+		.from(events)
+		.leftJoin(calendarEvents, eq(calendarEvents.eventID, events.id))
+		.leftJoin(calendarMembers, and(
+			eq(calendarMembers.userID, userID),
+			or(eq(calendarMembers.calendarID, calendarEvents.calendarID), eq(calendarMembers.calendarID, events.originCalendarID)),
+		))
+		.where(eq(events.id, eventID));
+	const [event] = rows;
+	if (!event) return undefined;
+	return {
+		originCalendarID: event.originCalendarID,
+		creatorID: event.creatorID,
+		calendars: [...new Set(rows.flatMap((row) => row.calendarID ?? []))],
+		seen: rows.some((row) => row.memberOf && row.memberOf === row.calendarID),
+		inHome: rows.some((row) => row.memberOf && row.memberOf === row.originCalendarID),
+	};
 }
 
 /** Content and links from one PostgreSQL statement snapshot. */
