@@ -1286,6 +1286,27 @@ export const eventScopeOperations = pgTable("event_scope_operations", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, table => [primaryKey({ columns: [table.actorID, table.operationID] })]);
 
+export type EventMutationResult = {
+  id: string;
+  revision: number;
+  calendars: string[];
+  previousCalendars: string[];
+  removed: boolean;
+};
+
+// One saved event write that carried an Idempotency-Key. IDs and revisions only:
+// the answer to a repeat reads the event itself, under the reader's access.
+export const eventMutations = pgTable("event_mutations", {
+  actorID: text("actor_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  mutationID: uuid("mutation_id").notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  result: jsonb("result").$type<EventMutationResult>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, table => [
+  primaryKey({ columns: [table.actorID, table.mutationID] }),
+  index("event_mutations_created_at_idx").on(table.createdAt),
+]);
+
 // Private, bounded bulk intent. Each provider write still has its own existing
 // outbox journal; this row records the preview and partial outcome across them.
 export const outlookMoves = pgTable("outlook_moves", {
