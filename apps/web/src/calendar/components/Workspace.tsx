@@ -15,7 +15,7 @@ import { useLeaveWarning } from "../use-leave-warning";
 import { useReturnMotion } from "../use-return-motion";
 import { UnsavedChanges } from "./UnsavedChanges";
 import { useGridAvailability } from "../use-grid-availability";
-import { type EventScopeRequest, type EventWriteRequest, editedEvent, EventMutationError, hasKnownEventTime } from "@musubi/types";
+import { type EventScopeRequest, type EventWriteRequest, editedEvent, hasKnownEventTime } from "@musubi/types";
 import type {
   Calendar,
   CreatePageRequest,
@@ -70,8 +70,11 @@ import {
   canEditEvent,
   getEditableCalendars,
   getEditableTaskCalendars,
+  getEventMutationError,
 } from "../event-permissions";
-import type { Notify } from "../notice";
+import type { Notify, NoticeOptions } from "../notice";
+import { SplitUnconfirmedError, type SplitOutcome } from "../event-mutations";
+import { restoredSeries, type SplitRequest } from "../series-split";
 import type { ReminderControl } from "../reminder-control";
 
 import type { AttendanceChoice } from "../attendance";
@@ -212,6 +215,7 @@ type WorkspaceProps = {
     linked: boolean;
   };
   onApplyEventScope?: (event: Event, request: EventScopeRequest) => Promise<unknown>;
+  onSplitSeries: (request: SplitRequest) => Promise<SplitOutcome>;
   onUpdateEvent: (event: Event) => Promise<Event>;
   onViewChange: (view: CalendarViewId) => void;
   pageId: string;
@@ -346,6 +350,7 @@ export function Workspace({
   onSearchActiveChange,
   onStepPeriod,
   providerLink,
+  onSplitSeries,
   onUpdateEvent,
   onApplyEventScope,
   onViewChange,
@@ -386,11 +391,13 @@ export function Workspace({
   const [notice, setNotice] = useState<{
     message: string;
     tone: ToastTone;
+    action?: NoticeOptions["action"];
     undo?: () => Promise<unknown> | void;
   }>();
   const notify = useCallback<Notify>(
     (message, options) =>
       setNotice({
+        action: options?.action,
         message,
         tone: options?.tone ?? "neutral",
         undo: options?.undo,
@@ -463,10 +470,12 @@ export function Workspace({
   async function commitEventTimes({
     end,
     event,
+    message,
     start,
   }: {
     end: Date;
     event: Event;
+    message?: string;
     start: Date;
   }) {
     const master = getEventMaster(event);
@@ -478,7 +487,7 @@ export function Workspace({
       scope = chosen;
     }
 
-    const acknowledgement = start.getTime() === event.start.getTime() ? "Event resized." : "Event moved.";
+    const acknowledgement = message ?? (start.getTime() === event.start.getTime() ? "Event resized." : "Event moved.");
 
     if (hasKnownEventTime(master)) {
       const moved = movedEvent(event, start, end, Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -499,55 +508,55 @@ export function Workspace({
       return;
     }
 
-    const created: Event[] = [];
-    const { creates, updates } = withSeriesEditIntent(
-      seriesEditWrites({
-        edited: { ...event, end, start },
-        master,
-        occurrence: event,
-        scope,
-      }),
-    );
-
-    let savedMaster: Event | undefined;
+    const { creates: [part], updates: [update] } = seriesEditWrites({
+      edited: { ...event, end, start },
+      master,
+      occurrence: event,
+      scope,
+    });
 
     setBusyEventId(master.id);
     try {
-      // Sequential: the update carries the exclusion that keeps the created
-      // event from briefly showing twice.
-      for (const update of updates) {
-        savedMaster = await onUpdateEvent(update);
+      if (part) {
+        await splitSeries({ master, part, rule: update!.recurrence! }, acknowledgement);
+        return;
       }
-      for (const create of creates) {
-        created.push(await onCreateEvent(create));
-      }
-    } catch (error) {
-      if (savedMaster)
-        throw new EventMutationError(
-          "Part of this recurring edit was saved. Later delivery was not confirmed. Refresh and reconcile before retrying.",
-          true,
-        );
-      throw error;
+      const saved = await onUpdateEvent(withSeriesEditIntent({ creates: [], updates: [update!] }).updates[0]!);
+      notify(acknowledgement, { undo: () => onUpdateEvent(restoredSeries(saved, master)) });
     } finally {
       setBusyEventId(undefined);
     }
+  }
 
-    notify(
-      acknowledgement,
-      {
+  /**
+   * Take a part out of a series. Rejects when nothing was changed; the message
+   * appears only once the server has both the series and the part.
+   */
+  async function splitSeries(request: SplitRequest, message: string) {
+    const { saved } = await onSplitSeries(request);
+    void announceSplit(saved, request, message);
+  }
+
+  async function announceSplit(saving: SplitOutcome["saved"], request: SplitRequest, message: string) {
+    try {
+      const saved = await saving;
+      // A refused part is told, with the way on, among the unsaved changes.
+      if (!saved) return;
+      notify(message, {
         undo: async () => {
-          for (const event of created) {
-            await onRemoveEvent(event);
-          }
-          await onUpdateEvent(
-            withSeriesEditIntent({
-              updates: [editedEvent(savedMaster!, master)],
-              creates: [],
-            }).updates[0],
-          );
+          // The series gets the part back first, so it is never missing.
+          await onUpdateEvent(restoredSeries(saved.master, request.master));
+          await onRemoveEvent(saved.part);
         },
-      },
-    );
+      });
+    } catch (error) {
+      notify(getEventMutationError(error, "update").message, {
+        action: error instanceof SplitUnconfirmedError
+          ? { label: "Try again", run: () => void announceSplit(error.again(), request, message) }
+          : undefined,
+        tone: "error",
+      });
+    }
   }
   const [createIntent, setCreateIntent] = useState<CreateIntent>();
   const createSaving = useRef(false);
@@ -738,7 +747,8 @@ export function Workspace({
     return shown.filter(event => !isCalendarTask(event)).map(event => event.recurrence ? event.id.replace(/_\d+$/, "") : event.id);
   }, [activeView, anchor, settings.weekStartsOn, showAdjacentDays, showWeekend, multiWeekBlocks, visibleEvents]);
   useEffect(() => {
-    if (!notice) {
+    // The only way on must not go away by itself.
+    if (!notice || notice.action) {
       return;
     }
 
@@ -1249,7 +1259,7 @@ export function Workspace({
               onNotice={notify}
               onOpenFullEditor={onOpenFullEditor}
               onRemoveEvent={onRemoveEvent}
-              onRestoreEvent={onCreateEvent}
+              onSplitSeries={splitSeries}
               onSetAttendance={onSetAttendance}
               reminders={reminders}
               onUpdateEvent={onUpdateEvent}
@@ -1300,7 +1310,7 @@ export function Workspace({
               onNotice={notify}
               onOpenFullEditor={onOpenFullEditor}
               onRemoveEvent={onRemoveEvent}
-              onRestoreEvent={onCreateEvent}
+              onSplitSeries={splitSeries}
               onSetAttendance={onSetAttendance}
               reminders={reminders}
               onUpdateEvent={onUpdateEvent}
@@ -1321,7 +1331,7 @@ export function Workspace({
               onNotice={notify}
               onOpenFullEditor={onOpenFullEditor}
               onRemoveEvent={onRemoveEvent}
-              onRestoreEvent={onCreateEvent}
+              onSplitSeries={splitSeries}
               onSetAttendance={onSetAttendance}
               reminders={reminders}
               onUpdateEvent={onUpdateEvent}
@@ -1377,7 +1387,7 @@ export function Workspace({
               onNotice={notify}
               onOpenFullEditor={onOpenFullEditor}
               onRemoveEvent={onRemoveEvent}
-              onRestoreEvent={onCreateEvent}
+              onSplitSeries={splitSeries}
               onSetAttendance={onSetAttendance}
               reminders={reminders}
               onUpdateEvent={onUpdateEvent}
@@ -1468,7 +1478,15 @@ export function Workspace({
                     label: "Undo",
                     onClick: () => void runUndo(notice.undo),
                   }
-                : undefined
+                : notice.action
+                  ? {
+                      label: notice.action.label,
+                      onClick: () => {
+                        setNotice(undefined);
+                        notice.action!.run();
+                      },
+                    }
+                  : undefined
             }
             message={notice.message}
             placement="workspace"

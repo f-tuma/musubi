@@ -10,15 +10,17 @@ const saved = {
   originCalendarID: calendarID, creatorID: user, color: "#b3492f", isAllDay: false, isCanceled: false, hasAttendees: false,
   organizer: "changes@example.invalid", recurrence: null,
 };
-type Saved = typeof saved;
+type Saved = Omit<typeof saved, "recurrence"> & { recurrence: string | null };
+/** `part` is an event of its own that was taken out of the series `event`. */
+type Held = { event: Saved; part?: Saved };
 
-/** The server holds one event; `write` decides what it says to a change.
+/** The server holds the `first` event; `write` decides what it says to a change.
  * Unless it `checksUser`, it is one from before that check. */
-async function open(page: Page, write: (route: Route, held: { event: Saved }) => Promise<void> | void, checksUser = false) {
+async function open(page: Page, write: (route: Route, held: Held) => Promise<void> | void, checksUser = false, first: Saved = saved) {
   const answer = (route: Route, json: unknown) => route.fulfill({
     headers: checksUser ? { "x-musubi-user-checked": route.request().headers()["x-request-id"] ?? "" } : {}, json,
   });
-  const held = { event: saved };
+  const held: Held = { event: first };
   const settings = { dateFormat: "dmy", defaultCalendarView: "week", notificationsOnByDefault: false, onboarded: true, theme: "light", timeFormat: "24h", weekStartsOn: "monday" };
   const fixed: [string, unknown][] = [
     ["**/api/auth/get-session", { session: { id: "changes-session", userId: user, createdAt: stamp, updatedAt: stamp, expiresAt: "2030-01-01T00:00:00Z", token: "fixture" }, user: { id: user, name: "Changes", email: "changes@example.invalid", emailVerified: true, createdAt: stamp, updatedAt: stamp, image: null } }],
@@ -36,12 +38,44 @@ async function open(page: Page, write: (route: Route, held: { event: Saved }) =>
   for (const [url, json] of fixed) await page.route(url, (route) => answer(route, json));
   await page.route("**/api/stream?*", () => new Promise<void>(() => {}));
   await page.route(/\/api\/v1\/events(?:\?.*)?$/, (route) => route.request().method() === "GET"
-    ? answer(route, { events: [held.event], deletedIds: [], serverTime: stamp })
+    ? answer(route, { events: [held.event, ...(held.part ? [held.part] : [])], deletedIds: [], serverTime: stamp })
     : write(route, held));
   await page.addInitScript(() => sessionStorage.setItem("musubi-mobile-web-test-bypass", "true"));
   await page.goto(`/app/p/${pageID}/week?date=2026-07-08`);
-  await expect(block(page)).toBeVisible();
+  await expect(page.locator(`[data-time-event^="${first.id}"]`).first()).toBeVisible();
 }
+
+test("a new event is there at once, and a refusal keeps what was entered", async ({ page }) => {
+  let answer: (() => void) | undefined;
+  const ids: string[] = [];
+  await open(page, async (route, held) => {
+    const entered = route.request().postDataJSON() as Saved;
+    ids.push(entered.id);
+    if (ids.length === 1) {
+      await new Promise<void>((resolve) => { answer = resolve; });
+      return route.fulfill({ json: { error: "You can no longer edit this calendar." }, status: 403 });
+    }
+    held.event = { ...entered, revision: 1 };
+    return route.fulfill({ json: held.event, status: 201 });
+  });
+  const added = page.locator("[data-time-event]").filter({ hasText: "Release check" });
+  await page.getByRole("button", { name: "Create event, meeting or task" }).click();
+  await page.getByRole("menuitem", { name: "Event" }).click();
+  await page.getByRole("textbox", { name: "Event title" }).fill("Release check");
+  await page.getByRole("dialog", { name: "Create event" }).getByRole("button", { exact: true, name: "Create" }).click();
+  await expect(page.getByRole("dialog", { name: "Create event" })).toHaveCount(0);
+  await expect(added).toHaveCount(1);
+  await expect.poll(() => answer).toBeTruthy();
+  answer!();
+  await expect(added).toHaveCount(0);
+  await expect(news(page)).toContainText("“Release check” was not saved.");
+
+  await page.getByRole("button", { exact: true, name: "Review" }).click();
+  await page.getByRole("button", { name: "Try again: Release check" }).click();
+  await expect(added).toHaveCount(1);
+  await expect(news(page)).toHaveText("");
+  expect(new Set(ids).size).toBe(1);
+});
 
 const block = (page: Page) => page.locator('[data-time-event="review"]');
 const top = (page: Page) => block(page).evaluate((element) => element.style.getPropertyValue("--event-top"));
@@ -174,4 +208,54 @@ for (const checksUser of [true, false]) test(`another account in the same browse
   await expect(page.getByText("Planning")).toHaveCount(0);
   expect(saves).toBe(0);
   expect(new Set(askedFor)).toEqual(new Set([user]));
+});
+
+test("an occurrence moved out of its series is never missing, and is saved only when both are", async ({ page }) => {
+  const series = { ...saved, id: "00000000-0000-4000-8000-000000000602", recurrence: "RRULE:FREQ=DAILY;COUNT=2" };
+  const parts: Saved[] = [];
+  let answer: (() => void) | undefined;
+  let server!: Held;
+  await open(page, async (route, held) => {
+    server = held;
+    if (route.request().method() === "PATCH") {
+      held.event = { ...held.event, ...(route.request().postDataJSON() as { patch: Partial<Saved> }).patch, revision: held.event.revision + 1 };
+      return route.fulfill({ json: held.event });
+    }
+    const part = route.request().postDataJSON() as Saved;
+    parts.push(part);
+    const refuses = parts.length === 1;
+    await new Promise<void>((resolve) => { answer = resolve; });
+    if (refuses) return route.fulfill({ json: { error: "You can no longer edit this calendar." }, status: 403 });
+    held.part = { ...part, revision: 1 };
+    return route.fulfill({ json: held.part, status: 201 });
+  }, false, series);
+  const blocks = page.locator("[data-time-event]").filter({ hasText: "Design review" });
+  const tops = () => blocks.evaluateAll((all) => all.map((element) => (element as HTMLElement).style.getPropertyValue("--event-top")).sort());
+  await expect(blocks).toHaveCount(2);
+  const before = await tops();
+  await blocks.first().focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await page.getByRole("button", { exact: true, name: "This event" }).click();
+
+  await expect.poll(() => parts.length).toBe(1);
+  expect(server.event.recurrence).toContain("EXDATE");
+  await expect(blocks).toHaveCount(2);
+  await expect.poll(tops).not.toEqual(before);
+  const moved = await tops();
+  await expect(page.getByText(/^Design review now /)).toHaveCount(0);
+  answer!();
+  await expect(news(page)).toContainText("“Design review” was not saved.");
+  await expect(news(page)).toContainText("The series is as it was.");
+  expect(server.event.recurrence).toBe(series.recurrence);
+  await expect.poll(tops).toEqual(before);
+  await expect(page.getByText(/^Design review now /)).toHaveCount(0);
+
+  await page.getByRole("button", { exact: true, name: "Review" }).click();
+  await page.getByRole("button", { name: "Try again: Design review" }).click();
+  await expect.poll(() => parts.length).toBe(2);
+  expect(parts[1]).toEqual(parts[0]);
+  answer!();
+  await expect(news(page)).toHaveText("");
+  await expect.poll(tops).toEqual(moved);
+  expect(server.event.recurrence).toContain("EXDATE");
 });

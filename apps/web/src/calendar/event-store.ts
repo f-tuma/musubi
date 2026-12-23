@@ -1,4 +1,4 @@
-import type { Answer, Op } from "@musubi/optimistic";
+import { isActive, type Answer, type Op } from "@musubi/optimistic";
 import {
   can,
   EventMutationError,
@@ -10,11 +10,15 @@ import {
 import type { QueryClient } from "@tanstack/react-query";
 import type { EventsResponse, RemoveEventResponse } from "~/api/contracts";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
-import { applyEventScope, getEvents, removeEvent, updateEvent, type WriteAttempt } from "~/api/resources";
+import { applyEventScope, createEvent, getEvents, removeEvent, updateEvent, type WriteAttempt } from "~/api/resources";
 import { createChangeStore, storePerAccount, type Accepted, type Attempt, type ChangeSnapshot, type Failed } from "./change-store";
 import { applyCurrent, applyRemoval, captureReceipt, eventQueryPrefix, upsertEvent } from "./event-cache";
-import { eventDocument, eventSpan, eventWrite, shownPatch, shownScopePatch, timeEditOf, withFields } from "./event-fields";
+import { eventDocument, eventSpan, eventWrite, isShownWhenNew, shownPatch, shownScopePatch, timeEditOf, withFields } from "./event-fields";
 import { getEventMutationError } from "./event-permissions";
+import { refusedPart, type SeriesSplit } from "./series-split";
+
+/** The new event was saved by an earlier attempt, and has changed or gone since. */
+const CREATED_BEFORE = ["event-create-changed", "event-create-no-longer-active"];
 
 export type EventStore = ReturnType<typeof createEventStore>;
 
@@ -25,6 +29,10 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
   const prefix = eventQueryPrefix(userId);
   /** Events whose writes go through the scope endpoint. */
   const scoped = new Set<string>();
+  /** New events as they were entered: a repeat has to be the same request, whatever was read in between. */
+  const entered = new Map<string, EventWriteRequest>();
+  /** The series that a new event is taken out of. */
+  const splits = new Map<string, SeriesSplit>();
 
   const { core, shared } = createChangeStore<"event", Event>(queryClient, userId, left, {
     attempt,
@@ -34,11 +42,19 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
       const { events } = await getEvents(eventSpan(event, patch));
       return events.find((item) => item.id === event.id);
     },
-    forgotten: (id) => scoped.delete(id),
+    forgotten(id) {
+      scoped.delete(id);
+      entered.delete(id);
+      splits.delete(id);
+    },
     itemsOf: (data) => (data as EventsResponse | undefined)?.events ?? [],
     name: "event",
     prefix,
-    reason: (error, op) => getEventMutationError(error, op.patch ? "update" : "delete").message,
+    reason: (error, op) => getEventMutationError(error, op.creates ? "create" : op.patch ? "update" : "delete").message,
+    refused: async (op, reason) => {
+      const split = op.creates && splits.get(op.entity);
+      return split ? refusedPart(split, reason) : reason;
+    },
     refresh: () => void queryClient.invalidateQueries({ queryKey: prefix }),
     withFields,
   });
@@ -67,6 +83,12 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
       upsertEvent(queryClient, userId, saved, guard);
       core.items.set(saved.id, saved);
       return { document: eventDocument(saved, rev), rev, type: "accepted" };
+    }
+
+    async function sendCreation() {
+      const split = splits.get(event.id);
+      if (split) await split.cut();
+      return accept(await createEvent(withFields(entered.get(event.id)!, op.patch!), undefined, sent));
     }
 
     async function sendScope(change: object) {
@@ -104,6 +126,10 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
         // The last live copy is what a deleted event can be created from again.
         if (!current.deletedAt) core.items.set(current.id, current);
       }
+      if (op.creates && CREATED_BEFORE.includes(error.code!)) {
+        const rev = document?.rev ?? op.baseRev + 1;
+        return { document: document ?? { fields: null, rev }, rev, type: "accepted" };
+      }
       if (error.localCommitted) {
         core.publish({ news: { message: error.message } });
         if (error.code === "event-mutation-no-longer-active") {
@@ -116,14 +142,34 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
       return document && { current: document, type: "conflicted" };
     }
 
-    return { read, save: op.patch ? sendEdit : sendRemoval };
+    if (!op.patch) return { read, save: sendRemoval };
+    return { read, save: op.creates ? sendCreation : sendEdit };
   }
 
   return {
     ...shared,
+    /** Shows the new event now, or returns nothing when the server must go first. */
+    create(event: EventWriteRequest): Event | undefined {
+      if (!navigator.onLine || !isShownWhenNew(event) || core.saved(event.id)) return undefined;
+      entered.set(event.id, event);
+      return core.create(event);
+    },
+    /** Shows a part of a series as its own event; the series keeps it if this one is refused. */
+    createPart(part: EventWriteRequest, split: SeriesSplit): Event {
+      entered.set(part.id, part);
+      splits.set(part.id, split);
+      return core.create(part);
+    },
     /** What the person should see instead of a cached list. */
     overlay(list: Event[], snapshot: ChangeSnapshot): Event[] {
-      const { deleted, seen } = core.overlay(list, snapshot);
+      const { deleted, seen: items } = core.overlay(list, snapshot);
+      const cut = snapshot.state.ops.flatMap((op) =>
+        (op.creates && isActive(op) && op.state !== "accepted" && splits.get(op.entity)) || []);
+      // The part is on screen as its own event, whatever the series says by now.
+      const seen = cut.length === 0 ? items : items.map((event) => {
+        const split = cut.find(({ master, whole }) => master.id === event.id && event.recurrence === whole);
+        return split ? { ...event, recurrence: split.rule } : event;
+      });
       if (!deleted.size) return seen;
       // Exceptions of a series have no meaning without it.
       return seen.filter((event) => !event.seriesID || !deleted.has(event.seriesID));

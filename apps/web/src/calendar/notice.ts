@@ -1,6 +1,8 @@
 import type { ToastTone } from "~/components/ui/toast";
 
 export type NoticeOptions = {
+  /** A way on from what the message says. */
+  action?: { label: string; run: () => void };
   tone?: ToastTone;
   undo?: () => Promise<unknown> | void;
 };

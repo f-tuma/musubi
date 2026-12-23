@@ -375,7 +375,7 @@ async function mockAuthenticatedReads(
 	page: Page | BrowserContext,
 	eventResponse: typeof events = events,
 	calendarResponse: typeof calendars = calendars,
-	failWritesForCalendarId?: string,
+	failsWrites?: () => boolean,
 	bypassMobileBlocker = true,
 ) {
 	if (bypassMobileBlocker) {
@@ -557,9 +557,8 @@ async function mockAuthenticatedReads(
 				? { ...previous, ...request.patch, revision: previous!.revision + 1 }
 				: { ...request, revision: 1 }
 		) as (typeof events.events)[number];
-		const homeCalendarId = body.originCalendarID ?? body.calendars?.[0];
 
-		if (failWritesForCalendarId && homeCalendarId === failWritesForCalendarId) {
+		if (failsWrites?.()) {
 			return route.fulfill({
 				body: JSON.stringify({
 					error: "ProviderUnavailable",
@@ -1409,7 +1408,15 @@ test("keeps provider failures actionable without assuming a write succeeded", as
 	const providerCalendars = calendars.map((calendar) =>
 		calendar.id === "studio" ? { ...calendar, provider: "google" } : calendar,
 	);
-	await mockAuthenticatedReads(page, events, providerCalendars, "studio");
+	let recovered = false;
+	await mockAuthenticatedReads(page, events, providerCalendars, () => !recovered);
+	const writes: Array<{ body: unknown; key: string | undefined }> = [];
+	await page.route("**/api/v1/events", (route) => {
+		const request = route.request();
+		if (request.method() !== "POST") return route.fallback();
+		writes.push({ body: request.postDataJSON(), key: request.headers()["idempotency-key"] });
+		return route.fallback();
+	});
 	await page.goto("/app/p/my-calendar/month?date=2026-07-26");
 
 	await openCreateEvent(page);
@@ -1420,14 +1427,20 @@ test("keeps provider failures actionable without assuming a write succeeded", as
 	await page.getByRole("radio", { name: "Studio as home calendar" }).click();
 	await page.getByRole("button", { name: "Create", exact: true }).click();
 
-	await expect(page.getByRole("alert")).toContainText(
-		"Google Calendar did not confirm this change",
-	);
-	await expect(page.getByRole("alert")).toContainText("provider-write-failed");
-	await expect(page.getByRole("textbox", { name: "Event title" })).toHaveValue(
-		"Provider check",
-	);
+	const news = page.locator("[data-unsaved-changes]");
+	const added = page.getByRole("button", { name: /Provider check/ });
+	await expect(news).toHaveText("Waiting for the server. 1 change not saved yet.");
+	await expect(added).toHaveCount(1);
 	await expectNoAccessibilityViolations(page);
+
+	recovered = true;
+	await page.getByRole("button", { name: "Try now" }).click();
+	await expect(news).toHaveText("");
+	await expect(added).toHaveCount(1);
+	expect(writes.length).toBeGreaterThan(1);
+	expect(writes[0]!.body).toMatchObject({ originCalendarID: "studio", title: "Provider check" });
+	expect(writes[0]!.key).toBeTruthy();
+	for (const write of writes) expect(write).toEqual(writes[0]);
 });
 
 test("handles attendance, linking and forking", async ({
@@ -5330,7 +5343,7 @@ test("expands the creation draft in place and returns to its floating position",
   await editor.getByRole("button", { exact: true, name: "Create" }).click();
   await expect(editor).toHaveCount(0);
   await expect(page).toHaveURL(url);
-  expect(writes).toHaveLength(1);
+  await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toMatchObject({ title: "Quarterly review", location: "Studio B" });
   await expect(page.getByRole("button", { name: /Quarterly review/ }).first()).toBeVisible();
 });
@@ -5678,6 +5691,8 @@ test("creation Inspector retains pending writes and failures across a narrow res
   const panel = page.getByRole("dialog", { name: "Create event", exact: true });
   const title = panel.getByRole("textbox", { name: "Event title" });
   await title.fill("Retain failed write");
+  // A series is shown only after the server's answer, so its form stays open.
+  await chooseSelectOption(page, "Repeat", "Every day");
   await panel.getByRole("button", { name: "Create", exact: true }).click();
   await expect.poll(() => attempts).toBe(1);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -6098,9 +6113,14 @@ for (const [scopeLabel, width] of [
 		);
 		const { scopeEdit, ...update } = writes[0]!.body;
 		// One request cannot stop halfway, so only a split names its other half.
+		// The new event itself also spells out the fields that are empty.
 		expect(scopeEdit).toEqual(scopeLabel === "All events" ? undefined : {
 			updates: [update],
-			creates: writes.slice(1).map((write) => write.body),
+			creates: writes.slice(1).map(({ body }) => {
+				const { description, location, url, ...entered } = body;
+				expect({ description, location, url }).toEqual({ description: null, location: null, url: null });
+				return entered;
+			}),
 		});
 		expect({
 			...master,
@@ -8904,12 +8924,60 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
 }
 
 for (const [width, theme] of [[390, "dark"], [1280, "light"]] as const) {
-  for (const mode of ["quick-expand", "zoned", "all-day"] as const) {
-    test(`creation draft identity survives lost response and expansion or reload ${mode} ${theme}`, async ({ page }) => {
+  test(`creation draft identity survives expansion and a lost response quick-expand ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await setTestTheme(page, theme);
+    const calendarID = "00000000-0000-4000-8000-000000000155";
+    await mockAuthenticatedReads(page, { ...events, events: [] }, [{ ...calendars[0]!, id: calendarID }]);
+    const writes: Array<{ body: { id: string; title: string }; key: string | undefined }> = [];
+    let reachable = false;
+    await page.route("**/api/v1/events", (route) => {
+      const request = route.request();
+      if (request.method() !== "POST") return route.fallback();
+      writes.push({ body: request.postDataJSON(), key: request.headers()["idempotency-key"] });
+      return reachable ? route.fallback() : route.abort("failed");
+    });
+    await page.goto(`/app/p/${DEFAULT_PAGE_ID}/week?date=2026-07-30`);
+    await openCreateEvent(page);
+    const title = page.getByRole("textbox", { name: "Event title" });
+    await title.fill("Creation retry");
+    const url = page.url();
+    await page.getByRole("button", { name: "Expand event editor" }).click();
+    await page.getByRole("button", { name: "Collapse event editor" }).click();
+    await page.getByRole("button", { name: "Expand event editor" }).click();
+    await expect(page).toHaveURL(url);
+    await expect(title).toHaveValue("Creation retry");
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+
+    const news = page.locator("[data-unsaved-changes]");
+    const added = page.getByRole("button", { name: /Creation retry/ });
+    await expect(news).toHaveText("Waiting for the server. 1 change not saved yet.");
+    await expect(title).toHaveCount(0);
+    await expect(added).toHaveCount(1);
+    await expectNoAccessibilityViolations(page);
+    reachable = true;
+    await page.getByRole("button", { name: "Try now" }).click();
+    await expect(news).toHaveText("");
+    await expect(added).toHaveCount(1);
+    expect(writes.length).toBeGreaterThan(1);
+    expect(writes[0]!.body.title).toBe("Creation retry");
+    expect(writes[0]!.key).toBeTruthy();
+    for (const write of writes) expect(write).toEqual(writes[0]);
+
+    await openCreateEvent(page);
+    await title.fill("Another event");
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await expect.poll(() => writes.at(-1)!.body.title).toBe("Another event");
+    expect(writes.at(-1)!.body.id).not.toBe(writes[0]!.body.id);
+  });
+
+  for (const mode of ["zoned", "all-day"] as const) {
+    /** Opens a filled-in new event whose first save gets no answer, and tries to save it. */
+    async function loseFirstSave(page: Page) {
       await page.setViewportSize({ width, height: 900 });
       await setTestTheme(page, theme);
       const calendarID = "00000000-0000-4000-8000-000000000155";
-      await mockAuthenticatedReads(page, { ...events, events: [] }, [{ ...calendars[0]!, id: calendarID, ...(mode === "quick-expand" ? {} : { provider: "microsoft" as const }) }]);
+      await mockAuthenticatedReads(page, { ...events, events: [] }, [{ ...calendars[0]!, id: calendarID, provider: "microsoft" as const }]);
       const writes: any[] = [];
       const intercept = async (route: Route) => {
         if (route.request().method() !== "POST") return route.fallback();
@@ -8924,40 +8992,35 @@ for (const [width, theme] of [[390, "dark"], [1280, "light"]] as const) {
           } : {}),
         }, 202);
       };
-      await page.route("**/api/v1/events", intercept);
       await page.route("**/api/v1/events/time", intercept);
       const draftUrl = `/app/p/${DEFAULT_PAGE_ID}/week/event/new?date=2026-07-30&view=week&calendarId=${calendarID}&title=Creation+retry&startTime=09%3A30&endTime=10%3A30&timeKind=${mode}${mode === "all-day" ? "&allDay=true" : ""}&timeZone=Europe%2FPrague&recurrence=RRULE%3AFREQ%3DDAILY%3BCOUNT%3D4`;
-      if (mode === "quick-expand") {
-        await page.goto(`/app/p/${DEFAULT_PAGE_ID}/week?date=2026-07-30`);
-        await openCreateEvent(page);
-        await page.getByRole("textbox", { name: "Event title" }).fill("Creation retry");
-      } else await page.goto(draftUrl);
+      await page.goto(draftUrl);
       await page.getByRole("button", { name: "Create", exact: true }).click();
       await expect(page.getByRole("alert")).toBeVisible();
       expect(writes).toHaveLength(1);
-      const id = (writes[0].event ?? writes[0]).id;
-      if (mode === "quick-expand") {
-        const url = page.url();
-        await page.getByRole("button", { name: "Expand event editor" }).click();
-        await expect(page.getByRole("alert")).toBeVisible();
-        await page.getByRole("button", { name: "Collapse event editor" }).click();
-        await page.getByRole("button", { name: "Expand event editor" }).click();
-        await expect(page).toHaveURL(url);
-      } else {
-        await expect(page).toHaveURL(new RegExp(`createID=${id}`));
-        await page.reload();
-      }
+      return { id: (writes[0].event ?? writes[0]).id as string, writes };
+    }
+
+    test(`creation draft identity survives lost response and reload ${mode} ${theme}`, async ({ page }) => {
+      const { id, writes } = await loseFirstSave(page);
+      await expect(page).toHaveURL(new RegExp(`createID=${id}`));
+      await page.reload();
       await expect(page.getByRole("textbox", { name: "Event title" })).toHaveValue("Creation retry");
       await expectNoAccessibilityViolations(page);
       await page.getByRole("button", { name: "Create", exact: true }).click();
       await expect(page.getByRole("textbox", { name: "Event title" })).toHaveCount(0);
       expect(writes).toHaveLength(2);
       expect(writes[1]).toEqual(writes[0]);
-      if (mode !== "quick-expand") {
-        expect(writes[1].time.kind).toBe(mode);
-        expect(writes[1].event.recurrence).toBe("RRULE:FREQ=DAILY;COUNT=4");
-        expect(writes[1].event.createID).toBeUndefined();
-      }
+      expect(writes[1].time.kind).toBe(mode);
+      expect(writes[1].event.recurrence).toBe("RRULE:FREQ=DAILY;COUNT=4");
+      expect(writes[1].event.createID).toBeUndefined();
+    });
+
+    test(`a new form does not take over the identity of a saved creation draft ${mode} ${theme}`, async ({ page }) => {
+      const { id, writes } = await loseFirstSave(page);
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await expect(page.getByRole("textbox", { name: "Event title" })).toHaveCount(0);
+      expect(writes).toHaveLength(2);
       await page.goto(`/app/p/${DEFAULT_PAGE_ID}/week/event/new?date=2026-07-30&view=week`);
       await expect(page.getByRole("textbox", { name: "Event title" })).toBeVisible();
       expect(new URL(page.url()).searchParams.get("createID")).not.toBe(id);
