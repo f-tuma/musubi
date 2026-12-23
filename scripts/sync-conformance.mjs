@@ -5,6 +5,7 @@ import { resolve, relative, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { executeOwned, installOwnedShutdown } from "../apps/sync-reference/conformance/process-group.mjs";
 import { referenceFixture, ReferenceBootstrapError } from "../apps/sync-reference/conformance/database-fixture.mjs";
+import { redactChildOutput } from "../apps/sync-reference/conformance/redact.mjs";
 const SOURCE_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const MANIFEST = "apps/sync-reference/conformance/manifest.v1.json";
 const MODES = ["deterministic", "reference-db", "host-compat"];
@@ -82,41 +83,15 @@ export function decodeModuleReport(output, entry) {
   }
   return value;
 }
-// Keys whose values never leave the run: database URLs and the credential key.
-const SECRET_KEYS = ["REFERENCE_DATABASE_URL", "DATABASE_URL", "REFERENCE_CREDENTIAL_KEY"];
-/** Child output with every database URL, its password and the credential key removed. */
-// Every printed form of a secret: as is, JSON-escaped (once and inside a JSON
-// string printed again) and URL-encoded; a hex key also as upper and lower
-// case hex, base64 and base64url of its bytes.
-function secretForms(secret) {
-  const json = JSON.stringify(secret).slice(1, -1), forms = [secret, json, JSON.stringify(json).slice(1, -1), encodeURIComponent(secret)];
-  if (/^(?:[0-9a-f]{2})+$/i.test(secret)) { const bytes = Buffer.from(secret, "hex"); forms.push(secret.toLowerCase(), secret.toUpperCase(), bytes.toString("base64"), bytes.toString("base64url")); }
-  return forms;
-}
-function urlPasswords(value) {
-  let url; try { url = new URL(value); } catch { return []; /* A key, not a URL. */ }
-  const raw = [url.password, ...url.searchParams.getAll("password")], decoded = raw.map(secret => { try { return decodeURIComponent(secret); } catch { return secret; } });
-  return [...raw, ...decoded];
-}
-// Order matters: whole values first, then any database URL (before a short
-// password such as "postgres" can break its scheme), then bare passwords.
-export function redactChildOutput(text, environments) {
-  const replaceAll = (output, secrets, label) => { for (const secret of new Set(secrets)) if (secret && secret.length >= 4) output = output.split(secret).join(label); return output; };
-  let output = String(text);
-  const values = environments.flatMap(env => SECRET_KEYS.map(key => [key, env?.[key]])).filter(([, value]) => typeof value === "string" && value.length >= 4);
-  for (const [key, value] of values) output = replaceAll(output, secretForms(value), `[${key}]`);
-  output = output.replace(/<Buffer(?: [0-9a-f]{2})+(?: \.\.\. \d+ more bytes?)?>/gi, "[buffer]");
-  output = output.replace(/\bpostgres(?:ql)?:\/\/[^\s"'<>]+/gi, "[database-url]");
-  for (const [, value] of values) output = replaceAll(output, urlPasswords(value).flatMap(secretForms), "[password]");
-  return output;
-}
 /** The child's output of a failed entry, redacted, in `<report>.output/`; the receipt names only the file. */
 async function retainChildOutput(reportPath, entry, child, environments) {
   const directory = `${resolve(reportPath)}.output`, file = `${entry.id.replace(/[^a-z0-9._-]/g, "_")}.log`;
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  // A child that was stopped may have been cut off in the middle of a secret.
+  const redacted = stream => redactChildOutput(stream ?? "", environments, { complete: !child.terminationReason });
   const text = [`entry: ${entry.id}`, `exitCode: ${child.exitCode}`, `terminationReason: ${child.terminationReason ?? "none"}`, `groupReaped: ${child.groupReaped}`,
-    "--- stdout ---", child.stdout ?? "", "--- stderr ---", child.stderr ?? ""].join("\n");
-  await writeFile(join(directory, file), `${redactChildOutput(text, environments)}\n`, { flag: "wx", mode: 0o600 });
+    "--- stdout ---", redacted(child.stdout), "--- stderr ---", redacted(child.stderr)].join("\n");
+  await writeFile(join(directory, file), `${text}\n`, { flag: "wx", mode: 0o600 });
   return file;
 }
 export function failedEntryResults(entry, error, durationMs) {
