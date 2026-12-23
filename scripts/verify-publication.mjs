@@ -346,7 +346,7 @@ export async function collectPublicationProof({
   return {
     schemaVersion: 2, kind: "publication-with-linked-main-quality", collectedAtUtc: new Date(now()).toISOString(),
     repository: { id: repo.id, name: repository }, sourceSha, version,
-    publication: { runId, attempt: run.run_attempt, url: run.html_url, ownJobCount: 9,
+    publication: { runId, attempt: run.run_attempt, url: run.html_url, ownJobCount: jobs.length,
       jobs: jobs.map((job) => ({ id: job.id, name: job.name, runAttempt: job.run_attempt,
         sourceSha: job.head_sha, status: job.status, conclusion: job.conclusion })) },
     linkedQuality: { runId: quality.value.run.id, attempt: quality.value.run.attempt,
@@ -359,13 +359,15 @@ export async function collectPublicationProof({
     release: { id: release.id, url: release.html_url, tag: tag.ref, directCommit: sourceSha,
       publishedAt: release.published_at },
     limits: [
-      "Nine publication jobs and21 linked main jobs are distinct executions; no new29-job run is claimed.",
+      `${describeJobCounts(jobs.length, quality.value.jobs.length)} are distinct executions; no combined run is claimed.`,
       "GitHub artifact ZIP digest, contained JSON digest and OCI image/index digests are different values.",
       "Read-only snapshots cannot atomically lock later Quality reruns, artifact deletion or tag mutation.",
       "This proof does not verify OCI images, four image digest artifacts, descriptor unions, running revisions, backup/restore or maintenance. Verify those separately.",
     ],
   };
 }
+
+const describeJobCounts = (own, linked) => `${own} publication jobs and ${linked} linked main jobs`;
 
 function argumentsFrom(argv) {
   const allowed = new Set(["--source", "--run-id", "--version", "--output"]);
@@ -389,7 +391,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { output, ...options } = argumentsFrom(process.argv.slice(2));
     const proof = await collectPublicationProof(options);
     writeFileSync(output, canonical(proof), { flag: "wx", mode: 0o600 });
-    console.log(`Publication verified:9 own jobs plus21 linked main jobs; source ${proof.sourceSha}`);
+    const counts = describeJobCounts(proof.publication.ownJobCount, proof.linkedQuality.actualMainJobCount);
+    console.log(`Publication verified: ${counts}; source ${proof.sourceSha}`);
   } catch {
     // Response bodies, authenticated URLs, stderr and tokens are never relayed.
     console.error("Publication verification failed; no evidence was overwritten or publication action attempted");
