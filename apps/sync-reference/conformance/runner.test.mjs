@@ -213,6 +213,15 @@ test("a secret on the cut is redacted before the cut, in the reporter and the ru
     const output = await readFile(join(`${receipt}.output`, (await readdir(`${receipt}.output`))[0]), "utf8");
     assert.equal(result.results[0].terminationReason, "output-overflow"); assert.match(output, /terminationReason: output-overflow/);
     assert.doesNotMatch(output, /owner|p4|0123|cdef|postgres/i, output);
+    // A child killed from outside (no exit code, no reason) mid-password, and
+    // a non-ASCII password printed whole: neither leaves a fragment.
+    const accented = "Žluťoučký-kůň-heslo", killed = join(directory, "killed.json");
+    process.env.REFERENCE_DATABASE_URL = `postgresql://owner:${encodeURIComponent(accented)}@127.0.0.1:5432/reference_c10_x`;
+    const killedRun = async () => ({ exitCode: null, groupReaped: true, stdout: "x".repeat(10) + password.slice(0, -2), stderr: `y ${accented.slice(0, -3)}` });
+    await runConformance(parseArguments(["--mode", "deterministic", "--scenario", entry.id, "--report", killed]), { identify, run: killedRun });
+    const killedOutput = await readFile(join(`${killed}.output`, (await readdir(`${killed}.output`))[0]), "utf8");
+    assert.doesNotMatch(killedOutput, /p4|Žluť|heslo/, killedOutput);
+    assert.equal(redactChildOutput(`a ${accented} b`, [{ DATABASE_URL: process.env.REFERENCE_DATABASE_URL }]), "a [password] b");
   } finally {
     for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     await rm(directory, { recursive: true, force: true });

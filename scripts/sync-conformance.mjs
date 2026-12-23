@@ -87,8 +87,10 @@ export function decodeModuleReport(output, entry) {
 async function retainChildOutput(reportPath, entry, child, environments) {
   const directory = `${resolve(reportPath)}.output`, file = `${entry.id.replace(/[^a-z0-9._-]/g, "_")}.log`;
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  // A child that was stopped may have been cut off in the middle of a secret.
-  const redacted = stream => redactChildOutput(stream ?? "", environments, { complete: !child.terminationReason });
+  // A child that was stopped, by the runner or from outside (a signal leaves
+  // no exit code), may have been cut off in the middle of a secret.
+  const complete = !child.terminationReason && child.exitCode !== null;
+  const redacted = stream => redactChildOutput(stream ?? "", environments, { complete });
   const text = [`entry: ${entry.id}`, `exitCode: ${child.exitCode}`, `terminationReason: ${child.terminationReason ?? "none"}`, `groupReaped: ${child.groupReaped}`,
     "--- stdout ---", redacted(child.stdout), "--- stderr ---", redacted(child.stderr)].join("\n");
   await writeFile(join(directory, file), `${text}\n`, { flag: "wx", mode: 0o600 });
