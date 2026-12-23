@@ -8,7 +8,8 @@ import { Toast } from "~/components/ui/toast";
 import { getEventDateLabel, getEventRangeLabel } from "../calendar-math";
 import { withFields, type ShownField } from "../event-fields";
 import { getEventMutationError } from "../event-permissions";
-import type { EventStore, EventStoreSnapshot, FailedChange } from "../event-store";
+import type { ChangeSnapshot } from "../change-store";
+import type { EventStore, FailedEvent } from "../event-store";
 import { changeCount } from "../unsaved-news";
 
 const FIELD_LABELS: Record<ShownField, string> = {
@@ -23,17 +24,17 @@ const FIELD_LABELS: Record<ShownField, string> = {
 /** The first repeat is automatic and quick; after it the person is told. */
 const QUIET_ATTEMPTS = 2;
 
-function reasonOf({ op }: FailedChange) {
+function reasonOf({ op }: FailedEvent) {
   if (op.state === "gone") return "Deleted elsewhere.";
   if (op.state === "refused") return op.reason ?? "The server did not accept this change.";
   return op.patch ? "Also changed elsewhere." : "Changed elsewhere before it was deleted.";
 }
 
 /** One sentence for everything that is not saved, or nothing. */
-function summary(failed: readonly FailedChange[], { state }: EventStoreSnapshot) {
+function summary(failed: readonly FailedEvent[], { state }: ChangeSnapshot) {
   if (failed.length === 1) {
     const [change] = failed;
-    return { message: `“${change!.event.title}” was not saved. ${reasonOf(change!)}`, review: true };
+    return { message: `“${change!.item.title}” was not saved. ${reasonOf(change!)}`, review: true };
   }
   if (failed.length > 1) return { message: `${changeCount(failed.length)} were not saved.`, review: true };
   const waiting = unsaved(state).filter((op) => op.state === "unanswered" || op.attempts > QUIET_ATTEMPTS || state.paused);
@@ -49,8 +50,8 @@ function fieldText(event: Event, field: ShownField, value: unknown, timeFormat: 
   return hasKnownEventTime(at) && at.timeModel!.kind === "zoned" ? `${range} (${at.timeModel!.timeZone})` : range;
 }
 
-function ChangeFields({ change, theirs, timeFormat }: { change: FailedChange; theirs: Readonly<Record<string, unknown>> | null | undefined; timeFormat: Settings["timeFormat"] }) {
-  const { event, op } = change;
+function ChangeFields({ change, theirs, timeFormat }: { change: FailedEvent; theirs: Readonly<Record<string, unknown>> | null | undefined; timeFormat: Settings["timeFormat"] }) {
+  const { item: event, op } = change;
   if (!op.patch) return null;
   return (
     <dl className="grid gap-2">
@@ -74,7 +75,7 @@ function ChangeFields({ change, theirs, timeFormat }: { change: FailedChange; th
 }
 
 type ChangeActionsProps = {
-  change: FailedChange;
+  change: FailedEvent;
   onCreateEvent: (event: Event) => Promise<unknown>;
   store: EventStore;
 };
@@ -102,7 +103,7 @@ function ChangeActions({ change, onCreateEvent, store }: ChangeActionsProps) {
       ? { act: () => void createAgain(), label: "Create it again" }
       : { act: () => store.retry(change), label: "Try again" };
   const drop = op.state === "conflict" ? (op.patch ? "Keep theirs" : "Keep event") : "Discard";
-  const title = change.event.title;
+  const title = change.item.title;
 
   return (
     <>
@@ -120,8 +121,8 @@ function ChangeActions({ change, onCreateEvent, store }: ChangeActionsProps) {
 }
 
 type UnsavedChangesProps = {
-  changes: EventStoreSnapshot;
-  failed: readonly FailedChange[];
+  changes: ChangeSnapshot;
+  failed: readonly FailedEvent[];
   onCreateEvent: (event: Event) => Promise<unknown>;
   /** Another notice has the one place on screen. */
   quiet?: boolean;
@@ -168,7 +169,7 @@ export function UnsavedChanges({ changes, failed, onCreateEvent, quiet = false, 
               {failed.map((change) => (
                 <li className="grid gap-3 py-4 first:pt-0 last:pb-0" key={change.op.id}>
                   <div className="grid gap-0.5">
-                    <h3 className="text-14 font-medium wrap-break-word text-foreground">{change.event.title}</h3>
+                    <h3 className="text-14 font-medium wrap-break-word text-foreground">{change.item.title}</h3>
                     <p className="text-13 text-muted-foreground">{reasonOf(change)}</p>
                   </div>
                   <ChangeFields change={change} theirs={changes.state.documents[change.op.entity]?.fields} timeFormat={timeFormat} />

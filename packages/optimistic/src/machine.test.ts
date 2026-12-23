@@ -348,3 +348,102 @@ test("editing something that was deleted keeps the draft", () => {
   const it = reach.gone();
   assert.deepEqual([it.ops(), it.sees()], [[["gone", { title: "mine" }]], null]);
 });
+
+/** A new entity on its way to the server as `k1`. */
+function making(fields: Fields = { place: null, title: "new" }) {
+  const made = world();
+  made.sent.length = 0;
+  const self = {
+    ...made,
+    edit: (patch: Fields) => (made.does({ entity: "n", patch, type: "edit" }), self),
+    get all() { return made.state; },
+    get drafts() { return made.state.ops.map(({ patch, state }) => [state, patch]); },
+    does: (event: Event) => (made.does(event), self),
+    remove: () => (made.does({ entity: "n", type: "remove" }), self),
+    get sees() { return view(made.state, "n")?.fields; },
+  };
+  return self.does({ entity: "n", fields, type: "create" });
+}
+const pausedMaking = () => making().does({ key: "k1", retryAt: 9, type: "lost" });
+const noAnswer = { key: "k1", type: "lost" } as const;
+
+test("something new is shown at once and sent whole on revision 0", () => {
+  const made = making();
+  assert.deepEqual(made.sees, { place: null, title: "new" });
+  assert.deepEqual(made.sent, [{ baseRev: 0, entity: "n", key: "k1", patch: { place: null, title: "new" } }]);
+  assert.equal(unsaved(made.all).length, 1);
+});
+
+test("an entity is made once", () => {
+  const made = making();
+  assert.equal(reduce(made.all, { entity: "n", fields: {}, type: "create" }, made.ports).rejected, "create: it exists already");
+});
+
+test("an edit of something new goes on top of what was saved", () => {
+  const made = making().edit({ title: "newer" });
+  assert.equal(made.sent.length, 1);
+  made.does({ key: "k1", rev: 1, type: "accepted" });
+  assert.deepEqual(made.sees, { place: null, title: "newer" });
+  assert.deepEqual(made.sent[1], { baseRev: 1, entity: "n", key: "k2", patch: { title: "newer" } });
+});
+
+test("edits before the first attempt are sent with it", () => {
+  const made = world().edit({ title: "x" }).does({ key: "k1", retryAt: 9, type: "lost" });
+  made.does({ entity: "n", fields: { place: null, title: "new" }, type: "create" })
+    .does({ entity: "n", patch: { place: "Brno", title: "newer" }, type: "edit" })
+    .does({ entity: "n", patch: { place: null }, type: "edit" })
+    .does({ type: "resume" });
+  assert.deepEqual(made.sent.at(-1), { baseRev: 0, entity: "n", key: "k2", patch: { place: null, title: "newer" } });
+});
+
+test("something new that was never sent is deleted without a word to the server", () => {
+  const made = world().edit({ title: "x" }).does({ key: "k1", retryAt: 9, type: "lost" });
+  made.does({ entity: "n", fields: { title: "new" }, type: "create" }).does({ entity: "n", type: "remove" });
+  assert.equal(view(made.state, "n")?.fields, null);
+  assert.deepEqual(made.state.ops.map(op => op.entity), ["e"]);
+});
+
+test("something new that may have been saved is deleted once that is known", () => {
+  const made = pausedMaking().remove();
+  assert.equal(made.sees, null);
+  made.does({ type: "resume" }).does({ key: "k1", rev: 1, type: "accepted" });
+  assert.deepEqual(made.sent.at(-1), { baseRev: 1, entity: "n", key: "k2", patch: null });
+});
+
+test("a delete of something new that is refused leaves nothing", () => {
+  const made = making().remove().does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual([made.sees, made.drafts, made.sent.length], [null, [], 1]);
+});
+
+test("a repeat has the same key and the same content", () => {
+  const made = making().edit({ title: "newer" }).does(noAnswer);
+  assert.deepEqual(made.sent[1], made.sent[0]);
+});
+
+test("a refused one is kept whole, with the edits made since, and can be tried again", () => {
+  const made = making().edit({ colour: "red", title: "newer" }).does({ key: "k1", reason: "no", type: "refused" });
+  assert.equal(made.sees, null);
+  assert.deepEqual(made.drafts, [["refused", { colour: "red", place: null, title: "newer" }]]);
+  made.does({ id: "k1", type: "retry" });
+  assert.deepEqual(made.sees, { colour: "red", place: null, title: "newer" });
+  assert.deepEqual(made.sent[1], { baseRev: 0, entity: "n", key: "k3", patch: { colour: "red", place: null, title: "newer" } });
+});
+
+test("a refused one that turns out to exist is edited by trying again", () => {
+  const made = making().does({ key: "k1", reason: "no", type: "refused" })
+    .does({ document: { fields: { place: "Brno", title: "new" }, rev: 1 }, entity: "n", type: "observed" })
+    .does({ id: "k1", type: "retry" });
+  assert.deepEqual(made.sent[1], { baseRev: 1, entity: "n", key: "k2", patch: { place: null } });
+});
+
+test("a conflict on revision 0 does not say that something new was saved", () => {
+  const made = making().does({ current: { fields: null, rev: 0 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([made.sees, made.drafts], [null, [["gone", { place: null, title: "new" }]]]);
+});
+
+test("a server that knows the ID has saved it, whatever became of it since", () => {
+  const made = making().does({ current: { fields: { place: "Brno", title: "new" }, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([made.sees, made.drafts], [{ place: "Brno", title: "new" }, []]);
+  const deleted = making().does({ current: { fields: null, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([deleted.sees, deleted.drafts], [null, []]);
+});

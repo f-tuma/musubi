@@ -1,13 +1,14 @@
 import { unsaved } from "@musubi/optimistic";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { emptyEventStoreSnapshot, getEventStore, type EventStoreSnapshot } from "./event-store";
+import { idleSnapshot, type ChangeSnapshot } from "./change-store";
+import { getEventStore } from "./event-store";
 
 /** Most answers come sooner; a mark before this would only blink. */
 const SLOW_MS = 1_000;
 
 const never = () => () => undefined;
-const empty = () => emptyEventStoreSnapshot;
+const empty = () => idleSnapshot;
 
 export function useEventStore(userId: string) {
   const queryClient = useQueryClient();
@@ -20,7 +21,7 @@ export function useEventStore(userId: string) {
  * Events whose change has been on its way for longer than a moment, and the one
  * that is shown only after the server's answer.
  */
-export function useWaitingEvents({ state }: EventStoreSnapshot, awaited?: string): ReadonlySet<string> {
+export function useWaitingEvents({ state }: ChangeSnapshot, awaited?: string): ReadonlySet<string> {
   const [now, setNow] = useState(0);
   const waiting = useMemo(() => unsaved(state), [state]);
   const next = Math.min(...waiting.map((op) => op.since + SLOW_MS).filter((at) => at > now));

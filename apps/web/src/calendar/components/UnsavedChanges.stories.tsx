@@ -3,16 +3,18 @@ import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useRef } from "react";
 import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
 import { eventDocument } from "../event-fields";
-import { emptyEventStoreSnapshot, type EventStore, type EventStoreSnapshot, type FailedChange } from "../event-store";
+import { idleSnapshot, type ChangeSnapshot } from "../change-store";
+import type { EventStore, FailedEvent } from "../event-store";
 import { fixtureEvents } from "../fixtures";
 import { UnsavedChanges } from "./UnsavedChanges";
 
 const store = { dismiss: fn(), insist: fn(), recreated: fn(), resume: fn(), retry: fn() };
 const [review, call, dinner] = fixtureEvents as [typeof fixtureEvents[0], typeof fixtureEvents[0], typeof fixtureEvents[0]];
 
-function change(id: number, event: typeof review, op: Partial<Op>): FailedChange {
+function change(id: number, event: typeof review, op: Partial<Op>): FailedEvent {
   return {
-    event,
+    item: event,
+    kind: "event",
     op: {
       acceptedRev: null, attempts: 1, baseRev: 1, entity: event.id, id, key: String(id), patch: { title: "Planning, part two" },
       reason: null, rebases: 0, since: 0, state: "refused", was: { title: event.title }, ...op,
@@ -20,12 +22,12 @@ function change(id: number, event: typeof review, op: Partial<Op>): FailedChange
   };
 }
 
-function Example({ failed, waiting = [] }: { failed: FailedChange[]; waiting?: Op[] }) {
+function Example({ failed, waiting = [] }: { failed: FailedEvent[]; waiting?: Op[] }) {
   const returnFocus = useRef<HTMLElement>(null);
-  const changes: EventStoreSnapshot = {
-    ...emptyEventStoreSnapshot,
+  const changes: ChangeSnapshot = {
+    ...idleSnapshot,
     state: {
-      documents: Object.fromEntries(failed.map(({ event }) => [event.id, eventDocument(event, 2)])),
+      documents: Object.fromEntries(failed.map(({ item: event }) => [event.id, eventDocument(event, 2)])),
       ops: [...failed.map(({ op }) => op), ...waiting],
       paused: false,
     },

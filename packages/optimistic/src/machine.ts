@@ -9,7 +9,8 @@
  */
 export type Fields = Readonly<Record<string, unknown>>;
 
-/** A server document at a revision; `fields: null` means it was deleted. */
+/** A server document at a revision. `fields: null` means that it was deleted, or
+ * at revision 0 that it was never there. */
 export type Document = Readonly<{ fields: Fields | null; rev: number }>;
 
 export type OpState =
@@ -32,6 +33,8 @@ export type Op = Readonly<{
   acceptedRev: number | null;
   attempts: number;
   baseRev: number;
+  /** The entity does not exist before this change; `patch` is all of it. */
+  creates: boolean;
   entity: string;
   /** Stable name for the UI. `key` changes when the change is rebased. */
   id: string;
@@ -58,6 +61,8 @@ export type State = Readonly<{
 }>;
 
 export type Event =
+  /** `entity` is a new ID, which the server keeps. */
+  | Readonly<{ entity: string; fields: Fields; type: "create" }>
   | Readonly<{ entity: string; patch: Fields; type: "edit" }>
   | Readonly<{ entity: string; type: "remove" }>
   | Readonly<{ document: Document; entity: string; type: "observed" }>
@@ -126,7 +131,7 @@ export function view(state: State, entity: string, held?: Document): Document | 
   if (!base) return undefined;
   let fields = base.fields;
   for (const op of state.ops) {
-    if (op.entity !== entity || !isActive(op) || !fields) continue;
+    if (op.entity !== entity || !isActive(op) || !(fields || op.creates)) continue;
     if (op.acceptedRev !== null && op.acceptedRev <= base.rev) continue;
     fields = op.patch && { ...fields, ...op.patch };
   }
@@ -151,6 +156,8 @@ export function reduce(state: State, event: Event, ports: Ports): Step {
 
 function apply(state: State, event: Event, ports: Ports): State | string {
   switch (event.type) {
+    case "create":
+      return create(state, event.entity, event.fields, ports);
     case "edit":
       return edit(state, event.entity, event.patch, ports);
     case "remove":
@@ -187,6 +194,7 @@ function apply(state: State, event: Event, ports: Ports): State | string {
     case "retry": {
       const rest = drop(state, op);
       if (view(state, op.entity)?.fields) return again(rest, op, ports);
+      if (op.creates) return { ...state, ops: [...rest.ops, renewed(op, ports)] };
       return op.patch ? fail(state, op, "gone", null) : rest;
     }
     case "insist": {
@@ -203,6 +211,12 @@ function again(state: State, { entity, patch }: Op, ports: Ports) {
   return patch ? edit(state, entity, patch, ports) : remove(state, entity, ports);
 }
 
+function create(state: State, entity: string, fields: Fields, ports: Ports): State | string {
+  if (state.documents[entity]) return "create: it exists already";
+  const next = observe(state, entity, { fields: null, rev: 0 });
+  return { ...next, ops: [...next.ops, { ...created(next, entity, fields, {}, ports), creates: true }] };
+}
+
 function edit(state: State, entity: string, wanted: Fields, ports: Ports): State | string {
   const seen = view(state, entity)?.fields;
   if (!seen) return "edit: nothing to edit";
@@ -214,6 +228,7 @@ function edit(state: State, entity: string, wanted: Fields, ports: Ports): State
   if (!last || last.state !== "queued" || last.attempts > 0 || !last.patch) {
     return { ...state, ops: [...ops, created(state, entity, patch, pick(seen, patch), ports)] };
   }
+  if (last.creates) return put({ ...state, ops }, { ...last, patch: { ...last.patch, ...patch } });
   const was = { ...pick(seen, patch), ...last.was };
   // A value put back before it was ever sent is no longer a change.
   const merged = keep({ ...last.patch, ...patch }, (field, value) => !same(value, was[field]));
@@ -233,6 +248,8 @@ function remove(state: State, entity: string, ports: Ports): State | string {
   if (!seen) return "remove: nothing to delete";
   const replaced = state.ops.filter(op => op.entity === entity && !isSent(op));
   const sent = { ...state, ops: state.ops.filter(op => !replaced.includes(op)) };
+  // The server has never heard of it.
+  if (replaced.some(op => op.creates && isActive(op))) return sent;
   // An unsent edit may cover a newer value that the person has not seen.
   const covered = replaced.filter(isActive).map(op => op.was);
   const was: Fields = Object.assign({}, view(sent, entity)!.fields, ...covered);
@@ -254,7 +271,8 @@ function observe(state: State, entity: string, document: Document): State {
 function rebase(state: State, op: Op, ports: Ports): State {
   const current = state.documents[op.entity]!;
   // It is already there: this very change was saved and its answer was lost.
-  if (contains(current, op.patch)) return put(state, { ...op, acceptedRev: current.rev, state: "accepted" });
+  // So was a create whenever its ID is known: nobody else makes that ID.
+  if (op.creates ? current.rev > op.baseRev : contains(current, op.patch)) return put(state, { ...op, acceptedRev: current.rev, state: "accepted" });
   if (!current.fields) return fail(state, op, "gone", null);
   if (op.rebases >= MAX_REBASES || overlaps(op, current.fields)) return fail(state, op, "conflict", null);
   return put(state, {
@@ -267,7 +285,8 @@ function rebase(state: State, op: Op, ports: Ports): State {
 /**
  * Take a change out of the view and keep it as a draft. Later unsent values of
  * the same fields were built on it, so they join the draft; the rest go on.
- * A delete gives back the edits it replaced, and they go on too.
+ * A delete gives back the edits it replaced, and they go on too. Nothing goes on
+ * without the create it was built on.
  */
 function fail(state: State, op: Op, into: "conflict" | "gone" | "refused", reason: string | null): State {
   const at = state.ops.indexOf(op);
@@ -278,8 +297,8 @@ function fail(state: State, op: Op, into: "conflict" | "gone" | "refused", reaso
   if (!typedOver) return { ...state, ops: [...before, draft, ...op.replaced, ...after] };
   const join = (item: Op): Op[] => {
     if (item.entity !== op.entity || !isActive(item) || !item.patch) return [item];
-    draft = { ...draft, patch: { ...draft.patch, ...keep(item.patch, field => field in typedOver) } };
-    return without(item, typedOver);
+    draft = { ...draft, patch: { ...draft.patch, ...keep(item.patch, field => op.creates || field in typedOver) } };
+    return op.creates ? [] : without(item, typedOver);
   };
   const later = after.flatMap(join);
   const removal = later.find(item => item.entity === op.entity && isActive(item) && !item.patch);
@@ -305,7 +324,7 @@ function send(state: State, effects: Effect[]): State {
     const busy = new Set(next.ops.filter(op => op.state === "sending" || op.state === "unanswered").map(op => op.entity));
     const op = next.ops.find(item => item.state === "queued" && !busy.has(item.entity));
     if (!op) return next;
-    if (op.attempts === 0) {
+    if (op.attempts === 0 && !op.creates) {
       const under = saved(next, op.entity);
       if (!under.fields) {
         next = op.patch ? fail(next, op, "gone", null) : drop(next, op);
@@ -330,7 +349,7 @@ function saved(state: State, entity: string): Document {
   let { fields, rev } = document;
   for (const op of state.ops) {
     if (op.entity !== entity || op.acceptedRev === null || op.acceptedRev <= document.rev) continue;
-    fields = op.patch && fields && { ...fields, ...op.patch };
+    fields = op.patch && (fields || op.creates) ? { ...fields, ...op.patch } : null;
     rev = Math.max(rev, op.acceptedRev);
   }
   return { fields, rev };
@@ -342,6 +361,7 @@ function created(state: State, entity: string, patch: Fields | null, was: Fields
     acceptedRev: null,
     attempts: 0,
     baseRev: state.documents[entity]!.rev,
+    creates: false,
     entity,
     id: key,
     key,
