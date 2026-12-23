@@ -65,6 +65,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   stopTaskStore(client);
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -226,6 +227,19 @@ describe("a new task", () => {
     ]);
     await answer(0, { ...saved, ...fresh, due: null, recurrence: null, revision: 1 });
     expect(sent(1)).toMatchObject({ expectedRevision: 1, patch: { title: "Prepare slides" } });
+  });
+
+  it("is sent as it is now when it was changed before it could be sent", async () => {
+    vi.useFakeTimers();
+    change({ title: "Weekly review" });
+    calls[0]!.reject(new ApiError("Try later.", 503, undefined, undefined, undefined, Date.now() + 60_000));
+    await vi.advanceTimersByTimeAsync(10);
+    change({ priority: 1, title: "Prepare slides" }, store.create(fresh)!);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls.filter(({ name }) => name === "createTask").map(({ args }) => args[0])).toEqual([
+      expect.objectContaining({ calendarID: "home", id: "a", priority: 1, title: "Prepare slides" }),
+    ]);
   });
 
   it("is not lost when refused, and is created once more when asked", async () => {
