@@ -375,7 +375,7 @@ async function mockAuthenticatedReads(
 	page: Page | BrowserContext,
 	eventResponse: typeof events = events,
 	calendarResponse: typeof calendars = calendars,
-	failWritesForCalendarId?: string,
+	failsWrites?: () => boolean,
 	bypassMobileBlocker = true,
 ) {
 	if (bypassMobileBlocker) {
@@ -557,9 +557,8 @@ async function mockAuthenticatedReads(
 				? { ...previous, ...request.patch, revision: previous!.revision + 1 }
 				: { ...request, revision: 1 }
 		) as (typeof events.events)[number];
-		const homeCalendarId = body.originCalendarID ?? body.calendars?.[0];
 
-		if (failWritesForCalendarId && homeCalendarId === failWritesForCalendarId) {
+		if (failsWrites?.()) {
 			return route.fulfill({
 				body: JSON.stringify({
 					error: "ProviderUnavailable",
@@ -1409,14 +1408,14 @@ test("keeps provider failures actionable without assuming a write succeeded", as
 	const providerCalendars = calendars.map((calendar) =>
 		calendar.id === "studio" ? { ...calendar, provider: "google" } : calendar,
 	);
-	await mockAuthenticatedReads(page, events, providerCalendars, "studio");
-	const writes: Array<{ body: unknown; key: string | undefined }> = [];
 	let recovered = false;
+	await mockAuthenticatedReads(page, events, providerCalendars, () => !recovered);
+	const writes: Array<{ body: unknown; key: string | undefined }> = [];
 	await page.route("**/api/v1/events", (route) => {
 		const request = route.request();
 		if (request.method() !== "POST") return route.fallback();
 		writes.push({ body: request.postDataJSON(), key: request.headers()["idempotency-key"] });
-		return recovered ? respond(route, { ...request.postDataJSON(), revision: 1 }, 201) : route.fallback();
+		return route.fallback();
 	});
 	await page.goto("/app/p/my-calendar/month?date=2026-07-26");
 
@@ -1439,6 +1438,7 @@ test("keeps provider failures actionable without assuming a write succeeded", as
 	await expect(news).toHaveText("");
 	await expect(added).toHaveCount(1);
 	expect(writes.length).toBeGreaterThan(1);
+	expect(writes[0]!.body).toMatchObject({ originCalendarID: "studio", title: "Provider check" });
 	expect(writes[0]!.key).toBeTruthy();
 	for (const write of writes) expect(write).toEqual(writes[0]);
 });
