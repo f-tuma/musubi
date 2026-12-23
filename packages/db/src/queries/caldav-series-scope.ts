@@ -25,6 +25,9 @@ export type CaldavSeriesWriteIntent = {
   newDefinition?: Event;
   time?: EventTimeEdit;
   followingDelete?: { originalStart: OccurrenceStart; expectedOccurrenceRevision: number | null };
+  /** Planned with an UNTIL that follows moved dates. Absent in intents queued
+   * by earlier servers: those are planned again as they were. */
+  untilFollowsDates?: true;
   before: string;
   after: string;
 };
@@ -114,7 +117,7 @@ export function isCaldavOneOffContentWrite(write: Pick<CaldavSeriesWriteIntent, 
 }
 
 /** Reconstruct the only permitted canonical change from the private input. */
-export function caldavSeriesDesired(write: Pick<CaldavSeriesWriteIntent, "baseline" | "patch" | "targetEventID" | "cancelTarget" | "newDefinition" | "time" | "followingDelete">): CaldavSeriesWriteIntent["baseline"] {
+export function caldavSeriesDesired(write: Pick<CaldavSeriesWriteIntent, "baseline" | "patch" | "targetEventID" | "cancelTarget" | "newDefinition" | "time" | "followingDelete" | "untilFollowsDates">): CaldavSeriesWriteIntent["baseline"] {
   if (!write.patch || typeof write.patch !== "object" || Array.isArray(write.patch) || Object.keys(write.patch).some(key => !["title", "description", "location", "recurrence"].includes(key))) throw unsupported();
   const { baseline, targetEventID } = write;
   if (baseline.master.recurrence === null && !isCaldavOneOffContentWrite(write)) throw unsupported();
@@ -157,7 +160,7 @@ export function caldavSeriesDesired(write: Pick<CaldavSeriesWriteIntent, "baseli
   }
   if (!targetEventID) {
     if (!time && write.patch.recurrence === undefined) return { ...baseline, master: EventSchema.parse({ ...baseline.master, ...write.patch }) };
-    const plan = planEventScope(baseline.master, baseline.children, { operationID: baseline.master.id, scope: "series", action: "update", expectedRevision: baseline.master.revision, patch: write.patch, time: write.time });
+    const plan = planEventScope(baseline.master, baseline.children, { operationID: baseline.master.id, scope: "series", action: "update", expectedRevision: baseline.master.revision, patch: write.patch, time: write.time }, undefined, { untilFollowsDates: write.untilFollowsDates === true });
     if (plan.creates.length || plan.deletes.length) throw unsupported();
     return { ...baseline, master: plan.updates.find(item => item.id === baseline.master.id) ?? baseline.master, children: baseline.children.map(child => plan.updates.find(item => item.id === child.id) ?? child) };
   }
