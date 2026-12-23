@@ -6,6 +6,8 @@ import { ApiError } from "~/api/http";
 import type * as keys from "~/api/query-keys";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
+import { serverChecksUser } from "~/api/user-check";
+import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
 import { movedEvent, timeEditOf } from "./event-fields";
 import { getEventStore, stopEventStore, type EventStore } from "./event-store";
 import { isWaiting, useEventStore, useWaitingEvents } from "./use-event-store";
@@ -14,6 +16,8 @@ vi.mock("~/api/query-keys", async (original) => {
   const actual = await original<typeof keys>();
   return { ...actual, getServerOrigin: vi.fn(actual.getServerOrigin) };
 });
+vi.mock("~/api/user-check", () => ({ serverChecksUser: vi.fn() }));
+vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: vi.fn(), isSessionOwner: vi.fn() }));
 vi.mock("~/api/resources", () => ({ applyEventScope: vi.fn(), getEvents: vi.fn(), removeEvent: vi.fn(), updateEvent: vi.fn() }));
 
 const USER = "user";
@@ -57,6 +61,9 @@ beforeEach(() => {
   seed();
   for (const write of [applyEventScope, removeEvent, updateEvent]) vi.mocked(write).mockReset().mockImplementation(pending);
   vi.mocked(getEvents).mockReset().mockRejectedValue(new TypeError("Failed to fetch"));
+  vi.mocked(serverChecksUser).mockReset().mockReturnValue(true);
+  vi.mocked(isSessionOwner).mockReset().mockReturnValue(false);
+  vi.mocked(checkSessionOwner).mockReset().mockResolvedValue(false);
   store = getEventStore(client, USER);
 });
 afterEach(() => {
@@ -342,6 +349,15 @@ describe("the account a change was made for", () => {
     await settle();
     vi.mocked(getServerOrigin).mockReturnValue(actual);
     expect(calls).toHaveLength(2);
+  });
+
+  it("does not send a change whose session ended while it was being checked", async () => {
+    vi.mocked(serverChecksUser).mockReturnValue(false);
+    vi.mocked(checkSessionOwner).mockResolvedValue(true);
+    store.update(rename("Planning"));
+    stopEventStore(client);
+    await settle();
+    expect(calls).toHaveLength(0);
   });
 
   it("tells the next account how many were not saved, and not what they were", () => {

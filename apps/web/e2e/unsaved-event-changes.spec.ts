@@ -12,8 +12,12 @@ const saved = {
 };
 type Saved = typeof saved;
 
-/** The server holds one event; `write` decides what it says to a change. */
-async function open(page: Page, write: (route: Route, held: { event: Saved }) => Promise<void> | void) {
+/** The server holds one event; `write` decides what it says to a change.
+ * Unless it `checksUser`, it is one from before that check. */
+async function open(page: Page, write: (route: Route, held: { event: Saved }) => Promise<void> | void, checksUser = false) {
+  const answer = (route: Route, json: unknown) => route.fulfill({
+    headers: checksUser ? { "x-musubi-user-checked": route.request().headers()["x-request-id"] ?? "" } : {}, json,
+  });
   const held = { event: saved };
   const settings = { dateFormat: "dmy", defaultCalendarView: "week", notificationsOnByDefault: false, onboarded: true, theme: "light", timeFormat: "24h", weekStartsOn: "monday" };
   const fixed: [string, unknown][] = [
@@ -28,11 +32,11 @@ async function open(page: Page, write: (route: Route, held: { event: Saved }) =>
     ["**/api/v1/server", { email: true, pushPublicKey: null, socials: [], socialsWeb: [], syncProviders: [] }],
     ["**/api/v1/reminders", { calendars: {}, default: { allDay: null, minutesBefore: null }, events: {} }],
   ];
-  await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill({ json: [] }));
-  for (const [url, json] of fixed) await page.route(url, (route) => route.fulfill({ json }));
+  await page.route(/^https?:\/\/[^/]+\/api\//, (route) => answer(route, []));
+  for (const [url, json] of fixed) await page.route(url, (route) => answer(route, json));
   await page.route("**/api/stream?*", () => new Promise<void>(() => {}));
   await page.route(/\/api\/v1\/events(?:\?.*)?$/, (route) => route.request().method() === "GET"
-    ? route.fulfill({ json: { events: [held.event], deletedIds: [], serverTime: stamp } })
+    ? answer(route, { events: [held.event], deletedIds: [], serverTime: stamp })
     : write(route, held));
   await page.addInitScript(() => sessionStorage.setItem("musubi-mobile-web-test-bypass", "true"));
   await page.goto(`/app/p/${pageID}/week?date=2026-07-08`);
@@ -144,19 +148,19 @@ test("a repeat that an older server refuses does not hide that the change was sa
   await expect(block(page)).toContainText("Planning");
 });
 
-test("another account in the same browser neither saves nor sees a waiting change", async ({ page }) => {
+for (const checksUser of [true, false]) test(`another account in the same browser neither saves nor sees a waiting change, ${checksUser ? "current" : "older"} server`, async ({ page }) => {
   let session = user;
   let saves = 0;
   const askedFor: (string | undefined)[] = [];
   await open(page, (route) => {
     const expected = route.request().headers()["x-musubi-expected-user"];
     askedFor.push(expected);
-    if (expected !== session) {
+    if (checksUser && expected !== session) {
       return route.fulfill({ json: { code: "session-user-changed", error: "You are signed in to another account. No changes were saved.", localCommitted: false }, status: 412 });
     }
     if (session !== user) saves += 1;
     return route.abort("connectionreset");
-  });
+  }, checksUser);
   await rename(page, "Planning");
   await expect(news(page)).toHaveText("Waiting for the server. 1 change not saved yet.");
   session = "other-user";

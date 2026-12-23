@@ -18,6 +18,7 @@ vi.mock("~/api/resources", async (original) => ({
   ...(await original<typeof resources>()),
   applyEventScope: vi.fn(), createEvent: vi.fn(), removeEvent: vi.fn(), updateEvent: vi.fn(),
 }));
+vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: async () => true, isSessionOwner: () => true }));
 vi.mock("../federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: undefined }) }));
 
 const USER = "alex";

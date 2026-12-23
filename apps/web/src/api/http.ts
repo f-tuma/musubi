@@ -8,6 +8,7 @@ import {
   type EventWriteReason,
 } from "@musubi/types";
 import { notifyAuthExpired } from "~/auth/auth-client";
+import { expectUserCheck, forgetUserCheck } from "./user-check";
 
 const ApiErrorEnvelopeSchema = z.object({
   error: z.string(),
@@ -77,6 +78,25 @@ function requestId() {
   return globalThis.crypto?.randomUUID?.() ?? `web-${Date.now().toString(36)}`;
 }
 
+/** The only public address read here; its answer says nothing about sessions. */
+const PUBLIC_PATH = "/api/v1/server";
+
+async function send(path: `/api/${string}`, init: RequestInit & { headers: Headers }, signal?: AbortSignal) {
+  const id = requestId();
+  init.headers.set("x-request-id", id);
+  init.headers.set(CLIENT_VERSION_HEADER, PRODUCT_VERSION);
+  const checked = path === PUBLIC_PATH ? undefined : expectUserCheck(id);
+  try {
+    const response = await fetch(path, { ...init, credentials: "include" });
+    checked?.(response);
+    return response;
+  } catch (error) {
+    // A request the caller gave up says nothing about the server.
+    if (!signal?.aborted) forgetUserCheck();
+    throw error;
+  }
+}
+
 function responseRequestId(response: Response, body: unknown) {
   const parsed = ApiErrorEnvelopeSchema.safeParse(body);
   return parsed.success
@@ -91,6 +111,7 @@ async function parseJson(response: Response): Promise<unknown> {
   try {
     text = await response.text();
   } catch (error) {
+    forgetUserCheck();
     // Received headers remain authoritative even if the error body disconnects.
     // In particular a 401/403 must never become an offline-cache transport error.
     if (!response.ok) throwApiError(response, undefined);
@@ -157,8 +178,6 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const requestHeaders = new Headers(headers);
   requestHeaders.set("accept", "application/json");
-  requestHeaders.set("x-request-id", requestId());
-  requestHeaders.set(CLIENT_VERSION_HEADER, PRODUCT_VERSION);
 
   if (body !== undefined) {
     requestHeaders.set("content-type", "application/json");
@@ -169,13 +188,12 @@ export async function apiRequest<T>(
     ? AbortSignal.any([signal, timeoutSignal])
     : timeoutSignal;
 
-  const response = await fetch(path, {
+  const response = await send(path, {
     body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: "include",
     headers: requestHeaders,
     method,
     signal: combinedSignal,
-  });
+  }, signal);
   const payload = await parseJson(response);
   const correlationId = responseRequestId(response, payload);
 
@@ -209,20 +227,14 @@ export async function apiRawBodyRequest<T>(
     timeoutMs = 30_000,
   }: RawBodyRequestOptions<T>,
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await send(path, {
     body,
-    credentials: "include",
-    headers: {
-      accept: "application/json",
-      "content-type": contentType,
-      "x-request-id": requestId(),
-      [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
-    },
+    headers: new Headers({ accept: "application/json", "content-type": contentType }),
     method,
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       : AbortSignal.timeout(timeoutMs),
-  });
+  }, signal);
   const payload = await parseJson(response);
 
   if (!response.ok) throwApiError(response, payload);
@@ -237,17 +249,12 @@ export async function apiTextRequest(
   path: `/api/${string}`,
   signal?: AbortSignal,
 ): Promise<string> {
-  const response = await fetch(path, {
-    credentials: "include",
-    headers: {
-      accept: "text/calendar",
-      "x-request-id": requestId(),
-      [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
-    },
+  const response = await send(path, {
+    headers: new Headers({ accept: "text/calendar" }),
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
       : AbortSignal.timeout(30_000),
-  });
+  }, signal);
 
   if (!response.ok) {
     const payload = await parseJson(response);

@@ -23,6 +23,8 @@ import type { EventsResponse, RemoveEventResponse } from "~/api/contracts";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
+import { serverChecksUser } from "~/api/user-check";
+import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
 import { applyCurrent, applyRemoval, captureReceipt, eventQueryPrefix, upsertEvent } from "./event-cache";
 import { eventDocument, eventSpan, eventWrite, shownPatch, shownScopePatch, timeEditOf, withFields } from "./event-fields";
 import { getEventMutationError } from "./event-permissions";
@@ -156,10 +158,22 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
     return event.calendars.every((id) => can(calendars.find((calendar) => calendar.id === id)?.role, "editEvents"));
   }
 
+  /**
+   * A change belongs to the account and server it was made for. A server that
+   * does not check the account is asked whose session it is; before a repeat
+   * always, because losing the answer may have been the end of the session.
+   */
+  function mayBeSent(attempts: number): boolean | Promise<boolean> {
+    if (getServerOrigin() !== origin) return false;
+    if (serverChecksUser() || (attempts === 1 && isSessionOwner(userId))) return true;
+    return checkSessionOwner(userId);
+  }
+
   async function send(request: Request): Promise<Answer> {
     const { attempts } = opOf(request);
-    // The server checks the account; which server it is only this tab can tell.
-    if (getServerOrigin() !== origin) return { type: "lost" };
+    const allowed = mayBeSent(attempts);
+    // Waiting for a known answer would put every request off for nothing.
+    if (!(typeof allowed === "boolean" ? allowed : await allowed) || stopped) return { type: "lost" };
     const guard = captureReceipt(queryClient, userId);
     const event = events.get(request.entity)!;
     try {
