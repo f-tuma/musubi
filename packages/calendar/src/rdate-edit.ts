@@ -1,11 +1,11 @@
-import { EventSchema, EventWriteError, type Event } from "@musubi/types";
+import { EventSchema, EventWriteError, isRecurrenceRuleLine, type Event } from "@musubi/types";
 import { finiteSeriesFootprint } from "./finite-series";
 
 const refuse = (): never => { throw new EventWriteError("recurrence", "unsupported", "Add or remove one additional date from a finite all-day series without other changes or exceptions."); };
 function parts(recurrence: string | null | undefined) {
   if (!recurrence || recurrence.length > 8192) return refuse();
   const [rule, addition, ...rest] = recurrence.split("\n");
-  if (!/^(?:RRULE:)?FREQ=[^\r\n]+$/.test(rule!) || !/(?:^|;)COUNT=[1-9]\d*(?:;|$)/.test(rule!) || rest.length) return refuse();
+  if (!isRecurrenceRuleLine(rule!) || !/(?:^|[;:])COUNT=[1-9]\d*(?:;|$)/.test(rule!) || rest.length) return refuse();
   let date: string | undefined;
   if (addition !== undefined) {
     const match = /^RDATE;VALUE=DATE:(\d{8})$/.exec(addition);

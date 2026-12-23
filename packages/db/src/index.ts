@@ -28,6 +28,7 @@ export * from './queries/federation';
 export * from './queries/tasks';
 export * from './queries/task-outbox';
 export * from './queries/task-delivery-status';
+export * from './queries/task-discard';
 export * from './schema';
 export * as schema from './schema';
 

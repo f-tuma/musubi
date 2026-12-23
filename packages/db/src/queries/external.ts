@@ -75,7 +75,7 @@ type EventValues = {
   url: string | null;
 };
 
-type TaskValues = {
+export type TaskValues = {
   title: string;
   description: string | null;
   status: NonNullable<NewTask["status"]>;
@@ -1540,7 +1540,21 @@ export async function upsertExternalTask(
   scope?: TaskSyncScope,
   projection?: Record<string, unknown>,
 ): Promise<boolean> {
-  return withSyncReadTransaction(scope?.readWork, async (tx) => {
+  return withSyncReadTransaction(scope?.readWork, tx => upsertExternalTaskInTransaction(tx,
+    { provider, userID, calendarID, externalCalendarID, externalTaskID, values, etag, icalUid, accessContext, scope, projection }));
+}
+
+/** One read native task applied as a pull applies it. `reread`: a discard of
+ * a change the calendar refused. The provider's version is taken even when
+ * its etag is the one already accepted, field by field where it differs from
+ * `local`, the task's own projection. */
+export async function upsertExternalTaskInTransaction(tx: DbTransaction, read: {
+  provider: string; userID: string; calendarID: string; externalCalendarID: string; externalTaskID: string; values: TaskValues;
+  etag: string | null; icalUid: string | null; accessContext?: ExternalCalendarAccessContext; scope?: TaskSyncScope;
+  projection?: Record<string, unknown>; reread?: { local: Record<string, unknown> };
+}): Promise<boolean> {
+  const { provider, userID, calendarID, externalCalendarID, externalTaskID, values, etag, icalUid, accessContext, scope, projection } = read;
+  {
     await lockCalendarLifecycle(tx, [calendarID], "shared");
     await assertExternalCalendarAccess(tx, provider, calendarID, accessContext);
     await assertTaskSyncScope(tx, provider, calendarID, externalCalendarID, scope);
@@ -1576,7 +1590,7 @@ export async function upsertExternalTask(
       );
 
     if (mapping) {
-      if (etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
+      if (!read.reread && etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
         return false;
       const [current] = await tx.select().from(tasks).where(eq(tasks.id, mapping.taskID)).for("update");
       const [accepted] = await tx.select().from(externalTasks).where(eq(externalTasks.id, mapping.id)).for("update");
@@ -1586,7 +1600,10 @@ export async function upsertExternalTask(
       let acceptedOriginRevision: number | undefined;
       // A secondary native copy is observation, never the task authority.
       if (current.originCalendarID === calendarID) {
-        const patch = taskOriginPullPatch(provider, values, accepted.projectionBaseline, projection);
+        // A re-read takes every field where the calendar differs from the
+        // task, not only those it changed since the last read: the local
+        // change is being dropped.
+        const patch = taskOriginPullPatch(provider, values, read.reread ? read.reread.local : accepted.projectionBaseline, projection);
         const [pending] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.providerAccessRevision, scope.providerAccessRevision) : undefined, eq(taskOutbox.retiredGeneration, current.providerReadRetiredGeneration ?? 0), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).limit(1);
         const [localDeletion] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.action, "delete"))).limit(1);
         if (!pending && !(current.deletedAt && localDeletion)) {
@@ -1640,7 +1657,7 @@ export async function upsertExternalTask(
       });
     }
     return true;
-  });
+  }
 }
 
 async function retireTaskProjection(tx: DbTransaction, provider: string, calendarID: string, externalTaskID: string, scope?: TaskSyncScope): Promise<boolean> {

@@ -76,7 +76,8 @@ export type ExternalTaskRef = {
 
 /** Provider-owned writable fields only, with dates encoded as JSON strings. */
 export type TaskProjection = Record<string, unknown>;
-export type TaskReadEvidence = { ref: ExternalTaskRef; projection: TaskProjection };
+/** `task`: the read in the shape a pull applies, from a direct read. */
+export type TaskReadEvidence = { ref: ExternalTaskRef; projection: TaskProjection; task?: NormalizedTask };
 export type TaskPreparedWrite = import("@musubi/db").TaskPreparedDestination & { action: "create" | "update" | "delete" };
 export type TaskWriteOperation = {
   action: "create" | "update" | "delete";
@@ -85,6 +86,8 @@ export type TaskWriteOperation = {
   projection?: TaskProjection;
   signal?: AbortSignal;
   secondary?: boolean;
+  /** The pinned v1 plan the update will apply, so preflight runs that exact write. */
+  nativePlan?: NativeWritePlanV1;
 };
 
 /** Ephemeral bridge context for the selected admitted provider slice. Never persisted. */
@@ -359,7 +362,10 @@ export type CalendarAdapter = {
   ): Promise<ExternalTaskRef>;
   projectTask?(task: Task): TaskProjection;
   readTask?(userID: string, accountID: string, externalCalendarID: string, ref: ExternalTaskRef, signal?: AbortSignal): Promise<TaskReadEvidence | null>;
-  assertTaskWrite?(userID: string, accountID: string, externalCalendarID: string, operation: TaskWriteOperation): Promise<void>;
+  /** Refuses a write no writer can make. `legacyRecurrence`: the native
+   * resource has recurrence lines outside the v1 profile that this change must
+   * edit, so only the legacy writer makes it without loss. */
+  assertTaskWrite?(userID: string, accountID: string, externalCalendarID: string, operation: TaskWriteOperation): Promise<{ legacyRecurrence?: true } | void>;
   pushTaskUpdate?(
     userID: string,
     accountId: string,

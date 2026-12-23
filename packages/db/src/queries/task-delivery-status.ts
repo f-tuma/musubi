@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
-import { NotFoundError, isSyncOperationBlockCode, type TaskDelivery, type TaskDeliveryInbox, type TaskDeliveryTarget } from "@musubi/types";
+import { NotFoundError, isSyncOperationBlockCode, type TaskDelivery, type TaskDeliveryField, type TaskDeliveryInbox, type TaskDeliveryTarget } from "@musubi/types";
 import { db } from "..";
 import { calendars, calendarMembers, externalCalendars, taskOutbox, tasks } from "../schema";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
@@ -23,6 +23,14 @@ function deliveryIssue(status: TaskDeliveryTarget["status"], code: string | null
   return "delivery-failed";
 }
 
+/** A provider projection's keys (CalDAV, Google Tasks, Microsoft To Do) as
+ * the fields the user knows; the sequence number is no field of theirs. */
+const deliveryField: Record<string, TaskDeliveryField[]> = {
+  title: ["title"], description: ["notes"], notes: ["notes"], body: ["notes"], status: ["status"], completedAt: ["status"], percentComplete: ["status"],
+  start: ["start"], startDateTime: ["start"], due: ["due"], dueDateTime: ["due"], isAllDay: ["all-day"], priority: ["priority"], importance: ["priority"],
+  recurrence: ["repetition"], relatedTo: ["related-task"], url: ["link"], sequence: [],
+};
+
 /** One authorized snapshot. Only current readable links expose shared receipts;
  * a connection owner may retain their own unlink/delete evidence. Remote IDs,
  * accepted payloads and provider error details never enter this DTO. */
@@ -43,6 +51,17 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
       provider: taskOutbox.provider, action: taskOutbox.action, status: taskOutbox.status,
       revision: taskOutbox.revision, owned: sql<boolean>`${taskOutbox.userID} = ${userID}`,
       updatedAt: taskOutbox.updatedAt, errorCode: taskOutbox.errorCode, uncertain: taskOutbox.uncertain,
+      patchKeys: sql<string[] | null>`(select array_agg(key order by key) from jsonb_object_keys(case when jsonb_typeof(${taskOutbox.payload}->'providerProjection'->'patch') = 'object'
+        then ${taskOutbox.payload}->'providerProjection'->'patch' else '{}'::jsonb end) key)`,
+      // What every open change of this calendar edited; null when one of
+      // them predates the record.
+      editedKeys: sql<string[] | null>`(select case when bool_and(coalesce(jsonb_typeof(waiting.payload->'providerProjection'->'edited') = 'array', false))
+        then coalesce(array_agg(distinct edited.key) filter (where edited.key is not null), '{}') end
+        from task_outbox waiting left join lateral jsonb_array_elements_text(case when jsonb_typeof(waiting.payload->'providerProjection'->'edited') = 'array'
+          then waiting.payload->'providerProjection'->'edited' else '[]'::jsonb end) edited(key) on true
+        where waiting.task_id = ${taskOutbox.taskID} and waiting.external_calendar_link_id = ${taskOutbox.externalCalendarLinkID}
+          and waiting.status not in ('completed', 'not-needed', 'cancelled'))`,
+      secondary: sql<boolean>`coalesce(${taskOutbox.payload}->'task'->>'originCalendarID', ${taskOutbox.payload}->'task'->>'calendarID') is distinct from ${taskOutbox.calendarID}::text`,
     }).from(taskOutbox).leftJoin(externalCalendars, currentSource)
       .leftJoin(calendars, eq(calendars.id, externalCalendars.calendarID))
       .where(and(eq(taskOutbox.taskID, taskID), or(eq(taskOutbox.userID, userID), and(
@@ -57,8 +76,19 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
     const blockers = new Map((await receipts(true)).map((row) => [row.targetID, row]));
     return { taskId: taskID, localRevision: task?.revision ?? null,
       targets: latest.map((last) => {
-        const { targetID: _targetID, errorCode, uncertain, ...display } = blockers.get(last.targetID) ?? last;
-        return { ...display, issue: deliveryIssue(display.status, errorCode, uncertain) };
+        const { targetID: _targetID, errorCode, uncertain, secondary, patchKeys: _patchKeys, editedKeys: _editedKeys, ...display } = blockers.get(last.targetID) ?? last;
+        const refused = display.status === "blocked" && !uncertain && errorCode === "task-recurrence-projection-unsupported";
+        // The newest waiting change carries the whole task, so its difference
+        // from what the calendar confirmed is everything a discard drops; of
+        // that, the dialog names what the waiting changes edited, not a
+        // value a pull brought in meanwhile.
+        const edited = last.editedKeys && new Set(last.editedKeys);
+        const keys = (last.patchKeys ?? []).filter(key => !edited || edited.has(key)), known = keys.every(key => Object.prototype.hasOwnProperty.call(deliveryField, key));
+        const discardDrops = refused && !secondary && display.action !== "create"
+          ? known ? [...new Set(keys.flatMap(key => deliveryField[key]!))] : null : undefined;
+        return { ...display, issue: deliveryIssue(display.status, errorCode, uncertain),
+          reason: refused ? secondary ? "linked-recurrence-unsupported" as const : "recurrence-unsupported" as const : null,
+          ...(discardDrops !== undefined ? { discardDrops } : {}) };
       }).sort((a, b) => a.calendarId.localeCompare(b.calendarId)) };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }

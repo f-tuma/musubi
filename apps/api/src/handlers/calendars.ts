@@ -455,7 +455,8 @@ export async function handlerExportCalendar(req: Request, res: Response) {
 	vcal.updatePropertyWithValue("prodid", "-//Musubi//EN");
 	vcal.updatePropertyWithValue("x-wr-calname", calendar.name);
 	for (const row of rows) {
-		if (!row.events.deletedAt) vcal.addSubcomponent(toVevent(row.events));
+		// One recurrence line no writer understands never fails the export.
+		if (!row.events.deletedAt) vcal.addSubcomponent(toVevent(row.events, row.events.id, "keep-as-text"));
 	}
 
 	const filename = `${calendar.name.replace(/[^\w.-]+/g, "_") || "calendar"}.ics`;

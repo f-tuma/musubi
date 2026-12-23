@@ -150,6 +150,14 @@ export function retryTaskDelivery(taskId: string, operationId: string) {
   return apiRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/retry`, { body: {}, method: "POST", responseSchema: TaskDeliverySchema });
 }
 
+/** Drops the changes waiting for the home calendar and takes its version
+ * back, if the task is still at `expectedRevision` (the revision the delivery
+ * state was shown for); returns the new delivery state. */
+export async function discardTaskRecurrence(taskId: string, operationId: string, expectedRevision: number) {
+  const result = await apiRequest(`/api/v1/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/discard-recurrence`, { body: { expectedRevision }, method: "POST", responseSchema: TaskMutationResponseSchema });
+  return result;
+}
+
 export function getPages(signal?: AbortSignal) {
   return apiRequest("/api/v1/pages", {
     responseSchema: PagesResponseSchema,

@@ -1,5 +1,5 @@
 import ICAL from "ical.js";
-import { OccurrenceStartSchema } from "@musubi/types";
+import { isRecurrenceRuleLine, OccurrenceStartSchema } from "@musubi/types";
 import { parseNativeWritePlanV1 } from "./native_plan";
 import { recurrenceFrom } from "./recurrence";
 import type { SyncCodecAction } from "./index";
@@ -65,7 +65,7 @@ function savedCaldavTask(component: ICAL.Component) {
 function normalizedGoogleRecurrence(lines: unknown, start: string) {
   if (lines === null) return null;
   return (lines as string[]).map(line=>{
-    if (/^(RRULE:)?FREQ=/.test(line)&&/FREQ=YEARLY/.test(line)&&/BYMONTHDAY=/.test(line)&&!/BYMONTH=/.test(line))
+    if (isRecurrenceRuleLine(line)&&/FREQ=YEARLY/.test(line)&&/BYMONTHDAY=/.test(line)&&!/BYMONTH=/.test(line))
       return line+";BYMONTH="+(new Date(start).getUTCMonth()+1);
     return line;
   }).join("\n");

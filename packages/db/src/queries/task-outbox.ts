@@ -40,6 +40,25 @@ export function staleNotWrittenTaskOutbox(capture: { providerAccessRevision: num
       or ${taskOutbox.retiredGeneration} <> ${capture.retiredGeneration ?? 0})`;
 }
 
+/** A refused repetition change that never reached its calendar, and the
+ * operations queued behind it that were never attempted. Each operation
+ * carries the whole task, so a newer revision replaces them where nothing
+ * the calendar holds must be compared with: a refused CREATE, a linked
+ * calendar, which only copies the home, and every refused change at the home
+ * when the newer operation is a delete, which merges nothing and keeps its
+ * own etag check. An edit never replaces a refused UPDATE at the home
+ * (`exceptUpdates`): the provider may have changed meanwhile, so only a
+ * discard (which reads the provider) ends it. */
+export function replaceableRefusedTaskOutbox(taskID: string, externalCalendarLinkID: string, exceptUpdates: boolean) {
+  const unwritten = (row: string) => sql.raw(`${row}.uncertain = false and ${row}.result_ref is null and ${row}.remote_snapshot is null and ${row}.lease_token is null${exceptUpdates ? ` and ${row}.action = 'create'` : ""}`);
+  return sql`${taskOutbox.taskID} = ${taskID} and ${taskOutbox.externalCalendarLinkID} = ${externalCalendarLinkID} and ${unwritten("task_outbox")}
+    and (${taskOutbox.status} = 'blocked' and ${taskOutbox.errorCode} = 'task-recurrence-projection-unsupported'
+      or ${taskOutbox.status} = 'pending' and ${taskOutbox.attempts} = 0 and exists (
+        select 1 from task_outbox refused where refused.task_id = ${taskID} and refused.external_calendar_link_id = ${externalCalendarLinkID}
+          and refused.status = 'blocked' and refused.error_code = 'task-recurrence-projection-unsupported' and ${unwritten("refused")}
+          and (refused.revision, refused.created_at, refused.position) < (task_outbox.revision, task_outbox.created_at, task_outbox.position)))`;
+}
+
 /** Capture addresses under canonical/source admission locks, before removing a
  * link or mapping. The preflight proof is invalidated by every source change. */
 export async function prepareTaskOutboxInTransaction(
@@ -79,6 +98,10 @@ export async function prepareTaskOutboxInTransaction(
     await retireKnownUnwrittenOutboxInTransaction(tx, { ...source, calendarID, externalCalendarLinkID: source.id }, {
       kind: "task", id: task.id, privacyEpoch: `task:${task.providerReadRetiredGeneration ?? 0}`,
     });
+    // Before the CREATE check below, so an edit or delete after a refused
+    // CREATE replaces it instead of waiting behind it.
+    await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
+      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && calendarID === (task.originCalendarID ?? task.calendarID)));
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,

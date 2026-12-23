@@ -67,6 +67,12 @@ for (const provider of ["google", "caldav"] as const) {
   assert.equal(matchesPinnedProjectionV1(plan.serializer,"create",{...plan.admittedProjection.data,end:"2028-03-01T00:00:00.000Z"},plan.nativePlan.data),false);
 }
 assert.throws(() => encodeEventV1("microsoft", allDay, undefined, context));
+// A rule in any part order is encoded, never refused or dropped for its order.
+for (const recurrence of ["RRULE:COUNT=4;FREQ=DAILY", "COUNT=4;FREQ=DAILY"]) {
+  const plan = encodeEventV1("caldav", { ...allDay, recurrence }, undefined, context);
+  assert.match(JSON.stringify(plan.nativePlan.data), /RRULE:COUNT=4;FREQ=DAILY|RRULE:FREQ=DAILY;COUNT=4/, recurrence);
+  assert.equal(matchesPinnedProjectionV1(plan.serializer, "create", plan.admittedProjection.data, plan.nativePlan.data), true);
+}
 // DATE and dateTime endpoint mode is part of the saved UPDATE target, even
 // when just one endpoint changes. Content-only plans still validate its shape.
 for (const patch of [{ start: allDay.start }, { end: allDay.end }, { start: allDay.start, end: allDay.end }]) {

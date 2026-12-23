@@ -152,7 +152,7 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     finish,
   }, {
     read: (ref, signal) => native().readTask!(row.userID, row.accountID, row.externalCalendarID, ref, signal),
-    preflight: (request, signal) => native().assertTaskWrite!(row.userID, row.accountID, row.externalCalendarID, { ...request, signal }),
+    preflight: async (request, signal) => { await native().assertTaskWrite!(row.userID, row.accountID, row.externalCalendarID, { ...request, signal, nativePlan }); },
     create: (task, mark, signal) => native().pushTaskCreate!(row.userID, row.accountID, row.externalCalendarID, task, mark, signal, nativePlan),
     update: (task, ref, patch, mark, signal) => native().pushTaskUpdate!(row.userID, row.accountID, row.externalCalendarID,
       ref.externalTaskId, task, { ...ref, beforeMutation: mark }, patch, signal, nativePlan),

@@ -33,3 +33,36 @@ it("recovers a proven not-written target and hides private destination data afte
   expect(screen.getByText("Could not load task delivery.")).toBeTruthy();
   client.clear();
 });
+it("shows why a repetition change was refused and discards it", async () => {
+  const refused = { ...target, action: "update" as const, status: "blocked" as const, issue: "write-unsupported" as const, reason: "recurrence-unsupported" as const, discardDrops: ["title" as const, "repetition" as const] };
+  expect(taskDeliveryCanRetry(refused)).toBe(false);
+  let delivery = TaskDeliverySchema.parse({ taskId: "refused-task", localRevision: 5, targets: [refused] });
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith("/discard-recurrence")) {
+      delivery = { ...delivery, localRevision: 6, targets: [{ ...refused, operationId: "22222222-2222-4222-8222-222222222222", status: "completed", issue: null, reason: null }] };
+      return new Response(JSON.stringify({ task: null, localCommitted: true, delivery }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify(delivery), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TaskDeliveryDialog taskId={delivery.taskId} userId="me" onClose={vi.fn()} /></QueryClientProvider>);
+  expect(await screen.findByText("Discard drops your title, repetition changes")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Discard change" }));
+  await waitFor(() => expect(screen.getByText("Delivered", { exact: true })).toBeTruthy());
+  const call = fetch.mock.calls.find(([url]) => url.endsWith(`/task-mutations/refused-task/delivery/${refused.operationId}/discard-recurrence`)) as unknown as [string, RequestInit] | undefined;
+  expect(JSON.parse(String(call?.[1].body))).toEqual({ expectedRevision: 5 });
+  client.clear();
+});
+
+it("offers no discard for a refused task the calendar never received", async () => {
+  const refused = { ...target, action: "create" as const, status: "blocked" as const, issue: "write-unsupported" as const, reason: "recurrence-unsupported" as const };
+  const delivery = TaskDeliverySchema.parse({ taskId: "refused-create", localRevision: 1, targets: [refused] });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(delivery), { status: 200, headers: { "content-type": "application/json" } })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TaskDeliveryDialog taskId={delivery.taskId} userId="me" onClose={vi.fn()} /></QueryClientProvider>);
+  expect(await screen.findByText("This calendar can't store the new repetition")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Discard change" })).toBeNull();
+  client.clear();
+});

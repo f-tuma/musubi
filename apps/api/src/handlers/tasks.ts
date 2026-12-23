@@ -3,17 +3,17 @@ import type { Request, Response } from "express";
 import { logger } from "@musubi/config";
 import {
   BadRequestError, ForbiddenError, NotFoundError, calendarSupportsTaskLinks, TaskCreateSchema, TaskDeleteRequestSchema,
-  TASK_FORK_NOT_COMMITTED_CODE, TaskLinkRequestSchema, TaskPatchRequestSchema, TaskSchema, TaskUpdateSchema,
+  TASK_FORK_NOT_COMMITTED_CODE, TaskDiscardRequestSchema, TaskLinkRequestSchema, TaskPatchRequestSchema, TaskSchema, TaskUpdateSchema,
   type Task, type TaskContentPatch, type TaskCreate, type TaskUpdate,
 } from "@musubi/types";
 import {
   createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getCalendarMembers, getExternalLinkForCalendar, getTaskDeliveryStatus,
   getTaskMutationOutboxIDs, getTaskMutationReceipt, getTaskSnapshot, getUserTask, getUserTasks, linkTask, rejectTaskFork, removeTask,
-  taskOutboxSnapshot, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
+  taskOutboxSnapshot, TaskDiscardError, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
 } from "@musubi/db";
 import { assertCan } from "../permissions";
 import { requireUUID } from "../request_validation";
-import { deliverTaskOutbox, prepareTaskWrites } from "../sync/engine";
+import { deliverTaskOutbox, discardTaskChangeFromCalendar, prepareTaskWrites } from "../sync/engine";
 import { notifyCalendarMembers } from "./stream";
 
 function normalizeCompletion<T extends TaskCreate | TaskUpdate>(task: T): T {
@@ -168,7 +168,7 @@ export async function handlerCreateTask(req: Request, res: Response) {
     await assertCan(identity.actorID, input.calendarID, "editTasks");
     await assertTaskCapableCalendar(input.calendarID);
     const preparedDestinations = await prepareTaskWrites(TaskSchema.parse({ ...input, creatorID: identity.actorID,
-      originCalendarID: input.calendarID, calendarIDs: [input.calendarID], revision: 1 }), [{ calendarID: input.calendarID, action: "create" }]);
+      originCalendarID: input.calendarID, calendarIDs: [input.calendarID], revision: 1 }), [{ calendarID: input.calendarID, action: "create" }], { refuseRecurrence: true });
     const task = await createTask({ ...toMutation(input), id: input.id, creatorID: identity.actorID }, { ...identity, preparedDestinations });
     afterTaskCommit(identity, task, "task_created");
     return task;
@@ -195,12 +195,52 @@ export async function handlerUpdateTask(req: Request, res: Response) {
     if (snapshot.revision !== request.expectedRevision) return null;
     const patch = normalizeTaskPatch(taskOutboxSnapshot(snapshot, snapshot.calendars), request.patch);
     const next = taskOutboxSnapshot({ ...snapshot, ...patch, revision: snapshot.revision + 1, sequence: snapshot.sequence + 1 }, snapshot.calendars);
-    const preparedDestinations = await prepareTaskWrites(next, snapshot.calendars.map(calendarID => ({ calendarID, action: "update" })));
+    // An edit that changes the repetition is refused when the home calendar
+    // cannot store it; one that leaves it alone never is, and a discard puts
+    // back what the home calendar holds.
+    const refuseRecurrence = (["recurrence", "isAllDay"] as const).some(key => patch[key] !== undefined && (patch[key] ?? null) !== (snapshot[key] ?? null));
+    const preparedDestinations = await prepareTaskWrites(next, snapshot.calendars.map(calendarID => ({ calendarID, action: "update" })),
+      { refuseRecurrence, from: taskOutboxSnapshot(snapshot, snapshot.calendars) });
     const task = await updateTask(taskID, patch, { ...identity, expectedRevision: request.expectedRevision,
       expectedProviderReadRetiredGeneration: request.expectedProviderReadRetiredGeneration, preparedDestinations });
     if (task) afterTaskCommit(identity, task, "task_updated");
     return task;
   }, async task => res.json(await mutationResponse(req, task)));
+}
+/** Discards a repetition change the task's home calendar refused: Musubi
+ * takes back the rule and all-day flag that calendar last confirmed, so the task's
+ * other changes can be delivered. The operation must be one the user sees as
+ * refused by the home calendar; a linked calendar only blocks its own
+ * delivery, so it never stops a discard. */
+export async function handlerDiscardTaskRecurrence(req: Request, res: Response) {
+  // The revision the delivery state was shown for: a discard drops only the
+  // changes the user saw, so it and a concurrent edit end in one order.
+  const body = TaskDiscardRequestSchema.safeParse(req.body);
+  if (!body.success) throw new BadRequestError("Discard needs the current expectedRevision and no changes.");
+  const taskID = requireUUID(req.params.taskId, "taskId"), operationID = requireUUID(req.params.operationId, "operationId");
+  const { visible, snapshot } = await visibleSnapshot(req, taskID);
+  if (!visible.canEdit) throw new ForbiddenError("Only the task home permits changing shared content.");
+  if (snapshot.revision !== body.data.expectedRevision) return changed(req, res, taskID);
+  const target = (await getTaskDeliveryStatus(req.user!.id, taskID)).targets.find(item => item.operationId === operationID);
+  const unavailable = (error: string) => res.status(409).json({ error, code: "task-recurrence-discard-unavailable", localCommitted: false });
+  if (!target || target.reason !== "recurrence-unsupported") return unavailable("This change can no longer be discarded. Refresh its status.");
+  // Nothing in the calendar to go back to: the user edits the task instead,
+  // and that edit replaces the refused CREATE.
+  const nothing = "The calendar never received this task, so there is nothing to go back to. Change or remove the repetition, or delete the task.";
+  if (target.action === "create") return unavailable(nothing);
+  let queued: string[];
+  try { queued = await discardTaskChangeFromCalendar(taskOutboxSnapshot(snapshot, snapshot.calendars), operationID, target.calendarId); }
+  catch (error) {
+    if (!(error instanceof TaskDiscardError)) throw error;
+    if (error.code === "no-calendar-version") return unavailable(nothing);
+    if (error.code === "gone") return unavailable("The calendar no longer has this task, so there is nothing to go back to. Delete the task to end this; the edits waiting behind this change go with it.");
+    if (error.code === "unavailable") return res.status(503).json({ error: "The calendar could not be reached. Nothing was changed; try again.", code: "task-calendar-unavailable", localCommitted: false });
+    return changed(req, res, taskID);
+  }
+  const task = { ...snapshot, id: taskID };
+  void notifyTask(req.user!.id, task, "task_updated").catch(() => logger.warn("tasks.notification.failed", { taskID }));
+  void Promise.all(queued.map(id => deliverTaskOutbox(id))).catch(() => logger.warn("tasks.delivery.wakeup_failed", { taskID }));
+  res.json(await mutationResponse(req, task));
 }
 async function shareTask(req: Request, res: Response, fork: boolean) {
   const parsed = TaskLinkRequestSchema.safeParse(req.body);
