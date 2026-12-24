@@ -2,7 +2,7 @@ import { guardHttpDispatch } from "./http-dispatch";
 import { providerDeferral } from "./provider-budget";
 import {
   createGoogleTaskUpdateProvider, GoogleTaskProviderError, strongGoogleEtag,
-  googleTaskProjectionFromNative, achievesGoogleTaskPatch,
+  googleTaskProjectionFromNative, achievesGoogleTaskPatch, keepsGoogleTaskBaseline,
   type GoogleTaskProjection, type GoogleTaskUpdate, type GoogleNativeTaskReadEvidence, type GoogleTaskTarget,
 } from "@musubi/provider-google";
 import { decodeSyncOperationPayload, SyncOperationRowBindingSchema, SyncErrorSchema, type SyncOperationEnvelope } from "@musubi/types";
@@ -116,7 +116,7 @@ export async function runClaimedGoogleTaskUpdate(input: ClaimedGoogleTaskUpdate,
     trace.push({ decision: confirmed ? "confirmed" : "conflict", phase });
   };
   const achieved = (observed: Readonly<Record<string, unknown>>) => snapshot.policy.readback === "full-target"
-    ? sameTask(snapshot.projection, observed) : achievesGoogleTaskPatch(observed, saved.patch);
+    ? sameTask(snapshot.projection, observed) : achievesGoogleTaskPatch(observed, saved.patch) && keepsGoogleTaskBaseline(observed, saved);
   const complete = async (read: Extract<GoogleNativeTaskReadEvidence, { kind: "present" }>) => {
     attempt.guard(); observe(read, true); await persist(); await checkpoint("afterReadback"); phase = "ack";
     const result = await host.ack(nativeCopy({ kind: "exact-readback", validator: read.etag,

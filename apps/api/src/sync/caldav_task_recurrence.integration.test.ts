@@ -376,16 +376,15 @@ async function main() {
         assert.deepEqual(await state(d.taskID, d.calendarID), blocked);
         assert.equal((await discard(d.taskID, (await at(d.taskID, d.calendarID)).id)).status, 200);
         assert.deepEqual([(await stored(d.taskID)).isAllDay, (await stored(d.taskID)).due?.toISOString(), (await stored(d.taskID)).title], [false, "2026-10-19T16:00:00.000Z", "Water"]);
-        // Gone from the calendar: nothing to go back to (review of b1a4428, #2).
+        // Gone from the calendar: the discard takes that version, as a pull
+        // that finds the task gone does, and writes nothing.
         const g = await seed(daily);
         await accept(g.taskID, { recurrence: unwritable });
         resources.delete(new URL(g.href).pathname);
-        const gone = await discard(g.taskID, (await at(g.taskID, g.calendarID)).id);
-        assert.deepEqual([gone.status, gone.body.code], [409, "task-recurrence-discard-unavailable"]); assert.match(gone.body.error, /no longer has this task.*Delete the task to end this; the edits waiting behind this change go with it\./);
-        assert.equal((await stored(g.taskID)).recurrence, unwritable); assert.deepEqual(await state(g.taskID, g.calendarID), blocked);
-        // Its advice works: the delete replaces the refusal and ends.
-        assert.equal((await viaApp(g.taskID, "DELETE", `/api/v1/task-mutations/${g.taskID}`, { expectedRevision: await revision(g.taskID) })).status, 200);
-        assert.deepEqual((await rows(g.taskID)).map(row => [row.action, row.status]), [["update", "cancelled"], ["delete", "completed"]]);
+        const gonePuts = puts.length;
+        assert.equal((await discard(g.taskID, (await at(g.taskID, g.calendarID)).id)).status, 200);
+        assert.ok((await stored(g.taskID)).deletedAt); assert.equal(puts.length, gonePuts);
+        assert.deepEqual((await rows(g.taskID)).map(row => [row.status, row.errorCode]), [["not-needed", "recurrence-discarded"]]);
         // The calendar down during a discard: 503, nothing changed, and a
         // later discard works.
         const u = await seed(daily);

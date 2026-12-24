@@ -78,8 +78,10 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
   // Once the calendar changed, Musubi cannot tell dates that were there from
   // dates added later; they count as unseen, and the etag check makes the
   // delete conflict as any change does.
-  let unknownDates: { baseline: unknown; target: unknown } | null = null, datesSeen: string | null = null;
+  // `readDates`: the dates the last read gave as none.
+  let unknownDates: { baseline: unknown; target: unknown } | null = null, datesSeen: string | null = null, readDates: string | undefined;
   const readTask = async (ref: Parameters<NonNullable<CalendarAdapter["readTask"]>>[3], signal: AbortSignal) => {
+    readDates = undefined;
     const read = await native().readTask!(row.userID, row.accountID, row.externalCalendarID, ref, signal);
     const dates = read?.projection.recurrence;
     if (!read || !unknownDates || typeof dates !== "string" || dates === (unknownDates.target as { recurrence?: unknown }).recurrence
@@ -89,6 +91,7 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     // until the person, shown them, applies it for exactly these dates.
     if (row.action !== "delete" && (unknownDates.target as { recurrence?: unknown }).recurrence != null && row.payload.replaceUnseenDates !== dates)
       throw new ProviderTaskWriteError("task-unseen-dates");
+    readDates = dates;
     return { ...read, projection: { ...read.projection, recurrence: null } };
   };
   const classifyError = (error: unknown) => error instanceof TaskOutboxPredecessorError
@@ -180,7 +183,8 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
       signal.throwIfAborted();
       return await renewTaskOutboxLease(row.id, token) && await admitted(row, false, !!pinned);
     },
-    ack: (evidence, deletionRef, expected, signal) => acceptTaskOutboxDelivery(row, token, evidence, deletionRef, signal, expected),
+    ack: (evidence, deletionRef, expected, signal) => acceptTaskOutboxDelivery(row, token,
+      evidence && readDates !== undefined ? { ...evidence, readDates } : evidence, deletionRef, signal, expected),
     classifyError,
     finish,
   }, {

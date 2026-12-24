@@ -24,7 +24,7 @@ function fixture(action: ClaimedTaskCompatibility["action"] = "update") {
     async finish(outcome) { finishes.push(outcome); }, classifyError: () => undefined,
   };
   const native: TaskCompatibilityNativePorts = {
-    async read(ref) { calls.push("read"); return { ref: { ...ref, etag: reads++ ? 'W/"v2"' : 'W/"v1"' }, projection: reads > 1 ? { title: "After", description: "Provider changed untouched field" } : baseline }; },
+    async read(ref) { calls.push("read"); return { ref: { ...ref, etag: reads++ ? 'W/"v2"' : 'W/"v1"' }, projection: reads > 1 ? { title: "After", description: "Untouched" } : baseline }; },
     async preflight(request) {
       calls.push("preflight"); assert.equal(request.task.due?.toISOString(), "2026-10-26T14:45:12.123Z");
       assert.equal(request.task.start?.toISOString(), "2026-10-25T10:11:12.456Z");
@@ -45,6 +45,32 @@ test("compatibility preserves exact canonical time, home recurrence, saved-mask 
   assert.deepEqual(f.prepared.task, original);
   assert.equal(result.facts.possibleDispatch, true); assert.equal(result.facts.writerFulfilled, true);
   assert.equal("provider" in result.facts, false, "existing writers expose no separate raw HTTP acceptance fact");
+});
+
+test("a read back with a field the calendar changed since stays unconfirmed, never acknowledged over the unseen change", async () => {
+  const f = fixture(), read = f.native.read;
+  f.native.read = async (ref, signal) => {
+    const observed = await read(ref, signal);
+    return f.calls.filter(call => call === "read").length > 1 ? { ...observed, projection: { ...observed.projection, description: "Changed in the calendar" } } : observed;
+  };
+  const result = await f.run();
+  assert.equal(result.status, "finished");
+  assert.deepEqual(f.calls, ["prepare", "read", "save", "preflight", "update", "mark", "read"]);
+  const failed = f.finishes[0]; assert.equal(failed?.kind, "failed");
+  if (failed?.kind === "failed") assert.deepEqual([failed.error?.code, failed.error?.outcome], ["task-write-failed", "unconfirmed"]);
+});
+
+test("a recovery read with the write and a field the calendar changed since is a conflict, never acknowledged", async () => {
+  const f = fixture();
+  f.claim.reconciling = true;
+  f.host.saveProjection = async () => { throw new Error("a recovery reuses its saved mask"); };
+  (f.prepared as { saved?: TaskCompatibilitySavedProjection }).saved = { version: 1, projection: { title: "After", description: "Untouched" }, baseline: { title: "Before", description: "Untouched" }, patch: { title: "After" } };
+  f.native.read = async ref => { f.calls.push("read"); return { ref: { ...ref, etag: 'W/"v3"' }, projection: { title: "After", description: "Changed in the calendar" } }; };
+  const result = await f.run();
+  assert.equal(result.status, "finished");
+  assert.equal(f.calls.includes("ack"), false); assert.equal(f.calls.includes("update"), false);
+  const failed = f.finishes[0]; assert.equal(failed?.kind, "failed");
+  if (failed?.kind === "failed") assert.equal(failed.error?.code, "task-provider-conflict");
 });
 
 test("a void DELETE which observes absence is fulfillment without possible dispatch or claimed HTTP acceptance", async () => {

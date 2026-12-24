@@ -27,6 +27,8 @@ async function main() {
   // change saw them (without the dates, the same etag).
   const down = new Set<string>(), oldView = new Set<string>();
   let writes = 0;
+  // Runs once after the next write to this path lands, before its response.
+  let afterWrite: { path: string; run: () => Promise<unknown> } | undefined;
   const xmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const served = (path: string) => { const resource = resources.get(path)!; return oldView.has(path) ? { ...resource, data: resource.data.replace(/RDATE[^\r\n]*\r\n/g, "") } : resource; };
   const server = createServer(async (req, res) => {
@@ -58,6 +60,7 @@ async function main() {
       assert.equal(method, "PUT");
       if (resource) assert.equal(req.headers["if-match"], resource.etag); else assert.equal(req.headers["if-none-match"], "*");
       writes++; resources.set(url.pathname, { data: body, etag: `"w${writes}"` });
+      if (afterWrite?.path === url.pathname) { const { run } = afterWrite; afterWrite = undefined; await run(); }
       res.writeHead(resource ? 204 : 201, { etag: `"w${writes}"` }); return res.end();
     } catch (error) { res.writeHead(500); res.end(String(error)); }
   });
@@ -309,6 +312,18 @@ async function main() {
     assert.deepEqual((await rows(m.taskID)).map(row => row.status).filter(status => !done.includes(status)), []);
     assert.match(resources.get(copy)!.data, /SUMMARY:Edited[\s\S]*RDATE:20261025T160000Z|RDATE:20261025T160000Z[\s\S]*SUMMARY:Edited/);
     assert.match(resources.get(m.path)!.data, /SUMMARY:Edited/);
+    // A pull reads the edit's own write, with the dates, before its
+    // acknowledgement: that read is the write read back, so the edit ends,
+    // and the next read shows the dates.
+    {
+      const s = await oldImport();
+      await queued("before the heal", { resource: s.path, collection: collectionOf(s.calendarID) }, () => edit(s.taskID, { title: "Edited" }));
+      afterWrite = { path: s.path, run: () => pull(s) };
+      await deliverAll(s.taskID);
+      assert.equal(afterWrite, undefined, "the pull ran between the write and its acknowledgement");
+      assert.deepEqual((await rows(s.taskID)).map(row => `${row.status} ${row.errorCode}`), ["completed null"], "pulled before the acknowledgement");
+      await agree(s, new Map(), "pulled before the acknowledgement");
+    }
     // The second change after an edit delivered while the dates were unread
     // and the read that healed the task: each reaches the calendar.
     const second: Record<string, [(taskID: string) => Promise<void>, (data: string | undefined) => void]> = {

@@ -7,7 +7,7 @@ export { createGoogleTaskUpdateProvider } from "./task-update";
 import { strongGoogleEtag } from "./etag";
 export { strongGoogleEtag } from "./etag";
 export * from "./task-types";
-export { parseGoogleTaskProjection, parseGoogleTaskPatch, googleTaskProjectionFromNative, diffGoogleTaskProjection, sameGoogleTaskProjection, achievesGoogleTaskPatch, isStrictGoogleNativeTask } from "./task-projection";
+export { parseGoogleTaskProjection, parseGoogleTaskPatch, googleTaskProjectionFromNative, diffGoogleTaskProjection, sameGoogleTaskProjection, achievesGoogleTaskPatch, keepsGoogleTaskBaseline, isStrictGoogleNativeTask } from "./task-projection";
 import { GoogleProviderError } from "./types";
 import type {
   GoogleAccountSession, GoogleEventTarget, GoogleNativeAttendee, GoogleNativeEndpoint,
