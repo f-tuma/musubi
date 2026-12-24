@@ -6,7 +6,7 @@ import { handlerOutlookMoveOptions, handlerLatestOutlookMove, handlerPreviewOutl
 import { handlerAvailabilitySources, handlerAvailabilitySelection, handlerAvailability } from "./handlers/availability";
 import { assertEventTimeActivation } from "./event_time_activation";
 import { config, logger } from "@musubi/config";
-import { auth, observeAddressProof } from "@musubi/auth";
+import { auth } from "@musubi/auth";
 import { canSendEmail, initializeEmailCapability } from "@musubi/emails";
 import {
   deleteExpiredInvites,
@@ -156,7 +156,7 @@ import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground 
 import { acquireApiSingletonLock } from "./singleton";
 import { trustPrivateProxies } from "./middleware/proxy";
 import { middlewareResponseHeaders } from "./middleware/response_headers";
-import { updateFederatedStreams } from "./federation_stream";
+import { middlewareSessionEnds, observeSessionEnds } from "./session_ends";
 import { registerAccountDeletionWithdrawal } from "./provider_access";
 
 const app = express();
@@ -192,7 +192,7 @@ function originsFor(path: string) {
 
 // Better Auth's own account-deletion route withdraws provider access too.
 registerAccountDeletionWithdrawal();
-observeAddressProof(updateFederatedStreams);
+observeSessionEnds();
 
 // ── Middleware ────────────────────────────────────────────────────────────────
 
@@ -201,6 +201,7 @@ app.use(middlewareResponseHeaders);
 // First so even parser/CORS failures are measured and receive a correlation id.
 app.use(middlewareMetrics);
 app.use(middlewareLogHandler);
+app.use(middlewareSessionEnds);
 app.use(
   cors((req, done) => {
     const permitted = originsFor(req.path);
