@@ -1251,6 +1251,7 @@ export function Workspace({
           {activeView === "tasks" ? null : activeView === "agenda" ? (
             <AgendaView
               anchor={anchor}
+              busyEventIds={busyEventIds}
               calendars={calendars}
               events={visibleEvents}
               getEventMaster={getEventMaster}
