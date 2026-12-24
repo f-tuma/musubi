@@ -21,7 +21,9 @@ JSON logs to stdout/stderr. The implementation lives in
 | Constant label | `service="api"` |
 
 The bundled Compose files do not publish this port to the host. Scrape it from a
-trusted Docker network:
+trusted Docker network; on Dokploy that is the API's own `musubi-metrics`
+network, which only Prometheus joins
+([self-hosting](/docs/guides/self-hosting/#prometheus-metrics)):
 
 ```yaml
 scrape_configs:

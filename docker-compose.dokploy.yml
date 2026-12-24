@@ -80,11 +80,13 @@ services:
       default:
         aliases:
           - musubi-api-internal
-      # Except metrics. Prometheus runs as its own Compose project, so the only
-      # place the two can meet is the shared network, under the stable alias the
-      # dashboards and alert rules are written against. A second deployment on
-      # this host must not reuse the name — one alias, one API.
-      dokploy-network:
+      # Except metrics. Prometheus runs as its own Compose project and joins
+      # this network, which only it shares with the API, under the stable alias
+      # the dashboards and alert rules are written against. The API stays off
+      # the shared Dokploy network, so other apps on the host reach only the
+      # gateway. A second deployment on this host names its
+      # own network (MUSUBI_METRICS_NETWORK) — one alias, one API.
+      metrics:
         aliases:
           - musubi-api
     environment:
@@ -128,3 +130,9 @@ volumes:
 networks:
   dokploy-network:
     external: true
+  # Created by this project under a fixed name, so Prometheus can join it as an
+  # external network. Internal: no route out; the API reaches the internet over
+  # the project network.
+  metrics:
+    name: ${MUSUBI_METRICS_NETWORK:-musubi-metrics}
+    internal: true
