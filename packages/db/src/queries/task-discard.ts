@@ -62,16 +62,22 @@ export async function discardRefusedTaskChange(taskID: string, operationID: stri
   });
 }
 
+/** The codes a change stops with once the calendar access it was captured
+ * under changed: `task-source-changed` (an unpinned change), and for a
+ * pinned change `delivery-source-changed` (before an attempt) and
+ * `operation-source-changed` (at its acknowledgement). */
+export const TASK_SOURCE_CHANGED_CODES: readonly string[] = ["task-source-changed", "delivery-source-changed", "operation-source-changed"];
+
 /** A change that stopped where reading the calendar again cannot end it: its
  * write landed but matched no item Musubi holds for its calendar
  * (`acceptTaskOutboxDelivery`: another item, another calendar, another
  * access, or a predecessor it cannot prove), or the calendar access it was
- * captured under changed (`task-source-changed`), whether or not it wrote. A
- * CREATE is never one: once dropped, a pull would import the task it may
- * have written a second time. */
+ * captured under changed, whether or not it wrote. A CREATE is never one:
+ * once dropped, a pull would import the task it may have written a second
+ * time. */
 export function discardsWithoutRead(row: { status: string; errorCode: string | null; uncertain: boolean; action: string }) {
   return row.action !== "create" && (row.uncertain && row.status === "conflict" && row.errorCode === "task-provider-conflict"
-    || row.status === "blocked" && row.errorCode === "task-source-changed");
+    || row.status === "blocked" && TASK_SOURCE_CHANGED_CODES.includes(row.errorCode ?? ""));
 }
 
 /** Drops such a change, with every change still waiting behind it for that
