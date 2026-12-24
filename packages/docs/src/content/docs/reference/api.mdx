@@ -507,6 +507,29 @@ can apply them.
 | `POST /api/v1/users/connections/disconnect` | Disconnect one `{ provider, accountId }`. Answers `{ providers: [{ provider, outcome }] }`: whether Musubi's access at the provider ended |
 | `POST /api/v1/users/connections/calendars/disconnect` | Disable one mirrored `{ calendarId }` without touching provider; returns `{ id }` |
 
+A CalDAV connect whose credentials were accepted but whose initial sync could
+not read every calendar keeps the account and answers `400` with the usual
+`error` text plus `connectedAccount`:
+
+```json
+{
+  "error": "Credentials were accepted, but the initial calendar sync failed. …",
+  "connectedAccount": {
+    "id": "account id",
+    "readCalendars": 3,
+    "unreadCalendars": [{ "name": "Work", "reason": "Musubi is not allowed to read it." }]
+  },
+  "requestId": "…"
+}
+```
+
+`readCalendars` is `0` when no calendar could be read. Each `reason` is one of a
+fixed set of sentences; it never carries the provider's answer, a URL or an
+address. Wrong credentials answer `400` without `connectedAccount`. Clients
+that do not know the field show `error`, as before; servers before 0.2.26 never
+send it. Connecting the same account again updates it rather than adding a
+second one.
+
 The exact-account disconnect accepts `google`, `microsoft`, or `caldav`.
 OAuth unlink refusal falls back to clearing calendar credentials only for the
 matching `(user, provider, accountId)` row, so sibling accounts remain
