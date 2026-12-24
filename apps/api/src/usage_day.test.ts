@@ -19,19 +19,19 @@ async function main() {
   }
 
   // Whatever else is attached stays here, and only the known SDK attributes go on.
-  const passed = usageMetricOnly({ name: "musubi_usage_new_events", type: "gauge", value: 7, unit: "secret unit", attributes: {
-    origin: "musubi", "user.id": "u1", "user.email": "a@example.test", "user.name": "Ann", "server.address": "host", title: "Dentist",
+  const passed = usageMetricOnly({ name: "musubi_usage_connected_people", type: "gauge", value: 7, unit: "secret unit", attributes: {
+    provider: "google", "user.id": "u1", "user.email": "a@example.test", "user.name": "Ann", "server.address": "host", title: "Dentist",
     "sentry.release": "musubi@1", "sentry.environment": "production",
   } } as Metric);
-  assert.deepEqual(passed, { name: "musubi_usage_new_events", type: "gauge", value: 7,
-    attributes: { origin: "musubi", "sentry.release": "musubi@1", "sentry.environment": "production" } });
+  assert.deepEqual(passed, { name: "musubi_usage_connected_people", type: "gauge", value: 7,
+    attributes: { provider: "google", "sentry.release": "musubi@1", "sentry.environment": "production" } });
 
   // An unknown name, kind, value or attribute value refuses the whole sample.
-  const good = { name: "musubi_usage_new_events", type: "gauge", value: 7, attributes: { origin: "musubi" } };
+  const good = { name: "musubi_usage_connected_people", type: "gauge", value: 7, attributes: { provider: "google" } };
   for (const change of [
     { name: "musubi_users_total" }, { name: "toString" }, { type: "counter" }, { type: "distribution" },
     { value: 1.5 }, { value: -1 }, { value: Number.NaN },
-    { attributes: {} }, { attributes: { origin: "Ann's calendar" } }, { attributes: { origin: ["musubi"] } },
+    { attributes: {} }, { attributes: { provider: "Ann's calendar" } }, { attributes: { provider: ["google"] } },
   ]) assert.equal(usageMetricOnly({ ...good, ...change } as Metric), null, JSON.stringify(change));
 
   const count = (name: UsageName, labels: Record<string, string>, value: number, people: number) => ({ name, labels, value, people });
@@ -39,9 +39,9 @@ async function main() {
 
   // Zero is a number, 1 to 4 people are not, however large their total is.
   assert.equal(SMALLEST_GROUP, 5);
-  assert.deepEqual(values(publishable([count("musubi_usage_new_events", { origin: "provider" }, 900, 4)], ["musubi_usage_new_events"])), [["musubi", 0]]);
-  assert.deepEqual(values(publishable([count("musubi_usage_new_events", { origin: "provider" }, 900, 5)], ["musubi_usage_new_events"])),
-    [["musubi", 0], ["provider", 900]]);
+  assert.deepEqual(values(publishable([count("musubi_usage_new_events", {}, 900, 4)], ["musubi_usage_new_events"])), []);
+  assert.deepEqual(values(publishable([count("musubi_usage_new_events", {}, 900, 5)], ["musubi_usage_new_events"])), [[900]]);
+  assert.deepEqual(values(publishable([count("musubi_usage_new_events", {}, 0, 0)], ["musubi_usage_new_events"])), [[0]]);
 
   // Seen and not seen add up to everyone who joined that week, so they hide together.
   assert.deepEqual(values(publishable([
@@ -119,7 +119,7 @@ async function main() {
   assert.deepEqual(runs(2 * DAY), [["google", "failed", 1, 1]]);
 
   // A count nobody declared is an error, not a new series.
-  assert.throws(() => publishable([count("musubi_usage_new_events", { origin: "elsewhere" }, 9, 9)], ["musubi_usage_new_events"]), /outside the list/);
+  assert.throws(() => publishable([count("musubi_usage_connected_people", { provider: "elsewhere" }, 9, 9)], ["musubi_usage_connected_people"]), /outside the list/);
   console.log("usage statistics: allow-list, small groups and complete series passed");
 }
 main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

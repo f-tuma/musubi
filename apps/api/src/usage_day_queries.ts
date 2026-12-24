@@ -97,30 +97,32 @@ shared as materialized (
 ) select name, labels, value::float8 as value, people::float8 as people from counted`;
 
 /**
- * An item came from a provider when it is mapped to one and Musubi never asked
- * the provider to create it. An exception to a series is part of the series.
+ * Somebody created the event in Musubi: that stores the creator's own answer in
+ * the same transaction, so at the same moment. A sync stores no answers, so an
+ * event that only arrived through one never counts, whatever happens to it later.
  */
+const createdHere = () => sql`exists (select 1 from event_users
+  where event_users.event_id = events.id and event_users.user_id = events.creator_id and event_users.created_at = events.created_at)`;
+
+/** An exception to a series is part of the series. */
 const made = (start: number, end: number) => sql`made as materialized (
-  select people.id as person, events.created_at, people.zone,
-    exists (select 1 from external_events where external_events.event_id = events.id)
-      and not exists (select 1 from event_outbox where event_outbox.event_id = events.id and event_outbox.action = 'create') as imported
+  select people.id as person, events.created_at, people.zone
   from events join people on people.id = events.creator_id
-  where events.series_id is null and events.created_at >= ${at(start)} and events.created_at < ${at(end)}
+  where events.series_id is null and events.created_at >= ${at(start)} and events.created_at < ${at(end)} and ${createdHere()}
 )`;
 
+/** Each change of a task that somebody makes is recorded in task_mutations. A sync records none,
+ * and a copy that was refused names the task it would have been made from. */
 const newItems = (start: number, end: number) => sql`with ${people()}, ${made(start, end)},
 task as (
-  select people.id as person,
-    exists (select 1 from external_tasks where external_tasks.task_id = tasks.id)
-      and not exists (select 1 from task_outbox where task_outbox.task_id = tasks.id and task_outbox.action = 'create') as imported
-  from tasks join people on people.id = tasks.creator_id
-  where tasks.created_at >= ${at(start)} and tasks.created_at < ${at(end)}
-), counted(name, labels, value, people) as (
-  select 'musubi_usage_new_events', jsonb_build_object('origin', case when imported then 'provider' else 'musubi' end), count(*), count(distinct person)
-    from made group by imported
-  union all select 'musubi_usage_new_tasks', jsonb_build_object('origin', case when imported then 'provider' else 'musubi' end), count(*), count(distinct person)
-    from task group by imported
-) select name, labels, value::float8 as value, people::float8 as people from counted`;
+  select people.id as person from tasks join people on people.id = tasks.creator_id
+  where tasks.created_at >= ${at(start)} and tasks.created_at < ${at(end)} and exists (select 1 from task_mutations
+    where task_mutations.actor_id = tasks.creator_id and task_mutations.task_id = tasks.id and task_mutations.operation in ('create', 'fork')
+      and task_mutations.fork_outcome is distinct from 'not-committed')
+), counted(name, value, people) as (
+  select 'musubi_usage_new_events', count(*), count(distinct person) from made
+  union all select 'musubi_usage_new_tasks', count(*), count(distinct person) from task
+) select name, '{}'::jsonb as labels, value::float8 as value, people::float8 as people from counted`;
 
 /**
  * The hours of a week add up to its seven days of `new_events`. Without a small
@@ -128,7 +130,7 @@ task as (
  */
 const newPeopleAndHours = (start: number, end: number) => sql`with ${people()}, ${made(start, end)},
 own as (
-  select person, created_at, created_at at time zone 'UTC' at time zone zone as local from made where not imported
+  select person, created_at, created_at at time zone 'UTC' at time zone zone as local from made
 ), small_day as (
   select 1 from own group by date_trunc('day', created_at) having count(distinct person) < ${SMALLEST_GROUP}
 ) select 'musubi_usage_new_people' as name, '{}'::jsonb as labels, count(*)::float8 as value, count(*)::float8 as people, false as "leftOutBeside"
@@ -136,14 +138,20 @@ own as (
   union all select 'musubi_usage_created_events_by_hour', jsonb_build_object('hour', to_char(local, 'HH24')), count(*)::float8, count(distinct person)::float8,
     exists (select 1 from small_day) from own group by 2`;
 
-/** Planned time is the clock on the wall: the event's own, else that of whoever has it in their calendar. */
+/**
+ * Planned time is the clock on the wall: the event's own, else that of whoever
+ * created it. A sync may have moved an event that reached a provider and was
+ * changed since, so only its first version counts.
+ */
 const planned = (start: number, end: number) => sql`with ${people()},
 nearby as materialized (
   select people.id as person, coalesce((events.time_model->>'startLocal')::timestamp, events.start_at at time zone 'UTC' at time zone people.zone) as local
   from events join people on people.id = events.creator_id
   where events.start_at >= ${at(start - 2 * DAY_MS)} and events.start_at < ${at(end + 2 * DAY_MS)}
     and not events.is_all_day and events.deleted_at is null and not events.is_canceled
-    and events.recurrence is null and events.series_id is null
+    and events.recurrence is null and events.series_id is null and ${createdHere()}
+    and (events.revision = 1 or not (exists (select 1 from external_events where external_events.event_id = events.id)
+      or exists (select 1 from event_outbox where event_outbox.event_id = events.id)))
 ), held as (
   select * from nearby where local >= ${at(start)} and local < ${at(end)}
 ), counted(name, labels, value, people) as (
@@ -164,7 +172,7 @@ write as (
 /** An answer and a reminder keep only their last change, so a late count would miss some. */
 const features = (start: number, end: number) => sql`with ${people()}, ${made(start, end)},
 used(feature, person) as (
-  select 'events', person from made where not imported
+  select 'events', person from made
   union all select 'tasks', actor_id from task_mutations where created_at >= ${at(start)} and created_at < ${at(end)}
   union all select 'rsvp', event_users.user_id from event_users join events on events.id = event_users.event_id
     where event_users.user_id <> events.creator_id and event_users.updated_at >= ${at(start)} and event_users.updated_at < ${at(end)}
