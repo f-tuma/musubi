@@ -110,6 +110,7 @@ export default defineConfig({
 						{ label: "Releases & Upgrades", slug: "operations/releases" },
 						{ label: "Observability", slug: "operations/observability" },
 						{ label: "Usage Statistics", slug: "operations/usage-statistics" },
+						{ label: "Anonymous Telemetry", slug: "operations/telemetry" },
 						{ label: "Home Screen Widgets", slug: "guides/widgets" },
 						{
 							label: "Google Play Release",

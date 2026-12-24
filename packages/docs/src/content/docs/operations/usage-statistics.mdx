@@ -11,8 +11,10 @@ and, when `SENTRY_DSN` is set, sends the same values to that Rustrak as metrics.
 Both read one list, `apps/api/src/usage_numbers.ts`; the queries are in
 `usage_day_queries.ts`.
 
-- **Off without a DSN.** Nothing is sent without `SENTRY_DSN`. A self-hosted
-  server sends only to the DSN its operator sets, never to the Musubi project.
+- **Off without a DSN.** Nothing is sent without `SENTRY_DSN`. These
+  numbers go only to the DSN the operator sets, never to the Musubi project. The
+  small [anonymous report](/docs/operations/telemetry/) to the project is separate
+  and holds none of them.
 - **Days and weeks are UTC.** A week runs from Monday to Sunday. Both are
   counted 5 seconds after midnight UTC.
 - **One period per number.** A number goes out for the day or for the week,

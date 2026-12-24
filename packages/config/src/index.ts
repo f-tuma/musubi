@@ -163,6 +163,24 @@ export function parseSentryConfig(
   };
 }
 
+export type TelemetrySetting = {
+  /** Whether the operator allows the anonymous daily report to the Musubi project. */
+  on: boolean;
+  /** The variable whose value was not understood; it switches the report off. */
+  invalid?: "MUSUBI_TELEMETRY" | "DO_NOT_TRACK";
+};
+
+/** On unless switched off. A value that is not understood means off: a typo in
+ * "off" must not leave it on. Not an error that stops the boot. */
+export function parseTelemetrySetting(env: Record<string, string | undefined>): TelemetrySetting {
+  const setting = env.MUSUBI_TELEMETRY?.trim().toLowerCase() ?? "";
+  const doNotTrack = env.DO_NOT_TRACK?.trim().toLowerCase() ?? "";
+  if (!["", "on", "off"].includes(setting)) return { on: false, invalid: "MUSUBI_TELEMETRY" };
+  if (setting === "off") return { on: false };
+  if (!["", "0", "1", "true", "false"].includes(doNotTrack)) return { on: false, invalid: "DO_NOT_TRACK" };
+  return { on: doNotTrack !== "1" && doNotTrack !== "true" };
+}
+
 type APIConfig = {
   androidAppLinksSha256: string[];
   providerBudgetLimits: ProviderBudgetLimits;
@@ -285,6 +303,7 @@ type Config = {
   smtp: SMTPConfig;
   social: SocialConfig;
   security: SecurityConfig;
+  telemetry: TelemetrySetting;
 };
 
 const environment = parseEnvironment(process.env.ENVIRONMENT);
@@ -500,6 +519,7 @@ export const config: Config = {
   smtp: smtpConfig,
   social: socialConfig,
   security: securityConfig,
+  telemetry: parseTelemetrySetting(process.env),
 };
 
 // One process-wide logger shared by the API and its server-side packages.
