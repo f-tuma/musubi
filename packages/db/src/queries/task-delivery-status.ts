@@ -4,6 +4,7 @@ import { db } from "..";
 import { calendars, calendarMembers, externalCalendars, taskOutbox, tasks } from "../schema";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
 import { taskDeliveryOffers, taskDeliveryWayInTransaction, type TaskDeliveryWay } from "./task-delivery-actions";
+import { recordedTaskState } from "./task-delivery-codes";
 import { taskReadableMembership } from "./tasks";
 
 const unresolved = () => sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`;
@@ -177,7 +178,7 @@ export async function requestTaskDeliveryRetry(userID: string, taskID: string, o
       if (!previous || !["completed", "not-needed"].includes(previous.status)) throw new TaskDeliveryRetryError();
     }
     // A refusal for unseen dates is no provider failure: no backoff holds it.
-    await tx.update(taskOutbox).set({ status: "retry", updatedAt: new Date(),
+    await tx.update(taskOutbox).set({ ...recordedTaskState("retry", row.errorCode, row.uncertain), updatedAt: new Date(),
       ...(apply ? { payload: { ...row.payload, replaceUnseenDates: row.payload.unseenDates }, nextAttemptAt: sql`clock_timestamp()` }
         : { nextAttemptAt: sql`greatest(${taskOutbox.nextAttemptAt}, clock_timestamp())` }) }).where(eq(taskOutbox.id, operationID));
     return operationID;

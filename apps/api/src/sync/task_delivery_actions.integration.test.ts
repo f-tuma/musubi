@@ -14,7 +14,9 @@ import { TaskSchema, TaskDeliveryTargetSchema, type TaskDeliveryActionKind } fro
 // offered actions, the action taken, and every stored value a server path
 // reads. Codes differ in a path only where a writer names them (the
 // recurrence refusal, the provider conflict and the disconnect); every other
-// code takes the way the function gives it.
+// code takes the way the function gives it. This proves each offered action
+// works; that the right actions are offered is fixed state by state in
+// task-delivery-ways-out.test.ts.
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Task delivery actions require an explicit disposable database");
   const adminUrl = process.env.DATABASE_URL; assert(adminUrl);
@@ -197,7 +199,8 @@ async function main() {
     let next = 0;
     await Promise.all(Array.from({ length: 8 }, async () => { while (next < runs.length) await runClass(next++); }));
     assert.equal(ran, runs.length);
-    // Every offered action of the product belongs to a class that ran.
+    // Every offered action of the product belongs to a class that ran (the
+    // classes come from the same rows, so this guards the run, not the classes).
     const executed = new Set(runs.map(run => classOf(run, run.action)));
     for (const entry of cases) for (const action of entry.actions) assert.ok(executed.has(classOf(entry, action)), `${action} on ${JSON.stringify(entry.facts)}: its class ran`);
     const removedTasks = built.map(row => row.taskID);

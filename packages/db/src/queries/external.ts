@@ -13,7 +13,7 @@ import { expandRecurringEvents } from "@musubi/calendar";
 import { unreadTaskDates, TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { TaskOutboxErrorCode } from "./task-delivery-codes";
+import { recordedTaskState, type TaskOutboxErrorCode } from "./task-delivery-codes";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, finishTaskOutboxInTransaction, assertTaskOutboxSourceInTransaction, taskOutboxLeaseGuard, getTaskOutboxPredecessorEvidenceInTransaction, assertTaskOutboxPredecessorResolutionInTransaction, TaskOutboxPredecessorError, type TaskOutboxRow, type TaskOutboxPredecessorResolution } from "./task-outbox";
 import { assertLegacyEventTimePatch } from "./event-time-write";
 import { resendLinkedTaskConflictInTransaction } from "./task-linked-conflict";
@@ -1518,7 +1518,7 @@ async function retainUnmappedTaskCreateObservation(
     if (decoded.kind !== "blocked") continue;
     const terminal = ["completed", "not-needed", "cancelled"].includes(row.status);
     await tx.update(taskOutbox).set({
-      ...(!terminal ? { status: "blocked" as const, errorCode: decoded.code } : {}),
+      ...(!terminal ? recordedTaskState("blocked", decoded.code, row.uncertain || row.status === "attempting") : {}),
       remoteSnapshot: { unmapped: true, externalTaskId: externalTaskID, etag, icalUid,
         observedAt: new Date().toISOString(), values: JSON.parse(JSON.stringify(values)) },
       uncertain: row.uncertain || row.status === "attempting",

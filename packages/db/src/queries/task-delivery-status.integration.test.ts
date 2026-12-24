@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, user, calendarMembers, externalCalendars, taskOutbox, createCalendar,
   createTask, linkTask, getTaskDeliveryStatus, getTaskDeliveryInbox, requestTaskDeliveryRetry,
-  TaskDeliveryRetryError, unlinkTask } from "..";
+  TaskDeliveryRetryError, unlinkTask, removeCalendar } from "..";
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Use only a disposable PostgreSQL database.");
@@ -60,6 +60,13 @@ async function main() {
     await db.delete(calendarMembers).where(and(eq(calendarMembers.calendarID, shared.id), eq(calendarMembers.userID, collaborator)));
     assert.equal((await getTaskDeliveryStatus(collaborator, task.id)).targets[0].calendarName, null, "Receipt ownership does not grant current calendar-name access");
     await assert.rejects(() => requestTaskDeliveryRetry(collaborator, task.id, receipt.id), TaskDeliveryRetryError);
+    // Disconnecting a calendar stops its open change in a state the person ends.
+    const [open] = await db.select().from(taskOutbox).where(and(eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, sources[2].id)));
+    assert.equal(open.status, "pending");
+    await removeCalendar(privateMirror.id);
+    const [stopped] = await db.select().from(taskOutbox).where(eq(taskOutbox.id, open.id));
+    assert.deepEqual([stopped.status, stopped.errorCode, stopped.uncertain], ["blocked", "destination-disconnected", false]);
+    assert.deepEqual((await getTaskDeliveryStatus(owner, task.id)).targets.find(target => target.operationId === open.id)?.actions, ["drop"]);
     console.log("Task delivery receipts: filtered targets, title authorization, retained unlink, strict retry and uncertain CREATE fences OK");
   } finally { await db.delete(user).where(inArray(user.id, ids)); }
 }
