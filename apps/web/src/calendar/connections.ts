@@ -12,7 +12,7 @@ import {
   syncProviderCalendars,
 } from "~/api/resources";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
-import type { ParsedInvite } from "@musubi/types";
+import { caldavStillUnread, type CaldavConnectedAccount, type Calendar, type ParsedInvite } from "@musubi/types";
 
 // Calendar scopes are requested at connect time — distinct from sign-in, which
 // only needs identity. Better Auth links the extra account server-side.
@@ -182,6 +182,17 @@ export function useConnections(userId: string) {
     },
   });
 
+  // Reads one CalDAV account again and answers what is still not read. Success
+  // for one account means each calendar it has was read, so only a calendar it
+  // no longer has stays; without calendars fetched after that read nothing is
+  // taken as read.
+  const checkCaldavUnread = async (account: CaldavConnectedAccount) => {
+    const askedAt = Date.now();
+    await refresh.mutateAsync({ provider: "caldav", accountId: account.id });
+    const fresh = (queryClient.getQueryState(calendarsKey)?.dataUpdatedAt ?? 0) >= askedAt;
+    return caldavStillUnread(account, fresh ? queryClient.getQueryData<Calendar[]>(calendarsKey) ?? [] : []);
+  };
+
   const disconnect = useMutation({
     mutationFn: (input: { accountId: string; provider: string }) =>
       disconnectAccount(input),
@@ -211,6 +222,7 @@ export function useConnections(userId: string) {
     acceptInvite: acceptInvite.mutateAsync,
     capabilities,
     refreshConnectedCalendars: refresh.mutateAsync,
+    checkCaldavUnread,
     refreshing,
     connectCaldav: connect.mutateAsync,
     disconnectAccount: disconnect.mutateAsync,

@@ -13,6 +13,7 @@ import { type FormEvent, useRef, useState } from "react";
 import type { InvitePreview as InvitePreviewData } from "~/api/contracts";
 import { getFederatedInvitePreview, getInvitePreview } from "~/api/resources";
 import { authClient } from "~/auth/auth-client";
+import { setCaldavUnread, useCaldavUnread } from "~/calendar/caldav-unread";
 import { providerConnectionScopes, rememberProviderLink, useConnections } from "~/calendar/connections";
 import { useFederatedWorkspace } from "~/calendar/federated-workspace";
 import { ProviderGlyph } from "~/components/provider-glyph";
@@ -93,16 +94,16 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
   const [invite, setInvite] = useState<{ parsed: ParsedInvite; preview: InvitePreviewData }>();
   // Set by a disconnect that left Musubi's access in place at the provider.
   const [accessLeft, setAccessLeft] = useState<ProviderAccessLeft>();
-  // A CalDAV account that was connected while some of its calendars were not read.
-  const [unread, setUnread] = useState<CaldavConnectedAccount>();
-  const [retryingUnread, setRetryingUnread] = useState(false);
+  // CalDAV accounts that were connected while some of their calendars were not read.
+  const unread = useCaldavUnread(userId);
+  const [retryingUnread, setRetryingUnread] = useState<string>();
+  const refreshButtonRef = useRef<HTMLButtonElement>(null);
 
   const providers = connections.capabilities.data?.syncProviders ?? [];
   const accounts = connectedAccounts(calendars);
   const federatedServers = federated.data?.servers ?? [];
-  const unreadAccount = unread
-    ? accounts.find((account) => account.provider === "caldav" && account.accountId === unread.id)
-    : undefined;
+  const unreadLabel = (id: string) =>
+    accounts.find((account) => account.provider === "caldav" && account.accountId === id)?.label ?? "the new account";
 
   async function connectSocial(provider: "google" | "microsoft") {
     // Better Auth redirects the page to the provider. Only an early error
@@ -150,7 +151,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
       return { left: providerAccessLeft(response) };
     }, "Could not disconnect the account.");
     if (!disconnected) return;
-    if (unread?.id === account.accountId) setUnread(undefined);
+    if (account.provider === "caldav") setCaldavUnread(userId, account.accountId, undefined);
     setAccessLeft(disconnected.left);
     onNotice(`${account.label} disconnected.`);
   }
@@ -174,15 +175,29 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
 
   async function retryUnread(account: CaldavConnectedAccount) {
     setErrorArea("accounts");
-    setRetryingUnread(true);
-    const read = await run(async () => {
-      await connections.refreshConnectedCalendars({ provider: "caldav", accountId: account.id });
-      return true;
-    }, "Its calendars could not be read.");
-    setRetryingUnread(false);
-    if (!read) return;
-    setUnread(undefined);
+    setRetryingUnread(account.id);
+    const checked = await run(
+      async () => ({ left: await connections.checkCaldavUnread(account) }),
+      "Its calendars could not be read.",
+    );
+    setRetryingUnread(undefined);
+    if (!checked) return;
+    setCaldavUnread(userId, account.id, checked.left);
+    if (checked.left) return;
     onNotice("All calendars read.");
+    // The list and its button are gone; focus stays with the accounts.
+    requestAnimationFrame(() => refreshButtonRef.current?.focus());
+  }
+
+  // A refresh of every account answers success even while a calendar may not
+  // be read, so each listed account is read again on its own to learn what is
+  // left. One that cannot be read now keeps its list.
+  async function refreshAll() {
+    await connections.refreshConnectedCalendars();
+    for (const account of unread) {
+      const left = await connections.checkCaldavUnread(account).then((value) => ({ value }), () => undefined);
+      if (left) setCaldavUnread(userId, account.id, left.value);
+    }
   }
 
   function focusInviteInput() {
@@ -209,6 +224,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
       <Button
         aria-label="Refresh connected calendars"
         className="-my-2"
+        ref={refreshButtonRef}
         disabled={busy || importing}
         loading={connections.refreshing}
         size="icon-compact"
@@ -216,7 +232,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
         onClick={() => {
           setErrorArea("accounts");
           void run(async () => {
-            await connections.refreshConnectedCalendars();
+            await refreshAll();
             onNotice("Connected calendars refreshed.");
           }, "Could not refresh connected calendars.");
         }}
@@ -309,15 +325,16 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
             />
           </ItemGroup>
         ) : null}
-        {unread ? (
+        {unread.map((account) => (
           <UnreadCalendars
-            account={unread}
+            account={account}
             busy={busy}
-            label={unreadAccount?.label ?? "the new account"}
-            retrying={retryingUnread}
-            onRetry={() => void retryUnread(unread)}
+            key={account.id}
+            label={unreadLabel(account.id)}
+            retrying={retryingUnread === account.id}
+            onRetry={() => void retryUnread(account)}
           />
-        ) : null}
+        ))}
         {importFailed && accounts.length === 0 ? (
           <InlineError>The account is linked, but its calendars could not be fetched. {importFailed}</InlineError>
         ) : null}
@@ -331,7 +348,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           userId={userId}
           onReconnect={() => void connectSocial("google")}
           onRefresh={async () => {
-            await connections.refreshConnectedCalendars();
+            await refreshAll();
             onNotice("Connected calendars refreshed.");
           }}
         />
@@ -496,8 +513,10 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           onConnect={async (input) => {
             const { connectedAccount } = await connections.connectCaldav(input);
             setAccessLeft(undefined);
-            setUnread(connectedAccount);
-            if (!connectedAccount) onNotice("Calendar connected.");
+            // Only an answer that names the account says what was read; a
+            // list of another account, or one kept while reading waits, stays.
+            if (connectedAccount) setCaldavUnread(userId, connectedAccount.id, connectedAccount);
+            else onNotice("Calendar connected.");
             return true;
           }}
           onOpenChange={(next) => {

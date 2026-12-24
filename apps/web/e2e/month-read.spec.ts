@@ -3529,21 +3529,24 @@ test("names the calendars a new CalDAV account could not read", async ({
 }) => {
 	const runtimeErrors: string[] = [];
 	page.on("pageerror", (error) => runtimeErrors.push(error.message));
-	await mockAuthenticatedReads(page, events, [
-		...calendars,
-		{
-			accountId: "acc-dav",
-			accountLabel: "me@icloud.com",
-			color: "#7a8ba3",
-			creatorID: "user-web-qa",
-			id: "dav-cal-1",
-			members: [],
-			name: "Home",
-			provider: "caldav",
-			role: "owner",
-			syncStatus: "active",
-		},
-	]);
+	const davCalendar = (id: string, name: string) => ({
+		accountId: "acc-dav",
+		accountLabel: "me@icloud.com",
+		color: "#7a8ba3",
+		creatorID: "user-web-qa",
+		id,
+		members: [],
+		name,
+		provider: "caldav",
+		role: "owner",
+		syncStatus: "active" as const,
+	});
+	await mockAuthenticatedReads(page, events, [...calendars, davCalendar("dav-cal-1", "Home")]);
+	// The account's calendars as the server lists them; "Work" arrives once read.
+	let davCalendars = [davCalendar("dav-cal-1", "Home")];
+	await page.route("**/api/v1/calendars", (route) =>
+		route.request().method() === "GET" ? respond(route, [...calendars, ...davCalendars]) : route.fallback(),
+	);
 	await page.route("**/api/v1/server", (route) =>
 		respond(route, {
 			email: true,
@@ -3568,9 +3571,9 @@ test("names the calendars a new CalDAV account could not read", async ({
 			? respond(route, { ...answers.shift(), requestId: "req-dav" }, 400)
 			: route.fallback(),
 	);
-	let syncBody: unknown;
+	const syncBodies: unknown[] = [];
 	await page.route("**/api/v1/users/connections/sync", (route) => {
-		syncBody = route.request().postDataJSON();
+		syncBodies.push(route.request().postDataJSON());
 		return route.fulfill({ body: "", status: 200 });
 	});
 
@@ -3603,10 +3606,23 @@ test("names the calendars a new CalDAV account could not read", async ({
 		.analyze();
 	expect(accessibility.violations).toEqual([]);
 
-	await unread.getByRole("button", { name: "Try again" }).click();
+	// A read that answers success while "Work" is still not among the
+	// account's calendars claims nothing: it stays listed, focus on its button.
+	const tryAgain = unread.getByRole("button", { name: "Try again" });
+	await tryAgain.click();
+	await expect.poll(() => syncBodies.length).toBe(1);
+	await expect(tryAgain).toBeFocused();
+	await expect(unread).toContainText("Work");
+	await expect(page.getByText("All calendars read.")).toHaveCount(0);
+
+	davCalendars = [davCalendar("dav-cal-1", "Home"), davCalendar("dav-cal-2", "Work")];
+	await tryAgain.click();
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText("All calendars read.");
 	await expect(unread).toHaveCount(0);
-	expect(syncBody).toEqual({ accountId: "acc-dav", provider: "caldav" });
+	expect(syncBodies).toEqual([
+		{ accountId: "acc-dav", provider: "caldav" },
+		{ accountId: "acc-dav", provider: "caldav" },
+	]);
 	expect(runtimeErrors).toEqual([]);
 });
 

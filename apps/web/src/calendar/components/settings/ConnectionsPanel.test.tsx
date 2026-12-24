@@ -6,14 +6,14 @@ import { TooltipProvider } from "~/components/ui/tooltip";
 import type * as Connections from "~/calendar/connections";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 
-const { connectCaldav, disconnectAccount, linkSocial, refreshConnectedCalendars } = vi.hoisted(() => ({ connectCaldav: vi.fn(), disconnectAccount: vi.fn(), linkSocial: vi.fn(), refreshConnectedCalendars: vi.fn() }));
+const { checkCaldavUnread, connectCaldav, disconnectAccount, linkSocial, refreshConnectedCalendars } = vi.hoisted(() => ({ checkCaldavUnread: vi.fn(), connectCaldav: vi.fn(), disconnectAccount: vi.fn(), linkSocial: vi.fn(), refreshConnectedCalendars: vi.fn() }));
 vi.mock("~/auth/auth-client", () => ({ authClient: { linkSocial } }));
 vi.mock("~/calendar/connections", async (original) => ({
   ...await original<typeof Connections>(),
-  useConnections: () => ({ connectCaldav, disconnectAccount, refreshConnectedCalendars, refreshing: false, capabilities: { data: { syncProviders: ["google", "microsoft", "caldav"] } } }),
+  useConnections: () => ({ checkCaldavUnread, connectCaldav, disconnectAccount, refreshConnectedCalendars, refreshing: false, capabilities: { data: { syncProviders: ["google", "microsoft", "caldav"] } } }),
 }));
 vi.mock("~/calendar/federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: { servers: [] } }) }));
-beforeEach(() => { linkSocial.mockReset().mockResolvedValue({}); refreshConnectedCalendars.mockReset().mockResolvedValue(undefined); window.sessionStorage.clear(); });
+beforeEach(() => { linkSocial.mockReset().mockResolvedValue({}); refreshConnectedCalendars.mockReset().mockResolvedValue(undefined); checkCaldavUnread.mockReset().mockResolvedValue(undefined); window.sessionStorage.clear(); });
 
 function mount(element: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -105,14 +105,73 @@ it("a connected CalDAV account names the calendars it could not read, and reads 
   expect(group.textContent).toContain("Musubi is not allowed to read it.");
   expect(onNotice).not.toHaveBeenCalledWith("Calendar connected.");
 
-  // A failed retry keeps the list and says why.
-  refreshConnectedCalendars.mockRejectedValueOnce(new Error("Musubi can no longer read the calendar “Work”."));
+  // A failed retry keeps the list, says why and gives focus back to the button.
+  checkCaldavUnread.mockRejectedValueOnce(new Error("Musubi can no longer read the calendar “Work”."));
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect((await screen.findByRole("alert")).textContent).toContain("can no longer read");
   expect(screen.getByRole("group", { name: "Calendars of me@icloud.com not read" })).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" })));
+
+  // A read that leaves a calendar unread keeps it listed and claims nothing.
+  checkCaldavUnread.mockImplementationOnce(async (account) => account);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(checkCaldavUnread).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" })));
+  expect(screen.getByRole("group", { name: "Calendars of me@icloud.com not read" }).textContent).toContain("Work");
+  expect(onNotice).not.toHaveBeenCalledWith("All calendars read.");
 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(onNotice).toHaveBeenCalledWith("All calendars read."));
-  expect(refreshConnectedCalendars).toHaveBeenLastCalledWith({ provider: "caldav", accountId: "account-1" });
+  expect(checkCaldavUnread).toHaveBeenLastCalledWith({ id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi is not allowed to read it." }] });
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refresh connected calendars" })));
   expect(screen.queryByRole("group", { name: "Calendars of me@icloud.com not read" })).toBeNull();
+});
+
+it("each CalDAV account keeps its own list until a read of it, a disconnect or a refresh says otherwise", async () => {
+  const onNotice = vi.fn();
+  const of = (accountId: string, accountLabel: string) => ({ id: accountId, name: "Home", color: "#7A8BA3", creatorID: "owner", role: "owner", members: [], accountId, accountLabel, provider: "caldav" });
+  const calendars = [of("account-1", "one@example.test"), of("account-2", "two@example.test")] as never;
+  const unread = (id: string, name: string) => ({ id, readCalendars: 1, unreadCalendars: [{ name, reason: "Musubi could not read it." }] });
+  const view = mount(<ConnectionsPanel calendars={calendars} onNotice={onNotice} userId="lists-owner" />);
+  const connect = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "CalDAV" }));
+    fireEvent.change(await screen.findByPlaceholderText("https://caldav.example.com"), { target: { value: "https://dav.example.test" } });
+    fireEvent.change(screen.getByPlaceholderText("Username"), { target: { value: "someone" } });
+    fireEvent.change(screen.getByPlaceholderText("Password"), { target: { value: "password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  const group = (label: string) => screen.queryByRole("group", { name: `Calendars of ${label} not read` });
+
+  connectCaldav.mockReset().mockResolvedValueOnce({ connectedAccount: unread("account-1", "Work") }).mockResolvedValueOnce({ connectedAccount: unread("account-2", "Team") });
+  await connect();
+  await connect();
+  expect(group("one@example.test")?.textContent).toContain("Work");
+  expect(group("two@example.test")?.textContent).toContain("Team");
+
+  // An answer that names no account, as a pending connect, leaves both lists.
+  connectCaldav.mockResolvedValueOnce({});
+  await connect();
+  expect(group("one@example.test")).toBeTruthy();
+  expect(group("two@example.test")).toBeTruthy();
+
+  // Closing settings does not lose them.
+  view.unmount();
+  mount(<ConnectionsPanel calendars={calendars} onNotice={onNotice} userId="lists-owner" />);
+  expect(group("one@example.test")).toBeTruthy();
+
+  // A refresh of every account reads each listed one again on its own.
+  checkCaldavUnread.mockImplementation(async (account) => account.id === "account-1" ? undefined : account);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh connected calendars" }));
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Connected calendars refreshed."));
+  expect(refreshConnectedCalendars).toHaveBeenCalledWith();
+  expect(checkCaldavUnread.mock.calls.map(([account]) => account.id)).toEqual(["account-1", "account-2"]);
+  expect(group("one@example.test")).toBeNull();
+  expect(group("two@example.test")?.textContent).toContain("Team");
+
+  // Disconnecting the account removes its list.
+  disconnectAccount.mockReset().mockResolvedValue("OK");
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect two@example.test" }));
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("two@example.test disconnected."));
+  expect(group("two@example.test")).toBeNull();
 });
