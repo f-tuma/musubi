@@ -26,7 +26,7 @@ export const CLIENT_VERSION_HEADER = "x-musubi-client-version";
  * person's zone gives them, even when that leaves the text as it was (London
  * or Lisbon in winter, UTC). Older clients send the dates as they were.
  */
-export const TASK_DATES_TURNED_SINCE = "0.2.25";
+export const TASK_DATES_TURNED_SINCE = "0.2.26";
 
 /** Optional: the ID of the user a request was made for. The server refuses the
  * request with 412 and this code when the session belongs to somebody else. */

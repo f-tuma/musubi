@@ -80,7 +80,7 @@ async function main() {
 
   // An older client switches only the due: the dates turn when every zone
   // the due allows agrees, and the edit is refused when they do not.
-  const old = "0.2.24", current = TASK_DATES_TURNED_SINCE;
+  const old = "0.2.25", current = TASK_DATES_TURNED_SINCE;
   const timed = TaskSchema.parse({ ...completed, isAllDay: false, start: null, due: new Date("2026-10-19T16:00:00Z"), recurrence: "RDATE:20261025T160000Z" });
   const toDay = { isAllDay: true, due: new Date("2026-10-19T00:00:00Z") };
   assert.deepEqual(withTaskDatesTurned(timed, toDay, old), { ...toDay, recurrence: "RDATE:20261025T000000Z" });

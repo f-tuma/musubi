@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const root = new URL("../", import.meta.url);
 const fail = (message) => {
@@ -146,6 +148,58 @@ if (!minClientVersion || !/^\d+\.\d+\.\d+$/.test(minClientVersion)) {
     `MIN_CLIENT_VERSION ${minClientVersion} is ahead of the product ` +
       `${rootPackage.version}, which locks out every build including this one`,
   );
+}
+
+// TASK_DATES_TURNED_SINCE names the first release whose web and phone clients
+// turn a task's extra dates themselves; the server trusts dates from that
+// client version on. Named too new, those clients are treated as old; named
+// too old, an older client's dates are trusted. The release tags are the
+// record of what shipped: once a release declares the constant it is frozen,
+// and until then it must name a release after the last one, and exactly the
+// release being verified when one is requested.
+const turnedSince = declared("TASK_DATES_TURNED_SINCE");
+const rootPath = fileURLToPath(root);
+const git = (args) =>
+  spawnSync("git", args, { cwd: rootPath, encoding: "utf8" });
+const releaseTags = () => {
+  const listed = git(["tag", "--list", "v*.*.*"]);
+  if (listed.status !== 0) return undefined;
+  return listed.stdout.split("\n").map((tag) => tag.trim().slice(1))
+    .filter((version) => /^\d+\.\d+\.\d+$/.test(version));
+};
+if (!turnedSince || !/^\d+\.\d+\.\d+$/.test(turnedSince)) {
+  fail("packages/types/src/version.ts must declare TASK_DATES_TURNED_SINCE as X.Y.Z");
+} else {
+  let tags = releaseTags();
+  // A CI checkout is shallow and carries no tags; fetch them once.
+  if (tags?.length === 0) {
+    git(["fetch", "--quiet", "--depth=1", "origin", "+refs/tags/v*:refs/tags/v*"]);
+    tags = releaseTags();
+  }
+  const released = (tags ?? []).filter((version) => !ahead(version, rootPackage.version))
+    .sort((left, right) => (ahead(left, right) ? 1 : ahead(right, left) ? -1 : 0));
+  const last = released[released.length - 1];
+  const shown = last && git(["show", `v${last}:packages/types/src/version.ts`]);
+  if (!last || shown.status !== 0) {
+    fail("cannot read the last release tag to check TASK_DATES_TURNED_SINCE; fetch the v* tags");
+  } else {
+    const frozen = shown.stdout.match(/TASK_DATES_TURNED_SINCE = "([^"]+)"/)?.[1];
+    if (frozen && frozen !== turnedSince) {
+      fail(
+        `TASK_DATES_TURNED_SINCE is ${turnedSince}, but ${last} already shipped it as ${frozen}`,
+      );
+    } else if (!frozen && !ahead(turnedSince, last)) {
+      fail(
+        `TASK_DATES_TURNED_SINCE ${turnedSince} names a release up to ${last}, ` +
+          "which shipped without the clients that turn the dates",
+      );
+    } else if (!frozen && expectedVersion && turnedSince !== expectedVersion) {
+      fail(
+        `TASK_DATES_TURNED_SINCE ${turnedSince} must be ${expectedVersion}, ` +
+          "the first release with the clients that turn the dates",
+      );
+    }
+  }
 }
 
 // The snapshot records when the contract was last re-baselined, so it trails
