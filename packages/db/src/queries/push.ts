@@ -1,4 +1,4 @@
-import { and, eq, inArray, not } from "drizzle-orm";
+import { and, eq, inArray, lt, not } from "drizzle-orm";
 import { db, dispatchCursors, pushSubscriptions, user } from "..";
 import { awaitsConversion } from "./federation";
 
@@ -142,4 +142,17 @@ export async function setDispatchCursor(name: string, at: Date) {
     .insert(dispatchCursors)
     .values({ name, value: at })
     .onConflictDoUpdate({ target: dispatchCursors.name, set: { value: at } });
+}
+
+/**
+ * Moves the cursor forward to `at`, once: of all callers, in any process, only
+ * one gets true for the same or an earlier moment.
+ */
+export async function claimDispatchCursor(name: string, at: Date): Promise<boolean> {
+  const claimed = await db
+    .insert(dispatchCursors)
+    .values({ name, value: at })
+    .onConflictDoUpdate({ target: dispatchCursors.name, set: { value: at }, setWhere: lt(dispatchCursors.value, at) })
+    .returning({ name: dispatchCursors.name });
+  return claimed.length > 0;
 }
