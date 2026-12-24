@@ -160,6 +160,7 @@ import { nameClientAddress, trustProxies } from "./middleware/proxy";
 import { middlewareResponseHeaders } from "./middleware/response_headers";
 import { middlewareSessionEnds, observeSessionEnds } from "./session_ends";
 import { registerAccountDeletionWithdrawal } from "./provider_access";
+import { assertStoredTokensReadable } from "./stored_token_key";
 
 const app = express();
 // Only infrastructure addresses may supply X-Forwarded-For. Direct public
@@ -702,6 +703,7 @@ async function start() {
   // traffic with split SSE/rate-limit/scheduler state.
   await acquireApiSingletonLock();
   await migrateDatabase();
+  await assertStoredTokensReadable();
   await initializeEmailCapability();
   const syncPolicy = externalBackgroundPolicy({ pullIntervalMin: config.api.externalSyncIntervalMin,
     deliveryRecoveryMode: config.api.externalDeliveryRecoveryMode });

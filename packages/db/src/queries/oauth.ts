@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { account, db, externalCalendars } from "../index";
 import type { GoogleCheck } from "@musubi/types";
 import type { DbTransaction } from "./calendars";
@@ -301,6 +301,18 @@ export async function cleanOAuthAccountTokens(
     ));
   await retireExternalSourceReads(tx, oauthSourcePredicate(userID, provider, accountID));
   });
+}
+
+/** Stored token material of all users, a page at a time in id order; empty after the last page. */
+export async function getStoredTokenPage(afterID?: string) {
+  return db.select({ id: account.id, refreshToken: account.refreshToken, accessToken: account.accessToken })
+    .from(account)
+    .where(and(
+      or(isNotNull(account.refreshToken), isNotNull(account.accessToken)),
+      afterID === undefined ? undefined : gt(account.id, afterID),
+    ))
+    .orderBy(asc(account.id))
+    .limit(500);
 }
 
 /**

@@ -3,14 +3,92 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { account, db, user, getOAuthCredentials, updateOAuthTokens, markOAuthAccountReconnectRequired } from "@musubi/db";
+import { auth } from "@musubi/auth";
 import { decryptToken, encryptToken } from "../tokenCrypto";
+import { assertStoredTokensReadable } from "../stored_token_key";
 import { ProviderAuthError } from "./errors";
 import { getOAuthAccessToken } from "./oauth";
+
+/** Runs `work` as a server started with another BETTER_AUTH_SECRET would. */
+async function withChangedSecret<T>(work: () => Promise<T>, secret = "a-different-secret-0123456789-abcdef" /* gitleaks:allow -- test secret */): Promise<T> {
+  const context = await auth.$context;
+  const restored = context.secretConfig;
+  context.secretConfig = secret;
+  try {
+    return await work();
+  } finally {
+    context.secretConfig = restored;
+  }
+}
+
+/** A changed secret never reaches a provider or a stored grant, and restoring it resumes sync. */
+async function changedSecretKeepsStoredSignIns() {
+  const userID = `changed-secret-${randomUUID()}`;
+  const received: string[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      const refreshToken = new URLSearchParams(body).get("refresh_token") ?? "";
+      received.push(refreshToken);
+      // As a provider answers a refresh token it never issued.
+      const known = refreshToken === "1//stored-refresh" || refreshToken === "1//plain-refresh";
+      res.writeHead(known ? 200 : 400, { "content-type": "application/json" });
+      res.end(JSON.stringify(known ? { access_token: "ya29.renewed", expires_in: 3600 } : { error: "invalid_grant" }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Fake token endpoint did not bind.");
+  const config = { tokenEndpoint: `http://127.0.0.1:${address.port}/token`, clientId: "test-client", clientSecret: "test-secret" };
+  const stored = () => db.select().from(account).where(eq(account.userId, userID)).orderBy(account.id);
+  const unreadable = (error: unknown) => error instanceof ProviderAuthError
+    && error.code === "stored_credentials_unreadable" && !error.reconnectRequired
+    && error.message.includes("BETTER_AUTH_SECRET");
+
+  try {
+    await db.insert(user).values({ id: userID, name: "Changed secret test", email: `${userID}@example.test` });
+    await db.insert(account).values([
+      { id: `expired-${userID}`, accountId: "expired", providerId: "google", userId: userID,
+        accessToken: await encryptToken("ya29.expired"), refreshToken: await encryptToken("1//stored-refresh"),
+        accessTokenExpiresAt: new Date(Date.now() - 60_000) },
+      { id: `live-${userID}`, accountId: "live", providerId: "google", userId: userID,
+        accessToken: await encryptToken("ya29.live"), refreshToken: await encryptToken("1//stored-refresh"),
+        accessTokenExpiresAt: new Date(Date.now() + 3_600_000) },
+      { id: `access-only-${userID}`, accountId: "access-only", providerId: "google", userId: userID,
+        accessToken: await encryptToken("ya29.only"), accessTokenExpiresAt: new Date(Date.now() + 3_600_000) },
+      // Stored before tokens were encrypted, with an access token left from another secret.
+      { id: `plain-${userID}`, accountId: "plain", providerId: "google", userId: userID, refreshToken: "1//plain-refresh",
+        accessToken: await withChangedSecret(() => encryptToken("ya29.foreign"), "a-third-secret-0123456789-abcdefghij" /* gitleaks:allow -- test secret */), accessTokenExpiresAt: new Date(Date.now() + 3_600_000) },
+    ]);
+    const before = await stored();
+
+    await withChangedSecret(async () => {
+      const results = await Promise.allSettled(["expired", "live", "access-only"].map((id) => getOAuthAccessToken("google", userID, id, config)));
+      assert.deepEqual(received, [], "No provider request leaves while the stored tokens cannot be read");
+      assert.deepEqual(await stored(), before, "The stored sign-ins are unchanged");
+      for (const result of results) assert.ok(result.status === "rejected" && unreadable(result.reason));
+      await assert.rejects(assertStoredTokensReadable(), /^Error: BETTER_AUTH_SECRET does not open any provider sign-in/);
+      assert.deepEqual(await stored(), before, "The refused start changes nothing");
+    });
+    await assertStoredTokensReadable();
+
+    assert.equal(await getOAuthAccessToken("google", userID, "live", config), "ya29.live");
+    assert.equal(await getOAuthAccessToken("google", userID, "expired", config), "ya29.renewed", "Restoring the secret resumes sync");
+    assert.equal(await getOAuthAccessToken("google", userID, "plain", config), "ya29.renewed", "A plaintext refresh token keeps working and replaces the unreadable access token");
+    assert.deepEqual(received, ["1//stored-refresh", "1//plain-refresh"]);
+  } finally {
+    await db.delete(user).where(eq(user.id, userID));
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
 
 async function main() {
   if (process.env.ENVIRONMENT !== "test") {
     throw new Error("Refusing to run provider DB integration test unless ENVIRONMENT=test");
   }
+  await changedSecretKeepsStoredSignIns();
 
   const suffix = randomUUID();
   const userID = `provider-oauth-${suffix}`;
