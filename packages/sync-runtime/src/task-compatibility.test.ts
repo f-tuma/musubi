@@ -4,7 +4,7 @@ import { TaskSchema } from "@musubi/types";
 import { runClaimedTaskCompatibility } from "./task-compatibility";
 import type { ClaimedTaskCompatibility, ReadyTaskCompatibility, TaskCompatibilityFinish, TaskCompatibilityHostPorts, TaskCompatibilityNativePorts, TaskCompatibilitySavedProjection } from "./task-compatibility-ports";
 
-function fixture(action: ClaimedTaskCompatibility["action"] = "update") {
+function fixture(action: ClaimedTaskCompatibility["action"] = "update", reconciling = false) {
   const task = TaskSchema.parse({ id: "canonical", creatorID: "owner", calendarID: "home", title: "After",
     due: "2026-10-26T14:45:12.123Z", start: "2026-10-25T10:11:12.456Z", recurrence: "RRULE:FREQ=DAILY;COUNT=3", percentComplete: 37 });
   const baseline = { title: "Before", description: "Untouched" }, target = { ...baseline, title: "After" };
@@ -12,7 +12,7 @@ function fixture(action: ClaimedTaskCompatibility["action"] = "update") {
     profile: { kind: "host-only", family: "todo-home", representation: "retained-v0" }, task, authority: "home", dispatchAllowed: true,
     paired: { ref: { externalTaskId: action === "create" ? null : "native", etag: action === "create" ? null : 'W/"v1"', icalUid: null }, projectionBaseline: baseline, hasPredecessor: false },
     projectionBaseline: baseline, target, recovery: { kind: "response-address-only" } };
-  const claim: ClaimedTaskCompatibility = { operationId: "operation", attemptId: "claim", action, reconciling: false };
+  const claim: ClaimedTaskCompatibility = { operationId: "operation", attemptId: "claim", action, reconciling };
   const calls: string[] = [], finishes: TaskCompatibilityFinish[] = [];
   let reads = 0;
   const host: TaskCompatibilityHostPorts = {
@@ -24,7 +24,7 @@ function fixture(action: ClaimedTaskCompatibility["action"] = "update") {
     async finish(outcome) { finishes.push(outcome); }, classifyError: () => undefined,
   };
   const native: TaskCompatibilityNativePorts = {
-    async read(ref) { calls.push("read"); return { ref: { ...ref, etag: reads++ ? 'W/"v2"' : 'W/"v1"' }, projection: reads > 1 ? { title: "After", description: "Provider changed untouched field" } : baseline }; },
+    async read(ref) { calls.push("read"); return { ref: { ...ref, etag: reads++ ? 'W/"v2"' : 'W/"v1"' }, projection: reads > 1 ? { title: "After", description: "Untouched" } : baseline }; },
     async preflight(request) {
       calls.push("preflight"); assert.equal(request.task.due?.toISOString(), "2026-10-26T14:45:12.123Z");
       assert.equal(request.task.start?.toISOString(), "2026-10-25T10:11:12.456Z");
@@ -45,6 +45,32 @@ test("compatibility preserves exact canonical time, home recurrence, saved-mask 
   assert.deepEqual(f.prepared.task, original);
   assert.equal(result.facts.possibleDispatch, true); assert.equal(result.facts.writerFulfilled, true);
   assert.equal("provider" in result.facts, false, "existing writers expose no separate raw HTTP acceptance fact");
+});
+
+test("a read back with a field the calendar changed since stays unconfirmed, never acknowledged over the unseen change", async () => {
+  const f = fixture(), read = f.native.read;
+  f.native.read = async (ref, signal) => {
+    const observed = await read(ref, signal);
+    if (!observed || f.calls.filter(call => call === "read").length < 2) return observed;
+    return { ...observed, projection: { ...observed.projection, description: "Changed in the calendar" } };
+  };
+  const result = await f.run();
+  assert.equal(result.status, "finished");
+  assert.deepEqual(f.calls, ["prepare", "read", "save", "preflight", "update", "mark", "read"]);
+  const failed = f.finishes[0]; assert.equal(failed?.kind, "failed");
+  if (failed?.kind === "failed") assert.deepEqual([failed.error?.code, failed.error?.outcome], ["task-write-failed", "unconfirmed"]);
+});
+
+test("a recovery read with the write and a field the calendar changed since is a conflict, never acknowledged", async () => {
+  const f = fixture("update", true);
+  f.host.saveProjection = async () => { throw new Error("a recovery reuses its saved mask"); };
+  (f.prepared as { saved?: TaskCompatibilitySavedProjection }).saved = { version: 1, projection: { title: "After", description: "Untouched" }, baseline: { title: "Before", description: "Untouched" }, patch: { title: "After" } };
+  f.native.read = async ref => { f.calls.push("read"); return { ref: { ...ref, etag: 'W/"v3"' }, projection: { title: "After", description: "Changed in the calendar" } }; };
+  const result = await f.run();
+  assert.equal(result.status, "finished");
+  assert.equal(f.calls.includes("ack"), false); assert.equal(f.calls.includes("update"), false);
+  const failed = f.finishes[0]; assert.equal(failed?.kind, "failed");
+  if (failed?.kind === "failed") assert.equal(failed.error?.code, "task-provider-conflict");
 });
 
 test("a void DELETE which observes absence is fulfillment without possible dispatch or claimed HTTP acceptance", async () => {
@@ -156,4 +182,36 @@ test("retained decoded claim metadata keeps its legacy size and depth floor", as
       nativeId: "x".repeat(2_049), optional: undefined },
   });
   assert.equal((await f.run()).status, "acknowledged");
+});
+
+test("an unconfirmed VTODO CREATE found at the address made from its UID completes, also when the calendar changed it since", async () => {
+  const f = fixture("create", true), ref = { externalTaskId: "https://dav.invalid/home/canonical.ics", icalUid: "canonical" };
+  Object.assign(f.prepared, { recovery: { kind: "task-uuid-resource", ref } });
+  f.native.read = async read => { f.calls.push("read"); return { ref: { ...read, etag: '"v2"' }, projection: { ...f.prepared.target, description: "Changed in the calendar" } }; };
+  const result = await f.run();
+  assert.equal(result.status, "acknowledged");
+  assert.deepEqual(f.calls, ["prepare", "read", "ack"]);
+  assert.equal(result.facts.acknowledgementProjection?.description, "Changed in the calendar");
+});
+
+test("an unconfirmed VTODO CREATE absent from the address made from its UID is sent again, once", async () => {
+  const f = fixture("create", true), ref = { externalTaskId: "https://dav.invalid/home/canonical.ics", icalUid: "canonical" };
+  Object.assign(f.prepared, { recovery: { kind: "task-uuid-resource", ref } });
+  f.native.read = async read => { f.calls.push("read"); return f.calls.includes("create") ? { ref: { ...read, etag: '"v1"' }, projection: f.prepared.target } : null; };
+  const result = await f.run();
+  assert.equal(result.status, "acknowledged");
+  assert.deepEqual(f.calls, ["prepare", "read", "save", "preflight", "create", "mark", "read", "ack"]);
+});
+
+test("an unconfirmed CREATE at a returned address completes only on the exact task and is never sent again by itself", async () => {
+  for (const found of ["changed", "absent"] as const) {
+    const f = fixture("create", true);
+    Object.assign(f.prepared, { recovery: { kind: "response-address-only", ref: { externalTaskId: "created" } } });
+    f.native.read = async read => { f.calls.push("read"); return found === "absent" ? null : { ref: { ...read, etag: 'W/"v2"' }, projection: { ...f.prepared.target, description: "Changed" } }; };
+    const result = await f.run();
+    assert.equal(result.status, "finished", found);
+    assert.deepEqual(f.calls, ["prepare", "read"], found);
+    const failed = f.finishes[0];
+    assert.equal(failed?.kind === "failed" && failed.error?.code, "task-create-unconfirmed", found);
+  }
 });

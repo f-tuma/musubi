@@ -1,5 +1,5 @@
-import { and, eq, inArray, not } from "drizzle-orm";
-import { db, dispatchCursors, pushSubscriptions, user } from "..";
+import { and, eq, gt, inArray, isNotNull, lt, not, notExists } from "drizzle-orm";
+import { db, dispatchCursors, pushSubscriptions, session, user } from "..";
 import { awaitsConversion } from "./federation";
 
 export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
@@ -20,6 +20,8 @@ export async function savePushSubscription(input: {
   auth: string;
   endpoint: string;
   p256dh: string;
+  /** Null for a caller without a session: a member from another server. */
+  sessionID: string | null;
   userID: string;
 }) {
   await db
@@ -31,9 +33,40 @@ export async function savePushSubscription(input: {
         auth: input.auth,
         lastSeenAt: new Date(),
         p256dh: input.p256dh,
+        sessionID: input.sessionID,
         userID: input.userID,
       },
     });
+}
+
+/**
+ * What sessions that were ended on purpose had registered: they are gone while
+ * the subscription still names them. That is part of ending the session, so it
+ * holds after any failure or restart. Goes before every dispatch.
+ */
+export async function deletePushSubscriptionsOfEndedSessions() {
+  await db.delete(pushSubscriptions).where(and(
+    isNotNull(pushSubscriptions.sessionID),
+    notExists(db.select({ id: session.id }).from(session).where(eq(session.id, pushSubscriptions.sessionID))),
+  ));
+}
+
+/**
+ * Everything of the user that no valid session stands behind, including what
+ * expired sessions left. Goes before a change that ends every other session, so
+ * that a failure here stops the change instead of leaving them behind.
+ */
+export async function deletePushSubscriptionsWithoutSession(userID: string) {
+  await db.delete(pushSubscriptions).where(and(
+    eq(pushSubscriptions.userID, userID),
+    notExists(db.select({ id: session.id }).from(session).where(and(
+      eq(session.id, pushSubscriptions.sessionID), gt(session.expiresAt, new Date())))),
+  ));
+}
+
+/** Goes before an expired session is deleted: its reminders go on without it. */
+export async function keepPushSubscriptionsOfExpiredSession(sessionID: string) {
+  await db.update(pushSubscriptions).set({ sessionID: null }).where(eq(pushSubscriptions.sessionID, sessionID));
 }
 
 /** Unsubscribe. Scoped to the caller so one account cannot drop another's. */
@@ -142,4 +175,17 @@ export async function setDispatchCursor(name: string, at: Date) {
     .insert(dispatchCursors)
     .values({ name, value: at })
     .onConflictDoUpdate({ target: dispatchCursors.name, set: { value: at } });
+}
+
+/**
+ * Moves the cursor forward to `at`, once: of all callers, in any process, only
+ * one gets true for the same or an earlier moment.
+ */
+export async function claimDispatchCursor(name: string, at: Date): Promise<boolean> {
+  const claimed = await db
+    .insert(dispatchCursors)
+    .values({ name, value: at })
+    .onConflictDoUpdate({ target: dispatchCursors.name, set: { value: at }, setWhere: lt(dispatchCursors.value, at) })
+    .returning({ name: dispatchCursors.name });
+  return claimed.length > 0;
 }

@@ -76,6 +76,16 @@ export function useWorkspaceQueries(
     // Revalidate it immediately so saved filters are not temporarily reverted.
     staleTime: 0,
   });
+  const eventsKey = queryKeys.eventRange({
+    // The current endpoint is user-scoped rather than calendar-filtered.
+    // This sentinel is replaced by exact IDs when the range endpoint lands.
+    calendarIds: ["@all"],
+    end: range.end,
+    filterFingerprint: view,
+    serverOrigin: origin,
+    start: range.start,
+    userId,
+  });
   const events = useQuery({
     enabled,
     // Changing date or view changes the key. Without this the query is pending
@@ -86,16 +96,7 @@ export function useWorkspaceQueries(
     placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       getEvents(view === "agenda" ? undefined : range, signal),
-    queryKey: queryKeys.eventRange({
-      // The current endpoint is user-scoped rather than calendar-filtered.
-      // This sentinel is replaced by exact IDs when the range endpoint lands.
-      calendarIds: ["@all"],
-      end: range.end,
-      filterFingerprint: view,
-      serverOrigin: origin,
-      start: range.start,
-      userId,
-    }),
+    queryKey: eventsKey,
   });
   // React Query drops the previous range when reading the new one fails. The
   // calendar stays with what this account had loaded last. A placeholder may
@@ -148,6 +149,7 @@ export function useWorkspaceQueries(
   return {
     calendars,
     events,
+    eventsKey,
     federated,
     /** The events on screen: of this range, or the last ones when it could not be read. */
     loadedEvents,

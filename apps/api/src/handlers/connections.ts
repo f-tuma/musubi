@@ -10,7 +10,7 @@ import {
 import { BadRequestError } from "@musubi/types";
 import { logger } from "@musubi/config";
 import { collectProviderGrants, withdrawProviderGrants, type ProviderGrant } from "../provider_access";
-import { notifyCalendarMembers } from "./stream";
+import { notifyUser } from "../member_notices";
 import { syncUser } from "../sync/engine";
 import { CalendarReadAccessLost, ConnectedWithUnreadCalendars, emptyCalendarReadReport, unreadCalendars, type CalendarReadReport } from "../sync/read_access_lost";
 import { syncDeferral } from "../sync/sync_outcome";
@@ -143,6 +143,6 @@ export async function handlerDisconnectExternalCalendar(
   if (!row)
     throw new BadRequestError("Not an external calendar you can disconnect");
 
-  notifyCalendarMembers([req.user!.id], "calendar_removed", { id: calendarId });
+  notifyUser(req.user!.id, "calendar_removed", { id: calendarId });
   res.status(200).json({ id: calendarId });
 }

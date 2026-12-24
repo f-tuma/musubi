@@ -1,12 +1,16 @@
 import type { Task } from "@musubi/types";
+import type { TaskWriteFailureCode } from "@musubi/db";
 import type { TaskProjection } from "./adapter";
 import { providerRetryAfterMs, strongEventEtag } from "./event_write";
 import { jsonTaskProjection } from "@musubi/sync-runtime";
 export { diffTaskProjection, jsonTaskProjection, sameTaskProjection } from "@musubi/sync-runtime";
 
-export type ProviderTaskWriteCode = "task-provider-conflict" | "task-version-unavailable" | "task-write-failed" | "task-conditional-write-unsupported" | "task-recurrence-projection-unsupported" | "task-source-read-only" | "task-create-unconfirmed" | "task-projection-unavailable";
+/** A write the API's own writers make; the access check of an unpinned
+ * change (`task-source-changed`) is the database's. */
+export type ProviderTaskWriteCode = Exclude<TaskWriteFailureCode, "task-source-changed">;
 export class ProviderTaskWriteError extends Error {
-  constructor(readonly code: ProviderTaskWriteCode, readonly outcome: "not-written" | "unconfirmed" = "not-written", readonly providerStatus?: number, readonly retryAfterMs?: number) {
+  /** `detail` is a reason the user can read; it never carries provider data. */
+  constructor(readonly code: ProviderTaskWriteCode, readonly outcome: "not-written" | "unconfirmed" = "not-written", readonly providerStatus?: number, readonly retryAfterMs?: number, readonly detail?: string) {
     super(`Task delivery: ${code}.`);
     this.name = "ProviderTaskWriteError";
   }

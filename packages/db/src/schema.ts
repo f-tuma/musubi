@@ -1,3 +1,4 @@
+import type { TaskOutboxErrorCode } from "./queries/task-delivery-codes";
 import type { GraphSeriesDeletionPrepared } from "./queries/graph-series-delete";
 import type { GraphSeriesCreateJournal } from "./queries/graph-series-create";
 import type { CaldavSplitJournal } from "./queries/caldav-split";
@@ -782,6 +783,12 @@ export const pushSubscriptions = pgTable(
     userID: text("user_id")
       .references(() => user.id, { onDelete: "cascade" })
       .notNull(),
+    // The session that registered it. Null for a row from before this column and
+    // for one whose session expired: both go on. An id without its session means
+    // that the session was ended on purpose, and the row is deleted before the
+    // next dispatch. So this is no foreign key, and whatever deletes an expired
+    // session has to set this to null first.
+    sessionID: text("session_id"),
     endpoint: text("endpoint").notNull().unique(),
     p256dh: text("p256dh").notNull(),
     auth: text("auth").notNull(),
@@ -1112,11 +1119,25 @@ export const taskOutbox = pgTable("task_outbox", {
     operationEnvelope?: unknown;
     operationCapture?: unknown;
     projectionBaseline?: Record<string, unknown> | null;
-    providerProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string };
+    providerProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string;
+      /** Preflight found native recurrence lines outside the v1 profile that this change edits. */
+      legacyRecurrence?: true;
+      /** The projection keys the person changed, against the task version
+       * the edit was made from (a pull between edits is not theirs). */
+      edited?: string[] };
     dispatchProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string };
     /** Host-only immutable causal resolution; never rewrites the v1 locator. */
     dispatchResolution?: unknown;
     dispatchProjectionWitness?: string;
+    /** The row's address, ETag and projectionBaseline are the version the
+     * task showed when the change was made, and its delivery base. */
+    shownBase?: true;
+    /** The calendar's dates (recurrence lines) that refused this repetition
+     * edit: the edit was made without them and would remove them. */
+    unseenDates?: string;
+    /** The dates the person applied the edit for: delivery replaces exactly
+     * these and refuses again if the calendar holds others by then. */
+    replaceUnseenDates?: string;
   }>().notNull(),
   status: text("status").$type<"pending" | "attempting" | "completed" | "not-needed" | "conflict" | "not-written" | "unconfirmed" | "retry" | "blocked" | "cancelled">().notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),
@@ -1127,7 +1148,9 @@ export const taskOutbox = pgTable("task_outbox", {
   uncertain: boolean("uncertain").notNull().default(false),
   resultRef: jsonb("result_ref").$type<{ externalTaskId: string; etag?: string | null; icalUid?: string | null }>(),
   remoteSnapshot: jsonb("remote_snapshot").$type<Record<string, unknown>>(),
-  errorCode: text("error_code"),
+  // Every write names a listed code; a row from an older version may hold
+  // one no longer written, which readers match as text.
+  errorCode: text("error_code").$type<TaskOutboxErrorCode>(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (t) => [

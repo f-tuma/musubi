@@ -9,6 +9,7 @@ import { issueMemberToken } from "../federation_tokens";
 import { requireAuth } from "../middleware/require_auth";
 import { middlewareErrorHandler } from "../middleware/error_handler";
 import { handlerCreateEventTime } from "./events";
+import { handlerStream, notifyCalendarMembers } from "./stream";
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
@@ -21,7 +22,7 @@ async function main() {
   const calendar = await importExternalCalendar("microsoft", owner, "fixture", "Fixture", { externalId: "native-calendar", name: "Fixture", color: "red" });
   const local = await createCalendar({ creatorID: owner, name: "Local", color: "blue" });
   await db.insert(calendarMembers).values({ calendarID: calendar.id, userID: viewer, role: "viewer" });
-  const app = express(); app.use(express.json()); app.post("/events/time", requireAuth, handlerCreateEventTime); app.use(middlewareErrorHandler);
+  const app = express(); app.use(express.json()); app.post("/events/time", requireAuth, handlerCreateEventTime); app.get("/stream", requireAuth, handlerStream); app.use(middlewareErrorHandler);
   const server = app.listen(0, "127.0.0.1"); await new Promise<void>(resolve => server.once("listening", resolve));
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const realFetch = globalThis.fetch; let providerRequests = 0;
@@ -30,6 +31,20 @@ async function main() {
   const send = async (body: unknown, credential: string | null = token.raw, key?: string) => {
     const response = await realFetch(origin + "/events/time", { method: "POST", headers: { "content-type": "application/json", [CLIENT_VERSION_HEADER]: PRODUCT_VERSION, ...(credential ? { authorization: `Bearer ${credential}` } : {}), ...(key ? { "Idempotency-Key": key } : {}) }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json(), cache: response.headers.get("cache-control") };
+  };
+  /** The realtime messages a member gets while `work` runs. A message is written
+   * before its request is answered, and the marker after `work` closes the list. */
+  const messagesDuring = async (work: () => Promise<unknown>) => {
+    const stop = new AbortController();
+    const stream = await realFetch(origin + "/stream", { headers: { [CLIENT_VERSION_HEADER]: PRODUCT_VERSION, authorization: `Bearer ${viewerToken.raw}` }, signal: stop.signal });
+    assert.equal(stream.status, 200);
+    const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+    await work();
+    notifyCalendarMembers([viewer], "marker", {});
+    let text = "";
+    while (!text.includes('"marker"')) { const { done, value } = await reader.read(); assert.equal(done, false); text += value; }
+    stop.abort();
+    return [...text.matchAll(/^data: (.*)$/gm)].map(([, data]) => JSON.parse(data!) as { type: string; payload: { id?: string } }).filter(({ type }) => type !== "marker");
   };
   const history = () => db.select().from(eventOutbox).where(eq(eventOutbox.userID, owner)).orderBy(eventOutbox.id);
   const privateFields = /"(?:graphSeriesCreate|nativeEvent|createIdentityVersion|transactionId|externalCalendarID|accountID|refreshToken|scope)"/;
@@ -69,10 +84,17 @@ async function main() {
     await db.update(events).set({ deletedAt: new Date() }).where(eq(events.id, request.event.id));
     const removed = await send(request); assert.equal(removed.status, 409); assert.equal(removed.body.localCommitted, true); assert.equal(removed.body.code, "event-create-no-longer-active"); assert.equal(removed.body.title, undefined);
     assert.equal((await history()).length, 1);
+    const told = make(), toldKey = randomUUID();
+    const messages = await messagesDuring(async () => {
+      await Promise.all([send(told, token.raw, toldKey), send(told, token.raw, toldKey)]);
+      assert.equal((await send(told, token.raw, toldKey)).status, 202);
+    });
+    assert.deepEqual(messages.map(({ type, payload }) => [type, payload.id]), [["event_created", told.event.id]], "a repeat answered from its receipt sends no realtime message");
+    const historyBeforeDay = (await history()).length;
     const day = make(), dayKey = randomUUID();
     const dayRequest = { ...day, time: { kind: "all-day", startDate: "2026-12-30", endDate: "2026-12-31" } };
     assert.equal((await send(dayRequest, token.raw, dayKey)).status, 202); assert.equal((await send(dayRequest, token.raw, dayKey.toUpperCase())).status, 202);
-    assert.equal((await history()).length, 2); assert.equal((await history()).find(row => row.eventID === day.event.id)!.mutationID, dayKey);
+    assert.equal((await history()).length, historyBeforeDay + 1); assert.equal((await history()).find(row => row.eventID === day.event.id)!.mutationID, dayKey);
     await db.update(externalCalendars).set({ disabled: true }).where(eq(externalCalendars.calendarID, calendar.id));
     assert.equal((await send(dayRequest, token.raw, dayKey)).status, 409);
     await db.update(externalCalendars).set({ disabled: false }).where(eq(externalCalendars.calendarID, calendar.id));

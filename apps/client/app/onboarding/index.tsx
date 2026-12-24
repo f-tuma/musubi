@@ -67,7 +67,7 @@ export default function OnboardingProfile() {
       kanji="結"
       title="Welcome to Musubi"
       subtitle="First — how should others see you?"
-      actions={<Btn label="Continue" onPress={continueNext} loading={busy} />}
+      actions={<Btn label="Continue" style={{ flex: 1 }} onPress={continueNext} loading={busy} />}
     >
       <View style={{ alignItems: "center", paddingBottom: 8 }}>
         <Tap

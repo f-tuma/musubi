@@ -1,6 +1,7 @@
 import { AppState, Platform } from "react-native";
 import MusubiAgendaWidget from "@/modules/musubi-agenda-widget";
 import { getEventLifecycle, useEventsStore } from "@/store/useEventsStore";
+import { confirmedEvents } from "@/store/unconfirmedEvents";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { useTasksStore } from "@/store/useTasksStore";
@@ -57,7 +58,7 @@ export function startAgendaWidgetSync(scope: string) {
     const settings = useSettingsStore.getState();
     const now = new Date();
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const events = useEventsStore.getState().events;
+    const events = confirmedEvents(useEventsStore.getState().events);
     const calendars = data.calendarsReady ? useCalendarsStore.getState().calendars : [];
     const inputs = [events, calendars, taskReady ? tasks.tasks : null, data.eventsReady, data.error,
       taskReady, taskState, now.toDateString(), timeZone];

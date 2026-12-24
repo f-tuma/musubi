@@ -63,11 +63,11 @@ it("shows the server's sentence for a plain 400 over HTTP/1.1 and HTTP/2", async
   }
 });
 
-it("keeps today's text for a 400 without a sentence and for other statuses", async () => {
+it("shows the words of the server for other statuses, and says when a 400 has none", async () => {
   const api = useApi();
   const connect = () => api.connectCaldav(...signIn);
   for (const [body, statusText, text] of [
-    [{ requestId: "r4" }, "Bad Request", "Bad Request"],
+    [{ requestId: "r4" }, "Bad Request", "The server did not say why."],
     [{ error: " ", requestId: "r5" }, "", "Could not connect — check your credentials."],
   ] as const) {
     h.answer = json(body, 400, statusText);
@@ -75,7 +75,7 @@ it("keeps today's text for a 400 without a sentence and for other statuses", asy
   }
   h.answer = json({ error: "Internal server error", requestId: "r6" }, 500, "Internal Server Error");
   expect(shown(await connect().catch((error: unknown) => error))).toBe(
-    shown(new Error("500: Internal Server Error")),
+    shown(new Error("500: Internal server error")),
   );
 });
 

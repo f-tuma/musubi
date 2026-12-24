@@ -349,7 +349,10 @@ describe("a part taken out of a series while the calendar can be read", () => {
     }, { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
     split = () => result.current.splitSeries({ master, part, rule });
   });
-  afterEach(() => stopEventStore(client));
+  afterEach(() => {
+    stopEventStore(client);
+    vi.useRealTimers();
+  });
 
   /** The key and body of every write that gives the series this rule. */
   const writes = (recurrence: string) => vi.mocked(updateEvent).mock.calls
@@ -375,6 +378,23 @@ describe("a part taken out of a series while the calendar can be read", () => {
     expect(writes(rule)).toHaveLength(1);
     expect(createEvent).toHaveBeenCalledOnce();
     expect(store().failed(store().getSnapshot())[0]!.op.reason).toContain("The series is as it was.");
+  });
+
+  it("repeats the return no sooner than the server asks", async () => {
+    vi.useFakeTimers({ toFake: ["clearTimeout", "Date", "setTimeout"] });
+    await settle();
+    const later = new ApiError("Try later.", 503, undefined, undefined, undefined, Date.now() + 60_000);
+    trouble = (recurrence) => recurrence === whole && later;
+    await act(async () => void await split());
+    await settle();
+    expect(writes(whole)).toHaveLength(1);
+    trouble = () => undefined;
+    await act(() => vi.advanceTimersByTimeAsync(59_000));
+    expect(writes(whole)).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await settle();
+    expect(writes(whole)).toHaveLength(2);
+    expect(held.recurrence).toBe(whole);
   });
 
   it("does not cut again when the return was saved without an answer", async () => {

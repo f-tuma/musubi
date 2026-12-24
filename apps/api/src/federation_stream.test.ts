@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseSseFrames } from "./federation_stream";
+import { afterDrop, parseSseFrames } from "./federation_stream";
 
 // Frame splitting for the federated fan-in. Chunk boundaries land anywhere, so
 // the leftover handling is the part that matters.
@@ -57,5 +57,16 @@ import { parseSseFrames } from "./federation_stream";
   assert.deepEqual(payloads, []);
   assert.equal(rest, "data: partial");
 }
+
+// The pause doubles with each drop in a row, up to its limit, with a random part.
+{
+  const pauses = (random: number) => [0, 1, 2, 7, 5_000].map((failures) => afterDrop(failures, 59_999, random).pauseMs);
+  assert.deepEqual(pauses(0), [2_000, 4_000, 8_000, 150_000, 150_000]);
+  assert.deepEqual(pauses(1), [4_000, 8_000, 16_000, 300_000, 300_000]);
+  assert.equal(afterDrop(3, 0, 0).failures, 4);
+}
+
+// A stream that was open for a minute starts the pauses anew.
+assert.deepEqual(afterDrop(7, 60_000, 0), { failures: 1, pauseMs: 2_000 });
 
 console.log("federated stream frame self-check: OK");

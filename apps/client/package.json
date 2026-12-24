@@ -29,6 +29,7 @@
     "@expo/ui": "~57.0.19",
     "@expo/vector-icons": "^15.1.1",
     "@musubi/calendar": "workspace:*",
+    "@musubi/optimistic": "workspace:*",
     "@musubi/design-system": "workspace:*",
     "@musubi/types": "workspace:*",
     "@react-native-community/datetimepicker": "9.1.0",
