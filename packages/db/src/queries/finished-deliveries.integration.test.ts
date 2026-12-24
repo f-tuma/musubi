@@ -123,6 +123,9 @@ async function main() {
       await expectLeft("only the notice stays", notices, [notices[1]!]);
       const shown = (await getEventDeliveryInbox(owner)).items.map(item => item.eventId);
       assert.ok(shown.includes(e2.id), "and it is still shown");
+      // What an unconfirmed change left at the provider is unknown, so it holds every newer row of the event.
+      const e3 = await event(), unknown = [await eventRow(e3.id, { ...cut, uncertain: true }), await eventRow(e3.id, { revision: 2, externalCalendarLinkID: otherLink })];
+      await expectLeft("an unconfirmed one also keeps newer rows of another calendar", unknown, unknown);
       // A task's notice ends when the person drops the change.
       const t = await task(), waits = await taskRow(t.id, { status: "blocked", errorCode: "destination-disconnected" });
       await expectLeft("a stopped task change stays", [waits], [waits]);
@@ -195,6 +198,13 @@ async function main() {
       const v = await task(), source = await taskRow(v.id, written("n6", "e1")), bare = await taskRow(v.id, { revision: 2, predecessorID: source });
       const newest = await taskRow(v.id, { status: "not-needed", revision: 3, predecessorID: bare, updatedAt: young });
       await expectLeft("the history stays down to an address", [source, bare, newest], [source, bare, newest]);
+
+      // A cancelled change is no base either, even with the address of an earlier attempt.
+      const w = await task(), sent = await taskRow(w.id, written("n7", "e1"));
+      const dropped = await taskRow(w.id, { ...written("n7", "e2"), status: "cancelled", errorCode: "conflict-discarded", revision: 2, predecessorID: sent });
+      const latest = await taskRow(w.id, { status: "not-needed", revision: 3, predecessorID: sent, updatedAt: young });
+      await expectLeft("the written row below a cancelled one stays", [sent, dropped, latest], [sent, dropped, latest]);
+      assert.deepEqual(await evidence(await taskRow(w.id, { status: "pending", revision: 4, predecessorID: latest })), ["n7", "e1", { title: "e1" }]);
 
       // A change made against the version the task showed is a base as well.
       const s = await task(), under = await taskRow(s.id, written("n4", "e1"));
