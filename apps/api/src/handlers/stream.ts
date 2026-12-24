@@ -37,7 +37,7 @@ export async function handlerStream(req: Request, res: Response) {
   // are re-emitted into this hub (ADR-005). External (shadow) members never own
   // federated connections, so they need no fan-in.
   if (first && !(req.user as { isExternal?: boolean }).isExternal) {
-    void startFederatedStreams(userID, emitToUser);
+    startFederatedStreams(userID, emitToUser);
   }
 
   const heartbeat = setInterval(() => {
@@ -81,6 +81,11 @@ export function sseStats() {
     // Outbound streams this server holds to federated origins.
     federatedUpstream: federated.upstream,
   };
+}
+
+/** Everyone who holds at least one stream now. */
+export function connectedUserIDs() {
+  return [...clients.keys()];
 }
 
 export function notifyCalendarMembers(memberIDs: string[], type: string, payload: Record<string, any>) {

@@ -68,6 +68,21 @@ const reminderPushes = new Counter({
   registers: [registry],
 });
 
+const memberNoticeFailures = new Counter({
+  name: "musubi_member_notice_failures_total",
+  help: "Realtime messages about a saved change that could not be sent to the calendar members, by outcome.",
+  labelNames: ["outcome"] as const,
+  registers: [registry],
+});
+
+// increase() does not see the step from "no series" to 1, so the first failure
+// after a start would raise no alert.
+for (const outcome of ["gave_up", "retrying"]) memberNoticeFailures.inc({ outcome }, 0);
+
+export function recordMemberNoticeFailure(outcome: "gave_up" | "retrying") {
+  memberNoticeFailures.inc({ outcome });
+}
+
 // `gone` is not a failure: a browser that revoked permission or cleared its
 // storage answers 404/410, the subscription is dropped, and that is the system
 // working. Alerting on it would page somebody for a user closing a tab.

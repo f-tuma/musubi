@@ -120,6 +120,9 @@ importers:
       '@musubi/emails':
         specifier: workspace:*
         version: link:../../packages/emails
+      '@musubi/optimistic':
+        specifier: workspace:*
+        version: link:../../packages/optimistic
       '@musubi/provider-caldav':
         specifier: workspace:*
         version: link:../../packages/provider-caldav

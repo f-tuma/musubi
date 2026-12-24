@@ -6,7 +6,7 @@ import { handlerOutlookMoveOptions, handlerLatestOutlookMove, handlerPreviewOutl
 import { handlerAvailabilitySources, handlerAvailabilitySelection, handlerAvailability } from "./handlers/availability";
 import { assertEventTimeActivation } from "./event_time_activation";
 import { config, logger } from "@musubi/config";
-import { auth } from "@musubi/auth";
+import { auth, observeAddressProof } from "@musubi/auth";
 import { canSendEmail, initializeEmailCapability } from "@musubi/emails";
 import {
   deleteExpiredInvites,
@@ -156,6 +156,7 @@ import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground 
 import { acquireApiSingletonLock } from "./singleton";
 import { trustPrivateProxies } from "./middleware/proxy";
 import { middlewareResponseHeaders } from "./middleware/response_headers";
+import { updateFederatedStreams } from "./federation_stream";
 import { registerAccountDeletionWithdrawal } from "./provider_access";
 
 const app = express();
@@ -191,6 +192,7 @@ function originsFor(path: string) {
 
 // Better Auth's own account-deletion route withdraws provider access too.
 registerAccountDeletionWithdrawal();
+observeAddressProof(updateFederatedStreams);
 
 // ── Middleware ────────────────────────────────────────────────────────────────
 
@@ -253,7 +255,7 @@ app.get("/api/v1/server/ok", handlerServerStatus);
 
 // Realtime — Server-Sent Events. Kept outside /api/v1 to match the client's
 // EventSource URL (`${apiUrl}/api/stream`). Holds the connection open and
-// registers it for notifyCalendarMembers() broadcasts.
+// registers it for the messages of member_notices.ts.
 app.get("/api/stream", requireAuth, wrap(handlerStream));
 
 // Federation (Musubi ↔ Musubi) — cross-server invite accept (public: the invite

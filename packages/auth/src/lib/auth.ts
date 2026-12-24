@@ -67,6 +67,7 @@ export function appleRevocationClient() {
     : null;
 }
 
+export { observeAddressProof } from "./address-proof-observer";
 export { observeAccountDeletion, type AccountDeletionObserver, type RemovedProviderAccount } from "./provider-access-observer";
 
 function refuseFederatedAddress(email: string) {
