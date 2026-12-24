@@ -157,6 +157,7 @@ import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground 
 import { acquireApiSingletonLock } from "./singleton";
 import { trustPrivateProxies } from "./middleware/proxy";
 import { middlewareResponseHeaders } from "./middleware/response_headers";
+import { middlewareSessionEnds, observeSessionEnds } from "./session_ends";
 import { registerAccountDeletionWithdrawal } from "./provider_access";
 
 const app = express();
@@ -192,6 +193,7 @@ function originsFor(path: string) {
 
 // Better Auth's own account-deletion route withdraws provider access too.
 registerAccountDeletionWithdrawal();
+observeSessionEnds();
 
 // ── Middleware ────────────────────────────────────────────────────────────────
 
@@ -200,6 +202,7 @@ app.use(middlewareResponseHeaders);
 // First so even parser/CORS failures are measured and receive a correlation id.
 app.use(middlewareMetrics);
 app.use(middlewareLogHandler);
+app.use(middlewareSessionEnds);
 app.use(
   cors((req, done) => {
     const permitted = originsFor(req.path);
@@ -254,7 +257,7 @@ app.get("/api/v1/server/ok", handlerServerStatus);
 
 // Realtime — Server-Sent Events. Kept outside /api/v1 to match the client's
 // EventSource URL (`${apiUrl}/api/stream`). Holds the connection open and
-// registers it for notifyCalendarMembers() broadcasts.
+// registers it for the messages of member_notices.ts.
 app.get("/api/stream", requireAuth, wrap(handlerStream));
 
 // Federation (Musubi ↔ Musubi) — cross-server invite accept (public: the invite

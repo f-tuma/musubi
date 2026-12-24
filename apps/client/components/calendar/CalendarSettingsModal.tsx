@@ -55,7 +55,6 @@ export default function CalendarSettingsModal({ calendar, visible, onClose, onDe
   const [invitesVisible, setInvitesVisible] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [reminderPicker, setReminderPicker] = useState(false);
-  const events = useEventsStore((state) => state.events);
 
   /**
    * This calendar's reminder, per member. It sits here rather than in Settings
@@ -71,11 +70,9 @@ export default function CalendarSettingsModal({ calendar, visible, onClose, onDe
 
   const saveReminder = (next: string) => {
     if (!calendar) return;
-    // Every event in the calendar may change, so the whole set is rescheduled.
     setCalendarReminderRule(
       calendar.id,
       next === FOLLOW_DEFAULT ? null : (presetRule(next) ?? rule ?? null),
-      events,
     ).catch((e) => {
       warn();
       console.error("Calendar reminder save failed:", e);

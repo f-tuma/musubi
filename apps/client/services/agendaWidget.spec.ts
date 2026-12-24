@@ -39,6 +39,7 @@ vi.mock("@/store/useSettingsStore", () => ({ useSettingsStore: {
 const { startAgendaWidgetSync, clearAgendaWidget, consumeWidgetTaskCompletion } = await import("./agendaWidget");
 const { resetWidgetData, widgetCalendarsLoaded, widgetEventsLoaded, widgetEventsFailed } = await import("@/store/useWidgetDataStore");
 const { useTasksStore, emptyTaskCollection } = await import("@/store/useTasksStore");
+const { showUnconfirmed } = await import("@/store/unconfirmedEvents");
 let stop = () => {};
 beforeEach(() => {
   fixture.platform = "android";
@@ -169,4 +170,14 @@ it("drops a queued claim when its owner changes before native session adoption",
   const claiming = consumeWidgetTaskCompletion("ticket", "account");
   stop(); stop = startAgendaWidgetSync("other"); resolve(1);
   expect(await claiming).toBeNull(); expect(fixture.claim).not.toHaveBeenCalled();
+});
+
+it("shows the saved event, not a change without an answer", async () => {
+  const saved = event("Saved"), edited = { ...saved, title: "Unconfirmed" }, created = event("New");
+  showUnconfirmed(edited, saved);
+  showUnconfirmed(created, undefined);
+  fixture.events = [edited, created];
+  widgetEventsLoaded(Date.now()); await start();
+  const { events } = JSON.parse(fixture.snapshot.mock.calls[0][0]) as { events: { title: string }[] };
+  expect(events.map(item => item.title)).toEqual(["Saved"]);
 });

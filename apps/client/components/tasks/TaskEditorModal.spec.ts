@@ -1,6 +1,9 @@
 import { isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CalendarSchema, TaskSchema, EventMutationError, type Task } from "@musubi/types";
+import type { Op } from "@musubi/optimistic";
+import { UnsavedNote } from "@/components/UnsavedNote";
+import type { Unsaved } from "@/store/useEventDetailStore";
 import { TaskEditorModal } from "./TaskEditorModal";
 
 const h = vi.hoisted(() => ({
@@ -49,9 +52,9 @@ function nodes(node: ReactNode): { type: unknown; props: Props }[] {
   if (!isValidElement<Props>(node)) return [];
   return [{ type: node.type, props: node.props }, ...nodes(node.props.header), ...nodes(node.props.children)];
 }
-function render(task?: Task, calendarID = google.id) {
+function render(task?: Task, calendarID = google.id, unsaved?: Unsaved) {
   h.index = 0;
-  return TaskEditorModal({ task, calendarID, calendars: [google, personal], onSave: h.save, onClose: h.close });
+  return TaskEditorModal({ task, unsaved, calendarID, calendars: [google, personal], onSave: h.save, onClose: h.close });
 }
 function control(tree: ReactNode, label: string) {
   const node = nodes(tree).find(node => node.props.accessibilityLabel === label || node.props.label === label);
@@ -183,4 +186,34 @@ it("keeps a malformed acknowledgement draft and unlocks saving for a deliberate 
   control(render(), "Create").onPress(); await settle();
   expect(h.save).toHaveBeenCalledTimes(2);
   expect(h.close).toHaveBeenCalledOnce();
+});
+
+describe("a refused change of an older version", () => {
+  beforeEach(() => vi.stubEnv("TZ", "Europe/Prague"));
+  const saved = TaskSchema.parse({
+    revision: 3, id: "task", creatorID: "owner", calendarID: personal.id, title: "Call", recurrence: "RRULE:FREQ=WEEKLY",
+    start: new Date("2026-09-25T08:00:00Z"), due: new Date("2026-09-25T09:00:00Z"),
+  });
+  const refused = (patch: Op["patch"]): Unsaved => ({ fields: [{ label: "Priority", mine: "High", name: "priority" }], op: { patch } as Op });
+  async function savedFrom(unsaved: Unsaved) {
+    const tree = render(saved, personal.id, unsaved);
+    control(tree, "Save").onPress();
+    await settle();
+    return { draft: h.save.mock.calls[0][0], tree };
+  }
+
+  it("is in the form, with a note of what is not saved", async () => {
+    const unsaved = refused({ description: "Ask about it", priority: 1, title: "Call Eva" });
+    const { draft, tree } = await savedFrom(unsaved);
+    expect([control(tree, "Task title").value, control(tree, "Task notes").value]).toEqual(["Call Eva", "Ask about it"]);
+    expect(nodes(tree).find(({ type }) => type === UnsavedNote)?.props).toEqual({ fields: unsaved.fields });
+    expect(draft).toMatchObject({ description: "Ask about it", due: saved.due, expectedRevision: 3, priority: 1, title: "Call Eva" });
+  });
+
+  it("brings its dates, but not what the older version made of the repetition", async () => {
+    const { draft } = await savedFrom(refused({
+      time: { due: "2026-09-26T00:00:00.000Z", isAllDay: true, recurrence: "RRULE:FREQ=DAILY", start: null },
+    }));
+    expect(draft).toMatchObject({ due: new Date("2026-09-26T00:00:00Z"), isAllDay: true, recurrence: saved.recurrence, start: null, title: "Call" });
+  });
 });

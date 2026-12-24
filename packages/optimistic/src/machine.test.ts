@@ -6,10 +6,11 @@ import { emptyState, reduce, unsaved, view, type Document, type Event, type Fiel
 function world(fields: Fields = { color: "red", place: "Brno", title: "old" }) {
   let state: State = emptyState;
   let clock = 0;
+  let skipped = 0;
   let keys = 0;
   const sent: Request[] = [];
   const wakes: number[] = [];
-  const ports = { key: () => `k${++keys}`, now: () => ++clock };
+  const ports = { key: () => `k${++keys}`, madeBy: "1", now: () => ++clock + skipped, random: () => 0 };
   const self = {
     does(event: Event) {
       const step = reduce(state, event, ports);
@@ -21,8 +22,10 @@ function world(fields: Fields = { color: "red", place: "Brno", title: "old" }) {
       }
       return self;
     },
-    edit: (patch: Fields) => self.does({ entity: "e", patch, type: "edit" }),
+    edit: (patch: Fields, along?: unknown) => self.does({ along, entity: "e", patch, type: "edit" }),
     observed: (rev: number, value: Fields | null) => self.does({ document: { fields: value, rev }, entity: "e", type: "observed" }),
+    later: (ms: number) => (skipped += ms, self),
+    updated: () => (ports.madeBy = "2", self),
     ops: () => state.ops.map(({ patch, state: at }) => [at, patch]),
     ports,
     remove: () => self.does({ entity: "e", type: "remove" }),
@@ -166,6 +169,190 @@ test("a server that asks for time stops every change, not only one", () => {
   assert.deepEqual([it.sent.length, it.wakes], [1, [50]]);
   it.does({ type: "resume" });
   assert.deepEqual(it.sent.map(request => request.key), ["k1", "k1", "k2"]);
+});
+
+/** One change that got no answer twice, so it rests for 2 s. */
+const resting = () => reach.unanswered();
+const signal = { type: "signal" } as const;
+const wake = { type: "wake" } as const;
+const lostAgain = { key: "k1", type: "lost" } as const;
+
+test("signs before the pause is over send nothing, and the change goes out at its end", () => {
+  const it = resting();
+  for (let turn = 0; turn < 20; turn++) it.does(signal);
+  assert.equal(it.sent.length, 2);
+  const { notBefore } = it.state.ops[0]!;
+  assert.deepEqual(new Set(it.wakes), new Set([notBefore]));
+  it.later(2_000).does(wake);
+  assert.equal(it.sent.length, 3);
+  assert.equal(it.sent[2]!.key, "k1");
+});
+
+test("a timer without a sign sends nothing", () => {
+  const it = resting().later(600_000).does(wake);
+  assert.equal(it.sent.length, 2);
+  assert.equal(it.does(signal).sent.length, 3);
+});
+
+test("the pause doubles with every lost answer, whatever is read between, and ends at 2.5 min without the random part", () => {
+  const it = resting();
+  const pauses: number[] = [];
+  for (let turn = 0; turn < 9; turn++) {
+    const { notBefore } = it.state.ops[0]!;
+    pauses.push(Math.round((notBefore - it.ports.now()) / 1_000));
+    it.observed(1, server).later(300_000).does(signal).does(lostAgain);
+  }
+  assert.deepEqual(pauses, [2, 4, 8, 16, 32, 64, 128, 150, 150]);
+});
+
+test("asking by hand sends at once and starts the pauses anew", () => {
+  const it = resting().later(9_000).does(signal).does(lostAgain).does({ type: "resume" });
+  assert.equal(it.sent.length, 4);
+  it.does(lostAgain).later(2_000).does(signal);
+  assert.equal(it.sent.length, 5);
+});
+
+test("a saved change ends the pause of the others", () => {
+  const other = { document: { fields: server, rev: 1 }, entity: "other", type: "observed" } as const;
+  const save = (it: ReturnType<typeof world>) => it.does(other).does({ entity: "other", patch: { title: "x" }, type: "edit" }).does({ key: "k2", rev: 2, type: "accepted" });
+  const signalled = save(resting().does(signal));
+  assert.equal(signalled.sent.at(-1)!.key, "k1");
+  const quiet = save(resting());
+  assert.equal(quiet.sent.length, 3);
+  quiet.does(signal).does(lostAgain).later(2_000).does(signal);
+  assert.equal(quiet.sent.length, 5);
+});
+
+test("the time named for one change does not cut short the longer time named for another", () => {
+  const it = resting().does({ type: "resume" }).does({ key: "k1", retryAt: 60_000, type: "lost" });
+  it.does({ document: { fields: server, rev: 1 }, entity: "other", type: "observed" }).does({ entity: "other", patch: { title: "x" }, type: "edit" });
+  // The time of the other change is over.
+  it.later(10_000).does(wake);
+  assert.deepEqual(it.sent.map(({ key }) => key), ["k1", "k1", "k1", "k2"]);
+  assert.equal(it.wakes.at(-1), 60_000);
+  assert.equal(it.later(50_000).does(wake).sent.at(-1)!.key, "k1");
+});
+
+const back = { type: "reconnected" } as const;
+/** Fifth failure in a row: the pause is half a minute. */
+function longResting() {
+  const it = resting();
+  for (let turn = 0; turn < 4; turn++) it.later(300_000).does(signal).does(lostAgain);
+  return it;
+}
+
+test("a network that was lost and is back ends a long pause after a short random rest", () => {
+  const it = longResting();
+  it.ports.random = () => 0.5;
+  it.does(back);
+  assert.equal(it.sent.length, 6);
+  const rest = it.wakes.at(-1)! - it.ports.now();
+  assert.ok(rest > 900 && rest <= 1_000, `${rest}`);
+  it.later(1_000).does(wake);
+  assert.equal(it.sent.length, 7);
+  it.ports.random = () => 0;
+  it.does(lostAgain).later(2_000).does(signal);
+  assert.equal(it.sent.length, 8);
+});
+
+test("a network that comes and goes starts the pauses anew once in 30 s", () => {
+  const it = longResting().does(back).does(lostAgain);
+  assert.equal(it.sent.length, 7);
+  it.does(back).does(back);
+  assert.equal(it.sent.length, 7);
+  it.later(2_000).does(wake).does(lostAgain).does(back);
+  assert.equal(it.sent.length, 8);
+  it.later(28_000).does(wake).does(lostAgain).does(back);
+  assert.equal(it.sent.length, 10);
+});
+
+test("the 30 s until a network that came back starts the pauses anew again keep their length when the clock is set back", () => {
+  const it = longResting().does(back).does(lostAgain);
+  const cameBack = it.state.reconnectedAt!;
+  it.later(-10_000).does({ by: 10_000, type: "clock-set-back" });
+  assert.equal(it.state.reconnectedAt, cameBack - 10_000);
+  assert.equal(it.later(29_000).does(back).state.reconnectedAt, cameBack - 10_000);
+  assert.ok(it.later(1_000).does(lostAgain).does(back).state.reconnectedAt! >= cameBack + 20_000);
+});
+
+test("a try whose answer is lost after the network came back rests only shortly", () => {
+  const it = longResting().later(300_000).does(signal).does(back).does(lostAgain);
+  assert.equal(it.sent.length, 7);
+  it.later(2_000).does(signal);
+  assert.equal(it.sent.length, 8);
+});
+
+test("only the person asks before the time the server named, also when the pause of another change ended", () => {
+  const other = { document: { fields: server, rev: 1 }, entity: "other", type: "observed" } as const;
+  const named = () => resting().does({ type: "resume" }).does({ key: "k1", retryAt: 60_000, type: "lost" });
+  for (const sign of [back, { type: "confirmed" }, signal] as const) {
+    // While everything is paused, and after a wake that came for another change.
+    assert.equal(named().does(sign).later(59_000).does(sign).sent.length, 3, sign.type);
+    const it = named().later(10_000).does(wake).does(sign);
+    assert.equal(it.sent.length, 3, sign.type);
+    assert.equal(it.wakes.at(-1), 60_000, sign.type);
+    assert.equal(it.later(50_000).does(wake).sent.length, 4, sign.type);
+  }
+  const saved = named().later(10_000).does(wake).does(other).does({ entity: "other", patch: { title: "x" }, type: "edit" }).does({ key: "k2", rev: 2, type: "accepted" });
+  assert.equal(saved.sent.length, 4);
+  assert.equal(saved.wakes.at(-1), 60_000);
+  assert.equal(named().does({ type: "resume" }).sent.length, 4);
+});
+
+test("no sign during a pause that the server wants shortens the rest of another change, and the next one does", () => {
+  for (const sign of [back, { type: "confirmed" }] as const) {
+    const it = longResting().does({ document: { fields: server, rev: 1 }, entity: "other", type: "observed" })
+      .does({ entity: "other", patch: { title: "x" }, type: "edit" });
+    it.does({ key: "k2", retryAt: it.ports.now() + 10_000, type: "lost" }).does(sign);
+    assert.equal(it.sent.length, 7, sign.type);
+    it.later(10_000).does(wake);
+    assert.deepEqual(it.sent.slice(6).map(({ key }) => key), ["k2", "k2"], sign.type);
+    assert.equal(it.does(sign).sent.at(-1)!.key, "k1", sign.type);
+  }
+});
+
+test("a stored change under a clock that was set back rests no longer than its pause, and keeps to the time the server named", () => {
+  const hour = 3_600_000;
+  const own = longResting().later(2 * hour).does(signal).does(lostAgain).later(-hour).does(signal);
+  assert.equal(own.sent.length, 7);
+  assert.ok(own.wakes.at(-1)! - own.ports.now() <= 64_000);
+  assert.equal(own.later(64_000).does(signal).sent.length, 8);
+
+  const reconnected = longResting().later(10_000);
+  reconnected.ports.random = () => 0.5;
+  reconnected.does(back).later(-5_000).does(signal);
+  assert.equal(reconnected.sent.length, 6);
+  assert.equal(reconnected.later(1_000).does(wake).sent.length, 7);
+
+  const named = world().later(2 * hour).edit({ title: "mine" });
+  named.does({ key: "k1", retryAt: named.ports.now() + 60_000, type: "lost" }).does(wake).later(-hour).does(signal);
+  assert.equal(named.later(59_000).does(signal).sent.length, 1);
+  assert.equal(named.later(1_000).does(signal).sent.length, 2);
+});
+
+test("a clock that starts from zero leaves no time below zero", () => {
+  const { state } = world().later(5_000).edit({ title: "mine" }).does({ by: 9_000_000, type: "clock-set-back" });
+  assert.equal(state.ops[0]!.since, 0);
+});
+
+test("a clock that was set back leaves a time that was never set alone", () => {
+  const it = world().later(5_000).edit({ title: "mine" }).does({ by: 1_000, type: "clock-set-back" });
+  const { notBefore, restsFrom, retryAt } = it.state.ops[0]!;
+  assert.deepEqual([notBefore, restsFrom, retryAt], [0, 0, 0]);
+});
+
+test("a confirmed session ends a long pause at once", () => {
+  assert.equal(longResting().does({ type: "confirmed" }).sent.length, 7);
+});
+
+test("the first repeat waits for the time the server named, and a longer pause is not cut short by it", () => {
+  const first = world().edit({ title: "mine" }).does({ key: "k1", retryAt: 1_000, type: "lost" }).does(signal);
+  assert.equal(first.sent.length, 1);
+  assert.equal(first.later(1_000).does(wake).sent.length, 2);
+  const it = resting().does({ type: "resume" }).does({ key: "k1", retryAt: 10, type: "lost" }).later(10).does(wake);
+  assert.equal(it.sent.length, 3);
+  assert.equal(it.wakes.at(-1), it.state.ops[0]!.notBefore);
+  assert.equal(it.later(4_000).does(wake).sent.length, 4);
 });
 
 test("edits made while one is on its way join into one that follows it", () => {
@@ -446,4 +633,155 @@ test("a server that knows the ID has saved it, whatever became of it since", () 
   assert.deepEqual([made.sees, made.drafts], [{ place: "Brno", title: "new" }, []]);
   const deleted = making().does({ current: { fields: null, rev: 2 }, key: "k1", type: "conflicted" });
   assert.deepEqual([deleted.sees, deleted.drafts], [null, []]);
+});
+
+/** Changes to several entities, with at most so many requests out. */
+function crowd(entities: readonly string[], atOnce?: number) {
+  let keys = 0;
+  let state: State = emptyState;
+  const sent: string[] = [];
+  const does = (event: Event) => {
+    const step = reduce(state, event, { ...(atOnce !== undefined && { atOnce }), key: () => `k${++keys}`, madeBy: "1", now: () => 1, random: () => 0 });
+    assert.equal(step.rejected, null);
+    state = step.state;
+    for (const effect of step.effects) if (effect.type === "send") sent.push(`${effect.request.entity}:${effect.request.key}`);
+  };
+  for (const entity of new Set(entities)) does({ document: { fields: { title: "old" }, rev: 1 }, entity, type: "observed" });
+  for (const [index, entity] of entities.entries()) does({ entity, patch: { [`field${index}`]: "mine" }, type: "edit" });
+  return { does, sent };
+}
+
+test("without a limit every entity is sent at once", () => {
+  assert.equal(crowd(["a", "b", "c", "d", "e", "f"]).sent.length, 6);
+});
+
+test("over the limit the next change goes when one has its answer, whatever that is", () => {
+  const it = crowd(["a", "b", "c", "d", "e"], 2);
+  assert.deepEqual(it.sent, ["a:k1", "b:k2"]);
+  it.does({ key: "k2", rev: 2, type: "accepted" });
+  assert.deepEqual(it.sent.slice(2), ["c:k3"]);
+  it.does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(it.sent.slice(3), ["d:k4"]);
+  it.does({ key: "k3", type: "lost" });
+  // The repeat of the lost one is the oldest, so it goes first.
+  assert.deepEqual(it.sent.slice(4), ["c:k3"]);
+  it.does({ key: "k3", type: "lost" });
+  assert.deepEqual(it.sent.slice(5), ["e:k5"]);
+});
+
+test("changes of one entity keep their order under a limit, and never go out together", () => {
+  const it = crowd(["a", "a", "b", "c"], 2);
+  assert.deepEqual(it.sent, ["a:k1", "b:k3"]);
+  it.does({ key: "k1", rev: 2, type: "accepted" });
+  assert.deepEqual(it.sent.slice(2), ["a:k2"]);
+});
+
+/** Each change with what goes along with it. */
+const alongs = (it: ReturnType<typeof world>) => it.state.ops.map(({ along, patch, state: at }) => [at, patch, along]);
+const refused = (key: string): Event => ({ key, reason: "no", type: "refused" });
+
+test("what only goes along makes a change of its own, and is not asked about when someone else changed the entity", () => {
+  const it = world().edit({}, "a");
+  assert.deepEqual(alongs(it), [["sending", {}, "a"]]);
+  assert.deepEqual(it.sent, [{ baseRev: 1, entity: "e", key: "k1", patch: {} }]);
+  it.observed(2, { ...server, title: "theirs" });
+  assert.deepEqual([it.sees()!.title, alongs(it)], ["theirs", [["sending", {}, "a"]]]);
+  it.does({ key: "k1", rev: 1, type: "accepted" });
+  assert.deepEqual([it.state.ops, unsaved(it.state)], [[], []]);
+});
+
+test("nothing new and nothing along is no change, and an entity that is gone takes nothing along", () => {
+  const it = world().edit({});
+  assert.deepEqual(it.state.ops, []);
+  it.observed(2, null);
+  assert.equal(reduce(it.state, { along: "a", entity: "e", patch: {}, type: "edit" }, it.ports).rejected, "edit: nothing to edit");
+});
+
+test("an unsent change takes the newest along, and one that was sent stays as it was", () => {
+  const it = world().edit({ title: "mine" }, "a").edit({}, "b").edit({}, null);
+  assert.deepEqual(alongs(it), [["sending", { title: "mine" }, "a"], ["queued", {}, null]]);
+  it.edit({ color: "blue" });
+  assert.deepEqual(alongs(it)[1], ["queued", { color: "blue" }, null]);
+  // The colour is put back; what goes along is still new.
+  it.edit({ color: "red" });
+  assert.deepEqual(alongs(it)[1], ["queued", {}, null]);
+});
+
+test("what goes along with a refused change does not go on with a later one", () => {
+  const it = world().edit({ color: "blue", title: "a" }, "a").edit({ place: "Praha", title: "b" }).does(refused("k1"));
+  assert.deepEqual(alongs(it), [["refused", { color: "blue", title: "b" }, "a"], ["sending", { place: "Praha" }, undefined]]);
+});
+
+test("a later change that goes on takes its own along, and the draft before it loses the older one", () => {
+  const it = world().edit({ title: "a" }, "a").edit({ title: "b" }, "b").does(refused("k1"));
+  assert.deepEqual(alongs(it), [["refused", { title: "b" }, undefined], ["sending", {}, "b"]]);
+  const only = world().edit({}, "a").edit({}, "b").does(refused("k1"));
+  assert.deepEqual(alongs(only), [["sending", {}, "b"]]);
+});
+
+test("something new that is refused keeps the newest along", () => {
+  const it = world().does({ along: "a", entity: "n", fields: { title: "new" }, type: "create" })
+    .does({ along: "b", entity: "n", patch: {}, type: "edit" }).does(refused("k1"));
+  assert.deepEqual(alongs(it), [["refused", { title: "new" }, "b"]]);
+});
+
+test("choosing anew replaces what goes along with a draft, and leaves its fields", () => {
+  const it = world().edit({ title: "mine" }, "a").does(refused("k1")).edit({}, "b");
+  assert.deepEqual(alongs(it), [["refused", { title: "mine" }, undefined], ["sending", {}, "b"]]);
+  const only = world().edit({}, "a").does(refused("k1")).edit({}, "b");
+  assert.deepEqual(alongs(only), [["sending", {}, "b"]]);
+});
+
+test("a change keeps what goes along when it is made again, tried again or insisted on", () => {
+  const theirs = (title: string, color = "red"): Event => ({ current: { fields: { ...server, color, title }, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual(alongs(world().edit({ title: "mine" }, "a").does(theirs("old", "blue"))), [["sending", { title: "mine" }, "a"]]);
+  assert.deepEqual(alongs(world().edit({ title: "mine" }, "a").does(refused("k1")).does({ id: "k1", type: "retry" })), [["sending", { title: "mine" }, "a"]]);
+  assert.deepEqual(alongs(world().edit({ title: "mine" }, "a").does(theirs("theirs")).does({ id: "k1", type: "insist" })), [["sending", { title: "mine" }, "a"]]);
+});
+
+test("a delete that is refused gives back what went along with the unsent edits", () => {
+  const it = world().edit({ title: "a" }).edit({}, "b").remove();
+  assert.deepEqual(it.state.ops.map(op => op.patch), [{ title: "a" }, null]);
+  it.does({ key: "k1", rev: 2, type: "accepted" }).does(refused(it.state.ops.at(-1)!.key));
+  assert.deepEqual(alongs(it).filter(([at]) => at !== "accepted" && at !== "refused"), [["sending", {}, "b"]]);
+});
+
+test("a change keeps the version that made it, whatever is asked again", () => {
+  const it = world().edit({ title: "mine" }).updated();
+  it.does({ current: { fields: { ...server, color: "blue" }, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([it.sent.at(-1)!.key, it.state.ops[0]!.madeBy], ["k2", "1"]);
+  it.does({ current: { fields: { ...server, title: "theirs" }, rev: 3 }, key: "k2", type: "conflicted" }).does({ id: "k1", type: "insist" });
+  assert.deepEqual([it.sent.length, it.state.ops[0]!.madeBy], [3, "1"]);
+  it.does({ key: it.sent.at(-1)!.key, reason: "no", type: "refused" }).does({ id: "k1", type: "retry" });
+  assert.deepEqual([it.sent.length, it.state.ops[0]!.madeBy], [4, "1"]);
+});
+
+test("a deletion that is asked for again is made by the version that asks", () => {
+  const it = world().remove().does({ key: "k1", reason: "no", type: "refused" }).updated().does({ id: "k1", type: "retry" });
+  assert.deepEqual(it.state.ops.map(op => [op.state, op.patch, op.madeBy]), [["sending", null, "2"]]);
+});
+
+const makers = (it: ReturnType<typeof world>) => it.state.ops.map(op => [op.madeBy, op.state, op.patch, op.along]);
+
+test("an edit does not join an unsent one of another version", () => {
+  const it = reach.queued().updated().does({ entity: "e", patch: { place: "Oslo", title: "newer" }, type: "edit" });
+  assert.deepEqual(makers(it).slice(1), [["1", "queued", { title: "mine" }, undefined], ["2", "queued", { place: "Oslo", title: "newer" }, undefined]]);
+});
+
+test("a later edit of another version goes on whole when the one before it is refused", () => {
+  const it = world().edit({ color: "blue", title: "mine" }, "a").updated().edit({ place: "Oslo", title: "newer" }, "b");
+  it.does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(makers(it), [["1", "refused", { color: "blue" }, undefined], ["2", "sending", { place: "Oslo", title: "newer" }, "b"]]);
+  assert.deepEqual(it.state.ops.map(op => op.was), [{ color: "red" }, { place: "Brno", title: "old" }]);
+});
+
+test("a refused edit is not asked about when a later one of another version has all of it", () => {
+  const it = world().edit({ title: "mine" }).updated().edit({ title: "newer" }).does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(makers(it), [["2", "sending", { title: "newer" }, undefined]]);
+});
+
+test("something new that is refused keeps the edits of another version, and is theirs then", () => {
+  const it = world().does({ entity: "n", fields: { place: "Brno", title: "new" }, type: "create" }).updated()
+    .does({ entity: "n", patch: { title: "newer" }, type: "edit" }).does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(makers(it), [["2", "refused", { place: "Brno", title: "newer" }, undefined]]);
 });

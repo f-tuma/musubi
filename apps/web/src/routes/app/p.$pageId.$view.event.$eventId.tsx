@@ -200,7 +200,7 @@ function EditEventRoute() {
                 <DialogBody><Empty title="Preparing the editor…" /></DialogBody>
             ) : !event || eventMissing ? (
                 <DialogBody><Empty
-                    description="It may have been deleted or moved to another calendar."
+                    description="It may have been deleted or moved to another calendar, or you no longer have access to it."
                     title="Event not found"
                 /></DialogBody>
             ) : !editable ? (

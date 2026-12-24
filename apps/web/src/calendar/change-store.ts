@@ -10,7 +10,7 @@ import {
   type Request,
   type State,
 } from "@musubi/optimistic";
-import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
+import { EventMutationError, PRODUCT_VERSION, SESSION_USER_CHANGED_CODE } from "@musubi/types";
 import type { QueryClient } from "@tanstack/react-query";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { getServerOrigin } from "~/api/query-keys";
@@ -28,6 +28,14 @@ export function isUnanswered(error: unknown) {
   return error.status >= 500 || [401, 408, 425, 429].includes(error.status);
 }
 
+/** Every change that the server does not have, refused ones too. */
+const unsavedOps = ({ ops }: State) => ops.filter((op) => op.state !== "accepted");
+
+/** Not known to be saved; the server may have named a time to come back. */
+function lost(error: unknown): Answer {
+  return { retryAt: error instanceof ApiError || error instanceof EventMutationError ? error.retryAt : undefined, type: "lost" };
+}
+
 /** Everything a render needs; replaced as a whole on every change. */
 export type ChangeSnapshot = Readonly<{
   /** Something the person must be told that is not about a change in `state`. */
@@ -37,7 +45,7 @@ export type ChangeSnapshot = Readonly<{
   state: State;
 }>;
 
-export const idleSnapshot: ChangeSnapshot = { news: undefined, held: new Set(), state: { documents: {}, ops: [], paused: false } };
+export const idleSnapshot: ChangeSnapshot = { news: undefined, held: new Set(), state: { documents: {}, ops: [], paused: false, reconnectedAt: null } };
 
 /** What can be changed here: an event or a task. */
 export type Item = Readonly<{ id: string; revision?: number; title: string }>;
@@ -111,8 +119,11 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
   }
 
   const queue = createQueue({
+    elapsed: () => performance.now(),
     key: () => crypto.randomUUID(),
-    now: Date.now,
+    madeBy: PRODUCT_VERSION,
+    now: () => Date.now(),
+    random: Math.random,
     report: (error) => console.error(error),
     send,
     wake(at, run) {
@@ -175,7 +186,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     observe(saved);
     hold(saved.id);
     const rejected = queue.dispatch({ entity: saved.id, patch, type: "edit" });
-    if (rejected) throw new Error(`This ${kind.name} was deleted. Refresh the calendar.`);
+    if (rejected) throw new Error(`This ${kind.name} is no longer available. Refresh the calendar.`);
     return shown(saved.id);
   }
 
@@ -183,7 +194,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     observe(saved);
     hold(saved.id);
     const rejected = queue.dispatch({ entity: saved.id, type: "remove" });
-    if (rejected) throw new Error(`This ${kind.name} is already deleted.`);
+    if (rejected) throw new Error(`This ${kind.name} is no longer available.`);
   }
 
   /**
@@ -199,9 +210,13 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
 
   async function send(request: Request): Promise<Answer> {
     const op = queue.getState().ops.find(({ key }) => key === request.key)!;
-    const allowed = mayBeSent(op.attempts);
-    // Waiting for a known answer would put every request off for nothing.
-    if (!(typeof allowed === "boolean" ? allowed : await allowed) || stopped) return { type: "lost" };
+    try {
+      const allowed = mayBeSent(op.attempts);
+      // Waiting for a known answer would put every request off for nothing.
+      if (!(typeof allowed === "boolean" ? allowed : await allowed) || stopped) return { type: "lost" };
+    } catch (error) {
+      return lost(error);
+    }
     const item = items.get(request.entity)!;
     const attempt = kind.attempt(item, op, { key: request.key, userId });
     try {
@@ -215,7 +230,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       if (answer.type === "refused" && (op.attempts > 1 || duplicate)) answer = await readAgain(item, request, answer);
       if (answer.type === "refused" && kind.refused) answer = await kind.refused(op, answer.reason).then(
         (reason): Answer => ({ reason, type: "refused" }),
-        (): Answer => ({ type: "lost" }),
+        lost,
       );
       if (answer.type === "conflicted" && !answer.current.fields) tellEditsWentToo(request);
       // A read that works would only restart a write that does not.
@@ -232,8 +247,8 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     let current: T | null | undefined;
     try {
       current = await kind.find(item, request);
-    } catch {
-      return { type: "lost" };
+    } catch (error) {
+      return lost(error);
     }
     if (!current) return request.patch ? refused : { current: { fields: null, rev: request.baseRev }, type: "conflicted" };
     if (revisionOf(current) <= request.baseRev) return refused;
@@ -259,26 +274,23 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     if (error instanceof ApiError && error.status === 404 && !op.creates) {
       return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
     }
-    if (isUnanswered(error)) {
-      const retryAt = error instanceof ApiError || error instanceof EventMutationError ? error.retryAt : undefined;
-      return { retryAt, type: "lost" };
-    }
+    if (isUnanswered(error)) return lost(error);
     return { reason: kind.reason(error, op), type: "refused" };
   }
 
   // Every server answer is a chance to settle; an answer also proves that the
-  // server is reachable again. A pause the server asked for still runs its time.
+  // server is reachable again. The queue still keeps the pause between tries.
   const unsubscribeCache = queryClient.getQueryCache().subscribe(({ query, type, ...event }) => {
     if (type !== "updated" || !("action" in event) || event.action.type !== "success") return;
     if (!prefix.every((part, index) => query.queryKey[index] === part)) return;
-    const { documents, ops, paused } = queue.getState();
+    const { documents, ops } = queue.getState();
     const listed = kind.itemsOf(query.state.data);
     for (const item of listed) {
       const known = documents[item.id];
       if (known && revisionOf(item) > known.rev) observe(item);
     }
     if (event.action.manual) return;
-    if (!paused && ops.some((op) => op.state === "unanswered")) queue.dispatch({ type: "resume" });
+    if (ops.some((op) => op.state === "unanswered")) queue.dispatch({ type: "signal" });
     if (Object.keys(documents).length && queryClient.isFetching({ queryKey: prefix }) === 0) release(listed);
   });
 
@@ -309,15 +321,23 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     }
   }
 
-  // Coming back to the tab says nothing about a server that asked for time.
-  const resume = () => {
-    if (!queue.getState().paused && navigator.onLine) queue.dispatch({ type: "resume" });
+  const signal = () => {
+    if (navigator.onLine) queue.dispatch({ type: "signal" });
   };
-  const resumeSeen = () => {
-    if (document.visibilityState === "visible") resume();
+  const signalSeen = () => {
+    if (document.visibilityState === "visible") signal();
   };
-  window.addEventListener("online", resume);
-  document.addEventListener("visibilitychange", resumeSeen);
+  // Only a network that was lost before starts the pauses anew.
+  let wasOffline = !navigator.onLine;
+  const wentOffline = () => { wasOffline = true; };
+  const cameOnline = () => {
+    if (!wasOffline) return signal();
+    wasOffline = false;
+    queue.dispatch({ type: "reconnected" });
+  };
+  window.addEventListener("offline", wentOffline);
+  window.addEventListener("online", cameOnline);
+  document.addEventListener("visibilitychange", signalSeen);
 
   /** Sent once more because the session was confirmed right after a refusal. */
   const askedAgain = new Set<string>();
@@ -330,7 +350,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     const waiting = queue.getState().ops.filter((op) => op.state === "unanswered" && !askedAgain.has(op.key));
     if (waiting.length === 0) return;
     for (const { key } of waiting) askedAgain.add(key);
-    resume();
+    if (navigator.onLine) queue.dispatch({ type: "confirmed" });
   });
 
   /** Resolves when the server has these changes, rejects when it does not answer. */
@@ -387,14 +407,14 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
    * store may be asked for in the middle of a render.
    */
   function stop() {
-    const { ops } = queue.getState();
-    const count = untold + ops.filter((op) => op.state !== "accepted").length;
+    const count = untold + unsavedOps(queue.getState()).length;
     stopped = true;
     queue.stop();
     unsubscribeQueue();
     unsubscribeCache();
-    window.removeEventListener("online", resume);
-    document.removeEventListener("visibilitychange", resumeSeen);
+    window.removeEventListener("offline", wentOffline);
+    window.removeEventListener("online", cameOnline);
+    document.removeEventListener("visibilitychange", signalSeen);
     unsubscribeSession();
     snapshot = idleSnapshot;
     queueMicrotask(() => {
@@ -445,6 +465,13 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       saved,
       settled,
       stop,
+      /** The titles of what has unsaved changes, as the person sees them. */
+      unsavedTitles: ({ state }: ChangeSnapshot): string[] =>
+        [...new Set(unsavedOps(state).map((op) => op.entity))].map((id) => {
+          const item = items.get(id)!;
+          return (overlayOne(item, state) ?? item).title;
+        }),
+      unsavedCount: () => unsavedOps(queue.getState()).length,
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => {
@@ -465,9 +492,11 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
  * another account ends the one before: its changes cannot be sent under the new
  * session, so the new store says how many were not saved, and not what they were.
  */
-export function storePerAccount<S extends { stop: () => number }>(create: (queryClient: QueryClient, userId: string, left: number) => S) {
+export function storePerAccount<S extends { stop: () => number; unsavedCount: () => number }>(create: (queryClient: QueryClient, userId: string, left: number) => S) {
   const stores = new WeakMap<QueryClient, { name: string; store: S }>();
   return {
+    /** Never makes a store, so it may be asked while nobody is known to be signed in. */
+    count: (queryClient: QueryClient): number => stores.get(queryClient)?.store.unsavedCount() ?? 0,
     get(queryClient: QueryClient, userId: string): S {
       const name = JSON.stringify([getServerOrigin(), userId]);
       const current = stores.get(queryClient);
