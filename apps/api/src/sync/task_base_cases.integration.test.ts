@@ -9,12 +9,12 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, TaskSchema, type TaskDelivery } from "@musubi/types";
 import { taskDeliveryCanDiscard } from "@musubi/calendar";
 import { db, user, account as authAccount, CALENDAR_SCOPE, TASK_SCOPE, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-  saveCaldavAccount, replaceMemberToken, upsertExternalTask, deleteExternalTask, reconcileCaldavReadAccess } from "@musubi/db";
+  saveCaldavAccount, replaceMemberToken, linkTask, upsertExternalTask, deleteExternalTask, reconcileCaldavReadAccess } from "@musubi/db";
 import { issueMemberToken } from "../federation_tokens";
 import { registerTaskRoutes } from "../task_routes";
 import { requireAuth } from "../middleware/require_auth";
 import { middlewareErrorHandler } from "../middleware/error_handler";
-import { handlerStream } from "../handlers/stream";
+import { handlerStream, notifyCalendarMembers } from "../handlers/stream";
 import { handlerDiscardTaskRecurrence } from "../handlers/tasks";
 import { icalToNormalizedTask } from "./adapters/caldav";
 import { toGoogleTask, toNormalizedGoogleTask } from "./adapters/google";
@@ -136,19 +136,30 @@ async function main() {
   let event!: Promise<void>, arrived!: () => void, streamEnded!: (error: unknown) => void;
   const listen = () => { event = new Promise<void>((resolve, reject) => { arrived = resolve; streamEnded = reject; }); event.catch(() => undefined); };
   listen();
+  // The events reach the stream in the order the server writes them, so a
+  // mark written to it arrives after every event written before it.
+  let syncs = 0, closed: unknown;
+  const marks = new Map<string, { resolve: (syncs: number) => void; reject: (error: unknown) => void }>();
+  const syncsSoFar = () => new Promise<number>((resolve, reject) => {
+    if (closed) return reject(closed);
+    const id = randomUUID(); marks.set(id, { resolve, reject });
+    notifyCalendarMembers([owner], "task-base-mark", { id });
+  });
   void (async () => {
     for (;;) {
       const end = buffered.indexOf("\n\n");
       if (end >= 0) {
         const data = /^data: (.*)$/m.exec(buffered.slice(0, end))?.[1]; buffered = buffered.slice(end + 2);
-        if (data && JSON.parse(data).type === "external_sync") { arrived(); listen(); }
+        const parsed = data ? JSON.parse(data) as { type: string; payload: { id?: string } } : undefined;
+        if (parsed?.type === "external_sync") { syncs++; arrived(); listen(); }
+        if (parsed?.type === "task-base-mark") { marks.get(parsed.payload.id!)?.resolve(syncs); marks.delete(parsed.payload.id!); }
         continue;
       }
       const { value, done } = await reader.read();
       if (done) throw new Error("The event stream closed.");
       buffered += decoder.decode(value, { stream: true });
     }
-  })().catch(error => streamEnded(error));
+  })().catch(error => { closed = error; streamEnded(error); for (const mark of marks.values()) mark.reject(error); marks.clear(); });
   const delivered = async (changeID: string) => {
     for (;;) {
       const next = event;
@@ -455,6 +466,22 @@ async function main() {
       } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
       finally { if (lane) { offline.delete(lane); losing.delete(lane); } }
     };
+    // A delivery that runs tells the owner with external_sync, and the waits
+    // take that event as their signal. Checked alone, before them, so that a
+    // delivery sending nothing fails here instead of leaving a wait hanging:
+    // with nothing beside it, the events between two marks are its own.
+    {
+      const home = await seed("caldav"), calendarID = randomUUID(), p = providers.caldav;
+      await db.insert(calendars).values({ id: calendarID, creatorID: owner, name: "linked", color: "#112233" });
+      await db.insert(calendarMembers).values({ calendarID, userID: owner, role: "owner" });
+      await db.insert(externalCalendars).values({ calendarID, provider: "caldav", userID: owner, accountID: p.accountID, externalCalendarID: p.collection(calendarID), supportsEvents: false, supportsTasks: true });
+      await linkTask(home.taskID, calendarID, { actorID: owner, mutationID: randomUUID(), expectedRevision: 1 });
+      const created = (await rows(home.taskID)).find(row => row.calendarID === calendarID && row.status === "pending");
+      assert.ok(created, "the link queues a change");
+      const before = await syncsSoFar();
+      assert.ok(await deliverTaskOutbox(created.id), "the delivery runs");
+      assert.ok(await syncsSoFar() > before, "a delivery sends external_sync");
+    }
     // Eight orders at a time, in the order of the table.
     let nextRun = 0;
     await Promise.all(Array.from({ length: 8 }, async () => { while (nextRun < runs.length) { const index = nextRun++; await runOrder(runs[index]!, index); } }));
