@@ -848,7 +848,8 @@ const FAILED_READ_HOLD_MS = 1_000;
  * failed while this request waited for it (it asked for a later generation)
  * left the pause after a failure again: that pause ends once more, as at the
  * start of the request. A provider's wait or a running read is answered as
- * before. At most one more read follows. */
+ * before. Beyond the request's own, at most two more reads are asked for: one
+ * after the pause ends, one after the hold. */
 async function awaitAskedRead(request: { workID: string; requestedGeneration: string }): Promise<ReadReceipt> {
   let pauseEnded = false;
   for (;;) {

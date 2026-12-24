@@ -23,7 +23,7 @@ async function main() {
   const { CLIENT_VERSION_HEADER, PRODUCT_VERSION } = await import("@musubi/types");
 
   const owner = `dav-try-again-${randomUUID()}`, token = issueMemberToken();
-  const state = { origin: "", broken: false, noRead: false, listings: 0, slowMs: 0 };
+  const state = { origin: "", broken: false, noRead: false, noReadOne: false, listings: 0, slowMs: 0 };
   let fixtureFailure: unknown;
   const document = (rows: string) => `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${rows}</d:multistatus>`;
   const row = (href: string, props: string) =>
@@ -48,7 +48,7 @@ async function main() {
       else if (body.includes("calendar-home-set"))
         rows = row(href, "<c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set>");
       else if (body.includes("current-user-privilege-set"))
-        rows = row(href, `<d:current-user-privilege-set>${index === 0 && state.noRead ? "" : "<d:privilege><d:read/></d:privilege>"}<d:privilege><d:write/></d:privilege></d:current-user-privilege-set>`);
+        rows = row(href, `<d:current-user-privilege-set>${(index === 0 && state.noRead) || (index === 1 && state.noReadOne) ? "" : "<d:privilege><d:read/></d:privilege>"}<d:privilege><d:write/></d:privilege></d:current-user-privilege-set>`);
       else if (body.includes("supported-report-set")) rows = row(href, "<d:supported-report-set/>");
       else if (body.includes("calendar-multiget")) {
         const data = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:event-${index}`, "DTSTART:20261101T090000Z",
@@ -173,12 +173,50 @@ async function main() {
     state.noRead = false;
     assert.equal((await tryAgain()).status, 200, "Readable again");
 
-    // 3. A provider that asked Musubi to wait is not asked again: the person
+    // 3. One calendar failed and another may not be read: Try again names
+    // each on its own, whichever is repaired first.
+    const failedOne = { name: "Calendar 0", reason: "Musubi could not read it." };
+    const notAllowedOne = { name: "Calendar 1", reason: "Musubi is not allowed to read it." };
+    const failedText = "Connected, but the calendar sync failed. Please retry.";
+    const lostText = "Musubi can no longer read the calendar “Calendar 1”. Your other calendars are connected. Check the sharing settings at your calendar provider.";
+    for (const order of ["failed first", "not allowed first"]) {
+      state.broken = true;
+      state.noReadOne = true;
+      const both = await tryAgain();
+      assert.equal(both.status, 400, order);
+      assert.equal(both.body.error, failedText, order);
+      assert.deepEqual(both.body.connectedAccount, { id: accountId, readCalendars: 0, unreadCalendars: [notAllowedOne, failedOne] }, order);
+      if (order === "failed first") {
+        state.broken = false;
+        const left = await tryAgain();
+        assert.equal(left.status, 400, order);
+        assert.equal(left.body.error, lostText, order);
+        assert.deepEqual(left.body.connectedAccount, { id: accountId, readCalendars: 1, unreadCalendars: [notAllowedOne] }, order);
+        state.noReadOne = false;
+      } else {
+        state.noReadOne = false;
+        const left = await tryAgain();
+        assert.equal(left.status, 400, order);
+        assert.equal(left.body.error, failedText, order);
+        assert.deepEqual(left.body.connectedAccount, { id: accountId, readCalendars: 1, unreadCalendars: [failedOne] }, order);
+        state.broken = false;
+      }
+      const none = await tryAgain();
+      assert.equal(none.status, 200, `${order}: ${JSON.stringify(none.body)}`);
+      assert.deepEqual(none.body, {}, order);
+    }
+    // A refresh of every account keeps the plain answer.
+    state.broken = true;
+    const all = await post("sync", {});
+    assert.equal(all.status, 400);
+    assert.equal(all.body.connectedAccount, undefined);
+    state.broken = false;
+    assert.equal((await tryAgain()).status, 200);
+
+    // 4. A provider that asked Musubi to wait is not asked again: the person
     // is told when to try.
     const [discovery] = await db.select().from(syncReadWork)
       .where(and(eq(syncReadWork.userID, owner), eq(syncReadWork.accountID, accountId), eq(syncReadWork.stream, "discovery"), isNull(syncReadWork.sourceID)));
-    await db.update(syncReadWork).set({ notBefore: new Date(Date.now() + 10 * 60_000), lastDeferralKind: "budget" })
-      .where(eq(syncReadWork.id, discovery!.id));
     // A provider wait shorter than the hold is told too, not waited out.
     await db.update(syncReadWork).set({ notBefore: new Date(Date.now() + 800), lastDeferralKind: "budget" })
       .where(eq(syncReadWork.id, discovery!.id));

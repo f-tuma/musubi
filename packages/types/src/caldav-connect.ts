@@ -4,9 +4,22 @@
  * of `POST /api/v1/users/connections/caldav`: of a `400`, next to `error`,
  * which keeps the text older clients show, when a calendar failed; of a `200`
  * when calendars were only passed over because Musubi may not read them.
+ * The `400` of `POST /api/v1/users/connections/sync` for one CalDAV account
+ * (Try again) carries it too, naming each calendar still not read.
  * Older servers leave it out.
  */
 export type CaldavUnreadCalendar = { name: string; reason: string };
+
+/** The reason of a calendar that Musubi may not read (no read right, such as
+ * one shared as free/busy only). Reading again does not change it; every
+ * other reason is a failed read, which Try again can repeat. */
+export const CALDAV_NOT_ALLOWED_REASON = "Musubi is not allowed to read it.";
+
+/** Whether a calendar of the account failed to be read, rather than only
+ * being one that Musubi may not read. */
+export function caldavHasFailedCalendar(account: CaldavConnectedAccount): boolean {
+  return account.unreadCalendars.some((calendar) => calendar.reason !== CALDAV_NOT_ALLOWED_REASON);
+}
 
 export type CaldavConnectedAccount = {
   id: string;

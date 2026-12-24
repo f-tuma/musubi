@@ -12,7 +12,7 @@ import { logger } from "@musubi/config";
 import { collectProviderGrants, withdrawProviderGrants, type ProviderGrant } from "../provider_access";
 import { notifyCalendarMembers } from "./stream";
 import { syncUser } from "../sync/engine";
-import { CalendarReadAccessLost, emptyCalendarReadReport } from "../sync/read_access_lost";
+import { CalendarReadAccessLost, ConnectedWithUnreadCalendars, emptyCalendarReadReport, unreadCalendars, type CalendarReadReport } from "../sync/read_access_lost";
 import { syncDeferral } from "../sync/sync_outcome";
 import { z } from "zod";
 
@@ -36,22 +36,29 @@ export async function handlerSyncConnections(req: Request, res: Response) {
   const forgetClaim = await finishLink(fromNodeHeaders(req.headers), req.user!.id, { connecting: parsed.data.provider !== undefined });
   if (forgetClaim) res.append("set-cookie", forgetClaim);
   const report = emptyCalendarReadReport();
+  // Try again for one CalDAV account: a 400 also names each calendar that is
+  // still not read, with its reason, in the same field as the connect answer.
+  const named = (answer: Error, report: CalendarReadReport) =>
+    parsed.data.provider === "caldav" && parsed.data.accountId
+      ? new ConnectedWithUnreadCalendars(answer, { id: parsed.data.accountId, readCalendars: report.read, unreadCalendars: unreadCalendars(report) })
+      : answer;
   try {
     await syncUser(req.user!.id, { ...parsed.data, throwOnError: true, report });
   } catch (error) {
-    if (error instanceof CalendarReadAccessLost) throw error;
+    if (error instanceof CalendarReadAccessLost) throw named(error, report);
     // A provider's Retry-After, or a read of this account that is running.
     const pending = syncDeferral(error);
     if (pending)
       throw new BadRequestError(`Musubi cannot read the calendars right now. Try again in ${waitText(pending.retryAtMs - Date.now())}.`);
-    throw new BadRequestError(
-      "Connected, but the calendar sync failed. Please retry.",
-    );
+    const failed = new BadRequestError("Connected, but the calendar sync failed. Please retry.");
+    // Only a failure of named calendars is told calendar by calendar; one
+    // before them (the account itself) keeps the plain answer.
+    throw report.failed.length > 0 ? named(failed, report) : failed;
   }
   // Success for one account means that each of its calendars was read; one
   // that may not be read is named, also after the sync that first saw that.
   if (parsed.data.accountId && report.passedOver.length > 0)
-    throw new CalendarReadAccessLost({ read: report.read, lost: report.passedOver });
+    throw named(new CalendarReadAccessLost({ read: report.read, lost: report.passedOver }), report);
   res.sendStatus(200);
 }
 

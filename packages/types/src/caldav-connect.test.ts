@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { caldavConnectedAccount, caldavNotAllowedTitle, caldavStillUnread, caldavUnreadTitle } from "./caldav-connect";
+import { CALDAV_NOT_ALLOWED_REASON, caldavConnectedAccount, caldavHasFailedCalendar, caldavNotAllowedTitle, caldavStillUnread, caldavUnreadTitle } from "./caldav-connect";
 
 const unread = [{ name: "Work", reason: "Musubi is not allowed to read it." }];
 const body = (connectedAccount: unknown) => ({ error: "Old text", requestId: "r", connectedAccount });
@@ -48,4 +48,9 @@ assert.deepEqual(caldavStillUnread(account!, []), account);
 assert.equal(caldavNotAllowedTitle(account!), "Musubi may not read 1 calendar");
 assert.equal(caldavNotAllowedTitle(two), "Musubi may not read 3 calendars");
 
-console.log("caldav connect: 24 checks passed");
+// Each calendar on its own: only a failed read is a failure.
+const notAllowedOnly = { id: "a", readCalendars: 1, unreadCalendars: [{ name: "Team", reason: CALDAV_NOT_ALLOWED_REASON }] };
+assert.equal(caldavHasFailedCalendar(notAllowedOnly), false);
+assert.equal(caldavHasFailedCalendar({ ...notAllowedOnly, unreadCalendars: [...notAllowedOnly.unreadCalendars, { name: "Work", reason: "Musubi could not read it." }] }), true);
+
+console.log("caldav connect: 26 checks passed");

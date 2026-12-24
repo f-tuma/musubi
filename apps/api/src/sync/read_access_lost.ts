@@ -1,5 +1,5 @@
 import { SyncReadWorkChanged } from "@musubi/db";
-import { BadRequestError, type CaldavConnectedAccount, type CaldavUnreadCalendar } from "@musubi/types";
+import { BadRequestError, CALDAV_NOT_ALLOWED_REASON, type CaldavConnectedAccount, type CaldavUnreadCalendar } from "@musubi/types";
 import { isTransientSyncError, ProviderAuthError } from "./errors";
 import { syncDeferral } from "./sync_outcome";
 
@@ -54,13 +54,13 @@ function unreadReason(error: unknown): string {
 
 export function unreadCalendars(report: CalendarReadReport): CaldavUnreadCalendar[] {
   return [
-    ...[...report.lost, ...report.passedOver].map((name) => ({ name, reason: "Musubi is not allowed to read it." })),
+    ...[...report.lost, ...report.passedOver].map((name) => ({ name, reason: CALDAV_NOT_ALLOWED_REASON })),
     ...report.failed.map(({ name, error }) => ({ name, reason: unreadReason(error) })),
   ];
 }
 
 /** A connect whose account was saved while some of its calendars were not
- * read. The answer keeps the status and text of `answer`, which older clients
+ * read, or a Try again of one CalDAV account that left calendars unread. The answer keeps the status and text of `answer`, which older clients
  * show, and adds the account for the clients that read it. */
 export class ConnectedWithUnreadCalendars extends Error {
   constructor(
