@@ -180,6 +180,23 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
     retryAt: failedQuery?.error instanceof ApiError ? failedQuery.error.retryAt : undefined,
   });
 
+  async function refreshByHand() {
+    try {
+      await refreshServerData(queryClient, userId);
+    } catch (failure) {
+      // `refreshProblem`, or the error screen, already tells about these reads.
+      const origin = getServerOrigin();
+      const told = [
+        workspace.eventsKey,
+        queryKeys.calendars(origin, userId),
+        queryKeys.pages(origin, userId),
+        queryKeys.settings(origin, userId),
+        queryKeys.tasks(origin, userId),
+      ].some((queryKey) => queryClient.getQueryState(queryKey)?.status === "error");
+      if (!told) throw failure;
+    }
+  }
+
   useEventReturnFocus(
     !editorOpen &&
       !pending &&
@@ -331,7 +348,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       isRefreshing={queries.some((query) => query.isFetching)}
       refreshProblem={refreshProblem}
       unsavedNames={unsavedNames}
-      onRefreshServer={() => refreshServerData(queryClient, userId)}
+      onRefreshServer={refreshByHand}
       newerServer={newerServer}
       offline={offline}
       snapshotAt={snapshot.savedAt}

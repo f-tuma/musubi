@@ -81,6 +81,24 @@ async function expectAccessible(page: Page) {
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 }
 
+/** Keeps every message about a refresh that a screen reader gets from now on. */
+async function hearRefresh(page: Page) {
+  await page.evaluate(() => {
+    const heard: string[] = [];
+    const last = new Map<Element, string>();
+    const listen = () => document.querySelectorAll('[aria-live], [role="alert"], [role="status"]').forEach((region) => {
+      const text = region.textContent ?? "";
+      if (last.get(region) === text) return;
+      last.set(region, text);
+      if (text.includes("could not be refreshed")) heard.push(text);
+    });
+    listen();
+    new MutationObserver(listen).observe(document.body, { characterData: true, childList: true, subtree: true });
+    Object.assign(window, { heard });
+  });
+  return () => page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+}
+
 /** Tries to reload and stays. */
 async function expectReloadAsks(page: Page) {
   const asked = page.waitForEvent("dialog");
@@ -125,14 +143,32 @@ for (const code of [500, 503, 504]) test(`the calendar stays when a refresh ends
   const server = await open(page);
   // The app waits as long as the server says, so only the person reads sooner.
   server.reads = status(code, { "retry-after": "600" });
-  await page.getByRole("button", { name: "Refresh from server" }).click();
+  const heard = await hearRefresh(page);
+  const refresh = page.getByRole("button", { name: "Refresh from server" });
+  await refresh.click();
   await expect(news(page)).toHaveText("The calendar could not be refreshed.");
+  // The whole refresh is over, and its failure left no second notice in front of this one.
+  await expect(refresh).toBeEnabled();
+  expect(await page.getByRole("button", { exact: true, name: "Try again" }).isVisible()).toBe(true);
+  expect(await heard()).toEqual(["The calendar could not be refreshed."]);
   await expect(block(page)).toBeVisible();
   server.event = { ...saved, title: "Retro" };
   server.reads = undefined;
   await page.getByRole("button", { exact: true, name: "Try again" }).click();
   await expect(block(page)).toContainText("Retro");
   await expect(news(page)).toHaveText("");
+});
+
+test("a refresh that fails beside the calendar is told once as well", async ({ page }) => {
+  const server = await open(page);
+  server.reads = (route) => new URL(route.request().url()).pathname === "/api/v1/announcements" ? status(503)(route) : route.fallback();
+  const heard = await hearRefresh(page);
+  const refresh = page.getByRole("button", { name: "Refresh from server" });
+  await refresh.click();
+  await expect(page.getByRole("alert").filter({ hasText: "The server could not be refreshed." })).toBeVisible();
+  await expect(refresh).toBeEnabled();
+  await expect(news(page)).toHaveText("");
+  expect(await heard()).toEqual(["The server could not be refreshed."]);
 });
 
 const silences: [string, Answer][] = [

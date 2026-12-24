@@ -125,6 +125,7 @@ type WorkspaceProps = {
   refreshProblem?: ReadProblem;
   /** The changes that the server does not have, in one sentence. */
   unsavedNames?: string;
+  /** Reads everything again. Rejects only for a failure that `refreshProblem` does not tell. */
   onRefreshServer?: () => Promise<void>;
   /**
    * The server could not be reached, so what is on screen came from the local
