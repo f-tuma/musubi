@@ -2038,8 +2038,21 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
           // accepts: the expected one, this change's own write pulled back,
           // or the version the chain was made against.
           const readBeforeRepair = !!mapping && mapping.providerAccessRevision < row.providerAccessRevision;
-          if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision && !readBeforeRepair ||
-              !matchesExpected && !isObservedEcho && !matchesOriginal)) return conflict();
+          if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision && !readBeforeRepair)) return conflict();
+          if (mapping && !matchesExpected && !isObservedEcho && !matchesOriginal) {
+            // A pull read another version of the same item before this
+            // acknowledgement. The write landed, so this is no settled
+            // conflict: it stays unconfirmed with its result, and the next
+            // attempt reads the calendar again and completes when the calendar
+            // still holds the write, or ends as a conflict the person can
+            // discard. A mapping to another item stays a conflict: a re-read
+            // would only find the same mismatch again.
+            const sameItem = mapping.externalTaskID === expected?.externalTaskId &&
+              (!observation || observation.ref.externalTaskId === mapping.externalTaskID);
+            if (!sameItem) return conflict();
+            await settle("unconfirmed", "task-provider-conflict", { ...proof, uncertain: true });
+            return false;
+          }
           if (row.action === "delete") {
             if (mapping) await tx.delete(externalTasks).where(eq(externalTasks.id, mapping.id));
           } else if (observation) {

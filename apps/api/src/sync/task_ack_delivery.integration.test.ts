@@ -24,7 +24,7 @@ async function main() {
   });
   try {
   const { db, user, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-    getTaskOutbox, upsertExternalTask } = await import("@musubi/db");
+    getTaskOutbox, upsertExternalTask, discardableTaskChange } = await import("@musubi/db");
   const { migrateDatabase } = await import("../../../../packages/db/src/migrate");
   const { deliverTaskOutbox } = await import("./task_delivery");
   const { toGoogleTask } = await import("./adapters/google");
@@ -71,7 +71,8 @@ async function main() {
     } satisfies Partial<CalendarAdapter>;
     return { id, calendarID, taskID, mapping, source, nativeID, target, baseline,
       run: () => deliverTaskOutbox(id, () => adapter as unknown as CalendarAdapter, { timeoutMs: deadlineMs }),
-      counters: () => ({ writes, reads }), afterWrite(fn: () => Promise<void>) { afterWrite = fn; } };
+      counters: () => ({ writes, reads }), afterWrite(fn: () => Promise<void>) { afterWrite = fn; },
+      setRemote(next: TaskReadEvidence) { remote = next; } };
   }
   async function mappingFor(id: string) { return (await db.select().from(externalTasks).where(eq(externalTasks.id, id)))[0]!; }
   async function waitForAckLock() {
@@ -109,19 +110,29 @@ async function main() {
       } finally { await lock.query("ROLLBACK").catch(() => {}); lock.release(); await delivery?.catch(() => {}); }
     }
     {
-      const f = await fixture();
+      const f = await fixture(), inbound = { ...f.target, title: "New inbound content" };
+      // A pull reads a newer version of the calendar between the write and
+      // its acknowledgement.
       f.afterWrite(async () => {
         await upsertExternalTask("google", owner, f.calendarID, f.source.externalCalendarID, f.nativeID, {
           title: "New inbound content", description: null, status: "needs-action", start: null, due: new Date("2026-10-26T00:00:00Z"),
           isAllDay: true, completedAt: null, percentComplete: 0, priority: 0, recurrence: null, relatedTo: null, sequence: 0, url: null,
-        }, '"v3"', null, undefined, { sourceID: f.source.id, accountID: owner, providerAccessRevision: f.source.providerAccessRevision },
-        { ...f.target, title: "New inbound content" });
+        }, '"v3"', null, undefined, { sourceID: f.source.id, accountID: owner, providerAccessRevision: f.source.providerAccessRevision }, inbound);
       });
-      const result = await f.run(); assert.equal(result?.status, "conflict"); assert.equal(result?.errorCode, "task-provider-conflict");
+      // The write landed, so the change is unconfirmed, not a conflict: a
+      // conflict that may have written has no Discard, Retry or resend.
+      const result = await f.run(); assert.equal(result?.status, "unconfirmed"); assert.equal(result?.errorCode, "task-provider-conflict");
       assert.equal(result?.uncertain, true); assert.deepEqual(result?.resultRef, { externalTaskId: f.nativeID, etag: '"v2"' });
       assert.deepEqual(result?.remoteSnapshot, f.target); assert.equal((await mappingFor(f.mapping.id)).etag, '"v3"');
       assert.equal((await db.select().from(tasks).where(eq(tasks.id, f.taskID)))[0]!.title, "Accepted title");
-      assert.equal(f.counters().writes, 1); passed++; console.log("Task ACK delivery PG: actual-inbound-mapping-wins-with-historical-response-retained: PASS");
+      assert.equal(f.counters().writes, 1);
+      // The next attempt reads the calendar, finds a version that holds none
+      // of the write and ends as a conflict the person can discard.
+      f.setRemote({ ref: { externalTaskId: f.nativeID, etag: '"v3"' }, projection: inbound });
+      await db.update(taskOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(taskOutbox.id, f.id));
+      const next = await f.run(); assert.deepEqual([next?.status, next?.uncertain, next?.resultRef, next?.remoteSnapshot], ["conflict", false, null, null]);
+      assert.equal(discardableTaskChange(next!), true); assert.equal(f.counters().writes, 1, "The re-read writes nothing");
+      passed++; console.log("Task ACK delivery PG: actual-inbound-mapping-wins-and-the-write-stays-unconfirmed: PASS");
     }
     {
       const f = await fixture();
