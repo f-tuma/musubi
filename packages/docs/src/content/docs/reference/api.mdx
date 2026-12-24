@@ -539,9 +539,12 @@ never by the sentence:
 | `changed` | It changed while it was being read |
 | `failed` | Any other failed read |
 
-A calendar that answers `429` with `Retry-After` is not asked again before that
-time, by Try again or any other sync; until then the sync answers `400` "Try
-again in …" with that time.
+When a calendar answers `429` with `Retry-After`, Musubi holds the whole
+account: none of its calendars is asked again before that time, by Try again or
+any other sync, and until then the sync answers `400` "Try again in …" with that
+time. A wait longer than 24 hours, whether given in seconds or as a date, ends
+after 24 hours; then one request asks again, and a new answer sets a new
+wait.
 
 Every code but `not_allowed` is a failed read that Try again can repeat. A code
 a client does not know counts as a failed read, and a list with only

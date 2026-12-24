@@ -11,10 +11,11 @@ async function main() {
   const { default: express } = await import("express");
   const { and, eq, isNull } = await import("drizzle-orm");
   const { config } = await import("@musubi/config");
-  const { db, user, memberTokens, caldavAccounts, externalCalendars, syncReadWork, removeExternalAccountData } = await import("@musubi/db");
+  const { db, user, memberTokens, caldavAccounts, externalCalendars, syncReadWork, providerBudgetCooldowns, providerBudgetScopeKey, removeExternalAccountData } = await import("@musubi/db");
   config.security.federationAllowPrivateHosts = true;
   const { initializeSyncEngine, syncUser } = await import("./engine");
   const { stopSyncWorkCoordinator } = await import("./work_coordinator");
+  const { bootstrapProviderBudget, stopProviderBudget } = await import("./provider_budget");
   const { handlerConnectCaldav } = await import("../handlers/caldav");
   const { handlerSyncConnections } = await import("../handlers/connections");
   const { requireAuth } = await import("../middleware/require_auth");
@@ -29,7 +30,7 @@ async function main() {
     busy: "The server asked Musubi to wait. Try again later.",
     unavailable: "The server is unavailable. Try again later.",
   };
-  const state = { origin: "", password: "password", status: 0, retryAfter: "", broken: false, noRead: false, noReadOne: false, listings: 0, slowMs: 0 };
+  const state = { origin: "", password: "password", status: 0, retryAfter: "", broken: false, noRead: false, noReadOne: false, listings: 0, slowMs: 0, requests: [0, 0] };
   let fixtureFailure: unknown;
   const document = (rows: string) => `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${rows}</d:multistatus>`;
   const row = (href: string, props: string) =>
@@ -48,6 +49,7 @@ async function main() {
         return;
       }
       const href = state.origin + req.url, index = Number(/calendar-(\d+)/.exec(req.url!)?.[1] ?? -1);
+      if (index >= 0) state.requests[index]!++;
       let rows: string;
       if (body.includes("current-user-principal"))
         rows = row(href, "<d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal>");
@@ -169,6 +171,12 @@ async function main() {
     }
     await syncUser(owner);
     assert.equal(state.listings, listingsBeforeWait + 1, "Asked once in the provider's wait");
+    // A wait asked for a year holds for the 24-hour limit.
+    await db.update(syncReadWork).set({ notBefore: new Date() }).where(eq(syncReadWork.accountID, account!.id));
+    stopSyncWorkCoordinator();
+    initializeSyncEngine(["pull"]);
+    state.retryAfter = String(365 * 86_400);
+    assert.equal((await tryAgain()).body.error, "Musubi cannot read the calendars right now. Try again in 24 hours.");
     state.status = 0;
     state.retryAfter = "";
     // The wait is over (the coordinator keeps its own copy of it).
@@ -277,12 +285,39 @@ async function main() {
     assert.equal(waiting.body.error, "Musubi cannot read the calendars right now. Try again in 10 minutes.");
     assert.equal((await connect()).status, 202, "A connect in that wait stays pending");
 
+    // 5. With the provider budget on, a calendar answering 429 holds the whole
+    // account: its other calendars are not asked either. A wait asked for a
+    // year holds for the 24-hour limit.
+    await db.update(syncReadWork).set({ notBefore: new Date(), lastDeferralKind: null }).where(eq(syncReadWork.accountID, accountId));
+    stopSyncWorkCoordinator();
+    await bootstrapProviderBudget();
+    initializeSyncEngine(["pull"]);
+    state.status = 429;
+    state.retryAfter = String(365 * 86_400);
+    const asked = [...state.requests];
+    for (const press of [1, 2, 3]) {
+      const answer = await tryAgain();
+      assert.equal(answer.status, 400, `press ${press}`);
+      assert.equal(answer.body.error, "Musubi cannot read the calendars right now. Try again in 24 hours.", `press ${press}`);
+      if (press === 1) {
+        assert.ok(state.requests[0]! > asked[0]!, "Calendar 0 was asked");
+        asked.splice(0, 2, ...state.requests);
+      }
+    }
+    await syncUser(owner);
+    assert.deepEqual(state.requests, asked, "No calendar of the account is asked in the wait");
+    state.status = 0;
+    state.retryAfter = "";
+    await db.delete(providerBudgetCooldowns).where(eq(providerBudgetCooldowns.scopeKey,
+      providerBudgetScopeKey(config.api.providerBudgetNamespace, { dimension: "account", provider: "caldav", physicalAccountRowID: accountId })));
+
     assert.equal((await db.select().from(externalCalendars).where(eq(externalCalendars.userID, owner))).length, 2);
     assert.equal(fixtureFailure, undefined);
     console.log(JSON.stringify({ boundary: "authenticated-http-postgres-real-engine-loopback-dav",
-      tryAgainPassesFailurePause: true, scheduledSyncKeepsPause: true, unreadableCalendarIsNamed: true, providerWaitIsTold: true }));
+      tryAgainPassesFailurePause: true, scheduledSyncKeepsPause: true, unreadableCalendarIsNamed: true, providerWaitIsTold: true, providerWaitHoldsAccount: true }));
   } finally {
     stopSyncWorkCoordinator();
+    stopProviderBudget();
     api.close();
     fixture.close();
     await db.delete(user).where(eq(user.id, owner));

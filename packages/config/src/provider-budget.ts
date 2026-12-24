@@ -3,6 +3,9 @@ export type ProviderBudgetDimension = "provider" | "application" | "account";
 export type ProviderBudgetLimits = Record<ProviderBudgetProvider, Record<ProviderBudgetDimension, { capacity: number; refillPerSecond: number }>>;
 /** API continuation retention policy; these values are not provider quotas. */
 export const PROVIDER_BUDGET_CONTINUATION_WINDOW_MS = 15_000;
+/** The longest a provider's wait (Retry-After) holds an account: a longer or
+ * unreadable one ends here, and the next request asks again. */
+export const PROVIDER_WAIT_LIMIT_MS = 86_400_000;
 export const MIN_PROVIDER_BUDGET_REFILL_PER_SECOND = 1000 / PROVIDER_BUDGET_CONTINUATION_WINDOW_MS;
 /** Operator-selected local bounds. These are not official provider quota figures. */
 export function parseProviderBudgetLimits(value: string | undefined): ProviderBudgetLimits {

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
 import { asc, inArray, sql } from "drizzle-orm";
 import { db } from "..";
 import { providerBudgetCooldowns } from "../schema";
@@ -31,6 +32,9 @@ export function providerBudgetScopeKey(namespace: string, input:
   if (!namespace || !input.provider || input.dimension !== "provider" && !identity || [namespace, input.provider, identity].some(value => value.length > 2048)) throw new TypeError("Invalid provider budget scope.");
   return createHash("sha256").update(JSON.stringify(["provider-budget-v1", namespace, input.dimension, input.provider, identity])).digest("hex");
 }
+/** A stored cooldown holds at most the wait limit from its last update, so a
+ * row stored before the limit existed ends by it too, without a migration. */
+const limitedNotBefore = sql`least(c.not_before,c.updated_at+${PROVIDER_WAIT_LIMIT_MS}*interval '1 millisecond')`;
 type SnapshotRow = { scope_key: string; dimension: ProviderCooldownDimension; not_before_ms: string; remaining_ms: string };
 function snapshot(rows: SnapshotRow[]): ProviderCooldownSnapshot {
   return { rows: rows.map(row => ({ scope: { key: row.scope_key, dimension: row.dimension },
@@ -39,10 +43,10 @@ function snapshot(rows: SnapshotRow[]): ProviderCooldownSnapshot {
 async function readSnapshot(tx: Pick<DbTransaction, "execute">, keys?: string[]) {
   const result = await tx.execute<SnapshotRow>(sql`
     with current_clock as materialized (select clock_timestamp() as at)
-    select c.scope_key,c.dimension,ceil(extract(epoch from c.not_before)*1000)::text as not_before_ms,
-      ceil(greatest(0,extract(epoch from c.not_before-current_clock.at))*1000)::text as remaining_ms
+    select c.scope_key,c.dimension,ceil(extract(epoch from ${limitedNotBefore})*1000)::text as not_before_ms,
+      ceil(greatest(0,extract(epoch from ${limitedNotBefore}-current_clock.at))*1000)::text as remaining_ms
     from provider_budget_cooldowns c cross join current_clock
-    where ${keys ? sql`c.scope_key=any(${sql.param(keys)}::text[])` : sql`c.not_before>current_clock.at`}
+    where ${keys ? sql`c.scope_key=any(${sql.param(keys)}::text[])` : sql`${limitedNotBefore}>current_clock.at`}
     order by c.scope_key`);
   return snapshot(result.rows);
 }
@@ -79,8 +83,8 @@ export async function extendProviderCooldowns(observations: readonly ProviderCoo
       supplied as (select * from unnest(${sql.param(keys)}::text[],
         ${sql.param(keys.map(key => new Date(entries.get(key)!.at).toISOString()))}::timestamptz[],
         ${sql.param(keys.map(key => entries.get(key)!.delay))}::bigint[]) as v(key,absolute_at,delay_ms))
-      update provider_budget_cooldowns c set not_before=greatest(c.not_before,supplied.absolute_at,
-        current_clock.at+supplied.delay_ms*interval '1 millisecond'),updated_at=current_clock.at
+      update provider_budget_cooldowns c set not_before=greatest(${limitedNotBefore},least(greatest(supplied.absolute_at,
+        current_clock.at+supplied.delay_ms*interval '1 millisecond'),current_clock.at+${PROVIDER_WAIT_LIMIT_MS}*interval '1 millisecond')),updated_at=current_clock.at
       from supplied,current_clock where c.scope_key=supplied.key`);
     return readSnapshot(tx, keys);
   });
@@ -88,7 +92,7 @@ export async function extendProviderCooldowns(observations: readonly ProviderCoo
 export async function deleteExpiredProviderCooldowns(limit = 100) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new TypeError("Invalid cooldown cleanup limit.");
   const result = await db.execute<{ scope_key: string }>(sql`delete from provider_budget_cooldowns where scope_key in (
-    select scope_key from provider_budget_cooldowns where not_before<=clock_timestamp()
+    select scope_key from provider_budget_cooldowns c where ${limitedNotBefore}<=clock_timestamp()
     order by not_before,scope_key limit ${limit} for update skip locked) returning scope_key`);
   return result.rows.length;
 }

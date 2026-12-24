@@ -7,6 +7,7 @@ async function main() {
   assert.equal(deliveryRetryDelayMs(1, undefined, 1), 2500);
   assert.equal(deliveryRetryDelayMs(99, undefined, 1), 3_600_000);
   assert.equal(deliveryRetryDelayMs(1, 7_200_000, 0), 7_200_000, "server minimum is not capped by client backoff");
+  assert.equal(deliveryRetryDelayMs(1, 365 * 86_400_000, 0), 86_400_000, "a provider wait ends at the limit");
   assert.equal(deliveryRetryDelayMs(1, Infinity, 0), 1500);
   assert.equal(deliveryRetryDelayMs(1, -10, 0), 1500);
   assert.ok(Number.isFinite(deliveryNextAttemptAt(1, Number.MAX_VALUE).getTime()));

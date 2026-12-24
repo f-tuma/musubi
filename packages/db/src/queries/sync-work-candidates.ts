@@ -3,6 +3,7 @@ import { db } from "..";
 import { eventOutbox, taskOutbox } from "../schema";
 import { eligibleEventOutbox, schedulableEventOutbox } from "./event-outbox";
 import { ownerIsConverted } from "./federation";
+import { syncReadWorkDueAt } from "./sync-read-work";
 import { eligibleTaskOutbox, schedulableTaskOutbox } from "./task-outbox";
 
 export type SyncWorkFamily = "pull" | "event-delivery" | "task-delivery" | "outlook-move";
@@ -63,8 +64,8 @@ function baseQuery(specific?: SyncWorkReference): SQL {
       m.next_attempt_at,m.created_at from outlook_moves m where ${where("outlook-move", sql`m.status='running' and m.next_attempt_at<=clock_timestamp() and (m.lease_until is null or m.lease_until<=clock_timestamp()) and ${ownerIsConverted(sql`m.actor_id`)}`, sql`m.id`)}
     union all
     select w.id,'pull',w.provider,w.user_id,w.account_id,w.source_id::text,w.stream,
-      coalesce(w.oauth_account_id,w.caldav_account_id::text),w.not_before,w.created_at
-    from sync_read_work w where ${where("pull", sql`${readScopeEligibility()} and w.not_before<=clock_timestamp()
+      coalesce(w.oauth_account_id,w.caldav_account_id::text),${syncReadWorkDueAt(sql.raw("w"))},w.created_at
+    from sync_read_work w where ${where("pull", sql`${readScopeEligibility()} and ${syncReadWorkDueAt(sql.raw("w"))}<=clock_timestamp()
       and (w.lease_until is null or w.lease_until<=clock_timestamp())
       `, sql`w.id`)}`;
 }
@@ -130,7 +131,7 @@ export async function getNextSyncWorkEligibility(allowedFamilies: readonly SyncW
     union all select 'task-delivery',greatest(${taskOutbox.nextAttemptAt},case when ${taskOutbox.status}='attempting' then coalesce(${taskOutbox.leaseUntil},${taskOutbox.nextAttemptAt}) else ${taskOutbox.nextAttemptAt} end)
       from ${taskOutbox} where ${schedulableTaskOutbox()}
     union all select 'outlook-move',greatest(next_attempt_at,coalesce(lease_until,next_attempt_at)) from outlook_moves where status='running' and ${ownerIsConverted(sql`outlook_moves.actor_id`)}
-    union all select 'pull',greatest(w.not_before,coalesce(w.lease_until,w.not_before)) from sync_read_work w where ${readScopeEligibility()}
+    union all select 'pull',greatest(${syncReadWorkDueAt(sql.raw("w"))},coalesce(w.lease_until,${syncReadWorkDueAt(sql.raw("w"))})) from sync_read_work w where ${readScopeEligibility()}
   ), current_clock as materialized(select clock_timestamp() as now)
   select ceil(extract(epoch from min(at))*1000)::text as next_ms from timing,current_clock
     where family=any(${sql.param(allowedFamilies)}::text[]) and at>current_clock.now`);

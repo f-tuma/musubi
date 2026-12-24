@@ -10,7 +10,7 @@ const deferred = <T>() => { let resolve!: (v: T) => void; const promise = new Pr
 function budgetFixture() {
   let now = 0, capacity = 2, offline = false;
   const budget = createProviderBudget({ clock: { nowEpochMs: () => now, nowMonotonicMs: () => now },
-    limit: () => ({ capacity, refillPerSecond: 2 }), retryPersistenceMs: 100, reservationLifetimeMs: 500,
+    limit: () => ({ capacity, refillPerSecond: 2 }), retryPersistenceMs: 100, reservationLifetimeMs: 500, waitLimitMs: 86_400_000,
     cooldowns: { loadActive: async () => { if (offline) throw new Error("offline"); return []; }, extend: async () => [] }, schedule: () => () => {} });
   return { budget, advance: (ms: number) => { now += ms; }, reconfigure: () => { capacity = 3; }, offline: (value: boolean) => { offline = value; } };
 }
@@ -64,53 +64,50 @@ test("physical account cooldown survives authorization incarnation changes", asy
   const f = budgetFixture(); await f.budget.ready(); await f.budget.observeCooldown({ scopes: [scope], notBeforeEpochMs: 5000 }); f.advance(1000);
   assert.throws(() => f.budget.admit({ ...leaf, incarnationKey: "grant-2" }), (e: unknown) => e instanceof ProviderDispatchDeferred && e.deferral.reason === "cooldown"); f.budget.close();
 });
-test("MAX cooldown remains a supported-domain hold without fractional-clock overflow or early admission", async () => {
-  const max = 253_402_300_799_999, initialEpoch = 1_800_000_000_000;
-  let epoch = initialEpoch, mono = 0.2;
-  const budget = createProviderBudget({ limit: () => undefined, clock: { nowEpochMs: () => epoch, nowMonotonicMs: () => mono },
-    cooldowns: { loadActive: async () => [{ scope, notBeforeEpochMs: max, minimumRemainingMs: max - epoch }], extend: async () => [] },
-    retryPersistenceMs: 1000, reservationLifetimeMs: 1000 });
-  await budget.ready();
-  try {
-    for (const clock of [{ epoch: initialEpoch + 1, mono: 0.2 + 0.1 }, { epoch: initialEpoch - 1000, mono: 0.4 },
-      { epoch: initialEpoch + 1000, mono: 0.5 }, { epoch: max, mono: max + 1 }]) {
-      epoch = clock.epoch; mono = clock.mono;
-      assert.throws(() => budget.admit(leaf), (error: unknown) => error instanceof ProviderDispatchDeferred &&
-        error.deferral.retryAtMs === max && error.deferral.reason === "cooldown");
-    }
-  } finally { budget.close(); }
+const LIMIT = 86_400_000;
+test("a provider wait beyond the limit, in seconds, as a date or stored, ends at the limit; the next request asks again", async () => {
+  const initialEpoch = 1_800_000_000_000, max = 253_402_300_799_999;
+  const date = parseProviderRetryAfter("Fri, 31 Dec 9999 23:59:59 GMT", initialEpoch);
+  const year = parseProviderRetryAfter("31536000", initialEpoch);
+  assert(date.kind === "supported" && year.kind === "supported");
+  const cases = [
+    { stored: [], observed: { scopes: [scope], notBeforeEpochMs: year.notBeforeEpochMs, minimumDelayMs: year.minimumDelayMs } },
+    { stored: [], observed: { scopes: [scope], notBeforeEpochMs: date.notBeforeEpochMs } },
+    { stored: [{ scope, notBeforeEpochMs: max, minimumRemainingMs: max - initialEpoch }], observed: undefined },
+  ];
+  for (const { stored, observed } of cases) {
+    let epoch = initialEpoch, mono = 0.2; const extended: number[] = [];
+    const budget = createProviderBudget({ limit: () => undefined, clock: { nowEpochMs: () => epoch, nowMonotonicMs: () => mono },
+      cooldowns: { loadActive: async () => stored, extend: async rows => { extended.push(...rows.map(row => row.notBeforeEpochMs)); return []; } },
+      retryPersistenceMs: 1000, reservationLifetimeMs: 1000, waitLimitMs: LIMIT });
+    await budget.ready();
+    try {
+      if (observed) await budget.observeCooldown(observed);
+      assert.ok(extended.every(at => at <= initialEpoch + LIMIT), "Stored at most the limit");
+      // A wall clock stepped back or forward does not stretch the wait.
+      for (const step of [-1000, 2000]) {
+        epoch = initialEpoch + step; mono = 0.3;
+        assert.throws(() => budget.admit(leaf), (error: unknown) => error instanceof ProviderDispatchDeferred &&
+          error.deferral.reason === "cooldown" && error.deferral.retryAtMs === epoch + Math.ceil(0.2 + LIMIT - mono));
+      }
+      mono = 0.2 + LIMIT + 1; assert.doesNotThrow(() => budget.admit(leaf));
+      // A new wait counts anew from its own answer.
+      await budget.observeCooldown({ scopes: [scope], notBeforeEpochMs: epoch + 5000 });
+      assert.throws(() => budget.admit(leaf), (error: unknown) => error instanceof ProviderDispatchDeferred && error.deferral.retryAtMs === epoch + 5000);
+    } finally { budget.close(); }
+  }
 });
 test("ordinary cooldown retains the conservative monotonic duration and still expires", async () => {
   let epoch = 1000, mono = 0.2;
   const budget = createProviderBudget({ limit: () => undefined, clock: { nowEpochMs: () => epoch, nowMonotonicMs: () => mono },
     cooldowns: { loadActive: async () => [{ scope, notBeforeEpochMs: 2000, minimumRemainingMs: 1500 }], extend: async () => [] },
-    retryPersistenceMs: 1000, reservationLifetimeMs: 1000 });
+    retryPersistenceMs: 1000, reservationLifetimeMs: 1000, waitLimitMs: LIMIT });
   await budget.ready();
   try {
     epoch = 500; mono = 1499.2;
     assert.throws(() => budget.admit(leaf), (error: unknown) => error instanceof ProviderDispatchDeferred && error.deferral.retryAtMs === 501);
     mono = 1500.2; assert.doesNotThrow(() => budget.admit(leaf));
   } finally { budget.close(); }
-});
-test("finite boundary cooldown serialization is capped without converting it into a MAX hold", async () => {
-  const max = 253_402_300_799_999, initialEpoch = 1_800_000_000_000;
-  const date = parseProviderRetryAfter("Fri, 31 Dec 9999 23:59:59 GMT", initialEpoch);
-  assert.equal(date.kind, "supported"); assert(date.kind === "supported"); assert.equal(date.notBeforeEpochMs, max - 999);
-  for (const target of [max - 1, date.notBeforeEpochMs]) {
-    let epoch = initialEpoch, mono = 0.2;
-    const budget = createProviderBudget({ limit: () => undefined, clock: { nowEpochMs: () => epoch, nowMonotonicMs: () => mono },
-      cooldowns: { loadActive: async () => [{ scope, notBeforeEpochMs: target, minimumRemainingMs: target - initialEpoch }], extend: async () => [] },
-      retryPersistenceMs: 1000, reservationLifetimeMs: 1000 });
-    await budget.ready();
-    try {
-      epoch = initialEpoch + 2000; mono = 0.2 + 0.1;
-      assert.throws(() => budget.admit(leaf), (error: unknown) => error instanceof ProviderDispatchDeferred && error.deferral.retryAtMs === max);
-      epoch = initialEpoch - 1000; mono = 0.4;
-      assert.throws(() => budget.admit(leaf), (error: unknown) => error instanceof ProviderDispatchDeferred && error.deferral.retryAtMs === target - 1000);
-      epoch = initialEpoch + 2000; mono = target - initialEpoch + 1;
-      assert.doesNotThrow(() => budget.admit(leaf));
-    } finally { budget.close(); }
-  }
 });
 test("request during active work runs a later host claim instead of joining the captured generation", async () => {
   const gate = deferred<void>(), firstStarted = deferred<void>(); let calls = 0;

@@ -228,11 +228,10 @@
     },
     {
       "id": "finite-boundary-cooldown-clocks",
-      "title": "Finite boundary cooldowns cap control eligibility and still expire independently",
+      "title": "Waits beyond the limit, as a date or in seconds, end at the limit under stepped clocks",
       "expected": {
         "refusals": 12,
-        "capped": 6,
-        "finiteExpired": 4,
+        "limited": 12,
         "aSends": 4,
         "bSends": 12,
         "metrics": 16
@@ -240,17 +239,18 @@
     },
     {
       "id": "max-cooldown-fractional-clocks",
-      "title": "MAX account holds preserve exact eligibility across fractional and stepped clocks",
+      "title": "Stored MAX account holds end at the limit across fractional and stepped clocks",
       "expected": {
-        "refusals": 8,
+        "refusals": 6,
         "exactDue": true,
-        "sends": 8,
-        "metrics": 8
+        "sends": 10,
+        "aSends": 2,
+        "metrics": 10
       }
     },
     {
       "id": "long-cooldown-releases-continuations",
-      "title": "Four long account cooldowns release continuations before healthy B runs",
+      "title": "Four stored long account cooldowns defer to the limit and release continuations before healthy B runs",
       "expected": {
         "results": [
           "deferred",
