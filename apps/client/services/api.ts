@@ -120,6 +120,15 @@ function throwConnectionError(error: Parameters<typeof throwOnError>[0]): assert
   throwOnError(error);
 }
 
+/** The failed Try again of one CalDAV account whose answer names each
+ * calendar still not read; the message is the server's sentence. */
+export class CaldavUnreadError extends Error {
+  constructor(message: string, readonly connectedAccount: CaldavConnectedAccount) {
+    super(message);
+    this.name = "CaldavUnreadError";
+  }
+}
+
 export class EventDeliveryRequestError extends Error {
   constructor(readonly status: number, message: string, readonly organizerAdmissionRejected = false) {
     super(message);
@@ -1076,7 +1085,14 @@ export function useApi() {
         },
       );
 
-      throwConnectionError(error);
+      // Try again of one CalDAV account: a newer server names what is left.
+      const connectedAccount = input.provider === "caldav" && input.accountId ? caldavConnectedAccount(error) : undefined;
+      try {
+        throwConnectionError(error);
+      } catch (failure) {
+        // The same sentence as without the list.
+        throw connectedAccount && failure instanceof Error ? new CaldavUnreadError(failure.message, connectedAccount) : failure;
+      }
     },
 
     /** Resolves when the account is connected; `connectedAccount` is set when

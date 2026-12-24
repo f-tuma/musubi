@@ -19,10 +19,10 @@ const tryAgain = () => (alert.mock.lastCall![2] as Button[]).find((button) => bu
 beforeEach(() => alert.mockReset());
 
 it("names each unread calendar and reads the account again until nothing is left", async () => {
-  const work = { ...account, readCalendars: 3, unreadCalendars: [account.unreadCalendars[0]!] };
+  const team = { ...account, readCalendars: 3, unreadCalendars: [account.unreadCalendars[1]!] };
   const readAgain = vi.fn()
     .mockRejectedValueOnce(new Error("Musubi can no longer read the calendar “Work”."))
-    .mockResolvedValueOnce(work)
+    .mockResolvedValueOnce(team)
     .mockResolvedValue(undefined);
   alertUnreadCalendars(account, readAgain);
   expect(alert).toHaveBeenLastCalledWith(
@@ -39,7 +39,7 @@ it("names each unread calendar and reads the account again until nothing is left
   // A read that leaves a calendar unread names it again instead of claiming success.
   tryAgain();
   await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(3));
-  expect(alert).toHaveBeenLastCalledWith("1 calendar could not be read", "Work: Musubi is not allowed to read it.", expect.anything());
+  expect(alert).toHaveBeenLastCalledWith("1 calendar could not be read", "Team: The server did not answer. Try again later.", expect.anything());
 
   tryAgain();
   await vi.waitFor(() => expect(readAgain).toHaveBeenCalledTimes(3));
@@ -53,5 +53,13 @@ it("tells apart an account none of whose calendars could be read", () => {
 
 it("names calendars Musubi may not read without offering Try again", () => {
   alertNotAllowedCalendars({ ...account, unreadCalendars: [account.unreadCalendars[0]!] });
+  expect(alert).toHaveBeenLastCalledWith("Musubi may not read 1 calendar", "Work", [{ text: "OK" }]);
+});
+
+it("names what Try again leaves calendar by calendar: one Musubi may not read stays only as information", async () => {
+  const work = { ...account, readCalendars: 3, unreadCalendars: [account.unreadCalendars[0]!] };
+  alertUnreadCalendars(account, vi.fn().mockResolvedValue(work));
+  tryAgain();
+  await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(2));
   expect(alert).toHaveBeenLastCalledWith("Musubi may not read 1 calendar", "Work", [{ text: "OK" }]);
 });

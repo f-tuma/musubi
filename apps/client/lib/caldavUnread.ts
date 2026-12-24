@@ -1,4 +1,4 @@
-import { caldavNotAllowedTitle, caldavUnreadTitle, type CaldavConnectedAccount } from "@musubi/types";
+import { caldavHasFailedCalendar, caldavNotAllowedTitle, caldavUnreadTitle, type CaldavConnectedAccount } from "@musubi/types";
 import { Alert } from "react-native";
 import { userFacingError } from "@/lib/network";
 
@@ -6,7 +6,9 @@ import { userFacingError } from "@/lib/network";
  * After a CalDAV account was connected while some of its calendars were not
  * read: names them and offers Try again. `readAgain` reads the account and
  * answers what is still not read; that is named again, and nothing left ends
- * it. A failed read offers Try again with its reason.
+ * it. Each calendar is judged on its own: when only calendars Musubi may not
+ * read are left, they are named without Try again. A failed read offers Try
+ * again with its reason.
  */
 export function alertUnreadCalendars(
   account: CaldavConnectedAccount,
@@ -20,7 +22,9 @@ export function alertUnreadCalendars(
         onPress: () => {
           readAgain().then(
             (left) => {
-              if (left) name(left);
+              if (!left) return;
+              if (caldavHasFailedCalendar(left)) name(left);
+              else alertNotAllowedCalendars(left);
             },
             (error: unknown) => offer("The calendars could not be read", userFacingError(error)),
           );

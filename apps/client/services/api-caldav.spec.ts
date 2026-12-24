@@ -1,7 +1,7 @@
 import { createAuthClient } from "better-auth/client";
 import { beforeEach, expect, it, vi } from "vitest";
 import { userFacingError } from "@/lib/network";
-import { useApi } from "./api";
+import { CaldavUnreadError, useApi } from "./api";
 
 // The real Better Auth client parses the answers, as on the phone.
 const h = vi.hoisted(() => ({ answer: undefined as undefined | (() => Response) }));
@@ -90,4 +90,14 @@ it("Try again shows the server's sentence when the account cannot be read", asyn
   }
   h.answer = json(null, 200);
   await expect(tryAgain()).resolves.toBeUndefined();
+  // A newer server names each calendar still not read.
+  const left = { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi is not allowed to read it." }] };
+  h.answer = json({ ...forbidden, connectedAccount: left }, 400, "Bad Request");
+  const named = await tryAgain().catch((error: unknown) => error);
+  expect(named).toBeInstanceOf(CaldavUnreadError);
+  expect((named as CaldavUnreadError).connectedAccount).toEqual(left);
+  expect(userFacingError(named)).toBe(forbidden.error);
+  // A refresh of every account keeps the plain error.
+  const all = await api.syncProviderCalendars({}).catch((error: unknown) => error);
+  expect(all).not.toBeInstanceOf(CaldavUnreadError);
 });

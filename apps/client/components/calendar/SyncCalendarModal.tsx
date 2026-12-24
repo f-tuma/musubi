@@ -2,7 +2,7 @@ import { GOOGLE_AVAILABILITY_SCOPE, caldavStillUnread, parseInviteLink } from "@
 import AvailabilityModal from "./AvailabilityModal";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useServer } from "@/contexts/ServerContext";
-import { useApi } from "@/services/api";
+import { CaldavUnreadError, useApi } from "@/services/api";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { useEffect, useState } from "react";
 import { Text, Pressable, ScrollView, View, TextInput, Alert, Linking } from "react-native";
@@ -224,7 +224,14 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
       // The account is connected; what could not be read is named after the sheet closes.
       if (connectedAccount)
         alertUnreadCalendars(connectedAccount, async () => {
-          await api.syncProviderCalendars({ provider: "caldav", accountId: connectedAccount.id });
+          try {
+            await api.syncProviderCalendars({ provider: "caldav", accountId: connectedAccount.id });
+          } catch (e) {
+            // A newer server names each calendar still not read.
+            if (!(e instanceof CaldavUnreadError) || e.connectedAccount.id !== connectedAccount.id) throw e;
+            onConnected("caldav");
+            return e.connectedAccount;
+          }
           onConnected("caldav");
           // Success for the account means each calendar it has was read; one
           // it no longer has stays named.
