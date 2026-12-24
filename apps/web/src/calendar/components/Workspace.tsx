@@ -11,7 +11,6 @@ import { TaskLayoutSwitch } from "./TaskLayoutSwitch";
 import { movedEvent, timeEditOf } from "../event-fields";
 import { useWaiting } from "../use-change-store";
 import { useUnsavedChanges } from "../use-unsaved-changes";
-import { useLeaveWarning } from "../use-leave-warning";
 import { useReturnMotion } from "../use-return-motion";
 import { UnsavedChanges } from "./UnsavedChanges";
 import { useGridAvailability } from "../use-grid-availability";
@@ -121,6 +120,8 @@ type WorkspaceProps = {
   date: string;
   events: Event[];
   isRefreshing: boolean;
+  /** Why the data on screen could not be read again; it is tried again by itself. */
+  refreshProblem?: string;
   onRefreshServer?: () => Promise<void>;
   /**
    * The server could not be reached, so what is on screen came from the local
@@ -306,6 +307,7 @@ export function Workspace({
   date,
   events,
   isRefreshing,
+  refreshProblem,
   onRefreshServer,
   newerServer,
   offline = false,
@@ -1016,8 +1018,6 @@ export function Workspace({
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  useLeaveWarning(pageDrafts.size > 0 || unsavedCount > 0);
-
   /**
    * A new Page takes its name and icon from the dialog and everything else from
    * the state it was created in; its settings dialog owns the rest afterwards.
@@ -1090,14 +1090,18 @@ export function Workspace({
               ? "Refreshing saved data…"
               : isRefreshing || refreshingServer
                 ? "Refreshing…"
-                : "Connected to server"
+                : refreshProblem
+                  ? "Refresh failed"
+                  : "Connected to server"
         }
         syncTone={
           offline
             ? "offline"
             : stale || isRefreshing || refreshingServer
               ? "refreshing"
-              : "connected"
+              : refreshProblem
+                ? "offline"
+                : "connected"
         }
         user={user}
         weekStartsOn={settings.weekStartsOn}
@@ -1505,7 +1509,11 @@ export function Workspace({
         />
         <UnsavedChanges
           entries={changes.entries}
-          onResume={changes.resume}
+          onResume={() => {
+            changes.resume();
+            if (refreshProblem) void handleRefreshServer();
+          }}
+          problem={refreshProblem}
           quiet={notice !== undefined}
           returnFocus={mainRef}
           states={changes.states}

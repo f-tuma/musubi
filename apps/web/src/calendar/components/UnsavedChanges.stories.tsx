@@ -16,11 +16,11 @@ function change(id: string, state: Op["state"], entry: Pick<UnsavedEntry, "field
   return { createAgain: async () => undefined, dismiss: fn(), errorText: () => "Try again.", insist, key: id, op, retry: fn(), ...entry };
 }
 
-function Example({ entries, waiting = [] }: { entries: UnsavedEntry[]; waiting?: Op[] }) {
+function Example({ entries, problem, waiting = [] }: { entries: UnsavedEntry[]; problem?: string; waiting?: Op[] }) {
   const returnFocus = useRef<HTMLElement>(null);
   return (
     <main className="h-dialog bg-canvas" ref={returnFocus} tabIndex={-1}>
-      <UnsavedChanges entries={entries} onResume={onResume} returnFocus={returnFocus} states={[{ documents: {}, ops: waiting, paused: false }]} />
+      <UnsavedChanges entries={entries} onResume={onResume} problem={problem} returnFocus={returnFocus} states={[{ documents: {}, ops: waiting, paused: false }]} />
     </main>
   );
 }
@@ -42,6 +42,17 @@ export const WaitingForServer: Story = {
   play: async () => {
     onResume.mockClear();
     await userEvent.click(screen.getByRole("button", { name: "Try now" }));
+    await expect(onResume).toHaveBeenCalledOnce();
+  },
+};
+
+export const RefreshFailed: Story = {
+  args: { entries: [], problem: "The calendar could not be refreshed.", waiting: [change("1", "unanswered", review).op] },
+  play: async () => {
+    const notice = within(screen.getByRole("region", { name: "Notice" }));
+    await waitFor(() => expect(notice.getByText("The calendar could not be refreshed. 1 change not saved yet.")).toBeVisible());
+    onResume.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await expect(onResume).toHaveBeenCalledOnce();
   },
 };
