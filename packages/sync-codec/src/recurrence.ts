@@ -55,19 +55,37 @@ export function recurrenceFrom(component: ICAL.Component): string | null {
   return [...lines].join("\n");
 }
 
+/** The zone a TZID names in the resource itself: its one VTIMEZONE with that
+ * TZID, or undefined when the resource defines none (or several). */
+function definedZone(property: ICAL.Property, tzid: string): ICAL.Timezone | undefined {
+  let calendar = property.parent;
+  while (calendar?.parent) calendar = calendar.parent;
+  const definitions = calendar?.getAllSubcomponents("vtimezone").filter(item => item.getFirstPropertyValue("tzid") === tzid) ?? [];
+  return definitions.length === 1 && definitions[0]!.getAllSubcomponents().some(item => item.name === "standard" || item.name === "daylight")
+    ? new ICAL.Timezone({ component: definitions[0]!, tzid }) : undefined;
+}
+
 /** A task's EXDATE or RDATE values as UTC lines, or null when one of them is
- * not a date or time this reader understands. A TZID value is converted with
- * the platform's zone data, as the writer does (`recurrenceDateTime`), and a
- * floating one is read as UTC: the server's own zone never decides a date. */
+ * not a date or time this reader understands. A TZID value takes the
+ * resource's own VTIMEZONE definition (RFC 5545 3.2.19), else the platform's
+ * zone data, as the writer does (`recurrenceDateTime`); a floating one is
+ * read as UTC: the server's own zone never decides a date. */
 export function taskRecurrenceDates(property: ICAL.Property, name: "exdate" | "rdate"): string[] | null {
   try {
     const values = property.getValues(), tzid = property.getParameter("tzid");
     if (!values.every(value => value instanceof ICAL.Time)) return null;
-    if (tzid !== undefined && (typeof tzid !== "string" || !knownTimeZone(tzid))) return null;
+    if (tzid !== undefined && typeof tzid !== "string") return null;
+    const defined = tzid === undefined ? undefined : definedZone(property, tzid);
+    if (tzid !== undefined && !defined && !knownTimeZone(tzid)) return null;
     return (values as ICAL.Time[]).map(time => {
       if (time.isDate || time.zone === ICAL.Timezone.utcTimezone) return `${name.toUpperCase()}:${recurrenceDate(time)}`;
       const wall = Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute, time.second);
-      return `${name.toUpperCase()}:${recurrenceDate(ICAL.Time.fromJSDate(tzid === undefined ? new Date(wall) : zonedWallToInstant(wall, tzid), true))}`;
+      let instant: Date;
+      if (defined) {
+        const zoned = ICAL.Time.fromData({ year: time.year, month: time.month, day: time.day, hour: time.hour, minute: time.minute, second: time.second }, defined);
+        instant = new Date(zoned.toUnixTime() * 1000);
+      } else instant = tzid === undefined ? new Date(wall) : zonedWallToInstant(wall, tzid);
+      return `${name.toUpperCase()}:${recurrenceDate(ICAL.Time.fromJSDate(instant, true))}`;
     });
   } catch { return null; }
 }
