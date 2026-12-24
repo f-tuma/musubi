@@ -94,7 +94,8 @@ async function main() {
       assert.equal(canonical.title, "Richer canonical title"); assert.equal(canonical.status, "in-process"); assert.equal(canonical.due!.toISOString(), "2026-10-26T14:45:00.000Z"); assert.equal(canonical.priority, 2);
       assert.equal(await acceptTaskOutboxDelivery(f.claim, f.claim.leaseToken!, f.evidence), false);
       assert.equal((await mapping(f)).etag, '\"v3\"'); assert.deepEqual((await mapping(f)).projectionBaseline, incoming.projectionBaseline);
-      const row = await receipt(f.claim.id); assert.equal(row.status, "conflict"); assert.equal(row.errorCode, "task-provider-conflict"); assert.equal(row.uncertain, true); assert.deepEqual(row.resultRef, f.evidence.ref); assert.deepEqual(row.remoteSnapshot, f.evidence.projection);
+      // The write landed: it stays unconfirmed and is read again, never a conflict without a way out.
+      const row = await receipt(f.claim.id); assert.equal(row.status, "unconfirmed"); assert.equal(row.errorCode, "task-provider-conflict"); assert.equal(row.uncertain, true); assert.deepEqual(row.resultRef, f.evidence.ref); assert.deepEqual(row.remoteSnapshot, f.evidence.projection);
     });
     await run("lease", async () => {
       const f = await fixture(); await withMappingLock(f, async release => {
@@ -186,7 +187,7 @@ async function main() {
       await db.update(externalTasks).set({ etag: '\"v3\"', projectionBaseline: { ...baseline, title: "Newer scoped native version" } }).where(eq(externalTasks.id, f.mapping.id));
       const deletion = await claimTaskOutbox(deleteID); assert(deletion?.leaseToken);
       assert.equal(await acceptTaskOutboxDelivery(deletion, deletion.leaseToken, null, f.evidence.ref, undefined, f.evidence.ref), false);
-      assert.equal((await mapping(f)).etag, '\"v3\"'); assert.equal((await receipt(deleteID)).status, "conflict");
+      assert.equal((await mapping(f)).etag, '\"v3\"'); assert.equal((await receipt(deleteID)).status, "unconfirmed", "A newer version of the same item is read again");
     });
     await run("pinned-capture", async () => {
       const f = await fixture({ pinned: true }), decoded = decodeTaskOutboxOperation(f.claim); assert.equal(decoded.kind, "pinned-v1");
