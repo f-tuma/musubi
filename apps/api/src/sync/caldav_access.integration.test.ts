@@ -14,6 +14,9 @@ import type { CalendarAdapter, NormalizedChange } from "./adapter";
 import { planDeliveries } from "../notification_dispatch";
 import { syncProvider, pushTaskToCalendar } from "./engine";
 
+/** The whole message: it reaches members of different calendars, so it names none. */
+const READ_AGAIN = 'data: {"type":"external_sync","payload":{}}\n\n';
+
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
   const editorID = `caldav-editor-${randomUUID()}`;
@@ -197,7 +200,7 @@ async function verifyResourceRestorationStream() {
       if (laterFailure) await assert.rejects(sync(), /Resource observation requires a time model and UID/);
       else assert.ok((await sync()).includes(linked.id));
       assert.equal((await db.select().from(events).where(eq(events.id, root.id)))[0]!.title, title);
-      assert.ok(emitted.some(frame => frame.includes("external_sync") && frame.includes(linked.id) && frame.includes(source.calendarID)), "Linked-only stream reader receives the committed resource restoration, even before a later failure returns");
+      assert.ok(emitted.some(frame => frame === READ_AGAIN), "Linked-only stream reader receives the committed resource restoration, even before a later failure returns");
       if (laterFailure) assert.equal((await getUserExternalCalendars("caldav", owner, accountID))[0]!.cursor, cursorBefore, "Partial resource failure does not commit the cursor");
       injectFailure = false;
       await sync();

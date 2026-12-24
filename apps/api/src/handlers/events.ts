@@ -28,7 +28,6 @@ import {
   forkLocalEventWithTimeAtRevision,
   diffEventContent,
   forkEventAtRevision,
-  getCalendarMembers,
   getEventSnapshot,
   readEventCreateReceipt,
   getExternalLinkForCalendar,
@@ -60,7 +59,7 @@ import {
   EventWriteError,
   NotFoundError,
 } from "@musubi/types";
-import { notifyCalendarMembers } from "./stream";
+import { notifyMembersOf } from "../member_notices";
 import {
   prepareEventWrites,
   type CalendarEventWrite,
@@ -101,12 +100,7 @@ async function notifyEvent(
   result: Record<string, unknown>,
   actorID: string,
 ) {
-  const members = new Set<string>();
-  for (const calendarID of new Set(calendars)) {
-    for (const member of await getCalendarMembers(calendarID))
-      members.add(member.userID);
-  }
-  notifyCalendarMembers([...members], type, eventStreamPayload(result, actorID));
+  await notifyMembersOf(calendars, type, eventStreamPayload(result, actorID));
 }
 
 /** The local commit is final. Never claim a provider failure undid it, and never
@@ -688,15 +682,7 @@ async function notifyAttendanceChanged(
   const attendees = await getEventAttendees(eventID);
   // The actor gets the frame too — it carries the same list the PUT response
   // does, harmless.
-  const memberIDSeen = new Set<string>();
-  for (const cal of eventCalendars) {
-    for (const member of await getCalendarMembers(cal))
-      memberIDSeen.add(member.userID);
-  }
-  notifyCalendarMembers([...memberIDSeen], "attendance_changed", {
-    eventID,
-    attendees,
-  });
+  await notifyMembersOf(eventCalendars, "attendance_changed", { eventID, attendees });
 
   return attendees;
 }
