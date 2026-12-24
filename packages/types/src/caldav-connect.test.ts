@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { caldavConnectedAccount, caldavUnreadTitle } from "./caldav-connect";
+import { caldavConnectedAccount, caldavStillUnread, caldavUnreadTitle } from "./caldav-connect";
 
 const unread = [{ name: "Work", reason: "Musubi is not allowed to read it." }];
 const body = (connectedAccount: unknown) => ({ error: "Old text", requestId: "r", connectedAccount });
@@ -25,8 +25,23 @@ for (const broken of [
   { id: "a1", readCalendars: 1.5, unreadCalendars: unread },
   { id: "a1", readCalendars: 1, unreadCalendars: [] },
   { id: "a1", readCalendars: 1, unreadCalendars: [{ name: "Work" }] },
+  { id: "a1", readCalendars: 1, unreadCalendars: [{ reason: "Musubi could not read it." }] },
+  { id: "a1", readCalendars: 1, unreadCalendars: [{ name: " ", reason: "Musubi could not read it." }] },
+  { id: " ", readCalendars: 1, unreadCalendars: unread },
   { id: "a1", readCalendars: 1, unreadCalendars: [null] },
   { id: "a1", readCalendars: 1, unreadCalendars: "Work" },
 ]) assert.equal(caldavConnectedAccount(body(broken)), undefined, JSON.stringify(broken));
 
-console.log("caldav connect: 15 checks passed");
+// After a successful read of the account only a calendar it no longer has
+// stays listed, with its reason; one name vouches for one entry.
+const two = { id: "a1", readCalendars: 1, unreadCalendars: [unread[0]!, { name: "Work", reason: "Musubi could not read it." }, home] };
+const of = (accountId: string, name: string, provider = "caldav") => ({ accountId, name, provider });
+assert.equal(caldavStillUnread(account!, [of("a1", "Work")]), undefined);
+assert.deepEqual(caldavStillUnread(two, [of("a1", "Work"), of("a1", "Home")]), {
+  id: "a1", readCalendars: 3, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }],
+});
+// A calendar of another account, or of another provider, vouches for nothing.
+assert.deepEqual(caldavStillUnread(account!, [of("a2", "Work"), of("a1", "Work", "google")]), account);
+assert.deepEqual(caldavStillUnread(account!, []), account);
+
+console.log("caldav connect: 22 checks passed");

@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+
+// "Try again" after a CalDAV connect that could not read every calendar: the
+// sync of that one account, asked by the person, over real handlers, engine,
+// Postgres and a loopback CalDAV server.
+async function main() {
+  assert.equal(process.env.ENVIRONMENT, "test");
+  assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(new URL(process.env.DATABASE_URL!).hostname));
+  const { default: express } = await import("express");
+  const { and, eq, isNull } = await import("drizzle-orm");
+  const { config } = await import("@musubi/config");
+  const { db, user, memberTokens, caldavAccounts, externalCalendars, syncReadWork } = await import("@musubi/db");
+  config.security.federationAllowPrivateHosts = true;
+  const { initializeSyncEngine, syncUser } = await import("./engine");
+  const { stopSyncWorkCoordinator } = await import("./work_coordinator");
+  const { handlerConnectCaldav } = await import("../handlers/caldav");
+  const { handlerSyncConnections } = await import("../handlers/connections");
+  const { requireAuth } = await import("../middleware/require_auth");
+  const { middlewareErrorHandler } = await import("../middleware/error_handler");
+  const { issueMemberToken } = await import("../federation_tokens");
+  const { CLIENT_VERSION_HEADER, PRODUCT_VERSION } = await import("@musubi/types");
+
+  const owner = `dav-try-again-${randomUUID()}`, token = issueMemberToken();
+  const state = { origin: "", broken: false, noRead: false, listings: 0 };
+  let fixtureFailure: unknown;
+  const document = (rows: string) => `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${rows}</d:multistatus>`;
+  const row = (href: string, props: string) =>
+    `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+  const fixture = createServer(async (req, res) => {
+    try {
+      assert.ok(["GET", "PROPFIND", "REPORT"].includes(req.method!), "No native writes");
+      if (req.headers.authorization !== `Basic ${Buffer.from("fixture:password").toString("base64")}`) {
+        res.writeHead(401).end();
+        return;
+      }
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      if (req.method === "GET") {
+        res.writeHead(204).end();
+        return;
+      }
+      const href = state.origin + req.url, index = Number(/calendar-(\d+)/.exec(req.url!)?.[1] ?? -1);
+      let rows: string;
+      if (body.includes("current-user-principal"))
+        rows = row(href, "<d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal>");
+      else if (body.includes("calendar-home-set"))
+        rows = row(href, "<c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set>");
+      else if (body.includes("current-user-privilege-set"))
+        rows = row(href, `<d:current-user-privilege-set>${index === 0 && state.noRead ? "" : "<d:privilege><d:read/></d:privilege>"}<d:privilege><d:write/></d:privilege></d:current-user-privilege-set>`);
+      else if (body.includes("supported-report-set")) rows = row(href, "<d:supported-report-set/>");
+      else if (body.includes("calendar-multiget")) {
+        const data = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:event-${index}`, "DTSTART:20261101T090000Z",
+          "DTEND:20261101T100000Z", `SUMMARY:Calendar ${index}`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+        rows = row(`${href}event.ics`, `<d:getetag>"event-${index}"</d:getetag><c:calendar-data><![CDATA[${data}]]></c:calendar-data>`);
+      } else if (body.includes("resourcetype"))
+        rows = row(href, "<d:resourcetype><d:collection/></d:resourcetype>") + (req.url === "/home/"
+          ? [0, 1].map((n) => row(`${state.origin}/home/calendar-${n}/`,
+            `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Calendar ${n}</d:displayname><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>`)).join("")
+          : "");
+      else {
+        if (index === 0) state.listings++;
+        if (index === 0 && state.broken) {
+          // The guarded reader refuses a DOCTYPE: the read of this calendar fails.
+          res.writeHead(207, { "content-type": "application/xml" }).end("<!DOCTYPE d:multistatus>" + document(row(href, '<d:getetag>"c"</d:getetag>')));
+          return;
+        }
+        rows = row(href, '<d:getetag>"collection"</d:getetag>') + row(`${href}event.ics`, `<d:getetag>"event-${index}"</d:getetag>`);
+      }
+      res.writeHead(207, { "content-type": "application/xml" }).end(document(rows));
+    } catch (error) {
+      fixtureFailure = error;
+      res.writeHead(500).end();
+    }
+  });
+  await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", resolve));
+  state.origin = `http://127.0.0.1:${(fixture.address() as { port: number }).port}`;
+  const app = express();
+  app.use(express.json());
+  app.post("/api/v1/users/connections/caldav", requireAuth, handlerConnectCaldav);
+  app.post("/api/v1/users/connections/sync", requireAuth, handlerSyncConnections);
+  app.use(middlewareErrorHandler);
+  const api = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => api.once("listening", resolve));
+  const apiOrigin = `http://127.0.0.1:${(api.address() as { port: number }).port}`;
+  const post = async (path: string, body: unknown) => {
+    const response = await fetch(`${apiOrigin}/api/v1/users/connections/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [CLIENT_VERSION_HEADER]: PRODUCT_VERSION, authorization: `Bearer ${token.raw}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const json = response.headers.get("content-type")?.includes("json");
+    return { status: response.status, body: (json ? await response.json() : {}) as Record<string, unknown> };
+  };
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const connect = () => post("caldav", { serverUrl: state.origin, username: "fixture", password: "password" });
+  await db.insert(user).values({ id: owner, name: "Try again fixture", email: `${owner}@federated.invalid`, isExternal: true });
+  await db.insert(memberTokens).values({ userID: owner, tokenHash: token.tokenHash });
+  initializeSyncEngine(["pull"]);
+  try {
+    // 1. A calendar that failed: once the server is repaired, Try again reads
+    // it at once, although the failure is only a moment old.
+    state.broken = true;
+    const failed = await connect();
+    assert.equal(failed.status, 400);
+    const [account] = await db.select().from(caldavAccounts).where(eq(caldavAccounts.userID, owner));
+    assert.deepEqual(failed.body.connectedAccount, {
+      id: account!.id, readCalendars: 1, unreadCalendars: [{ name: "Calendar 0", reason: "Musubi could not read it." }],
+    });
+    const tryAgain = () => post("sync", { provider: "caldav", accountId: account!.id });
+    // The scheduled sync keeps the pause after a failure: it does not read the
+    // calendar again right away.
+    const listingsBefore = state.listings;
+    await syncUser(owner);
+    assert.equal(state.listings, listingsBefore, "A scheduled sync waits after a failure");
+    state.broken = false;
+    // The coordinator holds a failed read back for one second in memory, so a
+    // double press does not hammer the server; a person is slower than that.
+    await pause(1100);
+    const repaired = await tryAgain();
+    assert.equal(repaired.status, 200, JSON.stringify(repaired.body));
+    // Connecting again in that pause reads as well, instead of answering 202.
+    state.broken = true;
+    assert.equal((await connect()).status, 400);
+    state.broken = false;
+    await pause(1100);
+    const again = await connect();
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+
+    // 2. A calendar that may no longer be read is passed over by discovery.
+    // Try again does not answer success while it cannot be read.
+    state.noRead = true;
+    const forbidden =
+      "Musubi can no longer read the calendar “Calendar 0”. Your other calendars are connected. Check the sharing settings at your calendar provider.";
+    for (const attempt of [1, 2]) {
+      const answer = await tryAgain();
+      assert.equal(answer.status, 400, `attempt ${attempt}`);
+      assert.equal(answer.body.error, forbidden);
+    }
+    // Connecting again names it with the account, as the first connect did.
+    const reconnected = await connect();
+    assert.equal(reconnected.status, 400);
+    assert.equal(reconnected.body.error, forbidden);
+    assert.deepEqual(reconnected.body.connectedAccount, {
+      id: account!.id, readCalendars: 1, unreadCalendars: [{ name: "Calendar 0", reason: "Musubi is not allowed to read it." }],
+    });
+    // A refresh of every account goes on as before.
+    assert.equal((await post("sync", {})).status, 200);
+    state.noRead = false;
+    assert.equal((await tryAgain()).status, 200, "Readable again");
+
+    // 3. A provider that asked Musubi to wait is not asked again: the person
+    // is told when to try.
+    const [discovery] = await db.select().from(syncReadWork)
+      .where(and(eq(syncReadWork.userID, owner), eq(syncReadWork.stream, "discovery"), isNull(syncReadWork.sourceID)));
+    await db.update(syncReadWork).set({ notBefore: new Date(Date.now() + 10 * 60_000), lastDeferralKind: "budget" })
+      .where(eq(syncReadWork.id, discovery!.id));
+    const waiting = await tryAgain();
+    assert.equal(waiting.status, 400);
+    assert.equal(waiting.body.error, "Musubi cannot read the calendars right now. Try again in 10 minutes.");
+    assert.equal((await connect()).status, 202, "A connect in that wait stays pending");
+
+    assert.equal((await db.select().from(externalCalendars).where(eq(externalCalendars.userID, owner))).length, 2);
+    assert.equal(fixtureFailure, undefined);
+    console.log(JSON.stringify({ boundary: "authenticated-http-postgres-real-engine-loopback-dav",
+      tryAgainPassesFailurePause: true, scheduledSyncKeepsPause: true, unreadableCalendarIsNamed: true, providerWaitIsTold: true }));
+  } finally {
+    stopSyncWorkCoordinator();
+    api.close();
+    fixture.close();
+    await db.delete(user).where(eq(user.id, owner));
+  }
+}
+
+main().then(() => process.exit(0), (error) => {
+  console.error(error);
+  process.exit(1);
+});

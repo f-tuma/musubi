@@ -337,12 +337,20 @@ async function main() {
       "Earlier batches cannot apply before the final batch succeeds",
     );
 
-    // A failure from before the request says nothing about the request.
+    // A failure from before the request says nothing about the request: the
+    // person's request reads the calendar again, past the pause after that
+    // failure, and answers with what this read found.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const readsBefore = batches.filter((item) => item.calendar === 0).length;
     const afterFailure = await connect();
     assert.equal(
       afterFailure.status,
-      202,
+      400,
       "An older failure is not the result of a new request",
+    );
+    assert.ok(
+      batches.filter((item) => item.calendar === 0).length > readsBefore,
+      "The calendar was read again",
     );
 
     // No background family runs here, so this order is exact: the read fails
@@ -611,7 +619,7 @@ async function main() {
         allTenWorkRowsAcknowledged: true,
         pendingStatus: 202,
         nativeFailureStatus: 400,
-        olderFailureStatus: 202,
+        olderFailureStatus: 400,
         failureReadByAnother: true,
         replacedFailuresStayPending: true,
         lostReadAccessIsTyped: true,

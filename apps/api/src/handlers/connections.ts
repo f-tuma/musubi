@@ -12,7 +12,8 @@ import { logger } from "@musubi/config";
 import { collectProviderGrants, withdrawProviderGrants, type ProviderGrant } from "../provider_access";
 import { notifyCalendarMembers } from "./stream";
 import { syncUser } from "../sync/engine";
-import { CalendarReadAccessLost } from "../sync/read_access_lost";
+import { CalendarReadAccessLost, emptyCalendarReadReport } from "../sync/read_access_lost";
+import { syncDeferral } from "../sync/sync_outcome";
 import { z } from "zod";
 
 const syncRequest = z
@@ -34,15 +35,31 @@ export async function handlerSyncConnections(req: Request, res: Response) {
   // own session may complete that connection.
   const forgetClaim = await finishLink(fromNodeHeaders(req.headers), req.user!.id, { connecting: parsed.data.provider !== undefined });
   if (forgetClaim) res.append("set-cookie", forgetClaim);
+  const report = emptyCalendarReadReport();
   try {
-    await syncUser(req.user!.id, { ...parsed.data, throwOnError: true });
+    await syncUser(req.user!.id, { ...parsed.data, throwOnError: true, report });
   } catch (error) {
     if (error instanceof CalendarReadAccessLost) throw error;
+    // A provider's Retry-After, or a read of this account that is running.
+    const pending = syncDeferral(error);
+    if (pending)
+      throw new BadRequestError(`Musubi cannot read the calendars right now. Try again in ${waitText(pending.retryAtMs - Date.now())}.`);
     throw new BadRequestError(
       "Connected, but the calendar sync failed. Please retry.",
     );
   }
+  // Success for one account means that each of its calendars was read; one
+  // that may not be read is named, also after the sync that first saw that.
+  if (parsed.data.accountId && report.passedOver.length > 0)
+    throw new CalendarReadAccessLost({ read: report.read, lost: report.passedOver });
   res.sendStatus(200);
+}
+
+function waitText(ms: number) {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  if (seconds < 60) return seconds === 1 ? "1 second" : `${seconds} seconds`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes === 1 ? "1 minute" : `${minutes} minutes`;
 }
 
 const DISCONNECT_PROVIDERS = new Set(["caldav", "google", "microsoft"]);

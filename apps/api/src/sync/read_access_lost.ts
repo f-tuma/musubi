@@ -4,15 +4,17 @@ import { isTransientSyncError, ProviderAuthError } from "./errors";
 import { syncDeferral } from "./sync_outcome";
 
 /** What one user-triggered sync read, filled in while its accounts finish:
- * calendars read, calendars it may no longer read, and calendars whose read
- * failed, with the error. */
+ * calendars read, calendars it may no longer read, calendars whose read
+ * failed, with the error, and calendars discovery passed over because they
+ * may not be read, which includes the lost ones after their first sync. */
 export type CalendarReadReport = {
   read: number;
   lost: string[];
   failed: { name: string; error: unknown }[];
+  passedOver: string[];
 };
 
-export const emptyCalendarReadReport = (): CalendarReadReport => ({ read: 0, lost: [], failed: [] });
+export const emptyCalendarReadReport = (): CalendarReadReport => ({ read: 0, lost: [], failed: [], passedOver: [] });
 
 /** Thrown only after every other calendar was read. The message reaches the
  * logs, so the calendar names are only in `notice`, which the person reads. */
@@ -52,7 +54,7 @@ function unreadReason(error: unknown): string {
 
 export function unreadCalendars(report: CalendarReadReport): CaldavUnreadCalendar[] {
   return [
-    ...report.lost.map((name) => ({ name, reason: "Musubi is not allowed to read it." })),
+    ...[...report.lost, ...report.passedOver].map((name) => ({ name, reason: "Musubi is not allowed to read it." })),
     ...report.failed.map(({ name, error }) => ({ name, reason: unreadReason(error) })),
   ];
 }

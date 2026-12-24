@@ -42,3 +42,29 @@ export function caldavUnreadTitle(account: CaldavConnectedAccount): string {
   if (account.readCalendars === 0) return count === 1 ? "The calendar could not be read" : "No calendar could be read";
   return count === 1 ? "1 calendar could not be read" : `${count} calendars could not be read`;
 }
+
+/**
+ * What is still unread after the account was read again and answered success:
+ * the calendars that the account no longer has. Success for one account says
+ * that each calendar it has was read, so only a calendar missing from
+ * `calendars` (the person's calendars after that read) stays, with its reason.
+ * Calendars are matched by name, one for one, so a calendar of the same name
+ * cannot vouch for two entries. Nothing left gives undefined.
+ */
+export function caldavStillUnread(
+  account: CaldavConnectedAccount,
+  calendars: readonly { accountId?: string | null; name: string; provider?: string | null }[],
+): CaldavConnectedAccount | undefined {
+  const present = new Map<string, number>();
+  for (const calendar of calendars)
+    if (calendar.provider === "caldav" && calendar.accountId === account.id)
+      present.set(calendar.name, (present.get(calendar.name) ?? 0) + 1);
+  const missing = account.unreadCalendars.filter((calendar) => {
+    const left = present.get(calendar.name) ?? 0;
+    if (left > 0) present.set(calendar.name, left - 1);
+    return left === 0;
+  });
+  if (missing.length === 0) return undefined;
+  const read = account.readCalendars + account.unreadCalendars.length - missing.length;
+  return { id: account.id, readCalendars: read, unreadCalendars: missing };
+}

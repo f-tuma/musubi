@@ -80,7 +80,7 @@ import type { WorkExecutionResult } from "@musubi/sync-runtime";
 import {
   ackSyncDiscoveryWork, requestSyncReadWork, claimSyncReadWork, renewSyncReadWork,
   deferSyncReadWork, getSyncReadWorkStatus, prepareGraphReadConfiguration,
-  postponeSyncReadWork, SyncReadWorkChanged,
+  postponeSyncReadWork, SyncReadWorkChanged, endSyncReadFailurePauses,
   type SyncReadWorkAddress, type SyncWorkReference, type SyncWorkFamily,
 } from "@musubi/db";
 import { providerDeferral } from "@musubi/sync-runtime";
@@ -840,11 +840,16 @@ export async function awaitReadGeneration(request: { workID: string; requestedGe
   if (result.kind === "deferred") throw new SyncWorkDeferred(result.retryAtMs);
   throw new SyncWorkDeferred(Math.max(Date.now() + 1000, status?.notBeforeEpochMs ?? 0, status?.leaseUntilEpochMs ?? 0));
 }
-async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string }, report?: CalendarReadReport) {
+async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string },
+  report?: CalendarReadReport, asked = false) {
   const provider = adapter.provider as SyncReadWorkAddress["provider"];
+  // A person who asks reads now, not after the pause that follows a failure.
+  if (asked) await endSyncReadFailurePauses({ userID, provider, accountID: account.id });
   const receipt = await awaitReadGeneration(await requestSyncReadWork({ userID, provider, accountID: account.id,
     stream: "discovery", configurationFingerprint: readConfiguration(provider, "discovery"), policyFingerprint: readPolicy() }));
   if (!receipt.discovery || !receipt.collections) throw new Error("Sync discovery receipt is unavailable.");
+  for (const link of receipt.discovery.links)
+    if (provider === "caldav" && caldavHasRead(link.providerAccessRole) === false) report?.passedOver.push(link.name);
   const changed = [...receipt.changedCalendarIDs];
   changed.push(...await awaitCollectionReads(receipt.collections, async collection => {
     try {
@@ -886,9 +891,11 @@ async function syncProviderImpl(
   userID: string,
   account: { id: string; label: string },
   report?: CalendarReadReport,
+  /** Asked by a person, who is not kept waiting by an earlier failure. */
+  asked = false,
 ) {
   const startedAt = performance.now();
-  if (syncWorkCoordinatorEnabled()) return syncProviderQueued(adapter, userID, account, report);
+  if (syncWorkCoordinatorEnabled()) return syncProviderQueued(adapter, userID, account, report, asked);
   const discovery = await discoverProviderAccount(adapter, userID, account);
   const changedCalendarIDs = [...discovery.changedCalendarIDs];
   for (const link of discovery.links) {
@@ -898,7 +905,8 @@ async function syncProviderImpl(
       report?.failed.push({ name: link.name, error });
       throw error;
     }
-    if (report && result.kind !== "read-unavailable") report.read++;
+    if (result.kind === "read-unavailable") report?.passedOver.push(link.name);
+    else if (report) report.read++;
     changedCalendarIDs.push(...result.changedCalendarIDs);
   }
   // Tasks can commit independently, including their direct SSE invalidations,
@@ -937,7 +945,7 @@ export async function syncUser(
     userID,
     options,
     {
-      syncAccount: (adapter, owner, account) => syncProvider(adapter, owner, account, report),
+      syncAccount: (adapter, owner, account) => syncProvider(adapter, owner, account, report, options.throwOnError === true),
       metadataOnly: syncWorkCoordinatorEnabled(),
       concurrent: syncWorkCoordinatorEnabled(),
       onFailure: failure => observeSyncFailure(failure, userID, {
