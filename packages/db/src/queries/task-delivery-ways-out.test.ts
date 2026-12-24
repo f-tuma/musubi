@@ -1,53 +1,33 @@
 import assert from "node:assert/strict";
-import { taskDeliveryCanApply, taskDeliveryCanDiscard, taskDeliveryCanRetry } from "@musubi/calendar";
-import { blocksTaskWrite, TASK_DELIVERY_DEFERRED_CODE, TASK_DELIVERY_STOP_CODES, TASK_OUTBOX_ERROR_CODES, TASK_OUTBOX_SETTLED_CODES, TASK_WRITE_FAILURE_CODES,
-  taskWriteFailureStatus, type TaskOutboxErrorCode } from "./task-delivery-codes";
-import { discardableTaskChange, discardsWithoutRead } from "./task-discard";
-import { taskDeliveryRetryAllowed, toTaskDeliveryTarget, type TaskDeliveryRow } from "./task-delivery-status";
-import { SCHEDULABLE_TASK_OUTBOX_STATUSES, type TaskOutboxRow } from "./task-outbox";
+import { TaskDeliveryActionSchema, TaskDeliveryTargetSchema } from "@musubi/types";
+import { TASK_DELIVERY_RECORDED_STATES, TASK_OUTBOX_ERROR_CODES } from "./task-delivery-codes";
+import { TASK_DELIVERY_CAPTURES, TASK_DELIVERY_IMPOSSIBLE, taskDeliveryWay, type TaskDeliveryFacts } from "./task-delivery-actions";
 
-// Every state a task delivery can stop in, generated from the codes its
-// writers may record and the state each writer gives a code, must end: by
-// itself, or by an action the delivery status offers the person and the
-// server accepts. A new code, or a predicate change that strands a state,
-// fails here.
-type Status = TaskOutboxRow["status"];
-const states: [Status, TaskOutboxErrorCode | null, boolean][] = [["completed", null, false], ["not-needed", null, false], ["pending", null, false], ["attempting", null, true]];
-for (const code of TASK_WRITE_FAILURE_CODES) {
-  // task_delivery and the shared Google deliveries.
-  for (const uncertain of [false, true]) for (const definite of [false, true]) states.push([taskWriteFailureStatus(code, uncertain, definite), code, uncertain]);
-  // A stop decided before the write or at its acknowledgement keeps the
-  // attempt's uncertainty (`uncertain: row.reconciling`, `settle`).
-  if (blocksTaskWrite(code)) states.push(["blocked", code, true]);
-  if (code === "task-provider-conflict") states.push(["conflict", code, true]);
-}
-for (const code of TASK_DELIVERY_STOP_CODES) for (const uncertain of [false, true]) states.push(["blocked", code, uncertain]);
-states.push(["cancelled", "destination-disconnected", false], ["retry", TASK_DELIVERY_DEFERRED_CODE, false], ["unconfirmed", TASK_DELIVERY_DEFERRED_CODE, true]);
-for (const code of TASK_OUTBOX_SETTLED_CODES) states.push(["not-needed", code, false], ["cancelled", code, false]);
-assert.deepEqual(TASK_OUTBOX_ERROR_CODES.filter(code => !states.some(state => state[1] === code)), [], "every recorded code is generated");
-
-const settled: readonly Status[] = ["completed", "not-needed", "cancelled"], automatic: readonly Status[] = SCHEDULABLE_TASK_OUTBOX_STATUSES;
-const stranded: string[] = [];
-let checked = 0;
-for (const [status, errorCode, uncertain] of states) for (const action of ["create", "update", "delete"] as const)
-  for (const provider of ["caldav", "google", "microsoft"]) for (const secondary of [false, true])
-  // A refusal for unseen dates stores the dates; a row from before the record has none.
-  for (const unseenDates of errorCode === "task-unseen-dates" ? ["RDATE;VALUE=DATE:20261025", null] : [null]) {
-    const row: TaskDeliveryRow = { targetID: "target", operationId: "00000000-0000-4000-8000-000000000001", calendarId: "calendar", calendarName: "Tasks", provider, action, status,
-      revision: 2, owned: true, updatedAt: new Date(0), errorCode, uncertain, secondary, patchKeys: ["title"], editedKeys: ["title"], unseenDates };
-    checked++;
-    if (settled.includes(status) || automatic.includes(status)) continue;
-    const target = toTaskDeliveryTarget(row, row), server = { ...row, remoteSnapshot: null };
-    // What the server does with each action the dialog offers.
-    const retry = (taskDeliveryCanRetry(target) || taskDeliveryCanApply(target)) && taskDeliveryRetryAllowed(server);
-    const discard = taskDeliveryCanDiscard(target) && (target.discardUnconfirmed ? discardsWithoutRead(row) : action !== "create" && discardableTaskChange(row));
-    const createChoice = target.createUnconfirmed !== undefined;
-    // An edit replaces a refused or settled conflicting change that never
-    // wrote, at a linked calendar, and a refused CREATE at the home
-    // (`replaceableRefusedTaskOutbox`); the dialog names the refusal.
-    const replaced = !uncertain && (target.reason === "linked-recurrence-unsupported" || target.reason === "recurrence-unsupported" && action === "create"
-      || secondary && status === "conflict" && errorCode === "task-provider-conflict");
-    if (!retry && !discard && !createChoice && !replaced) stranded.push([status, errorCode, uncertain ? "uncertain" : "settled", action, provider, secondary ? "linked" : "home", unseenDates ? "dates" : ""].join(" ").trim());
+// Every stored delivery row, as the product of every value each fact can take
+// (statuses and operations from the types, codes from the writers), ends: it
+// is settled, ends by itself, offers the person at least one action, or is
+// refused by a named rule of the function. The database test
+// (task_delivery_actions.integration.test.ts) runs each offered action.
+const statuses = TaskDeliveryTargetSchema.shape.status.options, operations = TaskDeliveryTargetSchema.shape.action.options;
+const settled: readonly string[] = ["completed", "not-needed", "cancelled"], automatic: readonly string[] = ["pending", "attempting", "retry"];
+const flags = [false, true] as const;
+const counts: Record<string, number> = {};
+const reachable = new Set<string>();
+for (const action of operations) for (const status of statuses) for (const errorCode of [null, ...TASK_OUTBOX_ERROR_CODES]) for (const uncertain of flags)
+  for (const snapshot of flags) for (const address of flags) for (const home of flags) for (const linked of flags) for (const capture of TASK_DELIVERY_CAPTURES) for (const content of flags) for (const unseenDates of flags) for (const addressedByUid of flags) {
+    const facts: TaskDeliveryFacts = { action, status, errorCode, uncertain, snapshot, address, home, linked, capture, content, unseenDates, addressedByUid };
+    const way = taskDeliveryWay(facts), label = JSON.stringify(facts);
+    counts[way.end] = (counts[way.end] ?? 0) + 1;
+    assert.equal(way.end === "settled", settled.includes(status), `${label}: only an ended status is settled`);
+    if (automatic.includes(status) && way.end !== "impossible") assert.equal(way.end, "automatic", `${label}: a queued change runs by itself`);
+    if (way.end === "impossible") assert.ok(Object.hasOwn(TASK_DELIVERY_IMPOSSIBLE, way.rule), `${label}: refused by a named rule`);
+    if (way.end === "person") {
+      assert.ok(way.actions.length > 0 && new Set(way.actions).size === way.actions.length, `${label}: at least one action, each once`);
+      for (const offered of way.actions) assert.ok(TaskDeliveryActionSchema.options.includes(offered), label);
+    }
+    if (way.end !== "impossible") reachable.add(`${status} ${errorCode} ${uncertain}`);
   }
-assert.deepEqual(stranded, [], `delivery states without a way out:\n${stranded.join("\n")}`);
-console.log(`ok ${checked} delivery states end`);
+// The rules refuse only what no writer stores: every recorded state can occur.
+assert.deepEqual(TASK_DELIVERY_RECORDED_STATES.filter(state => !reachable.has(`${state.status} ${state.errorCode} ${state.uncertain}`)), [], "every recorded state is reachable");
+assert.deepEqual(TASK_OUTBOX_ERROR_CODES.filter(code => !TASK_DELIVERY_RECORDED_STATES.some(state => state.errorCode === code)), [], "every recorded code has a state");
+console.log(`ok delivery rows: ${Object.entries(counts).map(([end, count]) => `${count} ${end}`).join(", ")}`);

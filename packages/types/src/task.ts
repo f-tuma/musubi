@@ -112,6 +112,9 @@ export const TaskDeleteRequestSchema = z.object({
 export const TaskDiscardRequestSchema = z.object({ expectedRevision: z.number().int().positive() }).strict();
 /** A task field as the delivery status names it to the user. */
 export const TaskDeliveryFieldSchema = z.enum(["title", "notes", "status", "start", "due", "all-day", "priority", "repetition", "related-task", "link"]);
+/** An action that ends a stopped task delivery. */
+export const TaskDeliveryActionSchema = z.enum(["retry", "apply", "discard", "drop", "remove", "resend"]);
+export type TaskDeliveryActionKind = z.infer<typeof TaskDeliveryActionSchema>;
 export const TaskDeliveryTargetSchema = z.object({
   operationId: z.uuid(),
   calendarId: z.string(),
@@ -137,18 +140,18 @@ export const TaskDeliveryTargetSchema = z.object({
    * named; absent when nothing can be discarded (the calendar never received
    * the task). */
   discardDrops: z.array(TaskDeliveryFieldSchema).nullable().optional(),
-  /** A change whose write landed but which Musubi could not match to the
-   * item it holds for this calendar (another item, another calendar, or
-   * another access), or one stopped because the calendar access changed. It
-   * may already be in the calendar. A discard stops sending it and changes
-   * nothing there; the next read of the calendar decides what the task shows. */
-  discardUnconfirmed: z.literal(true).optional(),
-  /** A CREATE that may already have put the task in the calendar but that
-   * Musubi cannot confirm there. Nothing is sent automatically: the person
-   * removes the task from Musubi (a copy that did land is imported once, at
-   * the next read) or sends it again (it may then be there twice). Removing
-   * deletes the task at its `home` calendar, and unlinks a `linked` one. */
-  createUnconfirmed: z.enum(["home", "linked"]).optional(),
+  /** What the person can do to end this delivery, decided by the server
+   * from the whole stored row (`taskDeliveryWay`); empty while it ends by
+   * itself or has ended. `retry`: send the same change again. `discard`:
+   * take back the version the home calendar holds. `drop`: stop sending it
+   * without a request to the calendar; it may already be there, and the
+   * next read decides what the task shows. `remove`: remove a CREATE that
+   * may have put the task in the calendar: deleted there when its address is
+   * known, and taken out of Musubi (the task at its home, the link at a
+   * linked calendar). `resend`: send that CREATE again as the task is now; it
+   * may then be there twice. A server that predates this list sends none,
+   * so nothing is offered. */
+  actions: z.array(TaskDeliveryActionSchema).default([]),
   updatedAt: z.coerce.date(),
 });
 export const TaskDeliverySchema = z.object({

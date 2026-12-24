@@ -5,7 +5,8 @@ import type { Pool } from "pg";
 // Test support only: no production store or scheduling behavior lives here.
 export type ClosingSession = { pid: number; application_name: string; state: string; wait_event_type: string | null };
 const OWNED_TEST_DATABASE_PREFIXES = ["c09budget_", "event_compat_", "task_compat_", "task_causal_",
-  "google_task_update_", "google_task_delete_", "google_task_create_", "task_ack_delivery_", "telemetry_"] as const;
+  "google_task_update_", "google_task_delete_", "google_task_create_", "task_ack_delivery_", "task_delivery_actions_",
+  "telemetry_"] as const;
 export async function dropOwnedTestDatabase(admin: Pool, name: string, ownedPrefix: (typeof OWNED_TEST_DATABASE_PREFIXES)[number],
   options: { timeoutMs?: number; onObservation?: (sessions: ClosingSession[]) => void } = {}) {
   assert.ok(OWNED_TEST_DATABASE_PREFIXES.includes(ownedPrefix), "Only registered fixture prefixes may be dropped");
