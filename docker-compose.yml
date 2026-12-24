@@ -35,6 +35,14 @@
 services:
   gateway:
     image: caddy:2-alpine
+    # The lists take commas as TRUSTED_PROXIES does; Caddy reads spaces.
+    command:
+      - sh
+      - -c
+      - >-
+        export GATEWAY_TRUSTED_PROXIES="$$(echo "$$GATEWAY_TRUSTED_PROXIES" | tr , ' ')"
+        GATEWAY_CDN_RANGES="$$(echo "$$GATEWAY_CDN_RANGES" | tr , ' ')"
+        && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     environment:
       # Hostname Caddy serves. A real domain gets automatic HTTPS; `:80` serves
       # plain HTTP for a LAN or when another proxy terminates TLS.
@@ -45,6 +53,10 @@ services:
       # Optional landing page on `/`, as host:port reachable from this network.
       # Left alone, `/` opens the app.
       MARKETING_UPSTREAM: ${MARKETING_UPSTREAM:-web:3000}
+      # Who may name the client (ops/gateway/Caddyfile).
+      GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-}
+      GATEWAY_CDN_CLIENT_HEADER: ${GATEWAY_CDN_CLIENT_HEADER:-X-Forwarded-For}
+      GATEWAY_CDN_RANGES: ${GATEWAY_CDN_RANGES:-}
     volumes:
       # Mounted, not built into an image: a new MUSUBI_TAG does not load a
       # changed Caddyfile. After updating the file, recreate this container

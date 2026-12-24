@@ -5,7 +5,7 @@ import { join } from "node:path";
 import express, { type ErrorRequestHandler } from "express";
 import ipaddr from "ipaddr.js";
 import type { StructuredLogger } from "@musubi/config/logger";
-import { trustPrivateProxies } from "../middleware/proxy";
+import { trustProxies } from "../middleware/proxy";
 import { parseReport, type TelemetryReport } from "./report";
 import { dayTotals, type Total } from "./totals";
 
@@ -90,7 +90,7 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
 
   const app = express();
   app.disable("x-powered-by");
-  trustPrivateProxies(app);
+  trustProxies(app, []);
   app.get("/ok", (_request, response) => { response.json({ ok: true }); });
   app.post("/v1/report", (request, response, next) => {
     const address = addressKey(request.ip);

@@ -20,6 +20,7 @@ async function main() {
     parseTelemetrySetting,
     parseSignUpAllowlist,
     parseSyncOperationV1EncoderEnabled,
+    parseTrustedProxies,
     validateAuthSecret,
   } = await import("./index");
 
@@ -102,6 +103,21 @@ async function main() {
   assert.doesNotThrow(() =>
     validateAuthSecret("prod", "0123456789abcdef0123456789abcdef"),
   );
+
+  // Unset trusts no public proxy; a typo fails boot instead of being dropped.
+  assert.deepEqual(parseTrustedProxies(undefined), []);
+  assert.deepEqual(parseTrustedProxies(" "), []);
+  assert.deepEqual(parseTrustedProxies(" 173.245.48.0/20, 2400:cb00::/32 ,198.51.100.7"), ["173.245.48.0/20", "2400:cb00::/32", "198.51.100.7"]);
+  // Spaces, as GATEWAY_TRUSTED_PROXIES takes them, work too.
+  assert.deepEqual(parseTrustedProxies("173.245.48.0/20 2400:cb00::/32\n10.0.0.0/8, ::1"), ["173.245.48.0/20", "2400:cb00::/32", "10.0.0.0/8", "::1"]);
+  assert.deepEqual(parseTrustedProxies("2a06:98c0::/16"), ["2a06:98c0::/16"]);
+  for (const entry of ["173.245.48.0/33", "2400:cb00::/129", "cloudflare", "10.0.0.0/8/1", "10.0.0.0/", "1.2.3.4/-1", "*"]) {
+    assert.throws(() => parseTrustedProxies(`10.0.0.1,${entry}`), /Invalid TRUSTED_PROXIES entry/, entry);
+  }
+  // Ranges no proxy needs, which together would trust every address.
+  for (const entry of ["0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1", "8.0.0.0/7", "::/0", "2000::/3", "2400::/15"]) {
+    assert.throws(() => parseTrustedProxies(`10.0.0.1 ${entry}`), /is wider than/, entry);
+  }
 
   // Unset stays open, so upgrading never locks an existing instance.
   assert.equal(parseSignUpAllowlist(undefined, undefined), null);

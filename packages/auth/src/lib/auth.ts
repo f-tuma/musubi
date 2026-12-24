@@ -6,6 +6,7 @@ import { expo } from "@better-auth/expo";
 import { accountDeletionObserver } from "./provider-access-observer";
 import { sessionEndObserver } from "./session-end-observer";
 import { calendarAwareAdapter } from "./calendar-aware-adapter";
+import { clientAddressOptions } from "./client-address";
 import {
   createCalendar,
   ensureDefaultPage,
@@ -102,6 +103,7 @@ export const auth = betterAuth({
     // As long as the state it belongs to. Better Auth ends the cookie after half
     // of that, and whoever takes longer at the provider could not finish.
     cookies: { state: { attributes: { maxAge: 10 * 60 } } },
+    ipAddress: clientAddressOptions,
   },
   // A session row says within an hour when its person was last here; usage
   // statistics count active people from it. A sign-in still ends 7 days after

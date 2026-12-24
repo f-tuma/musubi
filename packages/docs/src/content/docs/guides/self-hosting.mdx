@@ -351,6 +351,14 @@ these two right:
   proxy problem.
 - **Keep one origin.** Anything that puts the web client and the API on different
   hostnames breaks the session cookie.
+- **Pass the client on.** The sign-in, registration and API limits count per
+  client address. Each proxy must append its peer to `X-Forwarded-For`. The API
+  believes the header from private and loopback peers; name any public proxy in
+  front, such as a CDN, in `TRUSTED_PROXIES`. In front of the reference gateway,
+  name your proxy's address in `GATEWAY_TRUSTED_PROXIES`. Behind a CDN that
+  names the client in a header of its own and a proxy that overwrites
+  `X-Forwarded-For`, set `GATEWAY_CDN_CLIENT_HEADER` and `GATEWAY_CDN_RANGES`
+  instead, so the proxy in front keeps its default.
 
 ## 4. Point the mobile app at your server
 

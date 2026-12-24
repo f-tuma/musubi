@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 import { expand } from "dotenv-expand";
 import path from "path";
+import { isIP } from "net";
 import { fileURLToPath } from "url";
 import { parseLogLevel, StructuredLogger, type LogLevel } from "./logger";
 import { parseProviderBudgetLimits, parseProviderBudgetNamespace, PROVIDER_BUDGET_CONTINUATION_WINDOW_MS, type ProviderBudgetLimits } from "./provider-budget";
@@ -211,6 +212,9 @@ type APIConfig = {
   logLevel: LogLevel;
   // Separate internal listener; 0 disables Prometheus metrics.
   metricsPort: number;
+  // Public proxies in front of this server (TRUSTED_PROXIES), trusted besides
+  // private and loopback addresses to name the client. See parseTrustedProxies.
+  trustedProxies: string[];
 };
 
 type DBConfig = {
@@ -386,6 +390,7 @@ const apiConfig: APIConfig = {
   providerBudgetNamespace: parseProviderBudgetNamespace(process.env.EXTERNAL_PROVIDER_BUDGET_NAMESPACE),
   logLevel: parseLogLevel(process.env.LOG_LEVEL ?? "info"),
   metricsPort: parseMetricsPort(process.env.METRICS_PORT),
+  trustedProxies: parseTrustedProxies(process.env.TRUSTED_PROXIES),
 };
 
 // A half-configured key pair is worse than none: the server would advertise a
@@ -448,6 +453,29 @@ function parseRequireEmailVerification() {
     );
   }
   return required;
+}
+
+/** TRUSTED_PROXIES lists addresses and CIDR ranges ("173.245.48.0/20
+ * 2400:cb00::/32"), separated by spaces or commas, of public proxies, such as a
+ * CDN, that this server may believe about the client's address. A typo fails
+ * boot rather than being dropped. A range wider than /8 (IPv4) or /16 (IPv6)
+ * is refused: no proxy needs it, and 0.0.0.0/1 with 128.0.0.0/1 would trust
+ * every address. */
+export function parseTrustedProxies(value: string | undefined): string[] {
+  const entries = (value ?? "").split(/[\s,]+/).filter(Boolean);
+  for (const entry of entries) {
+    const [address, prefix, ...rest] = entry.split("/");
+    const family = isIP(address ?? "");
+    const bits = family === 4 ? 32 : 128;
+    const narrowest = family === 4 ? 8 : 16;
+    const valid = family !== 0 && rest.length === 0
+      && (prefix === undefined || (/^\d+$/.test(prefix) && Number(prefix) <= bits));
+    if (!valid) throw new Error(`Invalid TRUSTED_PROXIES entry "${entry}". Expected an IP address or a CIDR range.`);
+    if (prefix !== undefined && Number(prefix) < narrowest) {
+      throw new Error(`TRUSTED_PROXIES entry "${entry}" is wider than /${narrowest}. Name the proxies, not the internet.`);
+    }
+  }
+  return entries;
 }
 
 /** DISABLE_SIGNUPS closes registration; SIGNUP_ALLOWED_EMAILS lists the
