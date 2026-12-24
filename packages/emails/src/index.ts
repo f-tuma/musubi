@@ -49,7 +49,22 @@ export function canSendEmail() {
   return emailAvailable;
 }
 
-export async function sendEmail(to: string, subject: string, html: string) {
+const sending = new Set<Promise<void>>();
+
+/** Resolves when every message handed over so far was accepted or refused. */
+export async function emailsSettled() {
+  await Promise.allSettled(sending);
+}
+
+export function sendEmail(to: string, subject: string, html: string) {
+  const send = deliver(to, subject, html);
+  sending.add(send);
+  const done = () => { sending.delete(send); };
+  send.then(done, done);
+  return send;
+}
+
+async function deliver(to: string, subject: string, html: string) {
   if (!transporter) throw new Error("SMTP is not configured");
   if (isFederatedAddress(to)) {
     // No mailbox exists there, so there is nothing to deliver or to retry.

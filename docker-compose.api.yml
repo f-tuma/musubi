@@ -53,6 +53,8 @@ services:
     # also enforces this with a PostgreSQL advisory lock at startup.
     deploy:
       replicas: 1
+    # A stopped API finishes the writes and mails it has begun, for up to 20 s.
+    stop_grace_period: 30s
     restart: unless-stopped
 
   db:

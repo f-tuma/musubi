@@ -1,5 +1,7 @@
-// Must stay the first import: see instrument.ts.
+import "./stop_signals";
+// Before every other import that loads a module: see instrument.ts.
 import "./instrument";
+import { createServer } from "node:http";
 import { flush as flushTelemetry } from "@sentry/node";
 import { drainOutlookMoves } from "./sync/outlook_moves";
 import { handlerOutlookMoveOptions, handlerLatestOutlookMove, handlerPreviewOutlookMove, handlerReadOutlookMove, handlerStartOutlookMove } from "./handlers/outlook_moves";
@@ -7,7 +9,7 @@ import { handlerAvailabilitySources, handlerAvailabilitySelection, handlerAvaila
 import { assertEventTimeActivation } from "./event_time_activation";
 import { config, logger } from "@musubi/config";
 import { auth } from "@musubi/auth";
-import { canSendEmail, initializeEmailCapability } from "@musubi/emails";
+import { canSendEmail, emailsSettled, initializeEmailCapability } from "@musubi/emails";
 import {
   deleteExpiredInvites,
   deleteExpiredMemberTokens,
@@ -73,7 +75,7 @@ import {
   handlerRevokeInvite,
   handlerSendCalendarInvite,
 } from "./handlers/invites";
-import { handlerStream } from "./handlers/stream";
+import { endStreams, handlerStream } from "./handlers/stream";
 import {
   handlerListPushSubscriptions,
   handlerSubscribePush,
@@ -141,7 +143,7 @@ import {
 } from "./handlers/federation";
 import { syncUser, drainEventOutbox, initializeSyncEngine } from "./sync/engine";
 import { bootstrapProviderBudget, stopProviderBudget } from "./sync/provider_budget";
-import { kickSyncWork, stopSyncWorkCoordinator } from "./sync/work_coordinator";
+import { finishSyncWork, kickSyncWork, stopSyncWorkCoordinator } from "./sync/work_coordinator";
 import { getExternalSyncUserIDs } from "@musubi/db";
 import {
   middlewareMetrics,
@@ -155,7 +157,8 @@ import { dispatchDueReminders, pushEnabled } from "./reminder_dispatch";
 import { drainPendingNotifications } from "./notification_dispatch";
 import { monitored, nonOverlapping } from "./scheduling";
 import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground } from "./sync/background";
-import { acquireApiSingletonLock } from "./singleton";
+import { acquireApiSingletonLock, releaseApiSingletonLock } from "./singleton";
+import { finishBeforeExit, finishWorkOnStop, isStopping, middlewareShutdown, SHUTDOWN_LIMIT_MS } from "./shutdown";
 import { nameClientAddress, trustProxies } from "./middleware/proxy";
 import { middlewareResponseHeaders } from "./middleware/response_headers";
 import { middlewareSessionEnds, observeSessionEnds } from "./session_ends";
@@ -225,6 +228,7 @@ app.use(
     });
   }),
 );
+app.use(middlewareShutdown);
 app.use(createJsonBodyParser());
 
 // Better Auth owns everything under /api/auth (sign-in/up, sessions, reset).
@@ -238,7 +242,7 @@ app.all("/api/auth/{*any}", toNodeHandler(auth));
 const wrap =
   (handler: (req: any, res: any) => Promise<unknown>): express.RequestHandler =>
   (req, res, next) => {
-    Promise.resolve(handler(req, res)).catch(next);
+    finishBeforeExit(Promise.resolve(handler(req, res))).catch(next);
   };
 
 // Clients address an occurrence of a series as "<uuid>_<timestamp>", but only
@@ -703,6 +707,14 @@ async function start() {
   await acquireApiSingletonLock();
   await migrateDatabase();
   await initializeEmailCapability();
+  const server = createServer(app);
+  finishWorkOnStop({
+    server, logger, endStreams,
+    // A write that waits for its provider's budget may do so for half of the
+    // time, so that the other half is left to send and confirm it.
+    finishWork: async () => { await finishSyncWork(Date.now() + SHUTDOWN_LIMIT_MS / 2); await emailsSettled(); },
+    release: async () => { await flushTelemetry(2000); await releaseApiSingletonLock(); },
+  });
   const syncPolicy = externalBackgroundPolicy({ pullIntervalMin: config.api.externalSyncIntervalMin,
     deliveryRecoveryMode: config.api.externalDeliveryRecoveryMode });
   initializeSyncEngine([
@@ -710,10 +722,11 @@ async function start() {
     ...(syncPolicy.deliveryRecoveryEnabled ? ["event-delivery" as const, "task-delivery" as const, "outlook-move" as const] : []),
   ]);
   await bootstrapProviderBudget({ onRecovered: kickSyncWork });
+  if (isStopping()) return;
   kickSyncWork();
   process.once("exit", () => { stopSyncWorkCoordinator(); stopProviderBudget(); });
 
-  app.listen(port, "0.0.0.0", () => {
+  server.listen(port, "0.0.0.0", () => {
     logger.info("server.started", {
       port,
       environment: config.api.environment,

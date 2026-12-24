@@ -363,3 +363,52 @@ test("host deferrals, failures and the all-parked capacity drop still bind a new
     assert.deepEqual(calls, ["P"]);
   } finally { controller.abort(); coordinator.close(); }
 });
+const turns = async (count = 30) => { for (let i = 0; i < count; i++) await Promise.resolve(); };
+const settledWork = { kind: "settled" as const, changedCalendarIDs: [] };
+const work = (key: string, more: Partial<WorkCandidate<string>> = {}): WorkCandidate<string> =>
+  ({ key, family: "event-delivery", accountFairnessKey: key, laneKey: key, dueAtMs: 0, orderKey: key, collisionKeys: [key], hostRef: key, ...more });
+test("a drain finishes the running delivery, begins no other and tells its callers it is left", async () => {
+  const gate = deferred<void>(), started: string[] = []; let lookups = 0;
+  const coordinator = createFairWorkCoordinator<string>({ capacity: 1, nowMs: () => 50, host: {
+    async candidates() { lookups++; return { candidates: [work("durable")] }; },
+    async execute(candidate) { started.push(candidate.key); await gate.promise; return settledWork; } } });
+  const running = coordinator.submit(work("a")); await turns();
+  const queued = coordinator.submit(work("b")); await turns();
+  const before = lookups; let ended = false;
+  const drain = coordinator.drain(100).then(() => { ended = true; });
+  const left = { kind: "deferred", retryAtMs: 50, changedCalendarIDs: [] };
+  assert.deepEqual(await queued, left); assert.deepEqual(await coordinator.submit(work("c")), left);
+  await turns(); assert.equal(ended, false);
+  gate.resolve(); assert.deepEqual(await running, settledWork); await drain;
+  assert.deepEqual(started, ["a"]); assert.equal(lookups, before, "No candidate is looked up while draining");
+  await coordinator.drain(100); coordinator.close();
+});
+test("a drain ends background reads with a deferral and still admits what running work needs", async () => {
+  const gate = deferred<void>(), refreshed = deferred<string>(), reasons: unknown[] = [];
+  const coordinator = createFairWorkCoordinator<string>({ capacity: 4, nowMs: () => 50, host: { async execute(candidate, permit, signal) {
+    if (candidate.key === "read") await new Promise((_, reject) => signal.addEventListener("abort", () => { reasons.push(signal.reason); reject(signal.reason); }));
+    if (candidate.key === "write") { await gate.promise; assert.equal(await coordinator.parkUntil(permit, refreshed.promise), "token"); }
+    if (candidate.key === "refresh") refreshed.resolve("token");
+    return settledWork;
+  } } });
+  const read = assert.rejects(coordinator.submit(work("read", { family: "pull" })), ProviderDispatchDeferred);
+  const write = coordinator.submit(work("write")); await turns();
+  const drain = coordinator.drain(100); await read; assert.ok(reasons[0] instanceof ProviderDispatchDeferred);
+  gate.resolve(); await turns();
+  assert.deepEqual(await coordinator.submit(work("refresh", { family: "pull", accountFairnessKey: "write", auxiliary: true })), settledWork);
+  assert.deepEqual(await coordinator.submit(work("request", { family: "pull", foreground: true })), settledWork);
+  assert.deepEqual(await write, settledWork); await drain; coordinator.close();
+});
+test("a drain lets running work wait for a time inside it and refuses a longer wait", async () => {
+  let now = 0; const wakes: (() => void)[] = [], gate = deferred<void>();
+  const coordinator = createFairWorkCoordinator<string>({ capacity: 4, nowMs: () => now, schedule: run => { wakes.push(run); return () => {}; },
+    host: { async execute(candidate, permit) {
+      if (candidate.key === "late") await gate.promise;
+      await coordinator.park(permit, candidate.key === "short" ? 80 : 200); return settledWork; } } });
+  const short = coordinator.submit(work("short")), long = assert.rejects(coordinator.submit(work("long")), ProviderDispatchDeferred),
+    late = assert.rejects(coordinator.submit(work("late")), ProviderDispatchDeferred);
+  await turns(); const drain = coordinator.drain(100);
+  await long; gate.resolve(); await late;
+  now = 80; for (const wake of wakes.splice(0)) wake();
+  assert.deepEqual(await short, settledWork); await drain; coordinator.close();
+});

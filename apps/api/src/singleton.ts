@@ -51,3 +51,12 @@ export async function acquireApiSingletonLock() {
   lockClient = client;
   logger.info("server.singleton_lock.acquired");
 }
+
+/** Lets the next API process start. This one must have ended all its work. */
+export async function releaseApiSingletonLock() {
+  const client = lockClient;
+  if (!client) return;
+  await client.query("SELECT pg_advisory_unlock($1::integer, $2::integer)", [LOCK_NAMESPACE, LOCK_ID]);
+  lockClient = null;
+  await client.end();
+}

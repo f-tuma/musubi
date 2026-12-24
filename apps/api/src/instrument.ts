@@ -1,4 +1,4 @@
-// Imported first by index.ts: the Sentry SDK instruments http, Express and pg
+// Imported by index.ts before every package: the Sentry SDK instruments http, Express and pg
 // only when it is initialized before they are loaded. Rustrak, or any server
 // that speaks the Sentry protocol, receives errors, traces, logs and cron
 // check-ins. Without SENTRY_DSN nothing here runs. It
