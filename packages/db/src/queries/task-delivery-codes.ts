@@ -76,9 +76,12 @@ const SETTLED_STATUSES: readonly TaskOutboxStatus[] = ["completed", "not-needed"
 /** The status and code a writer stores. A row left open must be in a state
  * of TASK_DELIVERY_RECORDED_STATES with each certainty it may have
  * (`uncertain`, or both when the database keeps the row's own); otherwise
- * this throws and nothing is stored. Every writer of a task delivery's state
- * goes through it, so the list, and every test taken over it, holds each
- * open state a writer stores. A settled row ends whatever its code. */
+ * this throws and nothing is stored. Every writer that can leave a row open
+ * goes through it (the insert, the claim, the finish, a retry, a blocked
+ * read and a disconnect), so the list, and every test taken over it, holds
+ * each open state a writer stores. Writers that only settle a row (cancelled
+ * or not-needed) store their code directly: a settled row ends whatever its
+ * code. A new writer of an open state must use this. */
 export function recordedTaskState<S extends TaskOutboxStatus>(status: S, errorCode: TaskOutboxErrorCode | null, uncertain: boolean | readonly [false, true]) {
   if (!SETTLED_STATUSES.includes(status)) for (const certainty of typeof uncertain === "boolean" ? [uncertain] : uncertain)
     if (!taskDeliveryStateRecorded({ status, errorCode, uncertain: certainty }))
