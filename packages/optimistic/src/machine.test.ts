@@ -628,3 +628,22 @@ test("a server that knows the ID has saved it, whatever became of it since", () 
   const deleted = making().does({ current: { fields: null, rev: 2 }, key: "k1", type: "conflicted" });
   assert.deepEqual([deleted.sees, deleted.drafts], [null, []]);
 });
+
+test("a wait of one calendar account holds only its change, which goes out once when the wait is over", () => {
+  const it = world().does({ document: { fields: server, rev: 1 }, entity: "other", type: "observed" }).edit({ title: "mine" });
+  const until = it.ports.now() + 60_000;
+  it.does({ key: "k1", type: "lost", waitsUntil: until });
+  assert.equal(it.state.paused, false);
+  assert.deepEqual(it.wakes, [until]);
+  it.does({ entity: "other", patch: { title: "x" }, type: "edit" });
+  assert.deepEqual(it.sent.map(({ key }) => key), ["k1", "k2"]);
+  it.does({ key: "k2", rev: 2, type: "accepted" }).does({ type: "signal" }).later(30_000).does({ type: "signal" });
+  assert.deepEqual(it.sent.map(({ key }) => key), ["k1", "k2"]);
+  assert.equal(it.wakes.at(-1), until);
+  it.later(60_000).does({ type: "wake" });
+  assert.deepEqual(it.sent.map(({ key }) => key), ["k1", "k2", "k1"]);
+  // The server's own Retry-After still holds every change.
+  const all = world().does({ document: { fields: server, rev: 1 }, entity: "other", type: "observed" }).edit({ title: "mine" });
+  all.does({ key: "k1", retryAt: all.ports.now() + 60_000, type: "lost" }).does({ entity: "other", patch: { title: "x" }, type: "edit" });
+  assert.deepEqual(all.sent.map(({ key }) => key), ["k1"]);
+});

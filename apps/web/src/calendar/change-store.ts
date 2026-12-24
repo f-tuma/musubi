@@ -31,9 +31,16 @@ export function isUnanswered(error: unknown) {
 /** Every change that the server does not have, refused ones too. */
 const unsavedOps = ({ ops }: State) => ops.filter((op) => op.state !== "accepted");
 
-/** Not known to be saved; the server may have named a time to come back. */
+/**
+ * Not known to be saved; the server may have named a time to come back, for
+ * everything, or only for this change when one calendar account is busy.
+ */
 function lost(error: unknown): Answer {
-  return { retryAt: error instanceof ApiError || error instanceof EventMutationError ? error.retryAt : undefined, type: "lost" };
+  return {
+    retryAt: error instanceof ApiError || error instanceof EventMutationError ? error.retryAt : undefined,
+    type: "lost",
+    waitsUntil: error instanceof EventMutationError ? error.accountRetryAt : undefined,
+  };
 }
 
 /** Everything a render needs; replaced as a whole on every change. */

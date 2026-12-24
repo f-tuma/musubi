@@ -240,6 +240,8 @@ export const EventMutationFailureSchema = z.object({
   currentRevision: EventRevisionSchema.optional(),
   // Last committed snapshots are evidence, never confirmed-latest cache authority.
   committed: z.array(EventSchema.extend({ deletedAt: z.coerce.date().nullish() })).optional(),
+  /** With `provider-busy`: when the calendar account takes writes again. */
+  retryAt: z.iso.datetime().optional(),
 });
 export class EventMutationError extends Error {
   constructor(
@@ -251,6 +253,9 @@ export class EventMutationError extends Error {
     readonly status?: number,
     /** When the server asked to be tried again, in epoch milliseconds. */
     readonly retryAt?: number,
+    /** When one calendar account takes this write again, in epoch milliseconds;
+     * the server's other requests need not wait for it. */
+    readonly accountRetryAt?: number,
   ) {
     super(message);
     this.name = "EventMutationError";
@@ -264,6 +269,7 @@ export class EventMutationError extends Error {
       parsed.code,
       status,
       retryAt,
+      parsed.code === "provider-busy" && parsed.retryAt ? Date.parse(parsed.retryAt) : undefined,
     );
   }
 }

@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from "express";
 import { logger } from "@musubi/config";
 import { httpErrorFor } from "./http_error";
 import { ProviderEventWriteError } from "../sync/event_write";
-import { EventWritePending, eventWritePendingRetryAfterSeconds } from "../sync/event_write_pending";
+import { EventWritePending } from "../sync/event_write_pending";
 import { CalendarReadAccessLost, ConnectedWithUnreadCalendars } from "../sync/read_access_lost";
 import { EventWriteError } from "@musubi/types";
 
@@ -39,8 +39,9 @@ export function middlewareErrorHandler(
     status: statusCode,
     ...(req.user?.id ? { userId: req.user.id } : {}),
   };
+  // The wait of one calendar account stays out of Retry-After, which asks a
+  // client to hold every request to this server; the body's retryAt names it.
   if (err instanceof EventWritePending) {
-    res.setHeader("Retry-After", String(eventWritePendingRetryAfterSeconds(err)));
     logger.warn("http.request.rejected", { ...fields, errorName: err.name, errorMessage: err.message, reason: err.reason, retryAtMs: err.retryAtMs });
   } else if (statusCode >= 500) {
     logger.error("http.request.failed", { ...fields, error: err });

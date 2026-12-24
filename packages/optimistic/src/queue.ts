@@ -6,7 +6,7 @@ export type Answer =
   | Readonly<{ document?: Document; rev: number; type: "accepted" }>
   | Readonly<{ current: Document; type: "conflicted" }>
   | Readonly<{ reason: string; type: "refused" }>
-  | Readonly<{ retryAt?: number; type: "lost" }>;
+  | Readonly<{ retryAt?: number; type: "lost"; waitsUntil?: number }>;
 
 export type QueuePorts = Ports & Readonly<{
   /** Milliseconds that never go back, from any start. `now` follows the device's clock, which can be set. */
