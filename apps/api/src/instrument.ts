@@ -5,6 +5,7 @@
 import * as Sentry from "@sentry/node";
 import { config, logger, redactLogFields, type LogSink } from "@musubi/config";
 import { PRODUCT_VERSION, scrubBreadcrumb, scrubTelemetry, TELEMETRY_DATA_COLLECTION } from "@musubi/types";
+import { usageMetricOnly } from "./usage_numbers";
 
 const { dsn, environment, tracesSampleRate } = config.sentry;
 
@@ -51,6 +52,7 @@ if (dsn) {
     beforeSend: scrubTelemetry,
     beforeSendSpan: scrubTelemetry,
     beforeSendLog: scrubTelemetry,
+    beforeSendMetric: usageMetricOnly,
     beforeBreadcrumb: scrubBreadcrumb,
   });
   logger.sink = forwardLog;

@@ -62,6 +62,7 @@ import {
   ProviderAuthError,
 } from "./errors";
 import { recordExternalSyncFailure, recordSyncRun, recordSyncObjects, recordSyncDeferral } from "../metrics";
+import { recordUsageSyncRun } from "../usage_sync";
 import { SyncWorkDeferred, observeSyncRun, observeSyncFailure } from "./sync_outcome";
 import { awaitCollectionReads } from "./collection_reads";
 import { CalendarReadAccessLost, type CalendarReadReport } from "./read_access_lost";
@@ -883,7 +884,10 @@ async function syncProviderImpl(
 }
 
 export async function syncProvider(...args: Parameters<typeof syncProviderImpl>) {
-  return observeSyncRun(args[0].provider, () => syncProviderImpl(...args), recordSyncRun);
+  return observeSyncRun(args[0].provider, () => syncProviderImpl(...args), (provider, outcome, seconds) => {
+    recordSyncRun(provider, outcome, seconds);
+    recordUsageSyncRun(args[1], provider, outcome);
+  });
 }
 
 // Sync every connected account of every registered provider. listAccounts returns

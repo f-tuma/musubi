@@ -176,12 +176,13 @@ Rustrak needs `PUBLIC_URL` so its DSNs carry a reachable address.
 
 | Surface | Configured by | Reports |
 |---|---|---|
-| API | `SENTRY_DSN` | Every `error` log record as an issue (5xx, scheduler, sync, notification and boot failures) with `request_id`, user id and redacted log fields; uncaught exceptions; Express, HTTP and PostgreSQL traces; all structured logs as Sentry logs; cron check-ins |
+| API | `SENTRY_DSN` | Every `error` log record as an issue (5xx, scheduler, sync, notification and boot failures) with `request_id`, user id and redacted log fields; uncaught exceptions; Express, HTTP and PostgreSQL traces; all structured logs as Sentry logs; cron check-ins; [daily and weekly usage totals](/docs/operations/usage-statistics/) |
 | Web | `SENTRY_WEB_DSN` on the API | Uncaught errors and route error boundaries, page-load and navigation traces linked to the API traces they cause, release health. Source maps with the web container's `SENTRY_URL`/`SENTRY_AUTH_TOKEN`/`SENTRY_WEB_PROJECT` |
 | Phone app | `EXPO_PUBLIC_SENTRY_DSN` at build time | Native and JS crashes, errors, screen-navigation traces, release health. Reports to the app publisher, whichever server the user connects to |
 
 Cron monitors are created on the first run: `musubi-cleanup` (hourly),
 `musubi-external-sync` (every `EXTERNAL_SYNC_INTERVAL_MIN`),
+`musubi-usage-day` (daily, and at each start of the API),
 `musubi-reminders` and `musubi-notifications` (every minute, only when push or
 SMTP is configured). A missed, hung or failed run opens a `Cron failure` issue.
 The 15-second delivery-recovery loop is not monitored; its failures are issues.
@@ -383,9 +384,10 @@ aggregated family counts are returned. This adds no third-party analytics SDK,
 fingerprinting, event payload collection or browser tracking endpoint. The
 Prometheus endpoint must remain on the trusted monitoring network.
 
-This version deliberately does not turn background API requests into a claimed
-human-retention metric. Reliable adoption funnels and DAU cohorts require a
-separately defined, explicit user-interaction event model and retention policy.
+The `musubi_usage_` numbers, among them people seen on a day, are defined with
+their limits in [Usage statistics](/docs/operations/usage-statistics/). They
+count requests, not attention: adoption funnels would need an explicit
+user-interaction event model and a retention policy.
 
 ### Delivery HTTP and durable queue metrics
 
