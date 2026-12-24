@@ -260,8 +260,12 @@ export class EventMutationError extends Error {
     super(message);
     this.name = "EventMutationError";
   }
-  static from(payload: unknown, status?: number, retryAt?: number) {
+  /** `answeredAt` is the `Date` of the answer: the server's clock when it named
+   * its `retryAt`. With it the wait is measured on the device's own clock, so a
+   * clock that is wrong neither holds the change longer nor sends it earlier. */
+  static from(payload: unknown, status?: number, retryAt?: number, answeredAt?: number) {
     const parsed = EventMutationFailureSchema.parse(payload);
+    const named = parsed.code === "provider-busy" && parsed.retryAt ? Date.parse(parsed.retryAt) : undefined;
     return new EventMutationError(
       parsed.error,
       parsed.localCommitted,
@@ -269,7 +273,7 @@ export class EventMutationError extends Error {
       parsed.code,
       status,
       retryAt,
-      parsed.code === "provider-busy" && parsed.retryAt ? Date.parse(parsed.retryAt) : undefined,
+      named === undefined || answeredAt === undefined ? named : Date.now() + Math.max(0, named - answeredAt),
     );
   }
 }

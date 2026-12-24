@@ -10,6 +10,19 @@ afterEach(() => {
 });
 
 describe("apiRequest", () => {
+  it.each([10 * 60_000, -10 * 60_000])("measures the wait of a busy calendar account on this clock when the server's shows %i ms more", async (ahead) => {
+    const serverNow = Math.floor((Date.now() + ahead) / 1000) * 1000;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: "provider-busy", error: "Calendar writing is temporarily unavailable. No changes were saved. Try again shortly.",
+      localCommitted: false, retryAt: new Date(serverNow + 60_000).toISOString(),
+    }), { status: 503, headers: { "content-type": "application/json", date: new Date(serverNow).toUTCString() } })));
+    const failure = await apiRequest("/api/v1/events", { method: "PATCH", body: {}, responseSchema: z.unknown() }).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "provider-busy", retryAt: undefined, status: 503 });
+    const waits = (failure as { accountRetryAt: number }).accountRetryAt - Date.now();
+    expect(waits).toBeGreaterThan(59_000);
+    expect(waits).toBeLessThanOrEqual(61_000);
+  });
+
   it.each([401, 403])("retains HTTP %s when its response body fails", async (status) => {
     const expired = vi.fn();
     window.addEventListener(AUTH_EXPIRED_EVENT, expired);

@@ -124,9 +124,11 @@ parallel delivery framework:
   "provider-busy", localCommitted: false, retryAt }`. `retryAt` is the exact
   deferral eligibility or, for the deadline, now plus five seconds. The answer
   has no `Retry-After`: that header asks a client to hold every request to this
-  server, while this wait belongs to one calendar account. The web keeps only
-  the refused change back until `retryAt` and sends the others; servers before
-  0.2.26 also sent `Retry-After`. Nothing was committed and no outbox
+  server, while this wait belongs to one calendar account. The web and the
+  phone keep only the refused change back until `retryAt` and send the others.
+  They measure that wait from the answer's `Date`, so a device clock that is
+  wrong neither holds the change longer nor sends it earlier. Servers before
+  0.2.26 also sent `Retry-After`, which still pauses every change. Nothing was committed and no outbox
   row exists, so a client may retry the same event identity later; it must not
   mint a new identity. Message strings, network codes such as `ETIMEDOUT`,
   `AbortError`/`TimeoutError` names and SQL states are not classified: they stay

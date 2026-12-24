@@ -99,8 +99,15 @@ export function reasonOf(op: Op) {
 /** The first repeat is automatic and quick; after it the person is told. */
 const QUIET_ATTEMPTS = 2;
 
-/** Not known to be saved; the server may have named a time to come back. */
-const lost = (error: unknown): Answer => ({ retryAt: retryAtOf(error), type: "lost" });
+/**
+ * Not known to be saved; the server may have named a time to come back, for
+ * everything, or only for this change when one calendar account is busy.
+ */
+const lost = (error: unknown): Answer => ({
+  retryAt: retryAtOf(error),
+  type: "lost",
+  waitsUntil: error instanceof EventMutationError ? error.accountRetryAt : undefined,
+});
 
 /** Each kind for itself, so that many changes do not go out in one burst after a start. */
 const REQUESTS_AT_ONCE = 4;
