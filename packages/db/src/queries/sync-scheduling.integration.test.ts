@@ -37,6 +37,8 @@ async function main() {
   const name = `c09db_${randomUUID().replace(/-/g, "")}`, databaseURL = new URL(adminURL); databaseURL.pathname = `/${name}`;
   const admin = new Pool({ connectionString: adminURL, max: 1 });
   await admin.query(`CREATE DATABASE "${name}"`);
+  // Every session runs off UTC, so no wait may depend on the session's zone.
+  await admin.query(`ALTER DATABASE "${name}" SET timezone TO 'America/Los_Angeles'`);
   process.env.DATABASE_URL = databaseURL.href;
   let store: Awaited<typeof import("..")> | undefined, observer: Pool | undefined;
   try {
@@ -482,6 +484,60 @@ async function main() {
         await s.db.update(s.outlookMoves).set({ leaseUntil: new Date(0) }).where(eq(s.outlookMoves.id, id));
         assert.equal(await s.postponeOutlookMove(recovered, retryAt + 30_000), false);
         assert.deepEqual((await s.getSyncWorkCandidates({ families: [] })).candidates, []);
+      } finally { await f.cleanup(); }
+    });
+    await run("legacy-delivery-waits-end-by-limit", async () => {
+      // Rows stored before the provider wait limit with a retry time in year
+      // 9999: one last tried 30 days ago is due now, one last tried an hour ago
+      // is due 24 hours after that try. Claims, candidates, the next wake and
+      // the reported retryAt all read the same limit.
+      const { PROVIDER_WAIT_LIMIT_MS: limit } = await import("@musubi/config");
+      const f = await fixture(), far = new Date(253402300799999), hourAgo = Date.now() - 3_600_000; try {
+        const calendar = await s.importExternalCalendar("microsoft", f.userID, f.accountID, "Fixture", { externalId: "native-legacy", name: "Fixture", color: "red" });
+        const [source] = await s.db.select().from(s.externalCalendars).where(eq(s.externalCalendars.calendarID, calendar.id)); assert(source);
+        const insert = async (kind: "event" | "task" | "move", attemptedAt: Date) => {
+          const id = randomUUID(), objectID = randomUUID(), calendarID = randomUUID();
+          if (kind === "move") {
+            await s.db.execute(sql`insert into outlook_moves(id,actor_id,calendar_id,link_id,event_id,master_id,status,journal,expires_at,next_attempt_at,updated_at)
+              values(${id},${f.userID},${calendar.id},${source.id},${randomUUID()},${`master-${id}`},'running','{"items":[]}'::jsonb,clock_timestamp()+interval '10 minutes',${far.toISOString()}::timestamptz,${attemptedAt.toISOString()}::timestamptz)`);
+            return { id, objectID };
+          }
+          const common = { id, actorID: f.userID, userID: f.userID, accountID: f.accountID, provider: "google", mutationID: randomUUID(), position: 0, status: "retry" as const,
+            calendarID, externalCalendarLinkID: randomUUID(), externalCalendarID: "retained", revision: 1, action: "update" as const, attempts: 1, attemptedAt, nextAttemptAt: far };
+          if (kind === "event") await s.db.insert(s.eventOutbox).values({ ...common, eventID: objectID,
+            payload: { event: EventSchema.parse({ id: objectID, creatorID: f.userID, title: "Fixture", color: "red", organizer: "", start: new Date(), end: new Date(), isAllDay: false, isCanceled: false, calendars: [calendarID] }) } });
+          else await s.db.insert(s.taskOutbox).values({ ...common, taskID: objectID, providerAccessRevision: 0,
+            payload: { task: TaskSchema.parse({ id: objectID, creatorID: f.userID, calendarID, title: "Fixture" }) } });
+          return { id, objectID };
+        };
+        const families = { event: "event-delivery", task: "task-delivery", move: "outlook-move" } as const;
+        const claim = (kind: "event" | "task" | "move", id: string) => kind === "event" ? s.claimEventOutbox(id) : kind === "task" ? s.claimTaskOutbox(id) : s.claimOutlookMove(id);
+        const stored = async (kind: "event" | "task" | "move", id: string) => kind === "event" ? (await s.getEventOutboxRow(id))!.nextAttemptAt
+          : kind === "task" ? (await s.getTaskOutbox(id))!.nextAttemptAt : (await s.db.select().from(s.outlookMoves).where(eq(s.outlookMoves.id, id)))[0]!.nextAttemptAt;
+        // Sessions run off UTC (see main), which must not move a wait counted
+        // from a column without a time zone.
+        assert.equal((await s.db.execute<{ zone: string }>(sql`select current_setting('TimeZone') as zone`)).rows[0]!.zone, "America/Los_Angeles");
+        {
+          for (const kind of ["event", "task", "move"] as const) {
+            const family = families[kind];
+            const recent = await insert(kind, new Date(hourAgo));
+            const dueAt = hourAgo + limit;
+            assert.equal((await s.getSyncWorkCandidate({ family, id: recent.id }))!.dueAtMs, dueAt, `${kind}: due by the limit`);
+            assert(!(await s.getSyncWorkCandidates({ limit: 50, families: [family] })).candidates.some(row => row.hostRef.id === recent.id), `${kind}: not due yet`);
+            const wake = await s.getNextSyncWorkEligibility([family]);
+            assert(wake !== undefined && wake <= dueAt, `${kind}: wakes by the limit, not in year 9999 (${wake})`);
+            assert.equal(await claim(kind, recent.id), undefined, `${kind}: no claim before the limit`);
+            if (kind !== "move") assert.equal(s.outboxDueAtMs(kind === "event" ? (await s.getEventOutboxRow(recent.id))! : (await s.getTaskOutbox(recent.id))!), dueAt, `${kind}: held in memory by the limit`);
+            if (kind === "event") {
+              const status = await s.getEventDeliveryStatus(f.userID, recent.objectID);
+              assert.equal(status.targets[0]!.retryAt!.getTime(), dueAt, "retryAt says the limit");
+            }
+            const old = await insert(kind, new Date(Date.now() - 30 * 86_400_000));
+            assert((await s.getSyncWorkCandidates({ limit: 50, families: [family] })).candidates.some(row => row.hostRef.id === old.id), `${kind}: an old wait is over`);
+            assert(await claim(kind, old.id), `${kind}: claimed after the limit`);
+            assert((await stored(kind, old.id)).getTime() <= Date.now(), `${kind}: the claim spends the wait`);
+          }
+        }
       } finally { await f.cleanup(); }
     });
     await run("cooldown-max-postwait-and-restart", async () => {

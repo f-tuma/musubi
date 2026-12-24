@@ -6,7 +6,14 @@ import type { DbTransaction } from "./calendars";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { getOwnedCaldavAccountBinding } from "./caldav";
 import { hasProviderSyncScopes } from "./oauth";
+import { providerWaitEnd } from "./provider-wait";
 
+/** When a read is due: its pause, which holds at most the provider wait limit
+ * from the read that set it, so a pause stored before the limit existed ends
+ * by it too. `w` names the sync_read_work row. */
+export function syncReadWorkDueAt(w = sql.raw("sync_read_work")) {
+  return providerWaitEnd(sql`${w}.not_before`, sql`coalesce(${w}.last_started_at,${w}.created_at)`);
+}
 export type SyncReadStream = "discovery" | "events" | "tasks" | "components";
 export type SyncReadDeferralKind = "optional-unavailable" | "budget" | "failure";
 export type SyncReadWorkAddress = Readonly<{
@@ -166,10 +173,12 @@ export async function claimSyncReadWork(workID: string): Promise<{ kind: "claime
     if (row.retiredAt) return { kind: "retired" } as const;
     if (!matches(row, binding)) changed();
     // Separate UPDATE evaluates DB time after every source/work row-lock wait.
-    const [saved] = await tx.update(syncReadWork).set({ claimToken: randomUUID(), claimGeneration: sql`${syncReadWork.requestedGeneration}`, lastDeferralKind: null,
+    // A claim spends the pause, so a pause held to the wait limit does not
+    // outlast the next deferral.
+    const [saved] = await tx.update(syncReadWork).set({ notBefore: syncReadWorkDueAt(), claimToken: randomUUID(), claimGeneration: sql`${syncReadWork.requestedGeneration}`, lastDeferralKind: null,
       leaseUntil: sql`clock_timestamp()+interval '120 seconds'`, lastStartedAt: sql`clock_timestamp()`, updatedAt: sql`clock_timestamp()` })
       .where(and(eq(syncReadWork.id, workID), sql`${syncReadWork.retiredAt} is null`, sql`${syncReadWork.requestedGeneration}>${syncReadWork.completedGeneration}`,
-        sql`${syncReadWork.notBefore}<=clock_timestamp()`, sql`(${syncReadWork.leaseUntil} is null or ${syncReadWork.leaseUntil}<=clock_timestamp())`)).returning();
+        sql`${syncReadWorkDueAt()}<=clock_timestamp()`, sql`(${syncReadWork.leaseUntil} is null or ${syncReadWork.leaseUntil}<=clock_timestamp())`)).returning();
     if (!saved) return { kind: "not-eligible" } as const;
     return { kind: "claimed", capture: { workID, bindingToken: saved.bindingToken, claimToken: saved.claimToken!, capturedGeneration: saved.claimGeneration!.toString(), binding } } as const;
   }); } catch (error) {
@@ -271,7 +280,7 @@ export async function postponeSyncReadWork(capture: SyncReadWorkCapture, retryAt
 /** Read-only host status for strict generation waiters; never dispatch authority. */
 export async function getSyncReadWorkStatus(workID: string) {
   const [result] = await db.select({ row: syncReadWork,
-    notBeforeMs: sql<string>`ceil(extract(epoch from ${syncReadWork.notBefore})*1000)::text`,
+    notBeforeMs: sql<string>`ceil(extract(epoch from ${syncReadWorkDueAt()})*1000)::text`,
     leaseUntilMs: sql<string | null>`ceil(extract(epoch from ${syncReadWork.leaseUntil})*1000)::text`,
   }).from(syncReadWork).where(eq(syncReadWork.id, workID));
   if (!result) return null;

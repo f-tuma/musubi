@@ -17,13 +17,14 @@ const settled: WorkExecutionResult = { kind: "settled", changedCalendarIDs: [] }
 const candidate = (key: string, account = key, family: WorkCandidate<string>["family"] = "pull", lane = key, collision = key): WorkCandidate<string> =>
   ({ key, family, accountFairnessKey: account, laneKey: lane, dueAtMs: 0, orderKey: key, collisionKeys: [collision], hostRef: key });
 const scope = (key: string) => ({ key, dimension: "account" as const });
+const WAIT_LIMIT_MS = 86_400_000;
 const leaf = (key: string, method = "GET", purpose: BudgetLeaf["purpose"] = "pull"): BudgetLeaf =>
   ({ scopes: [scope(key)], purpose, method, targetKey: key, incarnationKey: "grant-1", operationKey: "operation", attemptKey: "attempt" });
 function fixture(cooldowns: DurableCooldownPort = { loadActive: async () => [], extend: async () => [] }, limited = false, capacity = 2) {
   let time = 0;
   const clock = { nowEpochMs: () => time, nowMonotonicMs: () => time };
   const budget = createProviderBudget({ limit: () => limited ? { capacity, refillPerSecond: 2 } : undefined,
-    clock, cooldowns, reservationLifetimeMs: 10_000, retryPersistenceMs: 1000, schedule: () => () => {} });
+    clock, cooldowns, reservationLifetimeMs: 10_000, retryPersistenceMs: 1000, waitLimitMs: WAIT_LIMIT_MS, schedule: () => () => {} });
   return { budget, clock, advance: (ms: number) => { time += ms; } };
 }
 function nativePreflight(key: string, http: ReturnType<ReturnType<typeof createProviderBudget>["decorate"]>, calls: string[], hold?: Promise<void>) {
@@ -222,65 +223,71 @@ export async function runFairWorkScenario(scenario: FairWorkScenario): Promise<R
   } else if (scenario.id === "park-until-auxiliary-cold-chain") {
     summary = await auxiliaryColdChain();
   } else if (scenario.id === "finite-boundary-cooldown-clocks") {
+    // A wait far beyond the limit, as a date or in seconds, hydrated or observed,
+    // ends at the limit under stepped wall clocks, while B keeps sending.
     const max = 253_402_300_799_999, initialEpoch = 1_800_000_000_000;
     const parsed = parseProviderRetryAfter("Fri, 31 Dec 9999 23:59:59 GMT", initialEpoch);
     assert(parsed.kind === "supported"); assert.equal(parsed.notBeforeEpochMs, max - 999);
-    let refusals = 0, capped = 0, aSends = 0, bSends = 0, metrics = 0;
+    let refusals = 0, limited = 0, aSends = 0, bSends = 0, metrics = 0;
     for (const target of [max - 1, parsed.notBeforeEpochMs]) for (const source of ["hydrated", "observed"]) {
-      let epoch = initialEpoch, mono = 0.2, expired = false, expectedDue = max;
+      let epoch = initialEpoch, mono = 0.2, expired = false, expectedDue = 0;
       const rows = [{ scope: scope("A"), notBeforeEpochMs: target, minimumRemainingMs: target - initialEpoch }];
       const budget = createProviderBudget({ limit: () => undefined, clock: { nowEpochMs: () => epoch, nowMonotonicMs: () => mono },
         cooldowns: { loadActive: async () => source === "hydrated" ? rows : [], extend: async () => rows },
-        retryPersistenceMs: 1000, reservationLifetimeMs: 1000, schedule: () => () => {} });
+        retryPersistenceMs: 1000, reservationLifetimeMs: 1000, waitLimitMs: WAIT_LIMIT_MS, schedule: () => () => {} });
       await budget.ready(); if (source === "observed") await budget.observeCooldown({ scopes: [scope("A")], notBeforeEpochMs: target });
       const coordinator = createFairWorkCoordinator<string>({ capacity: 2, nowMs: () => epoch, schedule: () => () => {}, host: { async execute(c) {
         try { await dispatchNativeHttp(budget.decorate(() => leaf(c.accountFairnessKey), () => {}), `https://fixture.test/${c.accountFairnessKey}`, {},
-          async () => { if (c.accountFairnessKey === "A") { assert(expired, "A must not send before its independent deadline"); aSends++; } else bSends++;
+          async () => { if (c.accountFairnessKey === "A") { assert(expired, "A must not send before the limit"); aSends++; } else bSends++;
             return new Response(null, { status: 200 }); }, { nowMonotonicMs: () => mono }, () => { metrics++; }); return settled; }
         catch (error) { assert(error instanceof ProviderDispatchDeferred); refusals++; assert.equal(error.deferral.reason, "cooldown");
-          assert.equal(error.deferral.retryAtMs, expectedDue); if (error.deferral.retryAtMs === max) capped++;
+          assert.equal(error.deferral.retryAtMs, expectedDue); if (error.deferral.retryAtMs - epoch <= WAIT_LIMIT_MS) limited++;
           return { kind: "deferred", retryAtMs: error.deferral.retryAtMs, changedCalendarIDs: [] }; }
       } } });
       try {
-        for (const [index, clock] of [{ epoch: initialEpoch + 2, mono: 0.2 + 0.1, due: target === max - 1 ? max : target + 2 },
-          { epoch: initialEpoch + 2000, mono: 0.4, due: max }, { epoch: initialEpoch - 1000, mono: 0.5, due: target - 1000 }].entries()) {
-          epoch = clock.epoch; mono = clock.mono; expectedDue = clock.due;
+        for (const [index, clock] of [{ epoch: initialEpoch + 2, mono: 0.2 + 0.1 }, { epoch: initialEpoch + 2000, mono: 0.4 },
+          { epoch: initialEpoch - 1000, mono: 0.5 }].entries()) {
+          epoch = clock.epoch; mono = clock.mono; expectedDue = epoch + Math.ceil(0.2 + WAIT_LIMIT_MS - mono);
           assert.deepEqual((await Promise.all([coordinator.submit(candidate(`A-${index}`, "A")), coordinator.submit(candidate(`B-${index}`, "B"))])).map(result => result.kind), ["deferred", "settled"]);
         }
-        epoch = initialEpoch + 2000; mono = target - initialEpoch + 1; expired = true;
+        epoch = initialEpoch + 2000; mono = 0.2 + WAIT_LIMIT_MS + 1; expired = true;
         assert.equal((await coordinator.submit(candidate("A-expired", "A"))).kind, "settled");
       } finally { coordinator.close(); budget.close(); }
     }
-    summary = { refusals, capped, finiteExpired: aSends, aSends, bSends, metrics };
+    summary = { refusals, limited, aSends, bSends, metrics };
   } else if (scenario.id === "max-cooldown-fractional-clocks") {
+    // A MAX hold stored before the limit existed ends at the limit across
+    // fractional and stepped clocks; the next request asks again.
     const until = 253_402_300_799_999, initialEpoch = 1_800_000_000_000;
-    let refusals = 0, sends = 0, metrics = 0; const due: number[] = [];
+    let refusals = 0, sends = 0, aSends = 0, metrics = 0; const due: boolean[] = [];
     for (const source of ["hydrated", "observed"]) {
       let epoch = initialEpoch, mono = 0.2;
       const rows = [{ scope: scope("A"), notBeforeEpochMs: until, minimumRemainingMs: until - initialEpoch }];
       const budget = createProviderBudget({ limit: () => undefined, clock: { nowEpochMs: () => epoch, nowMonotonicMs: () => mono },
         cooldowns: { loadActive: async () => source === "hydrated" ? rows : [], extend: async () => rows },
-        retryPersistenceMs: 1000, reservationLifetimeMs: 1000, schedule: () => () => {} });
+        retryPersistenceMs: 1000, reservationLifetimeMs: 1000, waitLimitMs: WAIT_LIMIT_MS, schedule: () => () => {} });
       await budget.ready(); if (source === "observed") await budget.observeCooldown({ scopes: [scope("A")], notBeforeEpochMs: until });
       const coordinator = createFairWorkCoordinator<string>({ capacity: 2, nowMs: () => epoch, schedule: () => () => {}, host: { async execute(c) {
         try { await dispatchNativeHttp(budget.decorate(() => leaf(c.accountFairnessKey), () => {}), `https://fixture.test/${c.accountFairnessKey}`, {},
-          async () => { assert.equal(c.accountFairnessKey, "B"); sends++; return new Response(null, { status: 200 }); },
+          async () => { sends++; if (c.accountFairnessKey === "A") aSends++; return new Response(null, { status: 200 }); },
           { nowMonotonicMs: () => mono }, () => { metrics++; }); return settled; }
-        catch (error) { assert(error instanceof ProviderDispatchDeferred); refusals++; due.push(error.deferral.retryAtMs);
+        catch (error) { assert(error instanceof ProviderDispatchDeferred); refusals++;
+          due.push(error.deferral.retryAtMs === epoch + Math.ceil(0.2 + WAIT_LIMIT_MS - mono));
           assert.equal(error.deferral.reason, "cooldown"); return { kind: "deferred", retryAtMs: error.deferral.retryAtMs, changedCalendarIDs: [] }; }
       } } });
       try {
         for (const [index, clock] of [{ epoch: initialEpoch + 1, mono: 0.2 + 0.1 }, { epoch: initialEpoch - 1000, mono: 0.4 },
-          { epoch: initialEpoch + 1000, mono: 0.5 }, { epoch: until, mono: until + 1 }].entries()) {
+          { epoch: initialEpoch + 1000, mono: 0.5 }, { epoch: until, mono: 0.2 + WAIT_LIMIT_MS + 1 }].entries()) {
           epoch = clock.epoch; mono = clock.mono;
-          assert.deepEqual((await Promise.all([coordinator.submit(candidate(`A-${index}`, "A")), coordinator.submit(candidate(`B-${index}`, "B"))])).map(result => result.kind), ["deferred", "settled"]);
+          await Promise.all([coordinator.submit(candidate(`A-${index}`, "A")), coordinator.submit(candidate(`B-${index}`, "B"))]);
         }
       } finally { coordinator.close(); budget.close(); }
     }
-    summary = { refusals, exactDue: due.every(value => value === until), sends, metrics };
+    summary = { refusals, exactDue: due.every(Boolean), sends, aSends, metrics };
   } else if (scenario.id === "long-cooldown-releases-continuations") {
-    const until = 253_402_300_799_999;
-    const rows = ["A", "B", "C", "D"].map(key => ({ scope: scope(key), notBeforeEpochMs: until, minimumRemainingMs: until }));
+    // Four MAX holds stored before the limit existed: each defers to the limit.
+    const until = WAIT_LIMIT_MS, stored = 253_402_300_799_999;
+    const rows = ["A", "B", "C", "D"].map(key => ({ scope: scope(key), notBeforeEpochMs: stored, minimumRemainingMs: stored }));
     const f = fixture({ loadActive: async () => rows, extend: async () => rows }); await f.budget.ready();
     const calls: string[] = []; let parks = 0;
     const coordinator = createFairWorkCoordinator<string>({ capacity: 4, nowMs: f.clock.nowEpochMs, schedule: () => () => {}, host: { async execute(c, permit, signal) {
