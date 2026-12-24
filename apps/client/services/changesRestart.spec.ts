@@ -63,10 +63,12 @@ it.each(Object.keys(changesOf) as (keyof typeof changesOf)[])("names the version
   expect([app.shown(), server.writes, app.failed(), stored()]).toEqual([changesOf[change].after, 1, [], []]);
 });
 
+const ANOTHER_VERSION = "The server did not accept this change. It was made in another version of Musubi.";
 it.each([
-  [426, "Update Musubi to 2.0.0 or newer to continue. Your open draft has not been submitted."],
-  [400, "This version of Musubi cannot change this event."],
-])("keeps a change whose version the server refuses with %i after an update, until it is entered again", async (status, message) => {
+  [426, "Update Musubi to 2.0.0 or newer to continue. Your open draft has not been submitted.", ANOTHER_VERSION],
+  // Only the server knows what is wrong with the body, so its words stand.
+  [400, "The title is too long.", "The title is too long."],
+])("keeps a change that the server refuses with %i after an update, until it is entered again", async (status, message, reason) => {
   h.fetch.mockImplementation(never);
   void outcome(app.edit({ title: "Mine" }));
   await vi.waitFor(() => expect(sent()).toHaveLength(1));
@@ -76,7 +78,7 @@ it.each([
   server.next = [refuse(status, { message })];
   await app.refresh();
   await app.idle();
-  const listed = [{ op: { patch: { title: "Mine" }, reason: "The server did not accept this change. It was made in another version of Musubi.", state: "refused" } }];
+  const listed = [{ op: { patch: { title: "Mine" }, reason, state: "refused" } }];
   expect(app.failed()).toMatchObject(listed);
   app.changes.resumeChanges();
   await start();

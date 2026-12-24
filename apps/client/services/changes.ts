@@ -81,8 +81,11 @@ export const isReminderOnly = ({ patch }: Op) => patch !== null && isEmpty(patch
 /** The server reads its values as that version meant them, so this one cannot send them as its own. */
 export const isFromAnotherVersion = ({ madeBy }: Op) => madeBy !== PRODUCT_VERSION;
 
-/** The server does not take the body, or the version that made it. */
-const UNREADABLE = [400, 426];
+/**
+ * How the server says that it cannot read the dates of a task as an older version
+ * meant them. It sends no code with it; any other words are shown as they are.
+ */
+const DATES_OF_ANOTHER_VERSION = "Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.";
 
 /** What a refusal without words of its own means. */
 function refusalOf(op: Op) {
@@ -402,13 +405,17 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
         if (!keep && failed === op) {
           // The person reads it here, so the next save is their decision.
           if (failed.state === "conflict") asked.told.set(id, revisionOf(kind.saved(id) ?? item));
-          // One that the disk does not let go of stays in the list as well.
-          try { decide({ id: failed.id, type: "dismiss" }); } catch (error) { console.error(error); }
+          forget(failed);
         }
         const again = failed.state === "conflict" && !keep ? " Save again to use yours." : "";
         return finish(new ChangeError(`${reasonOf(failed)}${again}`, "failed", keep));
       });
     });
+  }
+
+  /** The person has seen to this failure elsewhere. One that the disk does not let go of stays in the list. */
+  function forget(failed: Op) {
+    try { decide({ id: failed.id, type: "dismiss" }); } catch (error) { console.error(error); }
   }
 
   /**
@@ -536,10 +543,11 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     const status = statusOf(error);
     // Something new cannot be missing; what it was to be put into is.
     if (status === 404 && !op.creates) return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
-    // The server may ask for an update that this app already has.
-    if (isFromAnotherVersion(op) && status !== undefined && UNREADABLE.includes(status))
+    const reason = userFacingError(error, refusalOf(op));
+    // The server asks for an update that this app may already have.
+    if (isFromAnotherVersion(op) && (status === 426 || (status === 400 && reason === DATES_OF_ANOTHER_VERSION)))
       return { reason: `${refusalOf(op)} It was made in another version of Musubi.`, type: "refused" };
-    return { reason: userFacingError(error, refusalOf(op)), type: "refused" };
+    return { reason, type: "refused" };
   }
 
   /** What kept the stored changes out of use may have passed. */
@@ -642,7 +650,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
 
   queues.add({ blocked: () => session.blocked, discard: () => session.discard(), reconnected, reload, resume, sent, unsaved });
   return {
-    apply, create, edit, latestRevision, ready, recordWrite, remove, resume, setReminder, settled, store,
+    apply, create, edit, forget, latestRevision, ready, recordWrite, remove, resume, setReminder, settled, store,
     name: kind.name,
     dismiss: (op: Op) => decide({ id: op.id, type: "dismiss" }),
     insist: (op: Op) => decide({ id: op.id, type: "insist" }),

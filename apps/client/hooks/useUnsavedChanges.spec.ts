@@ -2,10 +2,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { CalendarSchema, editedEvent, EventSchema, TaskSchema, type Event } from "@musubi/types";
 import { changesServer, lostBefore, refuse } from "@/test/changesServer";
 
-const h = vi.hoisted(() => ({ remind: vi.fn(async () => {}), confirm: vi.fn(), fetch: vi.fn(), navigate: vi.fn(), version: "", refresh: vi.fn(async () => {}) }));
+const h = vi.hoisted(() => ({ remind: vi.fn(async () => {}), confirm: vi.fn(), fetch: vi.fn(), version: "", refresh: vi.fn(async () => {}) }));
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(), useState: (value: unknown) => [value, vi.fn()] }));
 vi.mock("@musubi/types", async (load) => ({ ...await load<typeof import("@musubi/types")>(), get PRODUCT_VERSION() { return h.version; } }));
-vi.mock("expo-router", () => ({ router: { navigate: h.navigate } }));
 vi.mock("react-native", () => ({ Alert: {}, Platform: { OS: "android" } }));
 vi.mock("@/lib/confirm", () => ({ confirm: h.confirm }));
 vi.mock("zustand", async (original) => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
@@ -27,7 +26,7 @@ const { addEvent, eventChanges, removeEvent, shownEvents, updateEvent } = await 
 const { changeTask } = await import("@/services/taskChanges");
 const { resetTaskCollection, startTaskCollectionSync, taskCollectionScope } = await import("@/services/taskCollection");
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
-const { useEventDetailStore } = await import("@/store/useEventDetailStore");
+const { useEditComposerStore, useUnsavedTaskStore } = await import("@/store/useEventDetailStore");
 const { useEventsStore } = await import("@/store/useEventsStore");
 const { useTasksStore } = await import("@/store/useTasksStore");
 const { useKeptChanges, useUnsavedChanges } = await import("./useUnsavedChanges");
@@ -124,25 +123,36 @@ async function refusedBeforeUpdate(...changes: (() => Promise<unknown>)[]) {
   return useUnsavedChanges().entries;
 }
 
-it("opens the event to enter a change of an older version again, and keeps the change until then", async () => {
+it("opens the event with the values of an older version, and keeps the change until then", async () => {
   const [entry] = await refusedBeforeUpdate(() => edit({ title: "Dinner" }));
   expect(entry).toMatchObject({ drop: { label: "Discard" }, fields: [{ mine: "Dinner" }], keep: { label: "Enter it again", opens: true } });
   await entry.keep!.act();
-  expect(useEventDetailStore.getState()).toMatchObject({ event: { id: saved.id, title: "Lunch" }, visible: true });
+  expect(useEditComposerStore.getState()).toMatchObject({
+    prefilled: { id: saved.id, title: "Lunch" }, unsaved: { fields: [{ label: "Title", mine: "Dinner" }], op: { patch: { title: "Dinner" } } }, visible: true,
+  });
   expect([useUnsavedChanges().entries.length, server.seen.length]).toEqual([1, 1]);
   await edit({ title: "Dinner" });
   expect([useUnsavedChanges().entries, shownEvents()[0].title]).toEqual([[], "Dinner"]);
 });
 
-it("opens the task to enter a change of an older version again", async () => {
+it("does not open an event of an older version that the person may no longer edit", async () => {
+  useCalendarsStore.setState({ calendars: [{ ...calendar, role: "viewer" }] });
+  const [entry] = await refusedBeforeUpdate(() => edit({ title: "Dinner" }));
+  expect(entry).toMatchObject({ drop: { label: "Discard" }, fields: [{ mine: "Dinner" }] });
+  expect(entry.keep).toBeUndefined();
+});
+
+it("opens the task with the values of an older version, unless the person may no longer edit it", async () => {
   const scope = taskCollectionScope("https://home.test", "me");
   startTaskCollectionSync(scope, { getTasks: async () => [task], syncProviderCalendars: async () => undefined } as never);
   await vi.waitFor(() => expect(useTasksStore.getState()).toMatchObject({ refreshing: false, status: "ready" }));
   const [entry] = await refusedBeforeUpdate(() => changeTask(task, { status: "completed" }, { api, scope }));
   expect(entry).toMatchObject({ keep: { label: "Enter it again", opens: true }, title: "Call" });
   await entry.keep!.act();
-  expect(h.navigate).toHaveBeenCalledWith({ pathname: "/tasks", params: { taskId: task.id } });
+  expect(useUnsavedTaskStore.getState().unsaved).toMatchObject({ fields: [{ label: "Status", mine: "Completed" }], op: { entity: task.id } });
   expect(useUnsavedChanges().entries).toHaveLength(1);
+  useCalendarsStore.setState({ calendars: [{ ...calendar, role: "viewer" }] });
+  expect(useUnsavedChanges().entries[0].keep).toBeUndefined();
 });
 
 it("creates and deletes again what an older version could not", async () => {

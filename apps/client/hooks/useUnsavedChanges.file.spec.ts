@@ -12,7 +12,6 @@ vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({
   apiUrl: "https://home.test", authClient: { $fetch: h.fetch, useSession: () => ({ data: { user: { id: "me" } } }) },
 }) }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: h.toast }));
-vi.mock("expo-router", () => ({ router: {} }));
 vi.mock("@/hooks/useRefreshData", () => ({ refreshEventData: h.refresh }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
 vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => null }));
