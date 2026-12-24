@@ -33,7 +33,7 @@ import {
   finishRequest,
   guardAccounts,
   guardNewSession,
-  guardRemoval,
+  guardSessionRemoval,
   guardUserUpdate,
   noteProviderAccount,
   noteRequestStart,
@@ -413,7 +413,7 @@ export const auth = betterAuth({
       },
     },
     session: {
-      delete: { before: guardRemoval, after: async ({ userId }) => sessionEndObserver()?.(userId) },
+      delete: { before: guardSessionRemoval, after: async ({ userId }) => sessionEndObserver()?.(userId) },
       create: {
         // Shadow users stand in for accounts on another server and authenticate
         // with member tokens only. Their own address cannot receive mail, so no

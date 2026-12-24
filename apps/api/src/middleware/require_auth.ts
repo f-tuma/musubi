@@ -19,13 +19,14 @@ async function identify(req: Request, query?: { disableRefresh: true }) {
     headers: new Headers(req.headers as Record<string, string>),
     query,
   });
-  if (session) return session.user;
+  if (session) return { user: session.user, sessionID: session.session.id };
 
   // Federation fallback: external (shadow) members authenticate with a member
   // token issued on invite accept — not a Better Auth session. Authentication
   // only; every route still authorizes via calendar_members/assertCan.
   const bearer = bearerMemberToken(req.headers.authorization);
-  return bearer ? getUserByTokenHash(hashMemberToken(bearer)) : null;
+  const user = bearer && await getUserByTokenHash(hashMemberToken(bearer));
+  return user ? { user } : null;
 }
 
 export async function requireAuth(
@@ -33,10 +34,11 @@ export async function requireAuth(
   res: Response,
   next: NextFunction,
 ) {
-  const user = await identify(req);
-  if (!user) throw new UnauthorizedError("Unauthorized");
-  req.user = user;
-  logger.addContext({ userId: user.id });
+  const caller = await identify(req);
+  if (!caller) throw new UnauthorizedError("Unauthorized");
+  req.user = caller.user;
+  req.sessionID = caller.sessionID;
+  logger.addContext({ userId: caller.user.id });
   return admit(req, res, next);
 }
 
@@ -47,7 +49,7 @@ export async function requireAuth(
  */
 export async function isStillSignedIn(req: Request) {
   try {
-    return (await identify(req, { disableRefresh: true }))?.id === req.user!.id;
+    return (await identify(req, { disableRefresh: true }))?.user.id === req.user!.id;
   } catch (error) {
     // Refused, as opposed to not answered.
     if (isAPIError(error) && error.statusCode < 500) return false;

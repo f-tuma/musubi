@@ -149,6 +149,24 @@ export async function reregisterPush(subscription: PushSubscription) {
   }
 }
 
+/**
+ * Somebody signs out here on purpose, so this browser must not go on showing
+ * their reminders. Call it while the session is still valid.
+ *
+ * The browser keeps its subscription where the server confirmed: the next
+ * sign-in registers it again. Where the server could not be told, or no longer
+ * knows the session, only giving the subscription up stops the reminders.
+ */
+export async function endPushOnSignOut() {
+  const subscription = await currentSubscription();
+  if (!subscription) return;
+  try {
+    await unsubscribePush({ endpoint: subscription.endpoint });
+  } catch {
+    await subscription.unsubscribe().catch(() => undefined);
+  }
+}
+
 /** Come off the list, on this browser, and tell the server so it stops sending. */
 export async function unsubscribeFromPush() {
   const subscription = await currentSubscription();

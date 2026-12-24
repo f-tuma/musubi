@@ -2,7 +2,7 @@ import type { BetterAuthOptions, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthMiddleware, getOAuthState, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { verifyJWT } from "better-auth/crypto";
-import { forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, isAwaitingConversion, noteSecondSignUp, proveUserAddress } from "@musubi/db";
+import { deletePushSubscriptionsWithoutSession, forgetSecondSignUpMail, getDatabaseTime, getRecentAddressProof, isAwaitingConversion, keepPushSubscriptionsOfExpiredSession, noteSecondSignUp, proveUserAddress } from "@musubi/db";
 import { getUnconfirmedAccountHtml, sendEmail } from "@musubi/emails";
 import { SIGN_INS_ENDED_COOKIE, signInsEndedCookieValue, type SignInsEnded } from "@musubi/types";
 import { isStartingSession, LINK_NOT_YOURS } from "./link-return";
@@ -42,6 +42,8 @@ const PROVES_MAILBOX = new Set(["/verify-email", SIGN_IN_BY_CODE, "/email-otp/ve
 const SIGNS_IN_BY_PROVIDER = new Set(["/callback/:id", "/sign-in/social"]);
 const RESET_BY_LINK = "/reset-password";
 const RESET_BY_CODE = "/email-otp/reset-password";
+const CHANGE_PASSWORD = "/change-password";
+const ENDS_OTHER_SESSIONS = new Set(["/revoke-sessions", "/revoke-other-sessions", CHANGE_PASSWORD, RESET_BY_LINK, RESET_BY_CODE]);
 // Requests that use up what was mailed before they reach the account.
 const SPENDS_MAIL = new Set([RESET_BY_LINK, RESET_BY_CODE, SIGN_IN_BY_CODE, "/email-otp/verify-email"]);
 
@@ -100,6 +102,9 @@ export const finishRequest = createAuthMiddleware(async (ctx) => {
     return noticeSecondSignUp(ctx, returned);
   }
   if (ctx.path === "/verify-email") await signInWhereSignedUp(ctx);
+  // Without another session to end, no removal has done this.
+  if (ctx.path === "/revoke-other-sessions" && !isAPIError(returned) && ctx.context.session)
+    await deletePushSubscriptionsWithoutSession(ctx.context.session.user.id);
   const signInsEnded = ctx.request && begun.get(ctx.request)?.signInsEnded;
   if (!isAPIError(returned)) return signInsEnded ? ctx.json({ ...(returned as object), signInsEnded }) : undefined;
   const spent = ctx.request && begun.get(ctx.request)?.spent;
@@ -198,6 +203,18 @@ async function proveBeforeReset(ctx: HookContext, password: unknown) {
   if (!userId) throw new APIError("INTERNAL_SERVER_ERROR", { message: "The password was not changed. Request a new reset." });
   refuseUnfinished(await isAwaitingConversion(userId));
   await proveAndWithdraw(userId, { clearPassword: true });
+  await deletePushSubscriptionsWithoutSession(userId);
+}
+
+/**
+ * Better Auth has checked the current password at this point. A change that keeps
+ * the other sessions still ends the reminders that no valid session stands behind.
+ */
+async function beforeNewPassword(ctx: HookContext, password: unknown) {
+  await proveBeforeReset(ctx, password);
+  if (!ctx || !password || ctx.path !== CHANGE_PASSWORD) return;
+  const current = await getSessionFromCtx(ctx, { disableRefresh: true });
+  if (current) await deletePushSubscriptionsWithoutSession(current.user.id);
 }
 
 /**
@@ -219,6 +236,21 @@ async function proveAndWithdraw(userId: string, options?: { clearPassword: boole
  */
 export async function guardRemoval({ userId }: { userId: string }, ctx: HookContext) {
   if (ctx?.path !== "/sign-out") refuseUnfinished(await isAwaitingConversion(userId));
+}
+
+/**
+ * Better Auth also deletes an expired session when it is next read, and its
+ * reminders go on. A sign-out with one is still a sign-out and ends them.
+ * A request that ends the other sessions also ends what no valid session stands
+ * behind. It goes before the first removal, so if it fails, the sessions and the
+ * password are as they were. That holds for this step only: the adapter has no
+ * transaction, so a failure after it leaves the sessions ended and the password
+ * unchanged.
+ */
+export async function guardSessionRemoval(session: { id: string; userId: string; expiresAt: Date }, ctx: HookContext) {
+  await guardRemoval(session, ctx);
+  if (ctx && ENDS_OTHER_SESSIONS.has(ctx.path)) await deletePushSubscriptionsWithoutSession(session.userId);
+  if (session.expiresAt <= new Date() && ctx?.path !== "/sign-out") await keepPushSubscriptionsOfExpiredSession(session.id);
 }
 
 /**
@@ -246,7 +278,7 @@ export const guardAccounts = {
       });
     },
   },
-  update: { before: (changes, ctx) => proveBeforeReset(ctx, changes.password) },
+  update: { before: (changes, ctx) => beforeNewPassword(ctx, changes.password) },
   delete: { before: guardAccountRemoval },
 } satisfies AccountHooks;
 

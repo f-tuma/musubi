@@ -263,14 +263,15 @@ async function main() {
         assert.deepEqual(await state(bystander.id, theirs), untouched(bystander.id, theirs));
         assert.equal(await sessions(bystander.id), 1);
       });
-      await check(`${name}: costs a proven account no connection`, async () => {
+      await check(`${name}: costs a proven account ${resets ? "only the device without a session" : "no connection"}`, async () => {
         const { id, email, token } = await signUp();
         const furnished = await furnish(id);
         await setVerified(id);
         // A proven address needs no confirmation: nothing is mailed for it.
         if (name === "confirmation link") return assert.rejects(prove(email), /no mail for/);
         await prove(email);
-        assert.deepEqual(await state(id, furnished), untouched(id, furnished));
+        // The furnished device names no session; a reset keeps none like that.
+        assert.deepEqual(await state(id, furnished), { ...untouched(id, furnished), devices: resets ? 0 : 1 });
         assert.equal(await sessionUser(token), resets ? undefined : id);
         assert.equal((await signIn(email, resets ? NEW_PASSWORD : OLD_PASSWORD)).status, 200);
       });
@@ -309,12 +310,12 @@ async function main() {
       assert.ok(few > 0, "no statement was seen");
       assert.equal(await largestStatement(100), few);
     });
-    await check("a second proof takes nothing connected after the first", async () => {
+    await check("a second proof, by a reset, takes only the device without a session", async () => {
       const { id, email } = await signUp();
       await proofs[0].prove(email);
       const furnished = await furnish(id);
       await proofs[2].prove(email);
-      assert.deepEqual(await state(id, furnished), untouched(id, furnished));
+      assert.deepEqual(await state(id, furnished), { ...untouched(id, furnished), devices: 0 });
     });
     await check("a member from another server is not changed", async () => {
       const visitor = await makeUser(false);
