@@ -528,8 +528,14 @@ fixed set of sentences; it never carries the provider's answer, a URL or an
 address. Wrong credentials answer `400` without `connectedAccount`. Clients
 that do not know the field show `error`, as before; servers before 0.2.26 never
 send it. Connecting the same account again updates it rather than adding a
-second one. A calendar that Musubi may not read (no `read` privilege) is named
-the same way, also on a later connect, with the `error` text naming it.
+second one.
+
+When nothing failed but discovery passed over calendars that Musubi may not
+read (no `read` privilege, such as one shared as free/busy only), the connect
+succeeds as before with `200`, and its body names them in the same
+`connectedAccount` field, each with the reason "Musubi is not allowed to read
+it.". Clients that do not read the body see a success. When a calendar also
+failed, the answer is the `400` above and lists both.
 
 Two answers keep the account without naming calendars: a `400` without
 `connectedAccount` when the calendar list itself could not be read after the
