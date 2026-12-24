@@ -11,6 +11,8 @@ import {
   OutlookMoveOptionsSchema, OutlookMoveRequestSchema, OutlookMoveResultSchema, type OutlookMoveRequest,
   AvailabilitySourcesSchema, AvailabilityResponseSchema, AvailabilityRequestSchema, type AvailabilityRequest,
   AnnouncementsResponseSchema,
+  caldavConnectedAccount,
+  type CaldavConnectedAccount,
   CLIENT_VERSION_HEADER,
   PRODUCT_VERSION,
   CalendarInvitePreviewSchema,
@@ -1068,7 +1070,13 @@ export function useApi() {
       throwOnError(error);
     },
 
-    async connectCaldav(serverUrl: string, username: string, password: string) {
+    /** Resolves when the account is connected; `connectedAccount` is set when
+     * the server kept it although some of its calendars could not be read. */
+    async connectCaldav(
+      serverUrl: string,
+      username: string,
+      password: string,
+    ): Promise<{ connectedAccount?: CaldavConnectedAccount }> {
       const { error } = await authClient.$fetch(
         `${apiUrl}/api/${apiVersion}/users/connections/caldav`,
         {
@@ -1078,7 +1086,11 @@ export function useApi() {
         },
       );
 
+      // The error carries the fields of the answer next to its status.
+      const connectedAccount = caldavConnectedAccount(error);
+      if (connectedAccount) return { connectedAccount };
       throwOnError(error);
+      return {};
     },
 
     async getCaldavAccounts() {

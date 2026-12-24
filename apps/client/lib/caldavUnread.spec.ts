@@ -1,0 +1,43 @@
+import { beforeEach, expect, it, vi } from "vitest";
+
+const { alert } = vi.hoisted(() => ({ alert: vi.fn() }));
+vi.mock("react-native", () => ({ Alert: { alert } }));
+vi.mock("@/lib/serverDiagnostics", () => ({ diagnosticFetchFor: vi.fn() }));
+const { alertUnreadCalendars } = await import("./caldavUnread");
+
+type Button = { text: string; onPress?: () => void };
+const account = {
+  id: "account-1",
+  readCalendars: 2,
+  unreadCalendars: [
+    { name: "Work", reason: "Musubi is not allowed to read it." },
+    { name: "Team", reason: "The server did not answer. Try again later." },
+  ],
+};
+const tryAgain = () => (alert.mock.lastCall![2] as Button[]).find((button) => button.text === "Try again")!.onPress!();
+
+beforeEach(() => alert.mockReset());
+
+it("names each unread calendar and reads the account again until it works", async () => {
+  const readAgain = vi.fn().mockRejectedValueOnce(new Error("Musubi can no longer read the calendar “Work”.")).mockResolvedValue(undefined);
+  alertUnreadCalendars(account, readAgain);
+  expect(alert).toHaveBeenLastCalledWith(
+    "2 calendars could not be read",
+    "Work: Musubi is not allowed to read it.\nTeam: The server did not answer. Try again later.",
+    expect.anything(),
+  );
+  expect((alert.mock.lastCall![2] as Button[]).map((button) => button.text)).toEqual(["Later", "Try again"]);
+
+  tryAgain();
+  await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(2));
+  expect(alert).toHaveBeenLastCalledWith("The calendars could not be read", "Musubi can no longer read the calendar “Work”.", expect.anything());
+
+  tryAgain();
+  await vi.waitFor(() => expect(readAgain).toHaveBeenCalledTimes(2));
+  expect(alert).toHaveBeenCalledTimes(2);
+});
+
+it("tells apart an account none of whose calendars could be read", () => {
+  alertUnreadCalendars({ ...account, readCalendars: 0 }, vi.fn());
+  expect(alert.mock.lastCall![0]).toBe("No calendar could be read");
+});

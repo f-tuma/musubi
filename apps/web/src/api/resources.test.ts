@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Event } from "@musubi/types";
 import { afterEach, expect, it, vi } from "vitest";
 import { connectCaldav, getEvents, importCalendar } from "./resources";
@@ -176,6 +177,12 @@ it("tells a connected CalDAV account with unread calendars from a failed connect
   await expect(connectCaldav(input)).rejects.toMatchObject({ message: "Credentials were accepted, but the initial calendar sync failed. HTTP 500" });
   answer({ error: "Broken", connectedAccount: { id: "account-1", readCalendars: 1, unreadCalendars: [] } });
   await expect(connectCaldav(input)).rejects.toMatchObject({ message: "Broken" });
+
+  // The request of an older web, which reads the answer only as an error.
+  const { apiRequest } = await import("./http");
+  answer({ error: "Credentials were accepted, but the initial calendar sync failed.", connectedAccount, requestId: "r4" });
+  await expect(apiRequest("/api/v1/users/connections/caldav", { body: input, method: "POST", responseSchema: z.unknown() }))
+    .rejects.toMatchObject({ message: "Credentials were accepted, but the initial calendar sync failed.", status: 400 });
 
   answer(null, 200);
   await expect(connectCaldav(input)).resolves.toEqual({});
