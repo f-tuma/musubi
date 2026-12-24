@@ -1,10 +1,9 @@
-import { isIcloudRsvpDestination } from "@musubi/types";
+import { isIcloudRsvpDestination, recurrenceRuleValue } from "@musubi/types";
 import { assertStrictCaldavPersonalResource, CaldavProviderError, selectCaldavEventMaster } from "@musubi/provider-caldav";
 import { lookup } from "node:dns/promises";
 import { isCaldavPersonalContentOperation, isIcloudPersonalContentDestination, type CaldavPersonalContentOperation } from "../caldav_personal_content";
 import { caldavOrganizerTransport } from "./caldav_organizer_delivery";
 import { caldavAlarmScope } from "@musubi/calendar";
-import { recurrenceDateValues } from "./caldav_recurrence_dates";
 import { editEventRdate, restoreEventExdates } from "./caldav_event_ical";
 import { inspectCaldavAlarm, writeCaldavAlarm } from "./caldav_alarms";
 import type { CaldavAlarmIntent } from "@musubi/db";
@@ -12,7 +11,7 @@ import { readCaldavRsvp, deliverCaldavRsvp } from "./caldav_rsvp_delivery";
 import { caldavEventState } from "./provider_event_state";
 import { caldavSeriesEvidence, caldavSeriesCreationEvidence, type CaldavSeriesSplit, caldavSeriesResolutionEvidence, caldavSeriesResourceURL, sameCaldavResource, type CaldavSeriesDeletion, type CaldavSeriesWrite, type CaldavSeriesEvidence, type CaldavSeriesIntent } from "./caldav_series";
 import ICAL from "ical.js";
-import { applyCaldavEventPlanV1, applyCaldavTaskPlanV1, restrictCaldavTaskPlanV1, type NativeWritePlanV1 } from "@musubi/sync-codec";
+import { addCaldavRecurrenceV1 as addRecurrence, caldavRecurrenceFromV1, applyCaldavEventPlanV1, applyCaldavTaskPlanV1, restrictCaldavTaskPlanV1, type NativeWritePlanV1 } from "@musubi/sync-codec";
 import { pinnedCaldavPlanV1 } from "../pinned_write";
 import { caldavRdateEdit, caldavExdateRestoration, finiteSeriesFootprint, planEventScope } from "@musubi/calendar";
 import { randomUUID } from "crypto";
@@ -59,7 +58,7 @@ import type {
   NormalizedTask,
   TaskProjection,
 } from "../adapter";
-import { assertTaskEtag, assertTaskMutationResponse, assertTaskReadResponse, canonicalTaskProjection, ProviderTaskWriteError, requireTaskEtag } from "../task_write";
+import { assertTaskEtag, assertTaskMutationResponse, assertTaskReadResponse, canonicalTaskProjection, diffTaskProjection, ProviderTaskWriteError, requireTaskEtag } from "../task_write";
 import { assertCompleteEventReadResponse, assertCreatedEventEvidence, caldavEventCreateIdentity } from "../event_create_identity";
 import { createCaldavClient, createGuardedCaldavFetch, fetchCaldavPinned } from "../caldav_client";
 import { createCaldavDiscoveryMaterialCache } from "../caldav_discovery_material";
@@ -182,25 +181,9 @@ function recurrenceDate(time: ICAL.Time) {
 }
 
 function recurrenceFrom(component: ICAL.Component): string | null {
-  const rrule = component.getFirstProperty("rrule")?.getFirstValue();
-  if (!rrule) {
-    if (component.name === "vevent" && ["rdate", "exdate"].some(name => component.hasProperty(name))) throw new EventWriteError("recurrence", "unsupported", "Dated recurrence requires a representable recurrence rule.");
-    return null;
-  }
-  const lines = new Set<string>([`RRULE:${rrule.toString()}`]);
-  for (const propertyName of ["exdate", "rdate"] as const) {
-    for (const property of component.getAllProperties(propertyName)) {
-      for (const time of property.getValues() as ICAL.Time[]) {
-        if (component.name === "vevent" && time.isDate) {
-          if (!(component.getFirstPropertyValue("dtstart") as ICAL.Time)?.isDate) throw new EventWriteError("recurrence", "unsupported", "DATE recurrence requires an all-day event.");
-          const line = `${propertyName.toUpperCase()};VALUE=DATE:${time.toICALString()}`;
-          recurrenceDateValues(line);
-          lines.add(line);
-        } else lines.add(`${propertyName.toUpperCase()}:${recurrenceDate(time)}`);
-      }
-    }
-  }
-
+  const own = caldavRecurrenceFromV1(component);
+  if (own === null) return null;
+  const lines = new Set(own.split("\n"));
   // A CalDAV resource may store detached instances beside its master. Musubi's
   // recurrence string can represent their schedule as EXDATE + RDATE while the
   // original components remain untouched on write.
@@ -224,6 +207,62 @@ function recurrenceFrom(component: ICAL.Component): string | null {
   return [...lines].join("\n");
 }
 
+/** What a recurrence edit replaces: the rule and the date lists. */
+const RECURRENCE_PROPERTIES = ["rrule", "exdate", "rdate"];
+/** The recurrence a component states, for comparing two. */
+function statedRecurrence(component: ICAL.Component) {
+  return canonicalRecurrence(recurrenceFrom(component));
+}
+
+/** Musubi never reads a native EXRULE, so the user never saw it and an edit
+ * never removes it: a changed rule or date list keeps it. Clearing the
+ * repetition removes it with the rule. Returns the extra properties to replace. */
+function exclusionRulePlan(native: ICAL.Component, replacement: ICAL.Component): string[] {
+  return native.hasProperty("exrule") && !replacement.hasProperty("rrule") ? ["exrule"] : [];
+}
+
+/** A kept native EXRULE is broken when it is left without a rule (it would
+ * exclude from DTSTART alone; the legacy patch removes it with the rule, a
+ * frozen v1 plan cannot) or when its UNTIL lacks DTSTART's value type
+ * (RFC 5545 3.3.10), as after turning all-day on or off. */
+function exclusionRuleBroken(data: string, kind: "vevent" | "vtodo", uid: string) {
+  const master = new ICAL.Component(ICAL.parse(data)).getAllSubcomponents(kind)
+    .find(component => !component.hasProperty("recurrence-id") && component.getFirstPropertyValue("uid") === uid);
+  const rules = master?.getAllProperties("exrule") ?? [];
+  if (!master || !rules.length) return false;
+  const start = (master.getFirstPropertyValue("dtstart") ?? master.getFirstPropertyValue("due")) as ICAL.Time | null;
+  return !master.hasProperty("rrule") ||
+    rules.some(rule => { const until = (rule.getFirstValue() as ICAL.Recur).until; return !!until && !!start && until.isDate !== start.isDate; });
+}
+/** An edit never breaks a native EXRULE: it is refused before any write. */
+function assertExclusionRuleKeepsMeaning(before: string, after: string, kind: "vevent" | "vtodo", uid: string) {
+  if (after !== before && exclusionRuleBroken(after, kind, uid) && !exclusionRuleBroken(before, kind, uid))
+    throw new EventWriteError("recurrence", "unsupported", "This series has an exclusion rule (EXRULE) from another calendar app that this change would break. Change the repetition there. No changes were saved.");
+}
+/** The resource an event edit writes: its pinned v1 plan or the legacy patch. */
+function updatedEventData(data: string, event: Event, uid: string, patch: EventContentPatch | undefined, nativePlan?: NativeWritePlanV1) {
+  if (!nativePlan) return patchEventIcal(data, event, uid, patch);
+  const next = applyCaldavEventPlanV1(data, pinnedCaldavPlanV1(nativePlan, "VEVENT", uid));
+  assertExclusionRuleKeepsMeaning(data, next, "vevent", uid);
+  return next;
+}
+/** The resource a task edit writes: its pinned v1 plan or the legacy patch.
+ * A repetition the resource cannot hold is
+ * refused with its reason, also when it shows only at delivery: a change made
+ * while the calendar was out of reach had no preflight against the resource. */
+function updatedTaskData(data: string, task: Task, uid: string, patch: TaskProjection | undefined, nativePlan?: NativeWritePlanV1) {
+  try {
+    if (!nativePlan) return patchTaskIcal(data, task, uid, patch);
+    const next = applyCaldavTaskPlanV1(data, restrictCaldavTaskPlanV1(pinnedCaldavPlanV1(nativePlan, "VTODO", uid), Object.keys(patch ?? {})));
+    assertExclusionRuleKeepsMeaning(data, next, "vtodo", uid);
+    return next;
+  } catch (error) {
+    if (error instanceof EventWriteError && error.capability === "recurrence")
+      throw new ProviderTaskWriteError("task-recurrence-projection-unsupported", "not-written", undefined, undefined, error.message);
+    throw error;
+  }
+}
+
 function canonicalRecurrence(value: string | null) {
   return value
     ? [...new Set(value.split("\n").filter(Boolean))]
@@ -232,53 +271,6 @@ function canonicalRecurrence(value: string | null) {
     : null;
 }
 
-function addRecurrence(
-  component: ICAL.Component,
-  recurrence: string | null | undefined,
-  isAllDay: boolean,
-) {
-  if (!recurrence) return;
-  for (const line of recurrence.split("\n")) {
-    if (/^(RRULE:)?FREQ=/.test(line)) {
-      component.addPropertyWithValue(
-        "rrule",
-        ICAL.Recur.fromString(line.replace(/^RRULE:/, "")),
-      );
-    } else if (/^(EXDATE|RDATE);VALUE=DATE:/i.test(line)) {
-      if (!isAllDay) throw new EventWriteError("recurrence", "unsupported", "DATE recurrence requires an all-day event.");
-      recurrenceDateValues(line);
-      component.addProperty(ICAL.Property.fromString(line));
-    } else if (/^(EXDATE|RDATE):/.test(line)) {
-      const [propertyName, values] = line.split(":", 2) as [
-        "EXDATE" | "RDATE",
-        string,
-      ];
-      for (const value of values.split(",")) {
-        const match = value.match(
-          /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/,
-        );
-        if (!match) throw new EventWriteError("recurrence", "unsupported", "Unsupported or invalid recurrence date.");
-        const date = new Date(
-          Date.UTC(
-            +match[1],
-            +match[2] - 1,
-            +match[3],
-            +match[4],
-            +match[5],
-            +match[6],
-          ),
-        );
-        if (date.getUTCFullYear() !== +match[1] || date.getUTCMonth() + 1 !== +match[2] || date.getUTCDate() !== +match[3] || date.getUTCHours() !== +match[4] || date.getUTCMinutes() !== +match[5] || date.getUTCSeconds() !== +match[6]) throw new EventWriteError("recurrence", "unsupported", "Unsupported or invalid recurrence date.");
-        component.addPropertyWithValue(
-          propertyName.toLowerCase(),
-          isAllDay ? allDayTime(date) : ICAL.Time.fromJSDate(date, true),
-        );
-      }
-    } else if (/^(EXDATE|RDATE)[;:]/i.test(line)) {
-      throw new EventWriteError("recurrence", "unsupported", "Unsupported or invalid recurrence date.");
-    }
-  }
-}
 
 // VEVENT component -> normalized event fields. Shared with .ics calendar import;
 // null if the component is malformed (missing dates etc.).
@@ -447,6 +439,7 @@ export type IcalEventFields = Pick<
 export function toVevent(
   event: IcalEventFields,
   uid = event.id,
+  unwritableRecurrence: "refuse" | "keep-as-text" = "refuse",
 ): ICAL.Component {
   const vevent = new ICAL.Component("vevent");
   const ev = new ICAL.Event(vevent);
@@ -463,7 +456,7 @@ export function toVevent(
     ev.endDate = ICAL.Time.fromJSDate(event.end, true);
   }
   // Recurrence must round-trip: omitting it here would strip it on update.
-  addRecurrence(vevent, event.recurrence, event.isAllDay);
+  addRecurrence(vevent, event.recurrence, event.isAllDay, unwritableRecurrence);
 
   return vevent;
 }
@@ -561,7 +554,7 @@ function patchTaskCalendarData(
   replacement: ICAL.Component,
   propertyNames: string[],
 ) {
-  const calendar = new ICAL.Component(ICAL.parse(data));
+  const calendar = new ICAL.Component(withoutEmptyRuleParts(ICAL.parse(data)));
   const component = calendar
     .getAllSubcomponents(componentName)
     .find(
@@ -573,15 +566,15 @@ function patchTaskCalendarData(
     throw new Error(`CalDAV ${componentName} master ${uid} not found`);
 
   preserveTimezones(component, replacement, ["dtstart", "dtend", "due"]);
-  const recurrenceProperties = new Set(["rrule", "exdate", "rdate"]);
-  const recurrenceChanged = propertyNames.some(name => recurrenceProperties.has(name)) &&
-    canonicalRecurrence(recurrenceFrom(component)) !==
-    canonicalRecurrence(recurrenceFrom(replacement));
+  const recurrenceProperties = new Set(RECURRENCE_PROPERTIES);
+  const touchesRecurrence = propertyNames.some(name => recurrenceProperties.has(name));
+  const recurrenceChanged = touchesRecurrence && statedRecurrence(component) !== statedRecurrence(replacement);
+  const exclusion = touchesRecurrence ? exclusionRulePlan(component, replacement) : [];
   patchProperties(
     component,
     replacement,
     recurrenceChanged
-      ? propertyNames
+      ? [...propertyNames, ...exclusion]
       : propertyNames.filter((name) => !recurrenceProperties.has(name)),
   );
   if (recurrenceChanged) {
@@ -595,6 +588,19 @@ function patchTaskCalendarData(
     }
   }
   return calendar.toString();
+}
+
+/** ical.js keeps an empty rule part (`FREQ=DAILY;COUNT=4;`) as a key without
+ * a value and serializes it as `=undefined`. This resource is serialized again,
+ * so the empty part goes; the rule keeps its meaning. */
+function withoutEmptyRuleParts(jcal: ReturnType<typeof ICAL.parse>) {
+  const walk = (component: any[]) => {
+    for (const property of component[1]) if (property[2] === "recur")
+      for (const value of property.slice(3)) for (const key of Object.keys(value)) if (value[key] === undefined) delete value[key];
+    for (const child of component[2]) walk(child);
+  };
+  walk(jcal as any[]);
+  return jcal;
 }
 
 function eventMaster(data: string, uid?: string | null) {
@@ -628,7 +634,10 @@ export function patchEventIcal(
 ) {
   const diff = requireEventPatch(patch);
   const { calendar, master, index } = eventMaster(data, uid);
-  const replacement = toVevent({ ...event, ...diff }, uid);
+  // An edit that does not touch the rule keeps the native one; the stored
+  // rule is not even serialized, so it can never refuse this edit.
+  const touchesRecurrence = diff.recurrence !== undefined || diff.isAllDay !== undefined;
+  const replacement = toVevent({ ...event, ...diff, ...(touchesRecurrence ? {} : { recurrence: null }) }, uid);
   const names = new Set<string>();
   for (const [field, name] of [
     ["title", "summary"],
@@ -654,10 +663,10 @@ export function patchEventIcal(
   }
   const recurrenceChanged =
     (diff.recurrence !== undefined || diff.isAllDay !== undefined) &&
-    (canonicalRecurrence(recurrenceFrom(master)) !==
-      canonicalRecurrence(recurrenceFrom(replacement)) ||
+    (statedRecurrence(master) !== statedRecurrence(replacement) ||
       (diff.isAllDay !== undefined && master.hasProperty("rrule")));
   if (recurrenceChanged) {
+    for (const name of exclusionRulePlan(master, replacement)) names.add(name);
     if (
       calendar
         .getAllSubcomponents("vevent")
@@ -673,26 +682,31 @@ export function patchEventIcal(
         "CalDAV recurrence changes with detached exceptions are not supported yet. No changes were saved.",
       );
     }
-    for (const name of ["rrule", "exdate", "rdate"]) names.add(name);
+    for (const name of RECURRENCE_PROPERTIES) names.add(name);
   }
   preserveTimezones(
     master,
     replacement,
     [...names].filter((name) => name === "dtstart" || name === "dtend"),
   );
-  return replaceEventProperties(
+  const next = replaceEventProperties(
     data,
     index,
     new Map(
       [...names].map((name) => [name, replacement.getAllProperties(name)]),
     ),
   );
+  assertExclusionRuleKeepsMeaning(data, next, "vevent", uid);
+  return next;
 }
 
 export function patchTaskIcal(data: string, task: Task, uid: string, patch?: TaskProjection) {
-  const fields: Record<string, string[]> = { title: ["summary"], description: ["description"], status: ["status"], start: ["dtstart"], due: ["due"], isAllDay: ["dtstart", "due"], completedAt: ["completed"], percentComplete: ["percent-complete"], priority: ["priority"], sequence: ["sequence"], relatedTo: ["related-to"], url: ["url"], recurrence: ["rrule", "exdate", "rdate"] };
+  const fields: Record<string, string[]> = { title: ["summary"], description: ["description"], status: ["status"], start: ["dtstart"], due: ["due"], isAllDay: ["dtstart", "due", ...RECURRENCE_PROPERTIES], completedAt: ["completed"], percentComplete: ["percent-complete"], priority: ["priority"], sequence: ["sequence"], relatedTo: ["related-to"], url: ["url"], recurrence: RECURRENCE_PROPERTIES };
   if (patch && Object.keys(patch).some(key => !fields[key])) throw new ProviderTaskWriteError("task-projection-unavailable");
-  return patchTaskCalendarData(data, "vtodo", uid, toVtodo(task, uid), patch ? [...new Set(Object.keys(patch).flatMap(key => fields[key]))] : [
+  // A patch that touches neither the rule nor all-day keeps the native rule
+  // and never serializes the stored one.
+  const replacement = toVtodo(patch && !("recurrence" in patch) && !("isAllDay" in patch) ? { ...task, recurrence: null } : task, uid);
+  const next = patchTaskCalendarData(data, "vtodo", uid, replacement, patch ? [...new Set(Object.keys(patch).flatMap(key => fields[key]))] : [
     "summary",
     "description",
     "status",
@@ -704,10 +718,10 @@ export function patchTaskIcal(data: string, task: Task, uid: string, patch?: Tas
     "sequence",
     "related-to",
     "url",
-    "rrule",
-    "exdate",
-    "rdate",
+    ...RECURRENCE_PROPERTIES,
   ]);
+  assertExclusionRuleKeepsMeaning(data, next, "vtodo", uid);
+  return next;
 }
 
 // Musubi Event -> iCal string (single-event VCALENDAR, for CalDAV PUTs)
@@ -732,7 +746,35 @@ function toTaskIcal(task: Task, uid = task.id): string {
 /** The projection describes the VTODO wire format, including its second/date
  * precision. Canonical Musubi timestamps retain their original precision. */
 export function projectCaldavTask(task: Task): TaskProjection {
-  return canonicalTaskProjection(vtodoToFields(toVtodo(task)));
+  // A stored line no provider write can express does not fail the
+  // projection, which then carries the stored recurrence as it is. Unchanged,
+  // it equals the native rule it was imported from and a title edit goes
+  // through; changed, the patch names it and assertTaskWrite refuses it.
+  try { return canonicalTaskProjection(vtodoToFields(toVtodo(task))); }
+  catch (error) {
+    if (!(error instanceof EventWriteError) || error.capability !== "recurrence") throw error;
+    return { ...canonicalTaskProjection(vtodoToFields(toVtodo({ ...task, recurrence: null }))), recurrence: task.recurrence ?? null };
+  }
+}
+
+/** Runs the exact write a delivery would make, without sending it, so a
+ * change no writer can express is refused before anything is written. A
+ * recurrence change beside a native EXRULE needs the legacy writer: a v1 plan
+ * cannot name the EXRULE, so it could not clear it with the rule. */
+function assertCaldavTaskWritable(task: Task, native?: { data: string; uid: string; projection: TaskProjection }, projection?: TaskProjection, nativePlan?: NativeWritePlanV1): { legacyRecurrence?: true } {
+  try {
+    if (!native) toTaskIcal(task);
+    else if (projection) {
+      const patch = diffTaskProjection(native.projection, projection);
+      updatedTaskData(native.data, task, native.uid, patch, nativePlan);
+      if (Object.prototype.hasOwnProperty.call(patch, "recurrence") && new ICAL.Component(ICAL.parse(native.data)).getAllSubcomponents("vtodo").some(item => item.getFirstPropertyValue("uid") === native.uid && item.hasProperty("exrule"))) return { legacyRecurrence: true };
+    }
+    return {};
+  } catch (error) {
+    if (error instanceof EventWriteError && error.capability === "recurrence")
+      throw new ProviderTaskWriteError("task-recurrence-projection-unsupported", "not-written", undefined, undefined, error.message);
+    throw error;
+  }
 }
 
 export function toCaldavTaskObject(
@@ -773,9 +815,7 @@ async function taskCalendarObjectForUpdate(
   return {
     calendarObject: {
       url: externalObjectId,
-      data: nativePlan
-        ? applyCaldavTaskPlanV1(object.data, restrictCaldavTaskPlanV1(pinnedCaldavPlanV1(nativePlan, "VTODO", uid), Object.keys(patch ?? {})))
-        : patchTaskIcal(object.data, value, uid, patch),
+      data: updatedTaskData(object.data, value, uid, patch, nativePlan),
       etag: ref.etag,
     },
     uid,
@@ -1087,10 +1127,7 @@ export function prepareCaldavSeriesWrite(evidence: CaldavSeriesEvidence, baselin
     after = editEventRdate(evidence.data, index, { ...rdateEdit, rule: baseline.master.recurrence!.split("\n")[0]! });
   } else if (followingDelete) {
     const { master, index } = eventMaster(evidence.data, baseline.ref.icalUid);
-    const rule = new ICAL.Property("rrule");
-    rule.setValue(ICAL.Recur.fromString(desired.master.recurrence!.replace(/^RRULE:/i, "")));
-    Object.assign(rule.toJSON()[1], structuredClone(master.getFirstProperty("rrule")!.toJSON()[1]));
-    after = replaceEventProperties(evidence.data, index, new Map([["rrule", [rule]]]));
+    after = replaceEventProperties(evidence.data, index, new Map([["rrule", [plannedNativeRule(desired.master.recurrence, master)]]]));
     const components = new ICAL.Component(ICAL.parse(evidence.data)).getAllSubcomponents("vevent");
     const exceptions = components.filter(item => item.hasProperty("recurrence-id"));
     const removed = baseline.children.filter(child => !desired.children.some(item => item.id === child.id)).map(child => {
@@ -1107,7 +1144,7 @@ export function prepareCaldavSeriesWrite(evidence: CaldavSeriesEvidence, baselin
     const { start, end } = eventTimeProperties(newDefinition);
     // A moved generated definition keeps the old recurrence slot identity.
     const original = occurrenceIdentityProperty(baseline.master, newDefinition.originalStart!, newDefinition.id);
-    const replacements = new Map<string, ICAL.Property[]>([["dtstart", [start]], ["dtend", [end]], ["duration", []], ["rrule", []], ["rdate", []], ["exdate", []], ["recurrence-id", [original]]]);
+    const replacements = new Map<string, ICAL.Property[]>([["dtstart", [start]], ["dtend", [end]], ["duration", []], ["rrule", []], ["rdate", []], ["exdate", []], ["exrule", []], ["recurrence-id", [original]]]);
     for (const [field, name] of [["title", "summary"], ["description", "description"], ["location", "location"]] as const) {
       if (cleanPatch[field] === undefined) continue;
       const component = new ICAL.Component("vevent");
@@ -1148,12 +1185,11 @@ export function prepareCaldavSeriesWrite(evidence: CaldavSeriesEvidence, baselin
       const { master, index } = eventMaster(after, baseline.ref.icalUid);
       const rules: ICAL.Property[] = [];
       if (desired.master.recurrence !== null) {
-        const rule = new ICAL.Property("rrule");
-        rule.setValue(ICAL.Recur.fromString(desired.master.recurrence!.replace(/^RRULE:/i, "")));
-        Object.assign(rule.toJSON()[1], structuredClone(master.getFirstProperty("rrule")!.toJSON()[1]));
-        rules.push(rule);
+        rules.push(plannedNativeRule(desired.master.recurrence, master));
       }
-      after = replaceEventProperties(after, index, new Map([["rrule", rules]]));
+      const replacement = new ICAL.Component("vevent");
+      for (const rule of rules) replacement.addProperty(rule);
+      after = replaceEventProperties(after, index, new Map([["rrule", rules], ...exclusionRulePlan(master, replacement).map(name => [name, []] as [string, ICAL.Property[]])]));
     }
     if (time) {
       const { index } = eventMaster(after, baseline.ref.icalUid);
@@ -1170,6 +1206,7 @@ export function prepareCaldavSeriesWrite(evidence: CaldavSeriesEvidence, baselin
       }
     }
   }
+  assertExclusionRuleKeepsMeaning(evidence.data, after, "vevent", baseline.ref.icalUid!);
   caldavSeriesEvidence(after, desired);
   return { baseline, patch: cleanPatch, ...(targetEventID ? { targetEventID } : {}), ...(cancelTarget ? { cancelTarget } : {}), ...(newDefinition ? { newDefinition } : {}), ...(time ? { time } : {}), ...(followingDelete ? { followingDelete } : {}), ...(untilFollowsDates ? { untilFollowsDates } : {}), before: evidence.data, after };
 }
@@ -1189,6 +1226,17 @@ function withPlannedUntil(data: string, baseline: CaldavSeriesIntent, planned: s
   const json = structuredClone(rules[0]!.toJSON()) as [string, object, string, Record<string, unknown>];
   json[3] = { ...json[3], until: h === undefined ? `${y}-${mo}-${d}` : `${y}-${mo}-${d}T${h}:${mi}:${sec}${utc}` };
   return replaceEventProperties(data, index, new Map([["rrule", [new ICAL.Property(json)]]]));
+}
+
+/** The native RRULE of a planned rule: its text exactly as planned, part
+ * order and defaults included, so the written resource matches the plan, with
+ * the parameters of the component's native rule. */
+function plannedNativeRule(planned: string | null | undefined, component: ICAL.Component): ICAL.Property {
+  const value = planned == null || /[\r\n]/.test(planned) ? null : recurrenceRuleValue(planned);
+  if (value === null || value.split(";").some(part => !part)) throw new EventWriteError("event-write", "unsupported");
+  const rule = ICAL.Property.fromString("RRULE:" + value);
+  Object.assign(rule.toJSON()[1], structuredClone(component.getFirstProperty("rrule")!.toJSON()[1]));
+  return rule;
 }
 
 /** Pure split preparation. It does not promise atomicity across two resources. */
@@ -1212,10 +1260,12 @@ export function prepareCaldavSeriesSplit(evidence: CaldavSeriesEvidence, baselin
   if (parsed.getAllSubcomponents().some(item => !["vevent", "vtimezone"].includes(item.name))) throw new EventWriteError("event-write", "unsupported");
   const components = parsed.getAllSubcomponents("vevent");
   const index = components.findIndex(item => !item.hasProperty("recurrence-id"));
+  // A native EXRULE counts from DTSTART: copied into a series with a later
+  // start it would exclude other days. Musubi cannot rewrite it.
+  if (components[index]!.hasProperty("exrule")) throw new EventWriteError("recurrence", "unsupported", "This series has an exclusion rule (EXRULE) from another calendar app, so it cannot be split here. Change it there. No changes were saved.");
   let data = removeEventComponents(evidence.data, components.flatMap((_, ordinal) => ordinal === index ? [] : [ordinal]));
   const uid = new ICAL.Property("uid"); uid.setValue(newRootID);
-  const rule = new ICAL.Property("rrule"); rule.setValue(ICAL.Recur.fromString(master.recurrence!.replace(/^RRULE:/i, "")));
-  Object.assign(rule.toJSON()[1], structuredClone(components[index]!.getFirstProperty("rrule")!.toJSON()[1]));
+  const rule = plannedNativeRule(master.recurrence, components[index]!);
   const { start, end } = eventTimeProperties(master);
   const replacements = new Map<string, ICAL.Property[]>([["uid", [uid]], ["rrule", [rule]], ["dtstart", [start]], ["dtend", [end]], ["duration", []]]);
   for (const [field, name] of [["title", "summary"], ["description", "description"], ["location", "location"]] as const) {
@@ -1413,8 +1463,7 @@ async function icloudLegacyContentAuthorization(userID: string, accountId: strin
     }
     if (selected.master.getAllProperties("organizer").length) throw new EventWriteError("event-write", "unsupported");
     // Exercise the exact preserving transformation before any local commit.
-    if (operation.nativePlan) applyCaldavEventPlanV1(current.data, pinnedCaldavPlanV1(operation.nativePlan, "VEVENT", current.uid));
-    else patchEventIcal(current.data, operation.event, current.uid, operation.patch);
+    updatedEventData(current.data, operation.event, current.uid, operation.patch, operation.nativePlan);
   } catch (error) {
     if (isCaldavScopedRedirectRefusal(error, signal)) throw unknown();
     throw error;
@@ -1434,9 +1483,7 @@ async function pushIcloudLegacyContentUpdate(authorization: string, externalCale
     if (isCaldavScopedRedirectRefusal(error, signal)) throw new ProviderEventWriteError("provider-conflict");
     throw error;
   }
-  const data = nativePlan
-    ? applyCaldavEventPlanV1(current.data, pinnedCaldavPlanV1(nativePlan, "VEVENT", current.uid))
-    : patchEventIcal(current.data, event, current.uid, patch);
+  const data = updatedEventData(current.data, event, current.uid, patch, nativePlan);
   if (data === current.data) return; // Known no-op; retain accepted validator.
   let accepted = false;
   try {
@@ -1634,6 +1681,17 @@ function caldavCreatedEventEvidence(data: string, url: string, uid: string, etag
   const event = assertCreatedEventEvidence({ ...fields, externalId: url, etag, icalUid: uid, url: null,
     status: componentString(selected.master, "status")?.toUpperCase() === "CANCELLED" ? "cancelled" : "active" });
   return { ref: { externalEventId: url, etag, icalUid: uid }, event };
+}
+
+async function readCaldavTaskResource(accountId: string, externalCalendarId: string, ref: ExternalTaskRef, signal?: AbortSignal) {
+  const address = caldavSeriesResourceURL(externalCalendarId, ref.externalTaskId);
+  const response = await caldavFetch(address.href, { signal, headers: { authorization: await basicAuthForAccount(accountId), "Cache-Control": "no-cache" }, redirect: "error" });
+  if (response.status === 404 || response.status === 410) return null;
+  assertTaskReadResponse(response);
+  const data = await response.text();
+  const parsed = icalToNormalizedTask({ url: address.href, etag: response.headers.get("etag") ?? undefined, data });
+  if (!parsed?.icalUid || ref.icalUid && parsed.icalUid !== ref.icalUid) throw new ProviderTaskWriteError("task-projection-unavailable");
+  return { ref: { externalTaskId: address.href, etag: requireTaskEtag(parsed.etag), icalUid: parsed.icalUid }, projection: canonicalTaskProjection(parsed), task: parsed, data };
 }
 
 export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
@@ -1875,22 +1933,17 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
           operation.signal,
         );
         // Exercise the exact preserving path before any DB or provider mutation.
-        if (operation.action === "update")
-          operation.nativePlan
-            ? applyCaldavEventPlanV1(data, pinnedCaldavPlanV1(operation.nativePlan, "VEVENT", uid))
-            : patchEventIcal(data, operation.event, uid, operation.patch);
+        if (operation.action === "update") updatedEventData(data, operation.event, uid, operation.patch, operation.nativePlan);
         if (
           operation.action === "update" &&
           (operation.patch?.recurrence !== undefined ||
             operation.patch?.isAllDay !== undefined) &&
           !operation.scopeEditValidated &&
-          canonicalRecurrence(recurrenceFrom(master)) !==
-            canonicalRecurrence(
-              recurrenceFrom(
-                toVevent(
-                  { ...operation.event, ...requireEventPatch(operation.patch) },
-                  uid,
-                ),
+          statedRecurrence(master) !==
+            statedRecurrence(
+              toVevent(
+                { ...operation.event, ...requireEventPatch(operation.patch) },
+                uid,
               ),
             )
         ) {
@@ -2037,9 +2090,7 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
       ref,
       signal,
     );
-    const data = nativePlan
-      ? applyCaldavEventPlanV1(current.data, pinnedCaldavPlanV1(nativePlan, "VEVENT", current.uid))
-      : patchEventIcal(current.data, event, current.uid, patch);
+    const data = updatedEventData(current.data, event, current.uid, patch, nativePlan);
     if (data === current.data) return; // Known no-op; retain accepted validator.
     const res = await caldavFetch(externalEventId, {
       signal,
@@ -2079,13 +2130,8 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
   projectTask: projectCaldavTask,
 
   async readTask(_userID, accountId, externalCalendarId, ref, signal) {
-    const address = caldavSeriesResourceURL(externalCalendarId, ref.externalTaskId);
-    const response = await caldavFetch(address.href, { signal, headers: { authorization: await basicAuthForAccount(accountId), "Cache-Control": "no-cache" }, redirect: "error" });
-    if (response.status === 404 || response.status === 410) return null;
-    assertTaskReadResponse(response);
-    const parsed = icalToNormalizedTask({ url: address.href, etag: response.headers.get("etag") ?? undefined, data: await response.text() });
-    if (!parsed?.icalUid || ref.icalUid && parsed.icalUid !== ref.icalUid) throw new ProviderTaskWriteError("task-projection-unavailable");
-    return { ref: { externalTaskId: address.href, etag: requireTaskEtag(parsed.etag), icalUid: parsed.icalUid }, projection: canonicalTaskProjection(parsed) };
+    const current = await readCaldavTaskResource(accountId, externalCalendarId, ref, signal);
+    return current && { ref: current.ref, projection: current.projection, task: current.task };
   },
 
   async assertTaskWrite(userID, accountId, externalCalendarId, operation) {
@@ -2096,11 +2142,13 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
     if (caldavAllows(permission.privileges, operation.action) !== true || caldavReadAccess(permission.privileges).read !== true) throw new ProviderTaskWriteError("task-source-read-only");
     if (operation.action !== "create") {
       if (!operation.external) throw new ProviderTaskWriteError("task-version-unavailable");
-      const current = await caldavAdapter.readTask!(userID, accountId, externalCalendarId, operation.external, operation.signal);
+      const current = await readCaldavTaskResource(accountId, externalCalendarId, operation.external, operation.signal);
       if (!current && operation.action === "delete") return;
       if (!current) throw new ProviderTaskWriteError("task-provider-conflict");
       assertTaskEtag(operation.external.etag, current.ref.etag);
-    }
+      if (operation.action === "update") return { ...assertCaldavTaskWritable(operation.task, { data: current.data, uid: current.ref.icalUid, projection: current.projection }, operation.projection, operation.nativePlan),
+        read: { ref: current.ref, projection: current.projection, task: current.task } };
+    } else return assertCaldavTaskWritable(operation.task);
   },
 
   async pushTaskCreate(_userID, accountId, externalCalendarId, task: Task, beforeMutation, signal, nativePlan) {

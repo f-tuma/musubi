@@ -4,6 +4,7 @@ import { useApi } from "@/services/api";
 import { confirm } from "@/lib/confirm";
 import { TaskEditorModal } from "./TaskEditorModal";
 import { userFacingError } from "@/lib/network";
+import { WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "./TaskStatusIcon";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,6 +21,8 @@ import { OptionPicker, type PickerOption } from "@/components/ui/OptionPicker";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { taskPriorityLabel, formatTaskDate, taskRepeatLabel } from "@/lib/taskPresentation";
+import { showUnlisted } from "@/lib/changeErrors";
+import { latestTask, removeTask, updateTask } from "@/services/taskChanges";
 import { showToast } from "@/components/ui/Toast";
 
 const statuses: PickerOption[] = [
@@ -37,13 +40,16 @@ function DetailRow({ icon, label, value, link = false }: { icon: React.Component
 // Read theme colors while rendering, including after a light/dark switch.
 const copy = () => ({ fontFamily: fonts.sans, fontSize: 14, color: colors.fg2 });
 
-export function TaskDetailModal({ task, calendar, calendars = calendar ? [calendar] : [], editable, busy: externalBusy, onClose, onStatus, onPriority, onSaved, relatedTask, onOpenRelated }: {
+export function TaskDetailModal({ task, calendar, calendars = calendar ? [calendar] : [], editable, scope, busy: externalBusy = false, onClose, onStatus, onPriority, onSaved, relatedTask, onOpenRelated }: {
   relatedTask?: Task; onOpenRelated?: (id: string) => void;
-  task: Task; calendar?: Calendar; calendars?: Calendar[]; editable: boolean; busy: boolean;
+  task: Task; calendar?: Calendar; calendars?: Calendar[]; editable: boolean; scope: string | null; busy?: boolean;
   onSaved: (task: Task | null) => void; onClose: () => void; onStatus: (status: TaskStatus) => void; onPriority: (priority: number) => void;
 }) {
   const api = useApi();
-  const [editing, setEditing] = useState(false);
+  /** The task as it was when its editor opened. */
+  const [editing, setEditing] = useState<Task>();
+  // Nothing read under an authorization that ended stays in the form.
+  if (editing && editing.providerReadRetiredGeneration !== task.providerReadRetiredGeneration) setEditing(task);
   const [multilineTitle, setMultilineTitle] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const busy = externalBusy || actionBusy;
@@ -70,7 +76,8 @@ export function TaskDetailModal({ task, calendar, calendars = calendar ? [calend
     if (!(operation === "link" ? capabilities.link : capabilities.fork)) return;
     setActionBusy(true);
     try {
-      const saved = operation === "link" ? await api.linkTask(task, calendarID) : await api.forkTask(task, calendarID);
+      const latest = await latestTask(task);
+      const saved = operation === "link" ? await api.linkTask(latest, calendarID) : await api.forkTask(latest, calendarID);
       if (operation === "link") { onSaved(saved); if (!saved) onClose(); } else onClose();
     }
     catch (error) { showToast({ message: userFacingError(error, "Could not share task.") }); }
@@ -80,7 +87,7 @@ export function TaskDetailModal({ task, calendar, calendars = calendar ? [calend
     if (busy || !capabilities.unlinkCalendarIDs.includes(calendarID)) return;
     confirm({ title: "Remove from calendar?", message: calendars.find(member => member.id === calendarID)?.provider === "microsoft" ? "Only the Musubi link is removed; the Microsoft task stays in To Do." : calendars.find(member => member.id === calendarID)?.name ?? "", confirmLabel: "Remove" }, () => {
       setActionBusy(true);
-      void api.removeTask(task, calendarID).then(saved => { onSaved(saved); if (!saved) onClose(); }).catch(error => showToast({ message: userFacingError(error, "Could not remove task from calendar.") })).finally(() => setActionBusy(false));
+      void latestTask(task).then(latest => api.removeTask(latest, calendarID)).then(saved => { onSaved(saved); if (!saved) onClose(); }).catch(error => showToast({ message: userFacingError(error, "Could not remove task from calendar.") })).finally(() => setActionBusy(false));
     });
   }
   return <ModalPortal visible onRequestClose={close}>
@@ -94,7 +101,7 @@ export function TaskDetailModal({ task, calendar, calendars = calendar ? [calend
         <View style={{ flexDirection: "row", gap: 14, alignItems: "flex-start", paddingTop: 6, paddingBottom: multilineTitle ? 12 : 0 }}>
           <View style={{ flex: 1, flexDirection: "row", gap: 14, alignItems: "stretch" }}>
           <View style={{ width: 3, borderRadius: 2, backgroundColor: calendar?.color ?? colors.fg3, marginVertical: 4 }} />
-          <Text accessibilityRole="header" onTextLayout={event => setMultilineTitle(event.nativeEvent.lines.length > 1)} style={{ flex: 1, fontFamily: fonts.serif, fontSize: 26, lineHeight: 32, color: colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}>{task.title}</Text>
+          <Text accessibilityRole="header" onTextLayout={event => setMultilineTitle(event.nativeEvent.lines.length > 1)} style={{ flex: 1, fontFamily: fonts.serif, fontSize: 26, lineHeight: 32, color: colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}><WaitingMark item={task} size={18} />{task.title}</Text>
           </View>
           <Tap onPress={close} accessibilityLabel="Close task" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="x" size={20} color={colors.fg3} /></Tap>
         </View>
@@ -110,9 +117,10 @@ export function TaskDetailModal({ task, calendar, calendars = calendar ? [calend
               </View>)}
             </View>
           ) : null}
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            <Tap disabled={!editable || busy} onPress={() => setPicker("status")} accessibilityLabel={`Task status: ${status}`} style={{ flex: 1, minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3 }}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><TaskStatusIcon status={task.status} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{status}</Text></View></Tap>
-            <Tap disabled={!editable || busy} onPress={() => setPicker("priority")} accessibilityLabel={`Task priority: ${taskPriorityLabel(task.priority)}`} style={{ flex: 1, minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3, flexDirection: "row", alignItems: "center", gap: 8 }}><Feather name="flag" size={15} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{taskPriorityLabel(task.priority)}</Text></Tap>
+          {/* Side by side while the words fit; one below the other when the text is large. */}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            <Tap disabled={!editable || busy} onPress={() => setPicker("status")} accessibilityLabel={`Task status: ${status}`} style={{ flexGrow: 1, minWidth: "45%", maxWidth: "100%", minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3 }}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><TaskStatusIcon status={task.status} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{status}</Text></View></Tap>
+            <Tap disabled={!editable || busy} onPress={() => setPicker("priority")} accessibilityLabel={`Task priority: ${taskPriorityLabel(task.priority)}`} style={{ flexGrow: 1, minWidth: "45%", maxWidth: "100%", minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3, flexDirection: "row", alignItems: "center", gap: 8 }}><Feather name="flag" size={15} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{taskPriorityLabel(task.priority)}</Text></Tap>
           </View>
           {busy ? <ActivityIndicator color={colors.fg3} /> : null}
           {task.description ? <View style={{ gap: 8 }}>
@@ -141,21 +149,18 @@ export function TaskDetailModal({ task, calendar, calendars = calendar ? [calend
           </View>
         </ScrollView>
         <View style={{ flexDirection: "row", justifyContent: "space-between", marginHorizontal: -22, paddingBottom: insets.bottom, borderTopWidth: 1, borderTopColor: colors.line }}>
-          {editable ? <Tap style={styles.modalActionBtn} accessibilityLabel="Edit task" disabled={busy} onPress={() => setEditing(true)}><Feather name="edit-2" size={20} color={colors.fg} /><Text style={{ color: colors.fg, fontSize: 10 }}>Edit</Text></Tap> : null}
+          {editable ? <Tap style={styles.modalActionBtn} accessibilityLabel="Edit task" disabled={busy} onPress={() => setEditing(task)}><Feather name="edit-2" size={20} color={colors.fg} /><Text style={{ color: colors.fg, fontSize: 10 }}>Edit</Text></Tap> : null}
           {canShare ? <Tap style={styles.modalActionBtn} accessibilityLabel="Task sharing actions" disabled={busy} onPress={() => setSharingMenu(true)}><Feather name="link" size={20} color={colors.fg} /><Text style={{ color: colors.fg, fontSize: 10 }}>Share</Text></Tap> : null}
           {capabilities.delete ? <Tap style={styles.modalActionBtn} accessibilityLabel="Delete task" haptic="warn" disabled={busy} onPress={() => confirm({ title: "Delete task?", message: task.title, confirmLabel: "Delete" }, () => {
             if (busy) return;
-            setActionBusy(true);
-            void api.removeTask(task).then(() => { onSaved(null); onClose(); }).catch(error => showToast({ message: userFacingError(error, "Could not delete task.") })).finally(() => setActionBusy(false));
+            void removeTask(task, { api, scope }).then(onClose).catch(showUnlisted("Could not delete task."));
           })}><Feather name="trash" size={20} color={colors.accent} /><Text style={{ color: colors.accent, fontSize: 10 }}>Delete</Text></Tap> : null}
           <Tap style={styles.modalActionBtn} accessibilityLabel="Task delivery" disabled={busy} onPress={() => setShowDelivery(true)}><Feather name="send" size={20} color={colors.fg} /><Text style={{ color: colors.fg, fontSize: 10 }}>Delivery</Text></Tap>
         </View>
       </Animated.View>
 
     </GestureHandlerRootView>
-    {editing && editable && calendar ? <TaskEditorModal key={task.id + ":" + (task.providerReadRetiredGeneration ?? 0)} task={task} calendarID={calendar.id} calendars={[calendar]} onClose={() => setEditing(false)} onSave={async draft => {
-      const saved = await api.updateTask(task, draft); onSaved(saved);
-    }} /> : null}
+    {editing && editable && calendar ? <TaskEditorModal key={task.id + ":" + (task.providerReadRetiredGeneration ?? 0)} task={editing} calendarID={calendar.id} calendars={[calendar]} onClose={() => setEditing(undefined)} onSave={async draft => { await updateTask(editing, draft, { api, scope }); }} /> : null}
     {showDelivery ? <TaskDeliveryModal taskId={task.id} onClose={() => setShowDelivery(false)} /> : null}
     <OptionPicker visible={sharingMenu} title="Task sharing" options={[
       ...(capabilities.link ? [{ label: "Link to another calendar", value: "link", icon: "link" as const }] : []),

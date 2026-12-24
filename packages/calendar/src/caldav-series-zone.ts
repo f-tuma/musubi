@@ -10,7 +10,7 @@ export function assertCaldavUTCDraft(event: Event, time: EventTimeEdit): void {
   const target = resolveEventTimeEdit(time).timeModel;
   if (event.seriesID || event.originalStart || source?.kind !== "zoned" || target.kind !== "zoned" || source.timeZone === "UTC" || target.timeZone !== "UTC" ||
       source.startLocal !== target.startLocal || source.endLocal !== target.endLocal ||
-      !/(?:^|;)COUNT=[1-9]\d*(?:;|$)/i.test(event.recurrence ?? "") || /[\r\n]/.test(event.recurrence ?? ""))
+      !/(?:^|[;:])COUNT=[1-9]\d*(?:;|$)/i.test(event.recurrence ?? "") || /[\r\n]/.test(event.recurrence ?? ""))
     throw new EventWriteError("event-write", "unsupported", "Choose UTC with unchanged local dates and times, then save the whole series.");
 }
 

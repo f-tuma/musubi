@@ -154,9 +154,9 @@ async function readAnswer<T>(path: string, response: Response, schema: z.ZodType
   return parsed.data;
 }
 
-/** `Retry-After` is a number of seconds or an HTTP date. */
-function retryAt(response: Response) {
-  const header = response.headers.get("retry-after")?.trim();
+/** `Retry-After` is a number of seconds or an HTTP date. Better Auth calls it `X-Retry-After`. */
+export function retryAt(response: Response) {
+  const header = (response.headers.get("retry-after") ?? response.headers.get("x-retry-after"))?.trim();
   if (!header) return undefined;
   const at = /^\d+$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header);
   return Number.isNaN(at) ? undefined : at;

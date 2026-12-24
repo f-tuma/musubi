@@ -21,12 +21,12 @@ import {
   type PageViewId,
 } from "@musubi/types";
 import { Request, Response } from "express";
-import { notifyCalendarMembers } from "./stream";
+import { notifyUser } from "../member_notices";
 
 // Pages are per-user; realtime updates only fan out to the same user's other
 // sessions. The originating client dedupes by revision.
 function notifyPages(userID: string, type: string, payload: Record<string, unknown>) {
-  notifyCalendarMembers([userID], type, payload);
+  notifyUser(userID, type, payload);
 }
 
 function pageDocument(row: PageRow): PageDocument {

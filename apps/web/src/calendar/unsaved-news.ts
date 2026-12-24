@@ -1,5 +1,7 @@
+import { counted } from "@musubi/calendar/text";
+
 export function changeCount(count: number) {
-  return count === 1 ? "1 change" : `${count} changes`;
+  return counted(count, "change");
 }
 
 export type UnsavedTitle = Readonly<{ maybeSaved: boolean; title: string }>;

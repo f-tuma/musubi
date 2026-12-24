@@ -17,6 +17,7 @@ COPY packages/calendar packages/calendar
 COPY packages/db packages/db
 COPY packages/auth packages/auth
 COPY packages/types packages/types
+COPY packages/optimistic packages/optimistic
 COPY packages/sync-codec packages/sync-codec
 COPY packages/provider-google packages/provider-google
 COPY packages/provider-caldav packages/provider-caldav

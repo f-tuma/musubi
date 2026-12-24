@@ -5,10 +5,11 @@
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./recurrence-rule": "./src/recurrence-rule.ts"
   },
   "scripts": {
-    "test": "tsx src/event.test.ts && tsx src/event_time.test.ts && tsx src/sync_protocol.test.ts && tsx src/sync_operation.test.ts && tsx src/task.test.ts && tsx src/announcement.test.ts && tsx src/provider-access.test.ts && tsx src/sign-ins-ended.test.ts && tsx src/reminder_options.test.ts && tsx src/settings.test.ts && tsx src/wire.test.ts && tsx src/icloud-rsvp.test.ts && tsx src/telemetry.test.ts && tsx src/invite.test.ts"
+    "test": "tsx src/event.test.ts && tsx src/event_time.test.ts && tsx src/sync_protocol.test.ts && tsx src/sync_operation.test.ts && tsx src/task.test.ts && tsx src/all-day-dates.test.ts && tsx src/announcement.test.ts && tsx src/provider-access.test.ts && tsx src/sign-ins-ended.test.ts && tsx src/reminder_options.test.ts && tsx src/settings.test.ts && tsx src/wire.test.ts && tsx src/icloud-rsvp.test.ts && tsx src/telemetry.test.ts && tsx src/invite.test.ts"
   },
   "keywords": [],
   "author": "Filip Tůma (https://f-tuma.dev)",

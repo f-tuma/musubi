@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { expoClient } from "@better-auth/expo/client";
+import { createAuthClient } from "better-auth/react";
 import { authCookiePrefixes } from "./authCookiePrefixes";
 import { serverStoragePrefix } from "./serverUrl";
 vi.mock("react-native", () => ({ Platform: { OS: "android" }, AppState: { addEventListener: vi.fn(() => ({remove: vi.fn()})) } }));
@@ -63,6 +64,22 @@ describe("production auth session origin boundary", () => {
     const logout = await plugin.init!(`${origin}/api/auth/sign-out`, { method: "POST" });
     expect(requestCookie(logout!.options!.headers)).toBe("better-auth.session_token=synthetic-origin-cookie");
     expect(await cookie(client(storage), `${origin}/api/v1/events`)).toBeNull();
+  });
+
+  it("has forgotten the session when the sign-out request goes out, which still carries it", async () => {
+    const storage = new Map<string, string>();
+    await signIn(client(storage));
+    const sent: (string | null)[] = [];
+    const auth = createAuthClient({
+      baseURL: origin,
+      fetchOptions: { customFetchImpl: async (_, init) => { sent.push(requestCookie(init?.headers)); throw new TypeError("Network request failed"); } },
+      plugins: [expoClient({ scheme: "musubi", cookiePrefix: authCookiePrefixes(false), storagePrefix: serverStoragePrefix(origin), storage: memoryStorage(storage) })],
+    });
+    expect(await auth.getCookie()).toContain("synthetic-origin-cookie");
+    const seen: unknown[] = [];
+    await auth.signOut({ fetchOptions: { onRequest: async () => { seen.push(await auth.getCookie(), sent.length); } } }).catch(() => {});
+    expect(seen).toEqual(["", 0]);
+    expect(sent).toEqual([expect.stringContaining("synthetic-origin-cookie")]);
   });
 
   it("never imports an ambiguous legacy credential into the new namespace", async () => {

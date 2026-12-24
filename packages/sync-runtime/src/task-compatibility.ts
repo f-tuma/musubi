@@ -8,8 +8,17 @@ import {
   type TaskCompatibilityProjection, type TaskCompatibilityRead, type TaskCompatibilityRef, type TaskCompatibilityResult,
 } from "./task-compatibility-ports";
 
-const achieved = (current: TaskCompatibilityProjection, patch: TaskCompatibilityProjection) =>
-  Object.entries(patch).every(([key, value]) => JSON.stringify(current[key]) === JSON.stringify(value));
+/** The calendar holds this write and nothing the person has not seen: the
+ * patched fields hold what was written and every other field still holds the
+ * version the change was made against. A calendar change in another field
+ * since then is no write of ours; completing over it would take that version
+ * as seen, and the next edit would undo the change. */
+const achieved = (current: TaskCompatibilityProjection, saved: { patch: TaskCompatibilityProjection; baseline: TaskCompatibilityProjection | null }) => {
+  const same = (key: string, value: unknown) => JSON.stringify(current[key]) === JSON.stringify(value);
+  const baseline = saved.baseline;
+  return Object.entries(saved.patch).every(([key, value]) => same(key, value)) && (!baseline ||
+    [...new Set([...Object.keys(baseline), ...Object.keys(current)])].every(key => Object.prototype.hasOwnProperty.call(saved.patch, key) || same(key, baseline[key])));
+};
 const fail = (code: string, outcome: "not-written" | "unconfirmed" = "not-written"): never => {
   throw new TaskCompatibilityError({ code, outcome });
 };
@@ -70,9 +79,17 @@ export async function runClaimedTaskCompatibility(claim: ClaimedTaskCompatibilit
         ref = prepared.recovery.ref;
         if (!ref) fail("task-create-unconfirmed", "unconfirmed");
         const observed = await native.read(ref!, attempt.signal);
-        if (!observed || !sameTaskProjection(observed.projection, target)) fail("task-create-unconfirmed", "unconfirmed");
-        await acknowledge(observed);
-        return { status: "acknowledged", facts };
+        // A VTODO's address is made from its UID: found there, the CREATE
+        // landed (also when the calendar changed it since); absent, it never
+        // did, and it is sent again below. A returned address proves only
+        // the item it names, so there only the exact task completes it.
+        const byUid = prepared.recovery.kind === "task-uuid-resource";
+        if (observed && (byUid || sameTaskProjection(observed.projection, target))) {
+          await acknowledge(observed);
+          return { status: "acknowledged", facts };
+        }
+        if (!byUid) fail("task-create-unconfirmed", "unconfirmed");
+        ref = undefined;
       }
       const current = ref ? await native.read(ref, attempt.signal) : null;
       if (action === "delete" && !current) {
@@ -91,7 +108,7 @@ export async function runClaimedTaskCompatibility(claim: ClaimedTaskCompatibilit
       }
       // Preserve the legacy order: read, save mask, recovery achieved, current
       // dispatch permission, original pair, native preflight, empty-mask ACK.
-      if (action === "update" && reconciling && current && achieved(current.projection, saved.patch)) {
+      if (action === "update" && reconciling && current && achieved(current.projection, saved)) {
         await acknowledge(current);
         return { status: "acknowledged", facts };
       }
@@ -124,7 +141,9 @@ export async function runClaimedTaskCompatibility(claim: ClaimedTaskCompatibilit
       // preserving the API's historical durable response-address boundary.
       attempt.guard();
       const observed = await native.read(facts.resultRef!, attempt.signal);
-      if (!observed || !achieved(observed.projection, saved.patch)) fail("task-write-failed", "unconfirmed");
+      // A CREATE has no earlier version to keep; what the calendar adds to
+      // the new item is its own.
+      if (!observed || !achieved(observed.projection, action === "update" ? saved : { ...saved, baseline: null })) fail("task-write-failed", "unconfirmed");
       await acknowledge(observed);
       return { status: "acknowledged", facts };
     });

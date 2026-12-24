@@ -11,6 +11,7 @@ vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: "https:
 vi.mock("@/services/api", () => ({ useApi: () => ({}) }));
 vi.mock("@/services/taskCollection", () => ({ taskCollectionScope: (apiUrl: string, actorId: string) => JSON.stringify([apiUrl, actorId]), startTaskCollectionSync: () => () => undefined, refreshTasks: h.taskRefresh }));
 vi.mock("@/constants/theme", () => ({ colors: {}, fonts: {} }));
+vi.mock("@/services/taskChanges", () => ({ startTaskChanges: () => () => undefined }));
 vi.mock("@/lib/haptics", () => ({ select: vi.fn() }));
 vi.mock("@/constants/layout", () => ({ tabBarBottomInset: () => 0, tabBarHeight: () => 48, TAB_BAR_ITEM_HEIGHT: 40, TAB_BAR_LABEL_FONT_SIZE: 12, TAB_BAR_TOP_INSET: 0 }));
 vi.mock("@/components/LoadingOverlay", () => ({ LoadingOverlay: "LoadingOverlay" }));
@@ -22,11 +23,14 @@ vi.mock("@/hooks/useEventsStream", () => ({ useConnectToEventStream: vi.fn() }))
 vi.mock("@/hooks/useNotificationActions", () => ({ useNotificationActions: vi.fn() }));
 vi.mock("@/hooks/useRefreshData", () => ({ useRefreshData: () => h.refresh }));
 vi.mock("@/services/agendaWidget", () => ({ startAgendaWidgetSync: () => () => undefined }));
-vi.mock("@/lib/signOut", () => ({ onSessionExpired: () => () => undefined, signOutAndReset: vi.fn() }));
+vi.mock("@/lib/signOut", () => ({ onSessionExpired: () => () => undefined, recoverExpiredSession: vi.fn() }));
+vi.mock("@/components/UnsavedChanges", () => ({ UnsavedChanges: "UnsavedChanges" }));
+vi.mock("@/components/tasks/UnsavedTaskEditor", () => ({ UnsavedTaskEditor: "UnsavedTaskEditor" }));
 vi.mock("@/components/calendar/GlobalEventModals", () => ({ GlobalEventModals: "GlobalEventModals" }));
 vi.mock("@/services/eventsCache", () => ({ cacheGetCalendars: h.calendars, cacheGetAllEvents: h.events, getLastSync: h.lastSync, cacheUpsertEvents: vi.fn(), cacheDeleteEvents: vi.fn() }));
 vi.mock("@/services/notifications", () => ({ cancelEventNotification: vi.fn(), syncScheduledReminders: vi.fn() }));
 vi.mock("@/store/useSettingsStore", () => ({ useSettingsStore: (selector: (value: { onboarded: boolean; tabBarLabels: boolean }) => unknown) => selector({ onboarded: true, tabBarLabels: true }) }));
+vi.mock("@/store/useUnsavedBarStore", () => ({ useUnsavedBarStore: () => 0 }));
 vi.mock("@/store/useEventsStore", async original => {
   const actual = await original<typeof import("@/store/useEventsStore")>();
   return { ...actual, useEventsStore: Object.assign(() => actual.useEventsStore.getState(), actual.useEventsStore) };

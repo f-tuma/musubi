@@ -1,7 +1,7 @@
 import { caldavEventState } from "./provider_event_state";
 import ICAL from "ical.js";
 import { civilToInstant, instantToCivil, resolveEventTimeEdit } from "@musubi/calendar";
-import { EventTimeModelSchema, EventTimeZoneSchema, OccurrenceStartSchema, type OccurrenceStart } from "@musubi/types";
+import { EventTimeModelSchema, EventTimeZoneSchema, OccurrenceStartSchema, withoutUndefinedParts, type OccurrenceStart } from "@musubi/types";
 import type { NormalizedEvent } from "../adapter";
 
 type Stamp = { kind: "date" | "floating" | "instant"; civil: string; zone: string; instant: Date };
@@ -80,7 +80,7 @@ export function normalizeCaldavResource(object: { url: string; etag?: string; da
     const suffix = originalStart ? `#musubi-original=${encodeURIComponent(JSON.stringify(originalStart))}` : "";
     if (seen.has(suffix)) throw new Error("CalDAV resource contains duplicate occurrence identities.");
     seen.add(suffix);
-    const recurrence = ["rrule", "rdate", "exdate"].flatMap(name => component.getAllProperties(name).map(property => property.toICALString())).join("\n") || null;
+    const recurrence = ["rrule", "rdate", "exdate"].flatMap(name => component.getAllProperties(name).map(property => withoutUndefinedParts(property.toICALString()))).join("\n") || null;
     const duration = component.getFirstPropertyValue("duration");
     if (recurrence && duration instanceof ICAL.Duration && (duration.days || duration.weeks) && !(component.getFirstPropertyValue("dtstart") as ICAL.Time)?.isDate)
       throw new Error("Recurring nominal-day durations require a duration-aware recurrence model.");
