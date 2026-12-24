@@ -528,7 +528,20 @@ fixed set of sentences; it never carries the provider's answer, a URL or an
 address. Wrong credentials answer `400` without `connectedAccount`. Clients
 that do not know the field show `error`, as before; servers before 0.2.26 never
 send it. Connecting the same account again updates it rather than adding a
-second one.
+second one. A calendar that Musubi may not read (no `read` privilege) is named
+the same way, also on a later connect, with the `error` text naming it.
+
+Two answers keep the account without naming calendars: a `400` without
+`connectedAccount` when the calendar list itself could not be read after the
+credentials were accepted, and `202` `{ "status": "pending", "retryAt" }` when
+reading has to wait. A later sync of that account names what could not be read.
+
+`POST /api/v1/users/connections/sync` with `{ provider, accountId }` answers
+`200` only when each calendar of that account was read; a calendar that Musubi
+may not read answers `400` with an `error` that names it. A sync asked for this
+way does not wait out the pause after an earlier failed read. When the provider
+asked Musubi to wait, or a read of the account is running, it answers `400`
+with `error` saying when to try again.
 
 The exact-account disconnect accepts `google`, `microsoft`, or `caldav`.
 OAuth unlink refusal falls back to clearing calendar credentials only for the
