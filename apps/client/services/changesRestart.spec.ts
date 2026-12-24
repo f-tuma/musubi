@@ -241,6 +241,49 @@ it("counts a request that was out when the network was lost as the first one wit
   expect(app.ops()[0]).toMatchObject({ attempts: 3, failures: 1 });
 });
 
+/** One calendar account is busy for `forMs` on the server's clock, which shows `ahead` more than the phone's. */
+function accountBusy(forMs: number, { ahead = 0, header = false } = {}) {
+  const serverNow = Math.floor((Date.now() + ahead) / 1000) * 1000;
+  return refuse(503, {
+    code: "provider-busy", error: "Calendar writing is temporarily unavailable. No changes were saved. Try again shortly.",
+    localCommitted: false, retryAt: new Date(serverNow + forMs).toISOString(), date: new Date(serverNow).toUTCString(),
+    // A server up to 0.2.25 also named the wait in the header.
+    ...(header && { retryAfter: forMs / 1000 }),
+  });
+}
+
+it.each([false, true])("waits for a busy calendar account and sends the change once after it, also after a restart (Retry-After: %s)", async (header) => {
+  await editUnanswered(accountBusy(3_600_000, { header }));
+  expect(app.ops()[0]).toMatchObject({ attempts: 1, state: "unanswered" });
+  expect(app.failed()).toEqual([]);
+  await app.refresh();
+  await start(me, 1_800_000);
+  await app.refresh();
+  expect(server.seen).toEqual([]);
+  await start(me, 1_802_000);
+  await app.refresh();
+  await app.idle();
+  expect([server.seen.length, server.writes]).toEqual([1, 1]);
+});
+
+it("does not hold a change of another event while one account is busy", async () => {
+  await editUnanswered(accountBusy(3_600_000));
+  await app.add();
+  await app.idle().catch(() => {});
+  expect(server.seen.map(({ method }) => method)).toEqual(["POST"]);
+});
+
+it.each([10 * 60_000, -10 * 60_000])("measures the wait of an account on the phone's clock when the server's shows %i ms more", async (ahead) => {
+  await editUnanswered(accountBusy(60_000, { ahead }));
+  await start(me, 58_000);
+  await app.refresh();
+  expect(server.seen).toEqual([]);
+  await start(me, 4_000);
+  await app.refresh();
+  await app.idle();
+  expect(server.writes).toBe(1);
+});
+
 it("sets no timer that is too long for the phone and would run at once", async () => {
   const timers = vi.spyOn(globalThis, "setTimeout");
   await editUnanswered(refuse(503, { retryAfter: 60 * DAY / 1000 }));

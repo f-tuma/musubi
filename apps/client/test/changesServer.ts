@@ -80,8 +80,12 @@ export function changesServer(kind: "event" | "task") {
     const fault = server.next.shift();
     const reply = await (fault ? fault(run) : run());
     if (reply.error) {
-      const wait = reply.error.retryAfter;
-      init.onError?.({ response: new Response(null, { headers: wait === undefined ? {} : { "Retry-After": String(wait) }, status: 503 }) });
+      const { date, retryAfter: wait } = reply.error;
+      const headers: Record<string, string> = {
+        ...(wait === undefined ? {} : { "Retry-After": String(wait) }),
+        ...(typeof date === "string" ? { Date: date } : {}),
+      };
+      init.onError?.({ response: new Response(null, { headers, status: 503 }) });
     }
     return reply;
   }
@@ -92,7 +96,7 @@ export function changesServer(kind: "event" | "task") {
 export const lostBefore = () => { throw new TypeError("Network request failed"); };
 /** It was saved, but the answer did not arrive. */
 export const lostAfter = (run: () => Reply) => { run(); throw new TypeError("Network request failed"); };
-/** `retryAfter` is sent as the header. */
+/** `retryAfter` is sent as the `Retry-After` header and `date` as `Date`. */
 export const refuse = (status: number, error: object = {}) => () => failed(status, error);
 
 /** Answers only when the test says so. */

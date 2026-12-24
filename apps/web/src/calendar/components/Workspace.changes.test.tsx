@@ -160,6 +160,28 @@ describe("a change that was not saved", () => {
     expect(screen.getAllByRole("button", { name: "Review" })).toHaveLength(1);
   });
 
+  it("waits only for the calendar account that is busy, and sends a change of another calendar at once, once each", async () => {
+    vi.useFakeTimers();
+    const store = open(saved);
+    const other: Event = { ...fixtureEvents.find((event) => event.id === "client-call")!, revision: 1 };
+    client.setQueryData(listKey, { deletedIds: [], events: [saved, other], serverTime: "now" });
+    const busy = EventMutationError.from({
+      code: "provider-busy", error: "Calendar writing is temporarily unavailable. No changes were saved. Try again shortly.",
+      localCommitted: false, retryAt: new Date(Date.now() + 60_000).toISOString(),
+    }, 503);
+    const sentIds = () => vi.mocked(updateEvent).mock.calls.map(([event]) => event.id);
+    vi.mocked(updateEvent).mockImplementation(async (event) => {
+      if (event.id === saved.id && sentIds().length === 1) throw busy;
+      return { ...event, revision: 2 };
+    });
+    await rename(store, "Planning");
+    await act(async () => void store.update(editedEvent(other, { ...other, title: "Call" })));
+    await act(() => vi.advanceTimersByTimeAsync(59_000));
+    expect(sentIds()).toEqual([saved.id, other.id]);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(sentIds()).toEqual([saved.id, other.id, saved.id]);
+  });
+
   // The server answers the same for a deleted event and for one the person may no longer see.
   it("says that an event is no longer available, shows what was entered and can create it again", async () => {
     const user = userEvent.setup();
