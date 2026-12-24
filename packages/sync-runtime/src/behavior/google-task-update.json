@@ -553,7 +553,7 @@
     },
     {
       "id": "recovery-achieved-get-only",
-      "title": "An achieved saved patch reconciles through one GET with a newer native version",
+      "title": "An achieved saved patch reconciles through one GET with a newer native version of the same other fields",
       "policy": "musubi",
       "recovery": true,
       "priorProvider": "uncertain",
@@ -572,7 +572,7 @@
             "id": "native/task",
             "etag": "\"newer\"",
             "title": "Admitted title",
-            "notes": "Untouched concurrent note",
+            "notes": "Notes",
             "status": "needsAction",
             "due": "2026-10-20T00:00:00.000Z"
           }
@@ -609,7 +609,7 @@
         ],
         "ackProjection": {
           "title": "Admitted title",
-          "notes": "Untouched concurrent note",
+          "notes": "Notes",
           "status": "needsAction",
           "due": "2026-10-20T00:00:00.000Z"
         },
@@ -624,6 +624,79 @@
         "possibleDispatch": true,
         "errorCode": null,
         "errorOutcome": null,
+        "providerStatus": null,
+        "retryAfterMs": null
+      },
+      "savedPatch": {
+        "title": "Admitted title"
+      }
+    },
+    {
+      "id": "recovery-concurrent-field-conflicts",
+      "title": "An achieved saved patch beside a field the calendar changed since is a conflict, never acknowledged over the unseen change",
+      "policy": "musubi",
+      "recovery": true,
+      "priorProvider": "uncertain",
+      "acceptedEtag": "\"accepted\"",
+      "baseline": {
+        "title": "Before",
+        "notes": "Notes",
+        "status": "needsAction",
+        "due": "2026-10-20T00:00:00.000Z"
+      },
+      "exchanges": [
+        {
+          "method": "GET",
+          "status": 200,
+          "body": {
+            "id": "native/task",
+            "etag": "\"newer\"",
+            "title": "Admitted title",
+            "notes": "Untouched concurrent note",
+            "status": "needsAction",
+            "due": "2026-10-20T00:00:00.000Z"
+          }
+        }
+      ],
+      "expected": {
+        "status": "conflict",
+        "methods": [
+          "GET"
+        ],
+        "redirects": [
+          "error"
+        ],
+        "bodies": [
+          null
+        ],
+        "ifMatch": [
+          null
+        ],
+        "tokens": [
+          "initial"
+        ],
+        "sessions": 1,
+        "recoveries": 0,
+        "mutationMarks": 0,
+        "metrics": [
+          200
+        ],
+        "preparedPatch": {
+          "title": "Admitted title"
+        },
+        "ackKinds": [],
+        "ackProjection": null,
+        "ackValidators": [],
+        "finishStatuses": [
+          "conflict"
+        ],
+        "providerKind": "uncertain",
+        "validator": null,
+        "acceptedStatus": null,
+        "remoteKind": "conflict",
+        "possibleDispatch": true,
+        "errorCode": "task-provider-conflict",
+        "errorOutcome": "not-written",
         "providerStatus": null,
         "retryAfterMs": null
       },
@@ -3199,7 +3272,7 @@
     },
     {
       "id": "musubi-untouched-readback",
-      "title": "Final readback applies the explicit musubi field-comparison policy",
+      "title": "Final readback with a field the calendar changed since stays unconfirmed, never acknowledged over the unseen change",
       "policy": "musubi",
       "recovery": false,
       "priorProvider": "not-dispatched",
@@ -3268,7 +3341,7 @@
         }
       ],
       "expected": {
-        "status": "acked",
+        "status": "hold",
         "methods": [
           "GET",
           "GET",
@@ -3319,26 +3392,19 @@
         "preparedPatch": {
           "title": "Admitted title"
         },
-        "ackKinds": [
-          "exact-readback"
+        "ackKinds": [],
+        "ackProjection": null,
+        "ackValidators": [],
+        "finishStatuses": [
+          "hold"
         ],
-        "ackProjection": {
-          "title": "Admitted title",
-          "notes": "Concurrent untouched note",
-          "status": "needsAction",
-          "due": "2026-10-20T00:00:00.000Z"
-        },
-        "ackValidators": [
-          "\"written\""
-        ],
-        "finishStatuses": [],
         "providerKind": "accepted",
         "validator": "\"written\"",
         "acceptedStatus": 200,
-        "remoteKind": "confirmed",
+        "remoteKind": "conflict",
         "possibleDispatch": true,
-        "errorCode": null,
-        "errorOutcome": null,
+        "errorCode": "task-write-failed",
+        "errorOutcome": "unconfirmed",
         "providerStatus": null,
         "retryAfterMs": null
       }
@@ -5648,7 +5714,7 @@
             "id": "native/task",
             "etag": "\"newer\"",
             "title": "Admitted title",
-            "notes": "Untouched concurrent note",
+            "notes": "Notes",
             "status": "needsAction",
             "due": "2026-10-20T00:00:00.000Z"
           }
@@ -5685,7 +5751,7 @@
         ],
         "ackProjection": {
           "title": "Admitted title",
-          "notes": "Untouched concurrent note",
+          "notes": "Notes",
           "status": "needsAction",
           "due": "2026-10-20T00:00:00.000Z"
         },

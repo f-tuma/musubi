@@ -145,7 +145,8 @@ async function main() {
     assert.deepEqual(updateIntent.payload.projectionBaseline, { title: withProvider.title });
     assert.equal((await getDueTaskOutboxIDs()).some((r) => r.id === updateIntent.id), true);
     const updateClaim = await claimTaskOutbox(updateIntent.id); assert.ok(updateClaim);
-    assert.deepEqual(await getTaskOutboxExpectedRef(updateClaim), { externalTaskId: "remote-id", etag: '"v1"' });
+    // Read after the CREATE completed: the update's own captured mapping is its base.
+    assert.deepEqual(await getTaskOutboxExpectedRef(updateClaim), { externalTaskId: "remote-id", etag: '"v1"', icalUid: null });
     assert.ok(await finishTaskOutbox(updateIntent.id, updateClaim.leaseToken!, "completed", null,
       { resultRef: { externalTaskId: "remote-id", etag: '"v2"' } }));
 

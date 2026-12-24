@@ -17,8 +17,10 @@ async function main() {
     parseExternalDeliveryRecoveryMode,
     parseMediaConfig,
     parseSentryConfig,
+    parseTelemetrySetting,
     parseSignUpAllowlist,
     parseSyncOperationV1EncoderEnabled,
+    parseTrustedProxies,
     validateAuthSecret,
   } = await import("./index");
 
@@ -102,6 +104,21 @@ async function main() {
     validateAuthSecret("prod", "0123456789abcdef0123456789abcdef"),
   );
 
+  // Unset trusts no public proxy; a typo fails boot instead of being dropped.
+  assert.deepEqual(parseTrustedProxies(undefined), []);
+  assert.deepEqual(parseTrustedProxies(" "), []);
+  assert.deepEqual(parseTrustedProxies(" 173.245.48.0/20, 2400:cb00::/32 ,198.51.100.7"), ["173.245.48.0/20", "2400:cb00::/32", "198.51.100.7"]);
+  // Spaces, as GATEWAY_TRUSTED_PROXIES takes them, work too.
+  assert.deepEqual(parseTrustedProxies("173.245.48.0/20 2400:cb00::/32\n10.0.0.0/8, ::1"), ["173.245.48.0/20", "2400:cb00::/32", "10.0.0.0/8", "::1"]);
+  assert.deepEqual(parseTrustedProxies("2a06:98c0::/16"), ["2a06:98c0::/16"]);
+  for (const entry of ["173.245.48.0/33", "2400:cb00::/129", "cloudflare", "10.0.0.0/8/1", "10.0.0.0/", "1.2.3.4/-1", "*"]) {
+    assert.throws(() => parseTrustedProxies(`10.0.0.1,${entry}`), /Invalid TRUSTED_PROXIES entry/, entry);
+  }
+  // Ranges no proxy needs, which together would trust every address.
+  for (const entry of ["0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1", "8.0.0.0/7", "::/0", "2000::/3", "2400::/15"]) {
+    assert.throws(() => parseTrustedProxies(`10.0.0.1 ${entry}`), /is wider than/, entry);
+  }
+
   // Unset stays open, so upgrading never locks an existing instance.
   assert.equal(parseSignUpAllowlist(undefined, undefined), null);
   assert.equal(parseSignUpAllowlist("", ""), null);
@@ -176,6 +193,19 @@ async function main() {
   for (const rate of ["-0.1", "1.5", "all"]) {
     assert.throws(() => sentry({ SENTRY_TRACES_SAMPLE_RATE: rate }), /Invalid SENTRY_TRACES_SAMPLE_RATE/);
   }
+
+  // The anonymous report: on unless switched off, and a typo never leaves it on.
+  const telemetry = (MUSUBI_TELEMETRY?: string, DO_NOT_TRACK?: string) => parseTelemetrySetting({ MUSUBI_TELEMETRY, DO_NOT_TRACK });
+  for (const on of [telemetry(), telemetry(""), telemetry("on"), telemetry(" ON "), telemetry("on", "0"), telemetry(undefined, ""), telemetry(undefined, "false")]) {
+    assert.deepEqual(on, { on: true });
+  }
+  for (const off of [telemetry("off"), telemetry(" Off "), telemetry("off", "0"), telemetry("off", "what"), telemetry(undefined, "1"), telemetry("on", "1"), telemetry("on", "true")]) {
+    assert.deepEqual(off, { on: false });
+  }
+  for (const value of ["of", "0", "1", "false", "true", "no", "disabled", "\"off\""]) {
+    assert.deepEqual(telemetry(value), { on: false, invalid: "MUSUBI_TELEMETRY" }, value);
+  }
+  for (const value of ["yes", "2", "off"]) assert.deepEqual(telemetry("on", value), { on: false, invalid: "DO_NOT_TRACK" }, value);
 
   console.log("config security self-check: OK");
 }

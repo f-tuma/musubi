@@ -274,7 +274,7 @@ async function main() {
       const retryAt = Date.parse(body.retryAt);
       if (reason === "deferred") assert.equal(retryAt, importRetryAtMs);
       else assert.ok(retryAt >= Date.now() + 4_000 && retryAt <= Date.now() + 5_500);
-      assert.ok(Number(response.headers.get("retry-after")) >= 1);
+      assert.equal(response.headers.has("retry-after"), false, "The account wait stays out of Retry-After");
     }
     diagnosticRows.length = 0;
 
@@ -301,7 +301,7 @@ async function main() {
     const timeoutResult = await send(timedOut, DELIVERY_ATTEMPT_TIMEOUT_MS + 15_000), timeoutAnsweredAt = Date.now();
     assert.ok(timeoutAnsweredAt - timeoutStartedAt >= DELIVERY_ATTEMPT_TIMEOUT_MS - 500, `Deadline elapsed: ${timeoutAnsweredAt - timeoutStartedAt} ms`);
     assert.equal(timeoutResult.status, 503, JSON.stringify(timeoutResult.body));
-    assert.equal(timeoutResult.retryAfter, "5");
+    assert.equal(timeoutResult.retryAfter, null);
     assert.deepEqual({ ...timeoutResult.body, retryAt: undefined, requestId: undefined },
       { error: "Calendar writing is temporarily unavailable. No changes were saved. Try again shortly.", code: "provider-busy", localCommitted: false, retryAt: undefined, requestId: undefined });
     const timeoutRetryAt = Date.parse(timeoutResult.body.retryAt);
@@ -324,7 +324,7 @@ async function main() {
     assert.equal(deferredResult.body.code, "provider-busy"); assert.equal(deferredResult.body.localCommitted, false);
     const deferredRetryAt = Date.parse(deferredResult.body.retryAt);
     assert.ok(deferredRetryAt >= throttledAt + 29_000 && deferredRetryAt <= deferredAnsweredAt + 30_000, deferredResult.body.retryAt);
-    assert.equal(Number(deferredResult.retryAfter), Math.ceil((deferredRetryAt - deferredAnsweredAt) / 1000));
+    assert.equal(deferredResult.retryAfter, null);
     assert.deepEqual(await rowsFor(deferredEvent.id), { events: 0, outbox: 0 });
     assert.deepEqual(diagnosticRows.map(row => (row as { reason: string; deferralReason?: string })), [
       { code: "sync-work-unavailable", phase: "execute", family: "event-delivery", reason: "deferred", deferralReason: "cooldown", provider: "google", action: "create" }]);

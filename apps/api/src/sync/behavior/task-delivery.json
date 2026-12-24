@@ -2788,7 +2788,116 @@
     },
     {
       "id": "google-update-recovery-exact-saved-mask",
-      "title": "UPDATE recovery ACKs its exact saved title mask and preserves other observed fields",
+      "title": "UPDATE recovery ACKs its exact saved title mask at a newer version of the same other fields",
+      "row": {
+        "reconciling": true,
+        "projectionBaseline": {
+          "due": "2026-10-20T00:00:00.000Z",
+          "notes": "Notes",
+          "status": "needsAction",
+          "title": "Before"
+        },
+        "dispatchProjection": {
+          "version": 1,
+          "projection": {
+            "due": "2026-10-20T00:00:00.000Z",
+            "notes": "Notes",
+            "status": "needsAction",
+            "title": "Admitted title"
+          },
+          "baseline": {
+            "due": "2026-10-20T00:00:00.000Z",
+            "notes": "Notes",
+            "status": "needsAction",
+            "title": "Before"
+          },
+          "patch": {
+            "title": "Admitted title"
+          }
+        },
+        "action": "update"
+      },
+      "adapter": [
+        {
+          "method": "readTask",
+          "result": {
+            "ref": {
+              "externalTaskId": "native-task",
+              "etag": "\"newer\"",
+              "icalUid": null
+            },
+            "projection": {
+              "due": "2026-10-20T00:00:00.000Z",
+              "notes": "Notes",
+              "status": "needsAction",
+              "title": "Admitted title"
+            }
+          }
+        }
+      ],
+      "ack": {
+        "result": true,
+        "requireSignal": true,
+        "waitForAbort": false,
+        "inspectExpectedRef": true
+      },
+      "returned": {
+        "status": "completed"
+      },
+      "expected": {
+        "boundary": "actual-task-delivery-with-fixture-db-and-adapter-ports",
+        "events": [
+          "db.claim",
+          "db.decode",
+          "db.pinned:true",
+          "db.source:true",
+          "db.pinned:true",
+          "db.source:false",
+          "db.pinned:false",
+          "db.predecessor",
+          "adapter.readTask",
+          "db.ack",
+          "db.get"
+        ],
+        "adapterCalls": [
+          "readTask"
+        ],
+        "savedProjection": null,
+        "updatePatch": null,
+        "updatePlanBody": null,
+        "updateTaskTitle": null,
+        "updateAcceptedEtag": null,
+        "ackCalls": 1,
+        "ackSignalPassed": true,
+        "ackSignalSame": true,
+        "ackCancelledWait": false,
+        "ackProjection": {
+          "due": "2026-10-20T00:00:00.000Z",
+          "notes": "Notes",
+          "status": "needsAction",
+          "title": "Admitted title"
+        },
+        "ackRef": {
+          "externalTaskId": "native-task",
+          "etag": "\"newer\"",
+          "icalUid": null
+        },
+        "ackExpectedRef": {
+          "externalTaskId": "native-task",
+          "etag": "\"accepted\"",
+          "icalUid": null
+        },
+        "finishes": [],
+        "returnedStatus": "completed",
+        "createPlanBody": null,
+        "ackDeletionRef": null,
+        "finishRef": null,
+        "finishSnapshot": null
+      }
+    },
+    {
+      "id": "google-update-recovery-concurrent-field-conflicts",
+      "title": "UPDATE recovery beside a field the calendar changed since is a conflict, never acknowledged over the unseen change",
       "row": {
         "reconciling": true,
         "projectionBaseline": {
@@ -2842,7 +2951,7 @@
         "inspectExpectedRef": true
       },
       "returned": {
-        "status": "completed"
+        "status": "conflict"
       },
       "expected": {
         "boundary": "actual-task-delivery-with-fixture-db-and-adapter-ports",
@@ -2856,7 +2965,7 @@
           "db.pinned:false",
           "db.predecessor",
           "adapter.readTask",
-          "db.ack",
+          "db.finish",
           "db.get"
         ],
         "adapterCalls": [
@@ -2867,28 +2976,21 @@
         "updatePlanBody": null,
         "updateTaskTitle": null,
         "updateAcceptedEtag": null,
-        "ackCalls": 1,
-        "ackSignalPassed": true,
-        "ackSignalSame": true,
+        "ackCalls": 0,
+        "ackSignalPassed": null,
+        "ackSignalSame": null,
         "ackCancelledWait": false,
-        "ackProjection": {
-          "due": "2026-10-20T00:00:00.000Z",
-          "notes": "Remote drift",
-          "status": "needsAction",
-          "title": "Admitted title"
-        },
-        "ackRef": {
-          "externalTaskId": "native-task",
-          "etag": "\"newer\"",
-          "icalUid": null
-        },
-        "ackExpectedRef": {
-          "externalTaskId": "native-task",
-          "etag": "\"accepted\"",
-          "icalUid": null
-        },
-        "finishes": [],
-        "returnedStatus": "completed",
+        "ackProjection": null,
+        "ackRef": null,
+        "ackExpectedRef": null,
+        "finishes": [
+          {
+            "status": "conflict",
+            "code": "task-provider-conflict",
+            "uncertain": false
+          }
+        ],
+        "returnedStatus": "conflict",
         "createPlanBody": null,
         "ackDeletionRef": null,
         "finishRef": null,
@@ -6588,7 +6690,7 @@
             },
             "projection": {
               "due": "2026-10-20T00:00:00.000Z",
-              "notes": "Remote drift",
+              "notes": "Notes",
               "status": "needsAction",
               "title": "Admitted title"
             }
@@ -6632,7 +6734,7 @@
         "ackCancelledWait": false,
         "ackProjection": {
           "due": "2026-10-20T00:00:00.000Z",
-          "notes": "Remote drift",
+          "notes": "Notes",
           "status": "needsAction",
           "title": "Admitted title"
         },

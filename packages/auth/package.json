@@ -4,10 +4,11 @@
   "description": "Better Auth configuration shared between server and client.",
   "main": "index.js",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./client-address": "./src/lib/client-address.ts"
   },
   "scripts": {
-    "test": "tsx src/lib/auth.test.ts && tsx src/lib/apple_secret.test.ts"
+    "test": "tsx src/lib/auth.test.ts && tsx src/lib/client-address.test.ts && tsx src/lib/apple_secret.test.ts"
   },
   "keywords": [],
   "author": "Filip Tůma (https://f-tuma.dev)",

@@ -37,6 +37,8 @@ Generate the auth secret with `openssl rand -base64 32`.
 | `EXTERNAL_SYNC_INTERVAL_MIN` | No | `5` | Provider polling interval in minutes; `0` disables scheduled provider pulls |
 | `EXTERNAL_DELIVERY_RECOVERY_MODE` | No | `independent` | Background event/task/move recovery at boot and every 15 seconds. `independent` runs even with polling disabled; `legacy` runs only with a positive polling interval; `disabled` stops scheduled recovery. Request-triggered delivery remains enabled in every mode |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, `error`, or `silent` |
+| `MUSUBI_TELEMETRY` | No | `on` | `off` stops the [anonymous daily report](/docs/operations/telemetry/) to the Musubi project. Empty means `on`. Any other value also means off, with a warning in the log |
+| `DO_NOT_TRACK` | No | unset | `1` or `true` does the same as `MUSUBI_TELEMETRY=off`; `0`, `false` or empty changes nothing. Any other value also means off, with a warning in the log |
 | `METRICS_PORT` | No | `9464` | Separate Prometheus listener; `0` disables it |
 
 `BETTER_AUTH_URL` must be an origin, with no `/api` suffix:
@@ -96,6 +98,8 @@ directly:
 | `MUSUBI_TAG` | No | `latest`; pin a published image tag for controlled upgrades. One tag covers both the API and web images, so they can't end up mismatched |
 | `MUSUBI_METRICS_NETWORK` | No | `musubi-metrics`; Dokploy only. The API's own network, created by the deployment, which Prometheus and any service the API calls by name join ([services on the same host](/docs/guides/self-hosting/#services-the-api-calls-on-the-same-host)). The API is not on `dokploy-network`. A second deployment on the same host needs its own name |
 | `PUBLIC_HOST` | Default full stack | Hostname Caddy serves — a domain gets automatic HTTPS; `:80` serves HTTP behind another proxy. Dokploy fixes the internal gateway to `:80` and takes its public hostname from the UI Domain |
+| `GATEWAY_TRUSTED_PROXIES` | Only behind another proxy | The address of the proxy in front of the gateway, e.g. Dokploy's Traefik; a whole network only if nothing you do not control is attached to it. Addresses or CIDR ranges, separated by spaces or commas. The gateway keeps `X-Forwarded-For` only from them; unset, it names its peer as the client, which is right when Caddy faces the internet |
+| `GATEWAY_CDN_CLIENT_HEADER`, `GATEWAY_CDN_RANGES` | Only behind a CDN | The header in which the CDN names the client and the CDN's ranges, e.g. `CF-Connecting-IP` and [Cloudflare's ranges](https://www.cloudflare.com/ips/). The gateway replaces `X-Forwarded-For` with that header only for a request whose client, found with `GATEWAY_TRUSTED_PROXIES`, is in the ranges. The proxy in front must overwrite `X-Forwarded-For` with its own peer, as Traefik does unless told to trust forwarded headers. With either unset nothing is replaced |
 | `MARKETING_UPSTREAM` | No | `host:port` of a landing page for `/`, reachable from the gateway's network. Unset, `/` opens the app: the web client redirects it to `/app`. The app's own routes are never handed over, so only the apex and unknown paths reach it |
 | `APPLE_SERVICES_ID` | No | Services ID for Sign in with Apple in a browser. With `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` and `APPLE_TEAM_ID` it turns the web Apple button on; the phone's native flow uses `APPLE_CLIENT_ID` and needs none of them |
 | `APPLE_KEY_ID` | No | Key ID of the "Sign in with Apple" `.p8` key |
@@ -163,10 +167,12 @@ browsers subscribe to reminders that then fail silently on every send.
 
 ## Error tracking (Rustrak / Sentry)
 
-Optional. Errors, performance traces, logs, release health and cron check-ins
-go to [Rustrak](https://github.com/rustrak/rustrak) or any server that speaks
-the Sentry protocol. Unset, no SDK starts and nothing leaves the server. See
+Optional. Errors, performance traces, logs, release health, cron check-ins and
+[daily and weekly usage totals](/docs/operations/usage-statistics/) go to [Rustrak](https://github.com/rustrak/rustrak) or any server that speaks
+the Sentry protocol. Unset, no SDK starts and none of this leaves the server. See
 [Observability](/docs/operations/observability/#error-tracking-rustrak--sentry).
+The [anonymous report](/docs/operations/telemetry/) to the Musubi project is
+separate and has its own switch, `MUSUBI_TELEMETRY`.
 
 | Variable | Container | Purpose |
 | --- | --- | --- |
@@ -258,6 +264,7 @@ The HTML hand-off page and `musubi://` deep link still work.
 | Variable | Required when | Format |
 | --- | --- | --- |
 | `CALDAV_ENC_KEY` | Connecting CalDAV accounts or storing federated Musubi connections | 32 random bytes as 64 hexadecimal characters |
+| `TRUSTED_PROXIES` | Only behind a public proxy such as a CDN | Addresses or CIDR ranges, separated by spaces or commas, e.g. [Cloudflare's ranges](https://www.cloudflare.com/ips/). The API takes the client from `X-Forwarded-For` past private, loopback and these hops. Not needed when the gateway already names the client (`GATEWAY_CDN_CLIENT_HEADER`). An invalid entry, or a range wider than /8 (IPv4) or /16 (IPv6), stops the server at start |
 | `FEDERATION_ALLOW_PRIVATE_HOSTS` | Only to federate with a Musubi server on a private address | `true` to allow; anything else refuses. Defaults to allowed only with `ENVIRONMENT=dev` |
 
 Generate the key with:

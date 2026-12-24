@@ -100,8 +100,8 @@ export default function ColorPickerModal({ visible, value, onConfirm, onClose }:
               <HueSlider style={{ borderRadius: 10 }} />
             </ColorPicker>
             <View style={{ flexDirection: "row", gap: 16 }}>
-              <Btn label="Cancel" variant="secondary" onPress={handleClose} />
-              <Btn label="Confirm" onPress={() => { onConfirm(picked.current); handleClose(); }} />
+              <Btn label="Cancel" style={{ flex: 1 }} variant="secondary" onPress={handleClose} />
+              <Btn label="Confirm" style={{ flex: 1 }} onPress={() => { onConfirm(picked.current); handleClose(); }} />
             </View>
           </Pressable>
         </Animated.View>

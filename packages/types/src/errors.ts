@@ -11,6 +11,12 @@ export class BadRequestError extends Error {
   }
 }
 
+/** A task edit an older client cannot make: Musubi could not move the task's
+ * extra dates for it. The answer carries the code `task-dates-need-update`. */
+export class TaskDatesNeedUpdateError extends BadRequestError {
+  readonly code = "task-dates-need-update";
+}
+
 export class UnauthorizedError extends Error {
   readonly kind: string = "Unauthorized";
   constructor(message: string) {

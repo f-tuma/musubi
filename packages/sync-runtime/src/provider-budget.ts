@@ -64,7 +64,8 @@ export function parseProviderRetryAfter(value: string | null, nowEpochMs: number
   }
   // HTTP-date permits IMF-fixdate and the two obsolete recipient formats.
   if (!/^(?:[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]+, \d{2}-[A-Za-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/.test(text)) return { kind: "invalid" };
-  const at = Date.parse(text);
+  // asctime carries no zone and means UTC; Date.parse would read it as local time.
+  const at = Date.parse(text.endsWith("GMT") ? text : `${text} GMT`);
   if (!Number.isFinite(at)) return { kind: "invalid" };
   return Number.isSafeInteger(at) && at >= 0 && at <= MAX_BUDGET_EPOCH_MS ? { kind: "supported", notBeforeEpochMs: at } : { kind: "unsupported" };
 }
@@ -75,6 +76,8 @@ export interface ProviderBudgetOptions {
   readonly cooldowns: DurableCooldownPort;
   readonly retryPersistenceMs: number;
   readonly reservationLifetimeMs: number;
+  /** The longest any cooldown holds a scope, whatever the provider asked or the store holds. */
+  readonly waitLimitMs: number;
   readonly schedule?: (run: () => void, delayMs: number) => () => void;
   readonly onPersistenceFailure?: () => void;
   readonly onPersistenceRecovered?: () => void;
@@ -87,11 +90,11 @@ const leafID = (leaf: BudgetLeaf) => JSON.stringify([leaf.purpose, leaf.method.t
 
 /** Singleton host policy; empty cold buckets and durable scope cooldowns, never storage/auth authority. */
 export function createProviderBudget(options: ProviderBudgetOptions) {
-  for (const value of [options.retryPersistenceMs, options.reservationLifetimeMs])
+  for (const value of [options.retryPersistenceMs, options.reservationLifetimeMs, options.waitLimitMs])
     if (!Number.isFinite(value) || value <= 0) throw new RangeError("Invalid budget bounds.");
   const schedule = options.schedule ?? ((run, delay) => { const timer = setTimeout(run, Math.min(2_147_483_647, delay)); return () => clearTimeout(timer); });
   const buckets = new Map<string, { tokens: number; at: number; capacity: number; rate: number }>();
-  const cooldowns = new Map<string, { untilMonotonicMs: number; supportedDomainHold: boolean }>(), pending = new Map<string, CooldownObservation>();
+  const cooldowns = new Map<string, { untilMonotonicMs: number }>(), pending = new Map<string, CooldownObservation>();
   const reservations = new Map<MutationReservation, { identity: string; expires: number; scopes: readonly BudgetScope[];
     debits: readonly { key: string; bucket: NonNullable<ReturnType<typeof bucket>> }[]; used: boolean }>();
   let hydrated = false, blocked = false, nextPersistenceAtMs: number | undefined, flushing: Promise<boolean> | undefined;
@@ -118,31 +121,27 @@ export function createProviderBudget(options: ProviderBudgetOptions) {
     const epoch = options.clock.nowEpochMs(), mono = options.clock.nowMonotonicMs();
     if (closed || !hydrated || blocked) return { reason: "budget-persistence-pending", blockedDimensions: [],
       retryAtMs: nextPersistenceAtMs ?? epoch + options.retryPersistenceMs };
-    let retry = 0, supportedDomainHold = false, reason: BudgetDeferral["reason"] = "credit";
+    let retry = 0, reason: BudgetDeferral["reason"] = "credit";
     const dimensions: BudgetDimension[] = [];
     for (const scope of scopes) {
       const state = cooldowns.get(scopeID(scope));
       const cooldown = Math.max(0, (state?.untilMonotonicMs ?? mono) - mono);
       const value = credit ? bucket(scope) : undefined;
       const refill = value && value.tokens < 1 ? Math.ceil((1 - value.tokens) / value.rate) : 0;
-      if (state?.supportedDomainHold || cooldown > 0 || refill > 0) {
+      if (cooldown > 0 || refill > 0) {
         dimensions.push(scope.dimension); retry = Math.max(retry, cooldown, refill);
-        if (state?.supportedDomainHold) supportedDomainHold = true;
-        if (state?.supportedDomainHold || cooldown > 0) reason = "cooldown";
+        if (cooldown > 0) reason = "cooldown";
       }
     }
-    // MAX is an unavailable-through-domain hold, not a duration to round-trip
-    // through fractional monotonic time. Keep its exact durable control value
-    // while the independent admission gate stays closed, even after clock jumps.
-    // A finite cooldown can also project beyond the supported epoch after a
-    // wall-clock step. Cap only this control timestamp; its monotonic deadline
-    // remains the admission authority and can still expire normally.
-    return dimensions.length ? { retryAtMs: supportedDomainHold ? MAX_BUDGET_EPOCH_MS : Math.min(MAX_BUDGET_EPOCH_MS, epoch + Math.ceil(retry)), blockedDimensions: dimensions, reason } : undefined;
+    // A cooldown can project beyond the supported epoch after a wall-clock
+    // step. Cap only this control timestamp; its monotonic deadline remains
+    // the admission authority and still expires normally.
+    return dimensions.length ? { retryAtMs: Math.min(MAX_BUDGET_EPOCH_MS, epoch + Math.ceil(retry)), blockedDimensions: dimensions, reason } : undefined;
   }
-  function raiseCooldown(key: string, untilMonotonicMs: number, supportedDomainHold: boolean, mono: number) {
-    const prior = cooldowns.get(key);
-    cooldowns.set(key, { untilMonotonicMs: Math.max(prior?.untilMonotonicMs ?? mono, untilMonotonicMs),
-      supportedDomainHold: supportedDomainHold || prior?.supportedDomainHold === true });
+  /** Every cooldown enters here, observed or stored, and holds at most the wait limit from now. */
+  function raiseCooldown(key: string, remainingMs: number, mono: number) {
+    const prior = cooldowns.get(key), until = mono + Math.min(options.waitLimitMs, Math.max(0, remainingMs));
+    cooldowns.set(key, { untilMonotonicMs: Math.max(prior?.untilMonotonicMs ?? mono, until) });
   }
   function admit(leaf: BudgetLeaf) {
     const scopes = uniqueScopes(leaf.scopes), refused = eligibility(scopes, true);
@@ -154,8 +153,7 @@ export function createProviderBudget(options: ProviderBudgetOptions) {
     for (const row of rows) {
       if (!Number.isFinite(row.notBeforeEpochMs) || !Number.isFinite(row.minimumRemainingMs) || row.minimumRemainingMs < 0)
         throw new TypeError("Invalid durable cooldown snapshot.");
-      const key = scopeID(row.scope), until = mono + Math.max(0, row.minimumRemainingMs, row.notBeforeEpochMs - epoch);
-      raiseCooldown(key, until, row.notBeforeEpochMs === MAX_BUDGET_EPOCH_MS, mono);
+      raiseCooldown(scopeID(row.scope), Math.max(row.minimumRemainingMs, row.notBeforeEpochMs - epoch), mono);
     }
   }
   function retry() {
@@ -189,12 +187,15 @@ export function createProviderBudget(options: ProviderBudgetOptions) {
     if (!Number.isFinite(observation.notBeforeEpochMs) || observation.minimumDelayMs !== undefined &&
       (!Number.isFinite(observation.minimumDelayMs) || observation.minimumDelayMs < 0)) { invalidObservation = true; retry(); return; }
     const scopes = uniqueScopes(observation.scopes), epoch = options.clock.nowEpochMs(), mono = options.clock.nowMonotonicMs();
+    // A provider's wait, in seconds or as a date by its own clock, is stored at most the limit from now.
+    const notBeforeEpochMs = Math.min(observation.notBeforeEpochMs, epoch + options.waitLimitMs);
+    const minimumDelayMs = Math.min(observation.minimumDelayMs ?? 0, options.waitLimitMs);
     for (const scope of scopes) {
-      const key = scopeID(scope), until = mono + Math.max(0, observation.notBeforeEpochMs - epoch, observation.minimumDelayMs ?? 0);
-      raiseCooldown(key, until, observation.notBeforeEpochMs === MAX_BUDGET_EPOCH_MS, mono);
+      const key = scopeID(scope);
+      raiseCooldown(key, Math.max(notBeforeEpochMs - epoch, minimumDelayMs), mono);
       const prior = pending.get(key);
-      pending.set(key, { scopes: [scope], notBeforeEpochMs: Math.max(prior?.notBeforeEpochMs ?? -Infinity, observation.notBeforeEpochMs),
-        minimumDelayMs: Math.max(prior?.minimumDelayMs ?? 0, observation.minimumDelayMs ?? 0) });
+      pending.set(key, { scopes: [scope], notBeforeEpochMs: Math.max(prior?.notBeforeEpochMs ?? -Infinity, notBeforeEpochMs),
+        minimumDelayMs: Math.max(prior?.minimumDelayMs ?? 0, minimumDelayMs) });
     }
     await flushPending(); // Failure is retained by the health gate, never substituted for the real Response.
   }

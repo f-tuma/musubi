@@ -199,9 +199,11 @@ Attendance is per-event opt-in: the `events.hasAttendees` flag (set in the compo
 
 ## Realtime (SSE)
 
-`GET /api/stream` is a long-lived [Server-Sent Events](https://developer.mozilla.org/docs/Web/API/Server-sent_events) connection, registered **outside** the `/api/v1` prefix to match the client's URL. `handlerStream` sets the SSE headers and stores responses in a `Map<userID, Set<Response>>`, allowing multiple devices/connections per user; `notifyCalendarMembers(userIds, type, payload)` writes `event_created` / `event_updated` / `event_removed` / `calendar_updated` / `calendar_removed` / `attendance_changed` / `external_sync` frames to the affected users. Mutating handlers broadcast after persistence, and the [scheduled provider sync](/docs/architecture/sync/#near-realtime-the-scheduled-sync) sends `external_sync` when provider changes land, which clients answer with a silent delta refresh.
+`GET /api/stream` is a long-lived [Server-Sent Events](https://developer.mozilla.org/docs/Web/API/Server-sent_events) connection, registered **outside** the `/api/v1` prefix to match the client's URL. `handlerStream` sets the SSE headers and stores the open responses per user, allowing multiple devices/connections per user; `notifyCalendarMembers(userIds, type, payload)` writes `event_created` / `event_updated` / `event_removed` / `calendar_updated` / `calendar_removed` / `attendance_changed` / `external_sync` frames to the affected users. Mutating handlers broadcast after persistence, and the [scheduled provider sync](/docs/architecture/sync/#near-realtime-the-scheduled-sync) sends `external_sync` when provider changes land, which clients answer with a silent delta refresh.
 
 It's an authenticated route (`requireAuth`): the client sends its session as a `Bearer` token, which Better Auth's bearer plugin validates. The client subscribes via `react-native-sse` (`apps/client/hooks/useEventsStream.ts`).
+
+A stream lives as long as the session or member token it was opened with. When this process ends a session, the affected streams close once that request is answered (`session_ends.ts`); every ping (25 s) checks the rest, such as an expired session or a replaced member token. The check does not prolong a session. When a stream ends, a client asks for its session: it reconnects with a valid one and signs out locally without one.
 
 <Aside type="note">
 Broadcasts are **best-effort and fire-and-forget** — there is no server-side replay buffer; the delta sync is the durable path, SSE is the live-nicety on top. The client library (`react-native-sse`) auto-reconnects every 5 s after an error or stream end, and the hook runs one silent delta refresh on the reconnect that follows an error to catch up on frames missed while down. The hook also opens a stream **per federated server** from the registry (member token as bearer — `requireAuth`'s fallback authenticates it), so remote calendars' events and attendance update live too.
@@ -241,7 +243,7 @@ membership revokes token hashes transactionally.
 
 <Steps>
 
-1. **Write the handler** in the right `handlers/*.ts` file. Follow the mutation boundary — validate (throw `BadRequestError`), authorise (`assertCan*` → `ForbiddenError`), persist (a `@musubi/db` query, throw `NotFoundError` on missing), prepare provider writes before commit, persist their `deliver.outbox` in the local transaction, then claim and deliver with truthful committed receipts, broadcast (`notifyCalendarMembers`), respond (`201` create / `200` update).
+1. **Write the handler** in the right `handlers/*.ts` file. Follow the mutation boundary — validate (throw `BadRequestError`), authorise (`assertCan*` → `ForbiddenError`), persist (a `@musubi/db` query, throw `NotFoundError` on missing), prepare provider writes before commit, persist their `deliver.outbox` in the local transaction, then claim and deliver with truthful committed receipts, broadcast (`notifyMembersOf` for the members of calendars, `notifyUser` for one user; `pnpm check:contracts` refuses a direct `notifyCalendarMembers`), respond (`201` create / `200` update).
 
 2. **Add a query function** in `packages/db/src/queries/*.ts` if you need new DB access — never inline `db.select` in a handler.
 

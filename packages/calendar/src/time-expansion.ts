@@ -1,5 +1,6 @@
 import { RRule } from "rrule";
 import {
+  isRecurrenceRuleLine,
   CivilDateTimeSchema,
   EventTimeModelSchema,
   OccurrenceStartSchema,
@@ -274,7 +275,7 @@ export function expandKnownTimeEvents<T extends ICalendarEventBase>(
       .split(/\r?\n/)) {
       const line = raw.trim();
       if (!line) continue;
-      if (/^FREQ=/i.test(line)) {
+      if (!/^RRULE:/i.test(line) && isRecurrenceRuleLine(line)) {
         if (ruleText) fail(event, "multiple-recurrence-rules");
         ruleText = line.toUpperCase();
         continue;

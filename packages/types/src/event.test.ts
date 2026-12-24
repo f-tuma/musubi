@@ -12,6 +12,8 @@ import {
   eventCreateOperation,
   eventPatchRequest,
   editedEvent,
+  EventMutationError,
+  ACCOUNT_WAIT_LIMIT_MS,
 } from "./event";
 
 const event = EventSchema.parse({
@@ -144,3 +146,17 @@ for (const providerReadRetiredRevision of [undefined, null, 3]) {
 }
 
 assert.equal(JSON.stringify(EventSchema.parse({ ...event, providerReadRetiredRevision: null })), JSON.stringify(EventSchema.parse(event)), "Absent pre-migration event metadata and nullable DB metadata have the same serialized snapshot");
+
+{
+  // The wait of a busy account is measured from the answer's Date, and a Date
+  // that is old, or of 1970, holds the change for 24 hours at most.
+  const busy = (retryAt: string, date: string) => EventMutationError.from({
+    code: "provider-busy", error: "Calendar writing is temporarily unavailable.", localCommitted: false, retryAt,
+  }, 503, undefined, Date.parse(date)).accountRetryAt! - Date.now();
+  const minute = busy("2026-08-01T08:01:00.000Z", "Sat, 01 Aug 2026 08:00:00 GMT");
+  assert.ok(minute > 59_000 && minute <= 60_000, `${minute}`);
+  for (const date of ["Sat, 01 Aug 2020 08:00:00 GMT", "Thu, 01 Jan 1970 00:00:00 GMT"]) {
+    const wait = busy("2026-08-01T08:01:00.000Z", date);
+    assert.ok(wait > ACCOUNT_WAIT_LIMIT_MS - 1_000 && wait <= ACCOUNT_WAIT_LIMIT_MS, `${date}: ${wait}`);
+  }
+}

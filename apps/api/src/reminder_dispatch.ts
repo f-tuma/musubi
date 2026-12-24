@@ -2,6 +2,7 @@ import { resolveReminders, toReminderEvent, type ReminderEvent } from "@musubi/c
 import { config, logger } from "@musubi/config";
 import {
   deletePushSubscriptionsByEndpoint,
+  deletePushSubscriptionsOfEndedSessions,
   getDeclinedEventIDs,
   getDispatchCursor,
   getPushSubscriptionsByUser,
@@ -135,6 +136,7 @@ export async function dispatchDueReminders(now = new Date()) {
     });
   }
 
+  await deletePushSubscriptionsOfEndedSessions();
   const subscriptions = await getPushSubscriptionsByUser();
   let sent = 0;
   const gone: string[] = [];

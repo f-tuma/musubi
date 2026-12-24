@@ -28,8 +28,3 @@ export function eventWritePending(error: unknown, nowMs = Date.now()): EventWrit
     return new EventWritePending("timeout", nowMs + EVENT_WRITE_PENDING_RETRY_MS);
   return undefined;
 }
-
-/** RFC 9110 delay-seconds: whole seconds, never below one, rounded up. */
-export function eventWritePendingRetryAfterSeconds(error: EventWritePending, nowMs = Date.now()): number {
-  return Math.max(1, Math.ceil((error.retryAtMs - nowMs) / 1000));
-}

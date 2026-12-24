@@ -31,12 +31,13 @@ async function main(until = false) {
     assert.equal((await rows()).length, 0); assert.equal((await history()).length, 0);
     await db.update(calendarMembers).set({ role: "owner" }).where(eq(calendarMembers.calendarID, calendar.id));
     const [first, replay] = await Promise.all([queueGraphSeriesCreate(userID, operationID, event), queueGraphSeriesCreate(userID, operationID, event)]);
-    assert.deepEqual(first, replay); assert.equal((await rows()).length, 1); assert.equal((await history()).length, 1);
+    assert.deepEqual([first.replayed, replay.replayed].sort(), [false, true], "only one of two equal requests saved it");
+    assert.deepEqual({ ...first, replayed: true }, { ...replay, replayed: true }); assert.equal((await rows()).length, 1); assert.equal((await history()).length, 1);
     const intent = (await history())[0]!;
     assert.equal(intent.id, first.operationID); assert.equal(intent.mutationID, operationID);
     assert.equal(intent.payload.graphSeriesCreate!.nativeEvent.organizer, ""); assert.equal(intent.payload.event.organizer, userID);
     assert.equal(intent.status, "pending"); assert.equal(intent.uncertain, false);
-    assert.deepEqual(await queueGraphSeriesCreate(userID, operationID.toUpperCase(), { ...event, id: event.id.toUpperCase(), calendars: [calendar.id.toUpperCase()], originCalendarID: calendar.id.toUpperCase() }), first);
+    assert.deepEqual(await queueGraphSeriesCreate(userID, operationID.toUpperCase(), { ...event, id: event.id.toUpperCase(), calendars: [calendar.id.toUpperCase()], originCalendarID: calendar.id.toUpperCase() }), { ...first, replayed: true });
     await assert.rejects(() => queueGraphSeriesCreate(userID, operationID, { ...event, title: "Changed retry" }));
     await assert.rejects(() => queueGraphSeriesCreate(userID, randomUUID(), event));
     assert.equal((await history()).length, 1);

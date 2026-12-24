@@ -17,7 +17,7 @@ import {
   hasOAuthTaskScope,
   type EventContentPatch,
 } from "@musubi/db";
-import { EventWriteError, GoogleReminderWriteSchema, DEFAULT_CALENDAR_COLOR } from "@musubi/types";
+import { EventWriteError, isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, GoogleReminderWriteSchema, DEFAULT_CALENDAR_COLOR } from "@musubi/types";
 import type { Event, Task } from "@musubi/types";
 import type {
   CalendarAdapter,
@@ -190,11 +190,9 @@ const toICalUTC = (d: Date) =>
 //  - EXDATE;VALUE=DATE:… → works (all-day, UTC-midnight anchors) → keep
 //  - FREQ=YEARLY;BYMONTHDAY without BYMONTH → RFC expands monthly → anchor month
 function sanitizeRecurrence(recurrence: string, start: Date): string {
-  return recurrence
-    .split("\n")
-    .filter(Boolean)
+  return recurrenceLines(recurrence)
     .map((line) => {
-      if (/^(RRULE:)?FREQ=/.test(line)) {
+      if (isRecurrenceRuleLine(line)) {
         if (
           /FREQ=YEARLY/.test(line) &&
           /BYMONTHDAY=/.test(line) &&
@@ -278,11 +276,13 @@ function toNormalized(item: any, observedAccessRole?: string): NormalizedEvent {
 // All-day series use DATE-typed dtstart, so EXDATE/UNTIL must be dates too
 // (RFC 5545: exception/until value type must match DTSTART's).
 function toGoogleRecurrence(recurrence: string, isAllDay: boolean): string[] {
-  return recurrence
-    .split("\n")
-    .filter(Boolean)
+  // Every stored line is sent or refused with its reason; none is dropped.
+  return recurrenceLines(recurrence)
+    .filter((line) => !/^DTSTART[;:]/i.test(line))
     .map((line) => {
-      if (!/^(RRULE|EXDATE|RDATE|EXRULE)/.test(line)) line = `RRULE:${line}`;
+      const rule = recurrenceRuleValue(line);
+      if (rule !== null) line = `RRULE:${rule.split(";").filter(Boolean).join(";")}`;
+      else if (!/^(EXDATE|RDATE|EXRULE)[;:]/i.test(line)) throw new EventWriteError("recurrence", "unsupported", "Unsupported recurrence line. No changes were saved.");
       if (!isAllDay) return line;
       if (/^EXDATE:/.test(line)) {
         const dates = line
@@ -405,7 +405,7 @@ export async function readGoogleTask(accessToken: string, taskListId: string, ex
   // Assigned Docs/Spaces tasks have different writable fields and deletion
   // semantics. They are readable, but not general Musubi write destinations.
   if (value.assignmentInfo) throw new ProviderTaskWriteError("task-source-read-only");
-  return { ref: { externalTaskId: value.id, etag: requireTaskEtag(value.etag), icalUid: null }, projection: googleTaskProjectionFromNative(value) };
+  return { ref: { externalTaskId: value.id, etag: requireTaskEtag(value.etag), icalUid: null }, projection: googleTaskProjectionFromNative(value), task: toNormalizedGoogleTask(value) };
 }
 
 export async function createGoogleTask(

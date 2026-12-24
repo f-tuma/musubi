@@ -14,6 +14,7 @@
 // the judgement lives — `healthChecks.spec.ts` covers them. Everything around
 // them is I/O.
 
+import { counted } from "@musubi/calendar/text";
 import { compareVersions } from "@musubi/types";
 
 export type CheckStatus = "pass" | "warn" | "fail";
@@ -85,7 +86,7 @@ export function scheduleDriftVerdict(
   }
   if (scheduled === 0) {
     return {
-      detail: `This device recorded ${receipts} reminder(s), but the system holds none. The OS dropped them.`,
+      detail: `This device recorded ${counted(receipts, "reminder")}, but the system holds none. The OS dropped them.`,
       id: "schedule-drift",
       label: "Scheduled reminders",
       status: "fail",

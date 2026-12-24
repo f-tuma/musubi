@@ -12,8 +12,39 @@
 # service name to Docker DNS for each new connection instead of retaining the
 # IP of a container that a deployment has replaced.
 
+# Which client a request comes from. The API counts its limits per client and
+# takes the client from X-Forwarded-For as this gateway sends it.
+#
+# GATEWAY_TRUSTED_PROXIES: the proxy in front of this gateway that may name the
+# client in X-Forwarded-For, e.g. the address of a Traefik in front; a whole
+# network only if nothing you do not control is attached to it. From any other
+# peer Caddy replaces the header with the peer's address, so unset is right
+# when Caddy faces the internet itself. Strict: Caddy takes the first address
+# from the right that is not one of these proxies, never one a client wrote.
+#
+# GATEWAY_CDN_CLIENT_HEADER and GATEWAY_CDN_RANGES: a CDN that names the client
+# in a header of its own, e.g. CF-Connecting-IP and Cloudflare's published
+# ranges. Only a request whose client, as found above, is in those ranges has
+# its X-Forwarded-For replaced by that header; anybody else who sends the
+# header is ignored. With either unset nothing is replaced (the default header,
+# X-Forwarded-For, replaces the header with itself).
+#
+# Lists are addresses or CIDR ranges separated by spaces (the Compose files
+# also accept commas).
+{
+	servers {
+		trusted_proxies static {$GATEWAY_TRUSTED_PROXIES}
+		trusted_proxies_strict
+	}
+}
+
 {$PUBLIC_HOST::80} {
 	encode zstd gzip
+	@cdn {
+		client_ip {$GATEWAY_CDN_RANGES}
+		header {$GATEWAY_CDN_CLIENT_HEADER:X-Forwarded-For} *
+	}
+	request_header @cdn X-Forwarded-For {header.{$GATEWAY_CDN_CLIENT_HEADER:X-Forwarded-For}}
 	header {
 		Content-Security-Policy "frame-ancestors 'none'"
 		Referrer-Policy "no-referrer"

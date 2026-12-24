@@ -47,7 +47,7 @@ export default function UpdateRequiredModal({ currentVersion, requiredVersion }:
         </View>
         <Btn
           label={updateTarget.label}
-          style={{ flex: 0, marginTop: 8 }}
+          style={{ marginTop: 8 }}
           onPress={() => Linking.openURL(updateTarget.url)}
         />
       </View>

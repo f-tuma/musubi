@@ -1,3 +1,5 @@
+import { PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
+
 /** One bounded attempt for both delivery queues. The durable outbox, rather
  * than a timer in this process, owns subsequent retries. */
 export const DELIVERY_ATTEMPT_TIMEOUT_MS = 45_000;
@@ -65,13 +67,14 @@ export async function withDeliveryDeadline<T>(work: (signal: AbortSignal) => Pro
   finally { attempt.dispose(); }
 }
 
-/** Retry-After is a lower bound, including when it exceeds our backoff cap.
- * Invalid hints cannot produce an immediate hot retry or an invalid Date. */
+/** Retry-After is a lower bound, including when it exceeds our backoff cap, up
+ * to the provider wait limit. Invalid hints cannot produce an immediate hot
+ * retry or an invalid Date. */
 export function deliveryRetryDelayMs(attempts: number, retryAfterMs?: number, random = Math.random()) {
   const attempt = Number.isFinite(attempts) ? Math.max(0, Math.min(attempts, 12)) : 12;
   const jitter = 0.75 + Math.max(0, Math.min(Number.isFinite(random) ? random : 0.5, 1)) * 0.5;
   const backoff = Math.min(3_600_000, 1_000 * 2 ** attempt * jitter);
-  const hint = retryAfterMs !== undefined && Number.isFinite(retryAfterMs) ? Math.max(0, retryAfterMs) : 0;
+  const hint = retryAfterMs !== undefined && Number.isFinite(retryAfterMs) ? Math.min(PROVIDER_WAIT_LIMIT_MS, Math.max(0, retryAfterMs)) : 0;
   return Math.max(hint, backoff);
 }
 

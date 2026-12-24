@@ -14,6 +14,14 @@
 services:
   gateway:
     image: caddy:2-alpine
+    # The lists take commas as TRUSTED_PROXIES does; Caddy reads spaces.
+    command:
+      - sh
+      - -c
+      - >-
+        export GATEWAY_TRUSTED_PROXIES="$$(echo "$$GATEWAY_TRUSTED_PROXIES" | tr , ' ')"
+        GATEWAY_CDN_RANGES="$$(echo "$$GATEWAY_CDN_RANGES" | tr , ' ')"
+        && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     environment:
       # TLS terminates at Traefik; Caddy serves plain HTTP inside Docker.
       PUBLIC_HOST: :80
@@ -22,6 +30,10 @@ services:
       # A marketing site on `/`, reached across dokploy-network by its service
       # name (host:port). Unset leaves the apex with the web client.
       MARKETING_UPSTREAM: ${MARKETING_UPSTREAM:-musubi-web-internal:3000}
+      # Who may name the client (ops/gateway/Caddyfile).
+      GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-}
+      GATEWAY_CDN_CLIENT_HEADER: ${GATEWAY_CDN_CLIENT_HEADER:-X-Forwarded-For}
+      GATEWAY_CDN_RANGES: ${GATEWAY_CDN_RANGES:-}
     volumes:
       # Mounted, not built into an image: bumping MUSUBI_TAG does not load a
       # changed Caddyfile. After it changes, recreate this container
@@ -57,6 +69,9 @@ services:
 
   api:
     image: frgtndev/musubi:${MUSUBI_TAG:-latest}
+    # Once a day the API sends the Musubi project a small anonymous report.
+    # MUSUBI_TELEMETRY=off in .env switches it off. What it says:
+    # https://musubi.pro/docs/operations/telemetry/
     env_file:
       - .env
     networks:

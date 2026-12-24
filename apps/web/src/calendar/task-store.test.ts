@@ -120,10 +120,13 @@ describe("an edit", () => {
   });
 
   it("repeats the same request after a lost answer, whatever was read meanwhile", async () => {
+    vi.useFakeTimers();
     change({ title: "Weekly review" });
     const next = await loseAll();
     expect(seen()[0]!.title).toBe("Weekly review");
     await read([{ ...saved, providerReadRetiredGeneration: 1, revision: 2 }]);
+    expect(calls).toHaveLength(next);
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
     expect(calls).toHaveLength(next + 1);
     expect(calls[next]!.args).toEqual(calls[0]!.args);
   });
@@ -277,9 +280,12 @@ describe("deleting", () => {
   });
 
   it("repeats the same request after a lost answer, whatever was read meanwhile", async () => {
+    vi.useFakeTimers();
     store.remove(saved);
     const next = await loseAll();
     await read([{ ...saved, providerReadRetiredGeneration: 1, revision: 2 }]);
+    expect(calls).toHaveLength(next);
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
     const [first, again] = [calls[0]!.args[0] as Task, calls[next]!.args[0] as Task];
     expect([again.revision, again.providerReadRetiredGeneration]).toEqual([first.revision, first.providerReadRetiredGeneration]);
   });

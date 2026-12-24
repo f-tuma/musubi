@@ -4,12 +4,27 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUTH_EXPIRED_EVENT } from "~/auth/auth-client";
 import { ApiError, ApiResponseError, apiRawBodyRequest, apiRequest, apiTextRequest } from "./http";
 import { getEventMutationError } from "~/calendar/event-permissions";
+import { needsReload } from "./failed-read";
+import { isUnreachableError } from "./online-status";
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe("apiRequest", () => {
+  it.each([10 * 60_000, -10 * 60_000])("measures the wait of a busy calendar account on this clock when the server's shows %i ms more", async (ahead) => {
+    const serverNow = Math.floor((Date.now() + ahead) / 1000) * 1000;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: "provider-busy", error: "Calendar writing is temporarily unavailable. No changes were saved. Try again shortly.",
+      localCommitted: false, retryAt: new Date(serverNow + 60_000).toISOString(),
+    }), { status: 503, headers: { "content-type": "application/json", date: new Date(serverNow).toUTCString() } })));
+    const failure = await apiRequest("/api/v1/events", { method: "PATCH", body: {}, responseSchema: z.unknown() }).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "provider-busy", retryAt: undefined, status: 503 });
+    const waits = (failure as { accountRetryAt: number }).accountRetryAt - Date.now();
+    expect(waits).toBeGreaterThan(59_000);
+    expect(waits).toBeLessThanOrEqual(61_000);
+  });
+
   it.each([401, 403])("retains HTTP %s when its response body fails", async (status) => {
     const expired = vi.fn();
     window.addEventListener(AUTH_EXPIRED_EVENT, expired);
@@ -159,6 +174,38 @@ describe("apiRequest", () => {
         responseSchema: z.object({ value: z.number() }),
       }),
     ).rejects.toBeInstanceOf(ApiResponseError);
+  });
+
+  const requests = (responseSchema: z.ZodType<unknown>) => [
+    () => apiRequest("/api/v1/test", { responseSchema }),
+    () => apiRawBodyRequest("/api/v1/test", { body: "fixture", contentType: "text/plain", responseSchema }),
+  ];
+  const page = "<!doctype html><title>Sign in to the network</title>";
+
+  it.each([
+    ["a page of the network", page, z.object({ value: z.number() })],
+    ["a page of the network for a write that returns nothing", page, z.void()],
+    ["a page of the network for a write whose answer is not read", page, z.unknown()],
+    ["JSON that broke off", '{"value":', z.object({ value: z.number() })],
+    ["nothing where data belongs", "", z.object({ value: z.number() })],
+  ])("takes %s for a failed connection", async (_name, body, schema) => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(body)));
+    for (const request of requests(schema)) {
+      const error = await request().then(() => undefined, (cause: unknown) => cause);
+      expect(error).toBeInstanceOf(TypeError);
+      expect(isUnreachableError(error)).toBe(true);
+      expect(needsReload(error)).toBe(false);
+    }
+  });
+
+  it.each(["", "OK"])("takes %j for the end of a write that returns nothing", async (body) => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(body)));
+    for (const request of [...requests(z.void()), ...requests(z.unknown())]) await expect(request()).resolves.toBeUndefined();
+  });
+
+  it.each([401, 403, 404, 426, 502])("retains HTTP %s of a page", async (status) => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(page, { status })));
+    for (const request of requests(z.unknown())) await expect(request()).rejects.toMatchObject({ name: "ApiError", status });
   });
 
   it("uses the current API error envelope", async () => {

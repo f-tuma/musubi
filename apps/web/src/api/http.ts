@@ -11,6 +11,7 @@ import {
 } from "@musubi/types";
 import { notifyAuthExpired } from "~/auth/auth-client";
 import { signedInAnswer } from "~/auth/session-signal";
+import { jsonAnswer } from "./json-answer";
 import { expectUserCheck, forgetUserCheck } from "./user-check";
 
 const ApiErrorEnvelopeSchema = z.object({
@@ -59,6 +60,8 @@ export class ApiError extends Error {
     readonly organizerAdmissionRejected?: boolean,
     /** When the server asked to be tried again, in epoch milliseconds. */
     readonly retryAt?: number,
+    /** The parsed answer, for a caller that reads an optional part of it. */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -92,7 +95,6 @@ async function send(path: `/api/${string}`, init: RequestInit & { headers: Heade
   try {
     const response = await fetch(path, { ...init, credentials: "include" });
     checked?.(response);
-    if (checked && response.ok) signedInAnswer();
     return response;
   } catch (error) {
     // A request the caller gave up says nothing about the server.
@@ -110,10 +112,9 @@ function responseRequestId(response: Response, body: unknown) {
     : (response.headers.get("x-request-id") ?? undefined);
 }
 
-async function parseJson(response: Response): Promise<unknown> {
-  let text: string;
+async function readText(response: Response): Promise<string> {
   try {
-    text = await response.text();
+    return await response.text();
   } catch (error) {
     forgetUserCheck();
     // Received headers remain authoritative even if the error body disconnects.
@@ -121,10 +122,10 @@ async function parseJson(response: Response): Promise<unknown> {
     if (!response.ok) throwApiError(response, undefined);
     throw error;
   }
-  if (!text) {
-    return undefined;
-  }
+}
 
+/** The status of a refusal counts whatever its body is. */
+function refusalBody(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch {
@@ -132,11 +133,40 @@ async function parseJson(response: Response): Promise<unknown> {
   }
 }
 
-/** `Retry-After` is a number of seconds or an HTTP date. */
-function retryAt(response: Response) {
-  const header = response.headers.get("retry-after")?.trim();
+/** How the server says only that it is done: with nothing, or with the name of the status. */
+const DONE = ["", "OK"];
+
+async function readAnswer<T>(path: string, response: Response, schema: z.ZodType<T>): Promise<T> {
+  const text = await readText(response);
+  if (!response.ok) throwApiError(response, refusalBody(text));
+
+  let payload: unknown;
+  if (!DONE.includes(text) || !schema.safeParse(undefined).success) {
+    try {
+      payload = jsonAnswer(text);
+    } catch (error) {
+      forgetUserCheck();
+      throw error;
+    }
+  }
+  if (path !== PUBLIC_PATH) signedInAnswer();
+
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) throw new ApiResponseError(responseRequestId(response, payload));
+  return parsed.data;
+}
+
+/** `Retry-After` is a number of seconds or an HTTP date. Better Auth calls it `X-Retry-After`. */
+export function retryAt(response: Response) {
+  const header = (response.headers.get("retry-after") ?? response.headers.get("x-retry-after"))?.trim();
   if (!header) return undefined;
   const at = /^\d+$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header);
+  return Number.isNaN(at) ? undefined : at;
+}
+
+/** The server's clock when it answered, from `Date`; nothing when it is missing or unreadable. */
+function answeredAt(response: Response) {
+  const at = Date.parse(response.headers.get("date") ?? "");
   return Number.isNaN(at) ? undefined : at;
 }
 
@@ -146,7 +176,7 @@ function throwApiError(response: Response, payload: unknown): never {
   const mutation = EventMutationFailureSchema.safeParse(payload);
   // Another tab signed in somebody else: this one has to read the session again.
   if (mutation.success && mutation.data.code === SESSION_USER_CHANGED_CODE) notifyAuthExpired();
-  if (mutation.success) throw EventMutationError.from(mutation.data, response.status, retryAt(response));
+  if (mutation.success) throw EventMutationError.from(mutation.data, response.status, retryAt(response), answeredAt(response));
   const correlationId = responseRequestId(response, payload);
   const envelope = ApiErrorEnvelopeSchema.safeParse(payload);
   // Never `response.statusText`: it put "Internal Server Error" into sentences
@@ -168,6 +198,7 @@ function throwApiError(response: Response, payload: unknown): never {
     envelope.success ? envelope.data.reason : undefined,
     response.status === 400 && envelope.success ? envelope.data.organizerAdmissionRejected : undefined,
     retryAt(response),
+    payload,
   );
 }
 
@@ -200,19 +231,7 @@ export async function apiRequest<T>(
     method,
     signal: combinedSignal,
   }, signal);
-  const payload = await parseJson(response);
-  const correlationId = responseRequestId(response, payload);
-
-  if (!response.ok) {
-    throwApiError(response, payload);
-  }
-
-  const parsed = responseSchema.safeParse(payload);
-  if (!parsed.success) {
-    throw new ApiResponseError(correlationId);
-  }
-
-  return parsed.data;
+  return readAnswer(path, response, responseSchema);
 }
 
 export function apiRawJsonRequest<T>(
@@ -241,14 +260,7 @@ export async function apiRawBodyRequest<T>(
       ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       : AbortSignal.timeout(timeoutMs),
   }, signal);
-  const payload = await parseJson(response);
-
-  if (!response.ok) throwApiError(response, payload);
-  const parsed = responseSchema.safeParse(payload);
-  if (!parsed.success) {
-    throw new ApiResponseError(responseRequestId(response, payload));
-  }
-  return parsed.data;
+  return readAnswer(path, response, responseSchema);
 }
 
 export async function apiTextRequest(
@@ -262,10 +274,7 @@ export async function apiTextRequest(
       : AbortSignal.timeout(30_000),
   }, signal);
 
-  if (!response.ok) {
-    const payload = await parseJson(response);
-    throwApiError(response, payload);
-  }
-
+  if (!response.ok) throwApiError(response, refusalBody(await readText(response)));
+  signedInAnswer();
   return response.text();
 }

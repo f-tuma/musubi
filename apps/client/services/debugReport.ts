@@ -7,6 +7,7 @@
 // its own failure and turns it into a `fail` result, because a debug screen
 // that throws while diagnosing is worse than no debug screen.
 
+import { counted } from "@musubi/calendar/text";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 import { count } from "drizzle-orm";
@@ -200,7 +201,7 @@ export async function collectDebugSnapshot(input: {
     {
       detail: local.error
         ? `The local database refused a read: ${local.error}`
-        : `${local.events} events, ${local.calendars} calendars cached.`,
+        : `${counted(local.events, "event")}, ${counted(local.calendars, "calendar")} cached.`,
       id: "local-db",
       label: "Local database",
       status: local.error ? "fail" : "pass",
@@ -251,7 +252,7 @@ export function buildReport(snapshot: DebugSnapshot) {
     ...(server.probe.error ? [`  error: ${server.probe.error}`] : []),
     `  answered: ${JSON.stringify(server.probe.body ?? null)}`,
     `Session: ${session.signedIn ? `signed in (${session.userId})` : "signed out"}`,
-    `Local: ${local.events} events, ${local.calendars} calendars, ${local.receipts} receipts`,
+    `Local: ${counted(local.events, "event")}, ${counted(local.calendars, "calendar")}, ${counted(local.receipts, "receipt")}`,
     `  last sync: ${local.lastSync ?? "never"}`,
     ...(local.error ? [`  error: ${local.error}`] : []),
     reminders
