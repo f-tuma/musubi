@@ -305,6 +305,34 @@ test("a change refused with 426 can be read, offers a reload and asks before it 
   expect(server.saves).toEqual({ event: 1, task: 0 });
 });
 
+test("a change that may have been saved before a 426 is not sent again and is not called unsaved", async ({ page }) => {
+  const server = await open(page);
+  let sent = 0;
+  // The server is replaced by a newer one while the change is on its way. It still says whose session it is.
+  server.writes = (route) => {
+    sent += 1;
+    if (sent > 1) return status(426)(route);
+    server.reads = (read) => read.request().url().includes("/api/auth/") ? read.fallback() : status(426)(read);
+    return status(502)(route);
+  };
+  await rename(page, "Planning");
+  await expect(news(page)).toHaveText(/ Reload the page\. Not confirmed: “Design review”\.$/);
+  await page.getByRole("button", { exact: true, name: "Review" }).click();
+  const review = page.getByRole("dialog", { name: "Unsaved changes" });
+  await expect(review.getByText("It may have been saved. Reload the page to find out.")).toBeVisible();
+  await expect(review.getByText("Planning")).toBeVisible();
+  await expect(review.getByRole("button", { exact: true, name: "Reload" })).toBeVisible();
+  await expect(review.getByRole("button", { name: /^Try again/ })).toHaveCount(0);
+  await expectAccessible(page);
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await page.evaluate(() => fetch("/api/v1/pages"));
+  expect(sent).toBe(2);
+  await expectReloadAsks(page);
+});
+
 test("an account without a calendar page names what waits", async ({ page }) => {
   const server = await open(page);
   server.writes = status(502);

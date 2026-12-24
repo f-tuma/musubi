@@ -97,9 +97,11 @@ function ChangeActions({ entry }: { entry: UnsavedEntry }) {
         <Button aria-label={`${drop}: ${title}`} disabled={creating} onClick={entry.dismiss} size="compact" variant="ghost">
           {drop}
         </Button>
-        <Button aria-label={`${keep.label}: ${title}`} loading={creating} onClick={keep.act} size="compact" variant="secondary">
-          {keep.label}
-        </Button>
+        {entry.maybeSaved ? null : (
+          <Button aria-label={`${keep.label}: ${title}`} loading={creating} onClick={keep.act} size="compact" variant="secondary">
+            {keep.label}
+          </Button>
+        )}
       </div>
     </>
   );

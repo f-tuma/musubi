@@ -2,7 +2,7 @@ import type { Op } from "@musubi/optimistic";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useRef, type ComponentProps } from "react";
 import { expect, fn, screen, userEvent, within } from "storybook/test";
-import { readProblem, SAVE_NEEDS_RELOAD } from "~/api/failed-read";
+import { MAYBE_SAVED_NEEDS_RELOAD, readProblem, SAVE_NEEDS_RELOAD } from "~/api/failed-read";
 import { ApiResponseError } from "~/api/http";
 import type { UnsavedEntry } from "../use-unsaved-changes";
 import { unsavedTitles } from "../unsaved-news";
@@ -17,7 +17,7 @@ function change(id: string, state: Op["state"], entry: Pick<UnsavedEntry, "field
     acceptedRev: null, attempts: 1, baseRev: 1, creates: false, entity: id, id, key: id, patch: {},
     reason, rebases: 0, replaced: [], since: 0, state, was: {},
   };
-  return { createAgain: async () => undefined, dismiss: fn(), errorText: () => "Try again.", insist, key: id, op, retry: fn(), ...entry };
+  return { createAgain: async () => undefined, dismiss: fn(), errorText: () => "Try again.", insist, key: id, maybeSaved: false, op, retry: fn(), ...entry };
 }
 
 type ExampleProps = Pick<ComponentProps<typeof UnsavedChanges>, "problem" | "unsavedNames"> & { entries: UnsavedEntry[]; waiting?: Op[] };
@@ -66,7 +66,7 @@ export const RefreshFailed: Story = {
 const reload = readProblem("calendar", new ApiResponseError());
 
 export const ReloadNeeded: Story = {
-  args: { entries: [], problem: reload, unsavedNames: unsavedTitles(["Product review"]), waiting: [change("1", "unanswered", review).op] },
+  args: { entries: [], problem: reload, unsavedNames: unsavedTitles([{ maybeSaved: false, title: "Product review" }]), waiting: [change("1", "unanswered", review).op] },
   play: async () => {
     const notice = within(screen.getByRole("region", { name: "Notice" }));
     expect(await settled(await notice.findByText("The calendar could not be refreshed. Reload the page. Not saved yet: “Product review”."))).toBeVisible();
@@ -75,7 +75,7 @@ export const ReloadNeeded: Story = {
 };
 
 export const ReloadNeededWithRefused: Story = {
-  args: { entries: [refused], problem: reload, unsavedNames: unsavedTitles(["Product review", "Release checklist"]) },
+  args: { entries: [refused], problem: reload, unsavedNames: unsavedTitles([{ maybeSaved: false, title: "Product review" }, { maybeSaved: false, title: "Release checklist" }]) },
   play: async () => {
     const notice = within(screen.getByRole("region", { name: "Notice" }));
     expect(await settled(await notice.findByText(/Not saved yet: “Product review” and “Release checklist”\.$/))).toBeVisible();
@@ -85,13 +85,28 @@ export const ReloadNeededWithRefused: Story = {
 };
 
 export const SaveNeedsReload: Story = {
-  args: { entries: [change("1", "refused", review, "Update Musubi to save changes.")], problem: SAVE_NEEDS_RELOAD, unsavedNames: unsavedTitles(["Product review"]) },
+  args: { entries: [change("1", "refused", review, "Update Musubi to save changes.")], problem: SAVE_NEEDS_RELOAD, unsavedNames: unsavedTitles([{ maybeSaved: false, title: "Product review" }]) },
   play: async () => {
     await userEvent.click(screen.getByRole("button", { name: "Review" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Unsaved changes" }));
     expect(await settled(await dialog.findByText("Your changes could not be saved. Reload the page. Not saved yet: “Product review”."))).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Reload" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: /^Try again/ })).toBeVisible();
+  },
+};
+
+export const MaybeSavedNeedsReload: Story = {
+  args: {
+    entries: [{ ...change("1", "refused", review, "It may have been saved. Reload the page to find out."), maybeSaved: true }],
+    problem: MAYBE_SAVED_NEEDS_RELOAD,
+    unsavedNames: unsavedTitles([{ maybeSaved: true, title: "Product review" }]),
+  },
+  play: async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Unsaved changes" }));
+    expect(await settled(await dialog.findByText("Your changes may not have been saved. Reload the page. Not confirmed: “Product review”."))).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Reload" })).toBeVisible();
+    await expect(dialog.queryByRole("button", { name: /^Try again/ })).toBeNull();
   },
 };
 

@@ -38,6 +38,9 @@ const PROBLEMS = {
 /** The server did not take a change of this version of the app. */
 export const SAVE_NEEDS_RELOAD: ReadProblem = problem("Your changes could not be saved.").reload;
 
+/** The same, when an earlier attempt may have saved one of them. */
+export const MAYBE_SAVED_NEEDS_RELOAD: ReadProblem = problem("Your changes may not have been saved.").reload;
+
 /** What to tell the person about a failed read. The same problem is the same object. */
 export function readProblem(what: keyof typeof PROBLEMS, error: unknown): ReadProblem {
   return PROBLEMS[what][needsReload(error) ? "reload" : "again"];
