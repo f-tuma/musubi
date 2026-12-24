@@ -115,14 +115,17 @@ it("names the version that made the change, after an update of the app too", asy
   expect([app.shown(), server.writes, stored()]).toEqual([["Saved: completed"], 1, []]);
 });
 
-it("keeps a change whose version the server refuses after an update, until it is entered again", async () => {
+it.each([
+  ["Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.", "The server did not accept this change. It was made in another version of Musubi."],
+  ["A task cannot end before it starts.", "A task cannot end before it starts."],
+])("keeps a change of an older version that the server refuses with “%s”, until it is entered again", async (message, reason) => {
   server.next = [never];
   void outcome(app.finish());
   await vi.waitFor(() => expect(sent()).toHaveLength(1));
   h.version = "2.0.0";
-  server.next = [refuse(400, { message: "Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved." })];
+  server.next = [refuse(400, { message })];
   const refused = () => app.taskChanges.failed(app.taskChanges.store.getState().state).map(({ op }) => [op.state, op.reason]);
-  const listed = [["refused", "The server did not accept this change. It was made in another version of Musubi."]];
+  const listed = [["refused", reason]];
   app = await start();
   await vi.waitFor(() => expect(refused()).toEqual(listed));
   app.resumeChanges();

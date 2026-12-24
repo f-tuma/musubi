@@ -53,7 +53,7 @@ export function GlobalEventModals() {
         onEdit={async (edited, options) => {
           // The composer was opened on one occurrence; which occurrences the
           // edit belongs to is the composer's last question, not its first.
-          return await applySeriesEdit({
+          const saved = await applySeriesEdit({
             provider: calendars.find(calendar => calendar.id === (composer.master ?? composer.prefilled)?.originCalendarID)?.provider,
             applyEventScope: (event, request) => applyEventScope(event, request, api),
             addEvent: (event, reminder) => addEvent(event, api, reminder),
@@ -63,10 +63,13 @@ export function GlobalEventModals() {
             remind: (saved) => eventChanges.setReminder(saved, options.reminder, api),
             updateEvent: (event) => updateEvent(event, api, event.id === edited.id ? options : undefined),
           });
+          if (saved !== false && composer.unsaved) eventChanges.forget(composer.unsaved.op);
+          return saved;
         }}
         calendars={calendars}
         seriesMaster={shown.find(event => event.id === composer.master?.id && event.revision === composer.master?.revision)}
         event={composer.prefilled}
+        unsaved={composer.unsaved}
         privacyEvent={privatePrefilled ?? composer.prefilled}
         sourceRemoved={!!composer.prefilled && isRetiredGoogleSnapshot(composer.prefilled, retiredGoogleEventIDs, retiredGoogleEventRevisions)}
       />

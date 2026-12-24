@@ -18,6 +18,7 @@ import { cacheGetAllEvents, cacheGetCalendars, getLastSync } from '@/services/ev
 import { select } from '@/lib/haptics';
 import { onSessionExpired, recoverExpiredSession } from '@/lib/signOut';
 import { GlobalEventModals } from '@/components/calendar/GlobalEventModals';
+import { UnsavedTaskEditor } from '@/components/tasks/UnsavedTaskEditor';
 import { UnsavedChanges } from '@/components/UnsavedChanges';
 import { startAgendaWidgetSync } from '@/services/agendaWidget';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -187,6 +188,7 @@ export default function TabLayout() {
       </Tabs>
 
       <GlobalEventModals />
+      <UnsavedTaskEditor />
       <UnsavedChanges />
       <LoadingOverlay ready={dataReady} />
     </GestureHandlerRootView>

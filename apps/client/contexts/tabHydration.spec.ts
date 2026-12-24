@@ -25,6 +25,7 @@ vi.mock("@/hooks/useRefreshData", () => ({ useRefreshData: () => h.refresh }));
 vi.mock("@/services/agendaWidget", () => ({ startAgendaWidgetSync: () => () => undefined }));
 vi.mock("@/lib/signOut", () => ({ onSessionExpired: () => () => undefined, recoverExpiredSession: vi.fn() }));
 vi.mock("@/components/UnsavedChanges", () => ({ UnsavedChanges: "UnsavedChanges" }));
+vi.mock("@/components/tasks/UnsavedTaskEditor", () => ({ UnsavedTaskEditor: "UnsavedTaskEditor" }));
 vi.mock("@/components/calendar/GlobalEventModals", () => ({ GlobalEventModals: "GlobalEventModals" }));
 vi.mock("@/services/eventsCache", () => ({ cacheGetCalendars: h.calendars, cacheGetAllEvents: h.events, getLastSync: h.lastSync, cacheUpsertEvents: vi.fn(), cacheDeleteEvents: vi.fn() }));
 vi.mock("@/services/notifications", () => ({ cancelEventNotification: vi.fn(), syncScheduledReminders: vi.fn() }));

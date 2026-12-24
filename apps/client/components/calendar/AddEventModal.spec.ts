@@ -206,6 +206,7 @@ async function receiveEvent(event: typeof master) {
 }
 
 const { AddEventModal } = await import("./AddEventModal");
+const { UnsavedNote } = await import("@/components/UnsavedNote");
 vi.mock("./EventDetailModal", () => ({ default: "EventDetailModal" }));
 vi.mock("@/services/eventsCache", () => ({
   cacheDeleteEvents: mocks.cache,
@@ -244,7 +245,7 @@ const { useCalendarsStore } = await import("@/store/useCalendarsStore");
 const { useEventsStore } = await import("@/store/useEventsStore");
 const { endChanges, setChangeOwner } = await import("@/services/changes");
 const { useApi } = await import("@/services/api");
-const { shownEvents, updateEvent } = await import("@/services/eventChanges");
+const { eventChanges, shownEvents, updateEvent } = await import("@/services/eventChanges");
 const { requestEventNotificationPermission } = await import("@/services/notifications");
 const { showToast } = await import("@/components/ui/Toast");
 const { useEditComposerStore, useEventDetailStore, presentEventDetail } = await import("@/store/useEventDetailStore");
@@ -1160,4 +1161,62 @@ it("opens a waiting event with the reminder that was chosen for it", async () =>
   useEditComposerStore.getState().open(single);
   renderComposer(true);
   expect(state.values[7]).toEqual(chosen);
+});
+
+/** The composer as "Enter it again" opens it for a refused change. */
+async function openRefused(api: ReturnType<typeof useApi>) {
+  const single = { ...master, description: "Saved note", recurrence: null };
+  const chosen = { ...DEFAULT_REMINDER_RULE, minutesBefore: 60 };
+  useEventsStore.setState({ events: [single] });
+  const typed = { ...single, end: new Date("2026-07-07T12:00:00Z"), location: "Prague", start: new Date("2026-07-07T11:00:00Z"), title: "Mine" };
+  mocks.request.mockResolvedValueOnce({ error: { message: "No.", status: 400 }, data: null });
+  await updateEvent(editedEvent(single, typed), api, { keep: true, reminder: chosen }).catch(() => {});
+  const fields = [{ label: "Title", mine: "Mine", name: "title" }];
+  const [{ op }] = refused();
+  useEditComposerStore.getState().open(single, { fields, op });
+  mocks.request.mockReset();
+  return { chosen, fields, single };
+}
+const refused = () => eventChanges.failed(eventChanges.store.getState().state);
+function texts(node: ReactNode): { type: unknown; props: Record<string, unknown> }[] {
+  if (Array.isArray(node)) return node.flatMap(texts);
+  if (!isValidElement<{ children?: ReactNode }>(node)) return [];
+  return [{ type: node.type, props: node.props as Record<string, unknown> }, ...texts(node.props.children)];
+}
+
+it("opens with the refused values in view, and saves them against what the server has", async () => {
+  const { chosen, fields, single } = await openRefused(useApi());
+  const tree = renderComposer(true);
+  expect(titleInput(tree)!.value).toBe("Mine");
+  expect(texts(tree).map(({ props }) => props.value)).toEqual(expect.arrayContaining(["Prague", "Saved note"]));
+  expect(texts(tree).find(({ type }) => type === UnsavedNote)?.props).toEqual({ fields });
+  expect(state.values[7]).toEqual(chosen);
+
+  mocks.request.mockImplementationOnce(async (_url, { body }) => ({ error: null, data: { ...single, ...JSON.parse(body).patch, revision: 2 } }));
+  await saveButton(tree)!.onPress!();
+  const body = JSON.parse(mocks.request.mock.calls[0][1].body);
+  expect(body).toMatchObject({ expectedRevision: 1, patch: { end: "2026-07-07T12:00:00.000Z", location: "Prague", start: "2026-07-07T11:00:00.000Z", title: "Mine" } });
+  expect(body.patch.description).toBeUndefined();
+  expect([refused(), useEditComposerStore.getState().visible]).toEqual([[], false]);
+});
+
+it("keeps the refused change until its values are saved, and lets go of it when they are put back", async () => {
+  await openRefused(useApi());
+  renderComposer(true);
+  useEditComposerStore.getState().close();
+  expect(refused()).toHaveLength(1);
+
+  const [{ item, op }] = refused();
+  useEditComposerStore.getState().open(item, { fields: [], op: { ...op, along: undefined, patch: { title: item.title } } });
+  await saveButton(renderComposer(true))!.onPress!();
+  expect(refused()).toEqual([]);
+});
+
+it("leaves the refused values alone when the saved event is read again", async () => {
+  const { single } = await openRefused(useApi());
+  state.persistent = true;
+  renderComposer(true);
+  useEventsStore.setState({ events: [{ ...single, revision: 2, title: "Read again" }] });
+  useEditComposerStore.getState().refreshPrivateSnapshots({ ...single, revision: 2, title: "Read again" });
+  expect(titleInput(renderComposer(true))!.value).toBe("Mine");
 });

@@ -1,4 +1,5 @@
 import { taskCapabilities, taskHomeCalendarID } from "@musubi/calendar";
+import { contentPatch } from "@musubi/calendar/task-fields";
 import { useRef, useState } from "react";
 import { Platform, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
@@ -15,6 +16,8 @@ import { colors, fonts, styles } from "@/constants/theme";
 import { formatDateMedium, formatTime } from "@/lib/datetimeFormat";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { userFacingError } from "@/lib/network";
+import { UnsavedNote } from "@/components/UnsavedNote";
+import type { Unsaved } from "@/store/useEventDetailStore";
 
 /** All-day task dates are UTC calendar days, not instants in the device's zone.
  * The task's extra dates (RDATE, EXDATE) turn with the due, in the same zone;
@@ -31,16 +34,31 @@ export function withTaskAllDay(draft: TaskUpdate, allDay: boolean): TaskUpdate {
   return { ...draft, isAllDay: allDay, start: convert(draft.start), due: convert(draft.due), ...(draft.recurrence ? { recurrence } : {}) };
 }
 
-export function TaskEditorModal({ task, calendarID, calendars, onSave, onClose }: {
-  task?: Task; calendarID: string; calendars: Calendar[];
+/**
+ * The draft with what the person entered in another version. All-day is turned
+ * here, as if they had switched it now, so the repetition is the saved one and
+ * never what that version made of it.
+ */
+function withUnsaved(draft: TaskUpdate, { op }: Unsaved): TaskUpdate {
+  const { due, isAllDay, recurrence: _made, start, ...content } = contentPatch(op.patch ?? {});
+  const entered = { ...draft, ...content };
+  return isAllDay === undefined ? entered : { ...withTaskAllDay(entered, isAllDay), due, start };
+}
+
+export function TaskEditorModal({ task, unsaved, calendarID, calendars, onSave, onClose }: {
+  /** `unsaved`: opens with these values in place of the saved ones. */
+  task?: Task; unsaved?: Unsaved; calendarID: string; calendars: Calendar[];
   onSave: (draft: TaskUpdate) => Promise<void>; onClose: () => void;
 }) {
-  const [draft, setDraft] = useState<TaskUpdate>(() => TaskUpdateSchema.parse(task ? { ...task, calendarID: taskHomeCalendarID(task) ?? task.calendarID, expectedRevision: task.revision } : {
-    calendarID, title: "", status: "needs-action", isAllDay: false, priority: 0, percentComplete: 0,
-  }));
+  const [draft, setDraft] = useState<TaskUpdate>(() => {
+    const saved = TaskUpdateSchema.parse(task ? { ...task, calendarID: taskHomeCalendarID(task) ?? task.calendarID, expectedRevision: task.revision } : {
+      calendarID, title: "", status: "needs-action", isAllDay: false, priority: 0, percentComplete: 0,
+    });
+    return unsaved ? withUnsaved(saved, unsaved) : saved;
+  });
   const [busy, setBusy] = useState(false), pending = useRef(false);
   const [error, setError] = useState("");
-  const [detailsOpen, setDetailsOpen] = useState(!!(task?.description || task?.url));
+  const [detailsOpen, setDetailsOpen] = useState(!!(draft.description || draft.url));
   
   const [picker, setPicker] = useState<{ key: "start" | "due"; mode: "date" | "time" }>();
   const motion = useModalAnimation(true, onClose);
@@ -68,6 +86,7 @@ export function TaskEditorModal({ task, calendarID, calendars, onSave, onClose }
   return <ModalPortal visible onRequestClose={close}>
     <BottomSheetFrame motion={motion} onClose={close} dismissible={!busy}
       header={<View style={styles.modalTitleRow}><Text style={styles.modalTitle}>{task ? "Edit task" : "New task"}</Text><Tap onPress={close} disabled={busy} accessibilityLabel="Close task editor" style={{ padding: 12, marginLeft: "auto" }}><Feather name="x" size={20} color={colors.fg3} /></Tap></View>}>
+      {unsaved ? <UnsavedNote fields={unsaved.fields} /> : null}
       <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
         <View style={styles.fieldContainer}><Text style={styles.fieldLabel}>Title</Text>
           <TextInput accessibilityLabel="Task title" value={draft.title} editable={!busy && editable} onChangeText={title => patch({ title })} placeholder="What needs to be done?" placeholderTextColor={colors.fg4} multiline style={[styles.fieldValueBig, { fontFamily: fonts.sans }]} />
