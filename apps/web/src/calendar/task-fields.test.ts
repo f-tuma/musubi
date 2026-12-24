@@ -1,6 +1,6 @@
 import { TaskSchema, type TaskUpdate } from "@musubi/types";
 import { expect, it } from "vitest";
-import { agreeOn, changedFields, contentPatch, taskCreation, withFields } from "./task-fields";
+import { agreeOn, changedFields, contentPatch, taskCreation, withFields } from "@musubi/calendar/task-fields";
 
 const task = TaskSchema.parse({
   calendarID: "home", creatorID: "user", due: "2026-09-14T09:00:00Z", id: "task", percentComplete: 50, recurrence: "FREQ=WEEKLY",

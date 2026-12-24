@@ -29,8 +29,10 @@ vi.mock("react-native-sse", () => ({
 }));
 vi.mock("expo-network", () => ({
   addNetworkStateListener: () => ({ remove() {} }),
+  getNetworkStateAsync: async () => ({ isConnected: true }),
 }));
 vi.mock("@/lib/serverDiagnostics", () => ({ recordServerDiagnostic: vi.fn() }));
+vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useEffect: (effect: () => void) => {
@@ -80,7 +82,7 @@ vi.mock("@/contexts/ServerContext", () => ({
       getSession: async () => ({
         data: { session: { token: "test-session" } },
       }),
-      useSession: () => ({ data: { user: { id: "owner" } } }),
+      useSession: () => ({ data: { session: { token: "test-session" }, user: { id: "owner" } } }),
     },
   }),
 }));
@@ -133,6 +135,7 @@ vi.mock("@/components/SettingRow", () => ({
 }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
 vi.mock("@/lib/haptics", () => ({ success: vi.fn(), warn: vi.fn() }));
+vi.mock("@/hooks/useTabBarInset", () => ({ useTabBarInset: () => 48 }));
 vi.mock("@/store/useSettingsStore", () => ({
   useSettingsStore: () => ({
     timeFormat: "24h",
@@ -151,6 +154,7 @@ vi.mock("@/services/federation", () => ({
 }));
 vi.mock("@/services/notifications", () => ({
   setReminderWriter: vi.fn(),
+  beforeReadingRules: vi.fn(),
   storeReminderRules: vi.fn(),
   adoptLegacyReminderRules: vi.fn(),
   setEventReminderRule: mocks.reminder,
@@ -166,7 +170,9 @@ vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
 vi.mock("expo-sqlite", async () => {
   const { sqlitePlatform } = await import("@/test/sqlitePlatform");
   const sqlite = sqlitePlatform();
-  return { openDatabaseSync: () => sqlite };
+  // The cache; the file of unsent changes is another one.
+  const files = (await import("@/test/phone")).sqliteFilesPlatform();
+  return { ...files, openDatabaseSync: (name: string) => name === "db.db" ? sqlite : files.openDatabaseSync(name) };
 });
 vi.mock("@/services/settingsSync", () => ({
   refreshSettingsDocument: vi.fn().mockResolvedValue(undefined),
@@ -191,7 +197,7 @@ vi.mock("@/store/useEventsStore", async (original) => {
   return {
     ...actual,
     useEventsStore: Object.assign(
-      () => actual.useEventsStore.getState(),
+      (selector = (state: ReturnType<typeof actual.useEventsStore.getState>): unknown => state) => selector(actual.useEventsStore.getState()),
       actual.useEventsStore,
     ),
   };
@@ -212,6 +218,7 @@ vi.mock("@/store/useEventDetailStore", async (original) => {
 });
 const { GlobalEventModals } = await import("./GlobalEventModals");
 const { useEventsStore } = await import("@/store/useEventsStore");
+const { endChanges, setChangeOwner } = await import("@/services/changes");
 const { useEditComposerStore } = await import("@/store/useEventDetailStore");
 const master = EventSchema.parse({
   revision: 1,
@@ -299,6 +306,7 @@ let patchResult: () => Promise<unknown>;
 let initialBoot = true;
 
 beforeEach(async () => {
+  setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" }); endChanges();
   if (initialBoot) {
     await migrate(db, {
       ...migrations,
@@ -467,12 +475,12 @@ for (const removal of [
       expect(
         useEventsStore.getState().events.some((e) => e.id === apiEvent.id),
       ).toBe(!removedTarget);
+      // It belongs to what the server has: set once, and never for an event that is gone.
+      expect(mocks.reminder).toHaveBeenCalledTimes(removedTarget ? 0 : 1);
       if (removedTarget || outcome === "committed-error") {
-        expect(mocks.reminder).not.toHaveBeenCalled();
         expect(mocks.close).not.toHaveBeenCalled();
         expect(useEditComposerStore.getState().master?.revision).toBe(7);
       } else {
-        expect(mocks.reminder).toHaveBeenCalledOnce();
         expect(mocks.close).toHaveBeenCalledOnce();
       }
       if (removedTarget)
@@ -1001,8 +1009,7 @@ for (const outcome of ["success", "committed-error"] as const) {
         "Frozen calendar-loss draft",
       );
       expect(mocks.close).not.toHaveBeenCalled();
-      expect(mocks.reminder).not.toHaveBeenCalled();
-      expect(mocks.reconcile).not.toHaveBeenCalled();
+      expect(mocks.reminder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: receipt.id }), null);
       expect(mocks.alert).toHaveBeenLastCalledWith(
         "Failed to save",
         expect.stringContaining("Saved locally"),

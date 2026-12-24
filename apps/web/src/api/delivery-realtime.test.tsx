@@ -75,6 +75,36 @@ it("refreshes delivery after reconnect and external sync only for the current ow
   client.clear();
 });
 
+it("reads the events again once a server that died is back, so a message it never sent is not missed", async () => {
+  const streams: { onerror?: () => void; onopen?: () => void }[] = [];
+  vi.stubGlobal("EventSource", class {
+    onerror?: () => void;
+    onopen?: () => void;
+    close = vi.fn();
+    constructor() { streams.push(this); }
+  });
+  vi.mocked(authClient.getSession).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  let saved = ["before"];
+  const queryKey = ["events", getServerOrigin(), "owner", "week"];
+  const stop = new QueryObserver(client, { queryKey, queryFn: async () => saved }).subscribe(() => {});
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { unmount } = renderHook(() => useServerStream("owner"), { wrapper });
+  act(() => streams[0].onopen?.());
+  await waitFor(() => expect(client.getQueryData(queryKey)).toEqual(["before"]));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  // Saved, and the server died before it told anyone.
+  saved = ["before", "saved"];
+  act(() => streams[0].onerror?.());
+  await waitFor(() => expect(streams).toHaveLength(2), { timeout: 3_000 });
+  expect(client.getQueryData(queryKey)).toEqual(["before"]);
+  act(() => streams[1].onopen?.());
+  await waitFor(() => expect(client.getQueryData(queryKey)).toEqual(["before", "saved"]));
+  stop();
+  unmount();
+  client.clear();
+});
+
 it("a lost stream may mean another server, which has to say again that it checks the user", () => {
   const streams: { onerror?: () => void }[] = [];
   vi.stubGlobal("EventSource", class {

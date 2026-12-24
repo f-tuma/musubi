@@ -33,5 +33,6 @@ export default defineConfig({
     environment: "node",
     server: { deps: { inline: ["drizzle-orm", "@better-auth/expo"] } },
     include: ["**/*.spec.ts"],
+    setupFiles: ["./test/setup.ts"],
   },
 });

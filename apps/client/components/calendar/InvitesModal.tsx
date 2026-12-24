@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { Pressable, Text, View, ScrollView, Share, ActivityIndicator } from "react-native";
@@ -84,7 +85,7 @@ export default function InvitesModal({ calendar, visible, onClose }: Props) {
   // Primary line = the link's RULE (what you configured); secondary = what
   // happened to it. The token itself is meaningless to a human — never shown.
   const ruleLabel = (i: Invite) =>
-    `${i.maxUses === null ? "Unlimited" : `${i.maxUses} ${i.maxUses === 1 ? "use" : "uses"}`} · ${i.expiresAt === null ? "never expires" : `until ${formatDateLong(new Date(i.expiresAt), dateFormat)}`}`;
+    `${i.maxUses === null ? "Unlimited" : counted(i.maxUses, "use")} · ${i.expiresAt === null ? "never expires" : `until ${formatDateLong(new Date(i.expiresAt), dateFormat)}`}`;
   const usageLabel = (i: Invite) => {
     if (isExpired(i)) return `Expired · ${i.uses} joined`;
     if (isExhausted(i)) return `Used up · ${i.uses} joined`;

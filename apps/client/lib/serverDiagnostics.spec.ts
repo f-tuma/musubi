@@ -14,6 +14,13 @@ describe("server diagnostics", () => {
 		).rejects.toThrow("outside selected server");
 	});
 
+	it("leaves the version that a request names", async () => {
+		vi.stubGlobal("fetch", vi.fn(async () => ({ status: 200, url: "https://dev.musubi.pro/api/v1/tasks" })));
+		await diagnosticFetchFor("https://dev.musubi.pro")("/api/v1/tasks", { headers: { [CLIENT_VERSION_HEADER]: "0.0.1" } });
+		const headers = new Headers(vi.mocked(fetch).mock.calls[0]?.[1]?.headers);
+		expect(headers.get(CLIENT_VERSION_HEADER)).toBe("0.0.1");
+	});
+
 	it("records the requested and final response URL", async () => {
 		vi.stubGlobal(
 			"fetch",
