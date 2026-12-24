@@ -21,7 +21,7 @@ async function main() {
     process.env.DATABASE_URL = databaseUrl.href;
     const { db, user, calendarEvents, events, tasks, externalCalendars, externalEvents, externalTasks, eventOutbox, taskOutbox,
       taskMutations, eventScopeOperations, outlookMoves, createCalendar, createTask, updateTask, forkTask, removeTask, getTaskForkReplay,
-      getTaskMutationReceipt, applyLocalEventScope, purgeFinishedRecords, DuplicateTaskMutationError } = await import("..");
+      getTaskMutationReceipt, getTaskOutboxPredecessorEvidence, TaskOutboxPredecessorError, getEventDeliveryInbox, applyLocalEventScope, purgeFinishedRecords, DuplicateTaskMutationError } = await import("..");
     closeDb = () => db.$client.end();
     const { migrateDatabase } = await import("../migrate");
     await migrateDatabase();
@@ -114,8 +114,20 @@ async function main() {
       for (const uncertain of [true, false]) {
         const cut = await eventRow((await event()).id, { status: "cancelled", errorCode: "destination-disconnected", uncertain });
         const taskCut = await taskRow((await task()).id, { status: "cancelled", errorCode: "destination-disconnected", uncertain });
-        await expectLeft(`disconnected, uncertain ${uncertain}`, [cut, taskCut], uncertain ? [cut, taskCut] : []);
+        await expectLeft(`disconnected, uncertain ${uncertain}`, [cut, taskCut], [cut, taskCut]);
       }
+      // The notice of a disconnected calendar has no action that ends it. Only
+      // the newest change of that calendar is one, and it holds nothing else.
+      const cut = { status: "cancelled", errorCode: "destination-disconnected" } as const, otherLink = randomUUID(), e2 = await event();
+      const notices = [await eventRow(e2.id, cut), await eventRow(e2.id, { ...cut, revision: 2 }), await eventRow(e2.id, { revision: 3, externalCalendarLinkID: otherLink })];
+      await expectLeft("only the notice stays", notices, [notices[1]!]);
+      const shown = (await getEventDeliveryInbox(owner)).items.map(item => item.eventId);
+      assert.ok(shown.includes(e2.id), "and it is still shown");
+      // A task's notice ends when the person drops the change.
+      const t = await task(), waits = await taskRow(t.id, { status: "blocked", errorCode: "destination-disconnected" });
+      await expectLeft("a stopped task change stays", [waits], [waits]);
+      await db.update(taskOutbox).set({ status: "not-needed", errorCode: "unconfirmed-discarded" }).where(eq(taskOutbox.id, waits));
+      await expectLeft("a dropped one goes", [waits], []);
       const middle = await event();
       const rows = [await eventRow(middle.id), await eventRow(middle.id, { revision: 2, updatedAt: young }), await eventRow(middle.id, { revision: 3 })];
       await expectLeft("rows after a younger one stay", rows, rows.slice(1));
@@ -140,12 +152,64 @@ async function main() {
       await db.update(externalTasks).set({ acceptedRevision: 2 }).where(eq(externalTasks.taskID, t.id));
       await expectLeft("a later accepted version ends it", ids, []);
 
+      const removed = await task({ revision: 2, deletedAt: old });
+      await db.insert(externalTasks).values({ ...mapping, taskID: removed.id, externalTaskID: "removed", acceptedRevision: 1 });
+      const unshown = [await taskRow(removed.id), await taskRow(removed.id, { revision: 2, status: "cancelled", errorCode: "conflict-discarded" })];
+      await expectLeft("a deleted task shows nothing, so its base goes", unshown, []);
+
       const gone = await task({ deletedAt: old }), removal = await taskRow(gone.id, { action: "delete", status: "cancelled", errorCode: "conflict-discarded" });
       await expectLeft("a cancelled delete keeps the address of the copy left in the calendar", [removal], [removal]);
       const written = await taskRow(gone.id, { action: "delete", revision: 2, updatedAt: young }), base = await taskRow(gone.id, { action: "create", createdAt: new Date(0) });
       await expectLeft("rows before a younger delete stay", [base, removal, written], [base, removal, written]);
       await db.update(taskOutbox).set({ updatedAt: old }).where(eq(taskOutbox.id, written));
       await expectLeft("a written delete ends them", [base, removal, written], []);
+    }
+
+    // The next task change reads its base from the last written row, so that
+    // row stays below a younger one, and nothing under it does.
+    {
+      const ref = (id: string, etag: string) => ({ externalTaskId: id, etag, icalUid: null });
+      const written = (id: string, etag: string): Partial<TaskOutboxRow> => ({ externalTaskID: id, resultRef: ref(id, etag) as TaskOutboxRow["resultRef"], remoteSnapshot: { title: etag } as never });
+      const rowOf = async (id: string) => (await db.select().from(taskOutbox).where(eq(taskOutbox.id, id)))[0]!;
+      const evidence = async (id: string) => { const { ref, projectionBaseline } = await getTaskOutboxPredecessorEvidence(await rowOf(id)); return [ref.externalTaskId, ref.etag, projectionBaseline]; };
+      const t = await task(), a = await taskRow(t.id, written("n1", "e1"));
+      const b = await taskRow(t.id, { ...written("n1", "e2"), revision: 2, predecessorID: a, updatedAt: young });
+      const c = await taskRow(t.id, { status: "pending", revision: 3, predecessorID: b });
+      await expectLeft("an open change keeps its history", [a, b, c], [a, b, c]);
+      assert.deepEqual(await evidence(c), ["n1", "e2", { title: "e2" }]);
+      await db.update(taskOutbox).set({ status: "completed", ...written("n1", "e3"), updatedAt: young }).where(eq(taskOutbox.id, c));
+      await expectLeft("the younger rows hold nothing under a written one", [a, b, c], [b, c]);
+      const d = await taskRow(t.id, { status: "pending", revision: 4, predecessorID: c });
+      assert.deepEqual(await evidence(d), ["n1", "e3", { title: "e3" }]);
+
+      // A younger change that wrote nothing: the written row before it stays.
+      const u = await task(), first = await taskRow(u.id, written("n2", "e1")), second = await taskRow(u.id, { ...written("n2", "e2"), revision: 2, predecessorID: first });
+      const elsewhere = await taskRow(u.id, { ...written("n3", "e9"), revision: 2, position: 1, externalCalendarLinkID: randomUUID() });
+      const idle = await taskRow(u.id, { status: "not-needed", revision: 3, predecessorID: second, updatedAt: young });
+      const between = [first, second, elsewhere, idle];
+      await expectLeft("exactly the last written row stays", between, [second, idle]);
+      const next = await taskRow(u.id, { status: "pending", revision: 4, predecessorID: idle });
+      assert.deepEqual(await evidence(next), ["n2", "e2", { title: "e2" }]);
+
+      // A completed row that kept no address is no base: the one below it stays.
+      const v = await task(), source = await taskRow(v.id, written("n6", "e1")), bare = await taskRow(v.id, { revision: 2, predecessorID: source });
+      const newest = await taskRow(v.id, { status: "not-needed", revision: 3, predecessorID: bare, updatedAt: young });
+      await expectLeft("the history stays down to an address", [source, bare, newest], [source, bare, newest]);
+
+      // A change made against the version the task showed is a base as well.
+      const s = await task(), under = await taskRow(s.id, written("n4", "e1"));
+      const base = await taskRow(s.id, { revision: 2, predecessorID: under, externalTaskID: "n4", expectedEtag: '"s"', payload: { task: { id: s.id } as Task, shownBase: true, projectionBaseline: { title: "shown" } } as never });
+      const after = await taskRow(s.id, { status: "not-needed", revision: 3, predecessorID: base, updatedAt: young });
+      await expectLeft("a shown base ends the history too", [under, base, after], [base, after]);
+      const last = await taskRow(s.id, { status: "pending", revision: 4, predecessorID: after });
+      assert.deepEqual(await evidence(last), ["n4", '"s"', { title: "shown" }]);
+
+      // Without a written row a missing one is a gap, not an end.
+      for (const externalTaskID of [null, "n5"]) {
+        const lost = await taskRow((await task()).id, { status: "pending", revision: 2, externalTaskID, predecessorID: randomUUID() });
+        await assert.rejects(evidence(lost), TaskOutboxPredecessorError);
+      }
+      await db.delete(taskOutbox);
     }
 
     // The text of a deleted task goes with its last delivery row.
@@ -222,6 +286,12 @@ async function main() {
       assert.equal(await getTaskForkReplay(create.id, native.id, copy), null);
       assert.equal(await forkTask(create.id, { id: randomUUID(), calendarID: native.id }, copy), null, "the source's revision refuses it from now on");
       assert.equal(await count(), 2);
+
+      const gone = { ...create, id: randomUUID() }, goneKey = options(1);
+      await createTask(gone, { actorID: owner, mutationID: randomUUID() });
+      await forkTask(gone.id, { id: randomUUID(), calendarID: native.id }, goneKey);
+      await db.update(tasks).set({ deletedAt: young }).where(eq(tasks.id, gone.id)); await keysAt(old);
+      assert.equal(await getTaskMutationReceipt(owner, goneKey.mutationID), undefined, "a deleted source at the same revision cannot be copied again, so the key goes");
 
       // A deleted task keeps refusing its own create for as long as the key would have.
       await removeTask(create.id, options(3));

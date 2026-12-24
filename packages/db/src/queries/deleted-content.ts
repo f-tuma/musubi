@@ -124,19 +124,33 @@ async function lockIdle<Row extends EventOutboxRow | TaskOutboxRow>(tx: DbTransa
   return { idle, rows: rows.filter(row => idle.includes(owner(row))) };
 }
 
-/** An Outlook series delete that was never written holds the whole series,
- * also when it removes one occurrence of a series that stays. */
-async function stripOutlookSeriesDeletions(before: Date, unreadable: UnreadableRow[]) {
-  return db.transaction(async tx => {
-    const rows = await tx.select().from(eventOutbox).where(sql`${eventOutbox.payload} ? 'graphSeriesDeletion' and not ${eventOutbox.payload} ? 'contentRemoved'
-      and ${eventOutbox.createdAt} < ${endedBefore(before)} and exists (select 1 from events where events.id = ${eventOutbox.eventID} and events.deleted_at is null)`)
+/** Rows of events and tasks that stay, whose own text nobody needs:
+ * - an Outlook series delete that was never written: it holds the whole
+ *   series, also when it removes one occurrence of it;
+ * - a change whose calendar was disconnected: it is never sent, and stays only
+ *   to say so. */
+async function stripUnsendable(before: Date, unreadable: UnreadableRow[]) {
+  const disconnected = (outbox: typeof eventOutbox | typeof taskOutbox) => sql`${outbox.errorCode} = 'destination-disconnected' and ${outbox.updatedAt} < ${endedBefore(before)}`;
+  const eventRows = await db.transaction(async tx => {
+    const rows = await tx.select().from(eventOutbox).where(sql`not ${eventOutbox.payload} ? 'contentRemoved'
+      and (${eventOutbox.payload} ? 'graphSeriesDeletion' and ${eventOutbox.createdAt} < ${endedBefore(before)}
+        or ${disconnected(eventOutbox)})
+      and exists (select 1 from events where events.id = ${eventOutbox.eventID} and events.deleted_at is null)`)
       .orderBy(eventOutbox.id).for("update", { skipLocked: true });
     return stripRows(tx, "event_outbox", rows.filter(row => !isAttempted(row)), strippedEventRow, unreadable);
   });
+  const taskRows = await db.transaction(async tx => {
+    const rows = await tx.select().from(taskOutbox).where(sql`not ${taskOutbox.payload} ? 'contentRemoved'
+      and ${disconnected(taskOutbox)}
+      and exists (select 1 from tasks where tasks.id = ${taskOutbox.taskID} and tasks.deleted_at is null)`)
+      .orderBy(taskOutbox.id).for("update", { skipLocked: true });
+    return stripRows(tx, "task_outbox", rows.filter(row => !isAttempted(row)), strippedTaskRow, unreadable);
+  });
+  return { events: eventRows, tasks: taskRows };
 }
 
 async function stripEvents(before: Date, unreadable: UnreadableRow[]) {
-  let stripped = await stripOutlookSeriesDeletions(before, unreadable);
+  let stripped = 0;
   const families = await dueEvents(before);
   for (let at = 0; at < families.length; at += FAMILY_BATCH) stripped += await db.transaction(async tx => {
     const { idle, rows } = await lockIdle(tx, events, families.slice(at, at + FAMILY_BATCH),
@@ -184,11 +198,13 @@ async function stripTasks(before: Date, unreadable: UnreadableRow[]) {
 }
 
 /** Takes title, notes, place and people out of everything that is left of
- * events and tasks deleted before `before`. What stays is what their delete
+ * events and tasks deleted before `before`, and out of changes that are never
+ * sent (`stripUnsendable`). What stays is what their delete
  * needs: ids, addresses, versions, times and states. Runs after the purges, so
  * it meets only rows those keep. A row that cannot be read is left as it is
  * and returned. Repeating it changes nothing. */
 export async function removeDeletedContent(before: Date) {
   const unreadable: UnreadableRow[] = [];
-  return { events: await stripEvents(before, unreadable), tasks: await stripTasks(before, unreadable), unreadable };
+  const unsendable = await stripUnsendable(before, unreadable);
+  return { events: unsendable.events + await stripEvents(before, unreadable), tasks: unsendable.tasks + await stripTasks(before, unreadable), unreadable };
 }

@@ -114,7 +114,10 @@ as new logical tasks. The hourly cleanup deletes a task's delivery rows 30 days
 after they finished, and the deleted task itself once none is left. A task keeps
 all its rows while one is unfinished, while its home still shows a change that
 ended without being written, or while a cancelled delete left its copy in a
-connected calendar. Rows that stay lose the text of the task 30 days after it was
+connected calendar. While a younger row of a calendar stays, so does the last
+written row before it: the next change takes its address and base from there, and
+the walk over predecessors ends below it. A change stopped by a disconnect stays
+until the person drops it, without its text after 30 days. Rows that stay lose the text of the task 30 days after it was
 deleted, and a waiting delete still goes out without it.
 
 | Provider | Destination and current boundary |

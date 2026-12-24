@@ -73,7 +73,10 @@ async function unreadableReferences() {
  *   later delete was written, and everything newer than a kept row, so an old
  *   row never becomes the event's newest again;
  * - the create of a copy outside the event's home while the copy is mapped:
- *   it is the proof that Musubi made that copy.
+ *   it is the proof that Musubi made that copy;
+ * - the newest change of a calendar that was disconnected before it was
+ *   written: the person has no action that ends it, and it alone says that the
+ *   calendar's copy is not what Musubi shows. It holds no other row.
  * Unfinished is spelled as the inbox index spells it, so that index is used.
  * `offset 0` makes the walk look an event's rows up by index; without it the
  * planner reads the whole table for every batch. */
@@ -111,7 +114,10 @@ async function purgeFinishedEventDeliveries(before: Date, heldIDs: readonly stri
       and not (gone.action = 'create' and gone.status = 'completed' and exists (
         select 1 from external_events mapping join events event on event.id = mapping.event_id
         where mapping.event_id = gone.event_id and mapping.calendar_id = gone.calendar_id and mapping.provider = gone.provider
-          and event.origin_calendar_id is distinct from gone.calendar_id))`);
+          and event.origin_calendar_id is distinct from gone.calendar_id))
+      and not (gone.status = 'cancelled' and gone.error_code = 'destination-disconnected' and not exists (
+        select 1 from event_outbox newer where newer.event_id = gone.event_id and newer.external_calendar_link_id = gone.external_calendar_link_id
+          and ${order("newer")} > ${order("gone")}))`);
     return result.rowCount ?? 0;
   });
 }
@@ -124,12 +130,15 @@ async function purgeFinishedEventDeliveries(before: Date, heldIDs: readonly stri
  * - every row of a task whose delete was cancelled while its calendar is
  *   still connected, and a row before a delete that ended later: their
  *   addresses keep the deleted copy from being imported again;
- * - a cancelled row with no known end, and everything newer than a kept row. */
+ * - a cancelled row with no known end, and everything newer than a kept row;
+ * - below a row that stays, the rows of the same calendar down to the last
+ *   written one: the next change takes its address and base from there
+ *   (`resolveTaskOutboxPredecessorEvidence`) and needs nothing older. */
 async function purgeFinishedTaskDeliveries(before: Date) {
   return purgeHistories(sql`task_outbox`, sql`task_id`, before, async (tx, ids) => {
     const locked = await lockHistories(tx, tasks, sql`task_outbox`, sql`task_id`, ids);
     if (!locked.length) return 0;
-    const result = await tx.execute(sql`delete from task_outbox gone where gone.id = any(${uuids(locked)})
+    const result = await tx.execute(sql`with ended as materialized (select gone.* from task_outbox gone where gone.id = any(${uuids(locked)})
       and gone.status in ${FINISHED} and gone.updated_at < ${endedBefore(before)}
       and not exists (select 1 from task_outbox open where open.task_id = gone.task_id and open.status not in ${FINISHED})
       and not exists (select 1 from task_outbox shown join tasks task on task.id = shown.task_id
@@ -145,8 +154,13 @@ async function purgeFinishedTaskDeliveries(before: Date) {
         and removal.action = 'delete' and removal.updated_at >= ${endedBefore(before)} and ${order("removal")} > ${order("gone")})
       and not exists (select 1 from task_outbox kept where kept.task_id = gone.task_id and ${order("kept")} <= ${order("gone")}
         and (kept.updated_at >= ${endedBefore(before)} or not kept.id = any(${uuids(locked)}) or (kept.status = 'cancelled' and (
-          kept.error_code = any(${sql.param([...TASK_OUTBOX_SETTLED_CODES])}::text[])
-          or (kept.error_code = 'destination-disconnected' and not kept.uncertain)) is not true)))`);
+          kept.error_code = any(${sql.param([...TASK_OUTBOX_SETTLED_CODES])}::text[])) is not true))))
+    delete from task_outbox gone using ended where gone.id = ended.id and not exists (
+      select 1 from task_outbox stays where stays.task_id = ended.task_id and stays.external_calendar_link_id = ended.external_calendar_link_id
+        and ${order("stays")} > ${order("ended")} and not exists (select 1 from ended other where other.id = stays.id)
+        and not exists (select 1 from task_outbox written where written.task_id = ended.task_id and written.external_calendar_link_id = ended.external_calendar_link_id
+          and ${order("written")} > ${order("ended")} and ${order("written")} <= ${order("stays")} and written.status = 'completed'
+          and (jsonb_typeof(written.result_ref) = 'object' or (written.payload->'shownBase' = 'true'::jsonb and written.external_task_id is not null))))`);
     return result.rowCount ?? 0;
   });
 }

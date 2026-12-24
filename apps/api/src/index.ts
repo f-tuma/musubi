@@ -8,8 +8,6 @@ import { assertEventTimeActivation } from "./event_time_activation";
 import { config, logger } from "@musubi/config";
 import { auth } from "@musubi/auth";
 import { canSendEmail, initializeEmailCapability } from "@musubi/emails";
-import {
-} from "@musubi/db";
 import { migrateDatabase } from "@musubi/db/migrate";
 import { runMemberConversions } from "./member_conversions";
 import { toNodeHandler } from "better-auth/node";

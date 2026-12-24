@@ -9,7 +9,7 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, TaskSchema, type TaskDelivery } from "@musubi/types";
 import { taskDeliveryCanDiscard } from "@musubi/calendar";
 import { db, user, account as authAccount, CALENDAR_SCOPE, TASK_SCOPE, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-  saveCaldavAccount, replaceMemberToken, linkTask, upsertExternalTask, deleteExternalTask, reconcileCaldavReadAccess } from "@musubi/db";
+  saveCaldavAccount, replaceMemberToken, linkTask, upsertExternalTask, deleteExternalTask, reconcileCaldavReadAccess, purgeFinishedRecords } from "@musubi/db";
 import { issueMemberToken } from "../federation_tokens";
 import { registerTaskRoutes } from "../task_routes";
 import { requireAuth } from "../middleware/require_auth";
@@ -503,6 +503,28 @@ async function main() {
       return { provider: "caldav", taskID: home.taskID, calendarID, externalTaskID, path, source: source! };
     };
     const edit = async (taskID: string, title: string) => local(taskID, "PATCH", `/api/v1/task-mutations/${taskID}`, { patch: { title }, expectedRevision: await revision(taskID) });
+    // Changed again after the cleanup, also as rows saved before a change
+    // named the version the task showed: those read their base from the last
+    // written row, however far below it the history was deleted.
+    for (const provider of Object.keys(providers) as Provider[]) for (const shown of [true, false]) {
+      const seeded = await seed(provider), days = (value: number) => new Date(Date.UTC(1990, 0, value));
+      const change = async (title: string) => {
+        await edit(seeded.taskID, title);
+        if (!shown) await db.update(taskOutbox).set({ payload: sql`${taskOutbox.payload} - 'shownBase'` }).where(eq(taskOutbox.taskID, seeded.taskID));
+        await deliver(seeded.taskID);
+        const [row] = (await rows(seeded.taskID)).slice(-1) as [typeof taskOutbox.$inferSelect];
+        assert.deepEqual([row.status, row.errorCode, native(seeded)?.title], ["completed", null, title], `${provider}, shown ${shown}: ${title}`);
+        await db.update(taskOutbox).set({ updatedAt: days(row.revision) }).where(eq(taskOutbox.id, row.id));
+        return row;
+      };
+      for (let week = 0; week < 5; week++) {
+        const row = await change(`Week ${week}`);
+        await purgeFinishedRecords(days(row.revision));
+        assert.ok((await rows(seeded.taskID)).length <= 2, "only the last written row stays below the newest");
+      }
+      await purgeFinishedRecords(days(31)); assert.deepEqual(await rows(seeded.taskID), []);
+      await change("After everything");
+    }
     const linkedEnd = async (seeded: Seeded, linked: Seeded) => {
       const all = await rows(seeded.taskID);
       return [seeded, linked].map(target => all.filter(row => row.calendarID === target.calendarID).map(row => `${row.action} ${row.status}`).join(", "));

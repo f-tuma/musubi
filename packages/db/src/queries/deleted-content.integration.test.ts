@@ -61,7 +61,7 @@ async function main() {
     const eventRow = async (row: typeof events.$inferSelect, values: Partial<EventOutboxRow> = {}, provider: Provider = "google") => {
       const id = values.id ?? randomUUID();
       await db.insert(eventOutbox).values({ ...target(provider), id, eventID: row.id, revision: row.revision, action: "delete", externalEventID: address(provider), expectedEtag: '"v1"',
-        status: "blocked", errorCode: "destination-disconnected", payload: { event: wire(row, provider), patch: { title: `${MARK} patch` } }, createdAt: old, updatedAt: old, ...values });
+        status: "blocked", errorCode: "provider-write-denied", payload: { event: wire(row, provider), patch: { title: `${MARK} patch` } }, createdAt: old, updatedAt: old, ...values });
       return id;
     };
     const task = async (values: Partial<typeof tasks.$inferInsert> = {}, provider: Provider = "google") => {
@@ -72,7 +72,7 @@ async function main() {
     const taskRow = async (row: typeof tasks.$inferSelect, values: Partial<TaskOutboxRow> = {}, provider: Provider = "google") => {
       const id = values.id ?? randomUUID();
       await db.insert(taskOutbox).values({ ...target(provider), id, taskID: row.id, revision: row.revision, action: "delete", externalTaskID: address(provider), expectedEtag: '"v1"', providerAccessRevision: 0,
-        status: "blocked", errorCode: "destination-disconnected", payload: { task: row as unknown as Task }, createdAt: old, updatedAt: old, ...values });
+        status: "blocked", errorCode: "provider-write-denied", payload: { task: row as unknown as Task }, createdAt: old, updatedAt: old, ...values });
       return id;
     };
     const eventOf = async (id: string) => (await db.select().from(eventOutbox).where(eq(eventOutbox.id, id)))[0]!;
@@ -204,9 +204,44 @@ async function main() {
       assert.deepEqual((await removeDeletedContent(limit)).unreadable, []);
       assert.equal((await eventOf(id)).payload.contentRemoved, true);
       assert.equal((await eventOf(open)).payload.contentRemoved, undefined, "the living series keeps its text");
-      const outlook = await eventRow(master, { payload: { event: wire(master, "google"), graphSeriesDeletion: { baseline: { title: MARK } } } as never });
+      const lease = { status: "attempting" as const, errorCode: null, leaseToken: randomUUID(), leaseUntil: new Date(Date.now() + 60_000) };
+      const outlook = await eventRow(master, { ...lease, payload: { event: wire(master, "google"), graphSeriesDeletion: { baseline: { title: MARK } } } as never });
+      const running = await eventOf(outlook);
+      assert.deepEqual(await removeDeletedContent(limit), { events: 0, tasks: 0, unreadable: [] });
+      assert.deepEqual(await eventOf(outlook), running, "a delete that is being written keeps what it writes");
+      await db.update(eventOutbox).set({ status: "blocked", leaseToken: null, leaseUntil: null }).where(eq(eventOutbox.id, outlook));
       assert.deepEqual((await removeDeletedContent(limit)).unreadable, []);
       assert.ok(!JSON.stringify(await eventOf(outlook)).includes(MARK));
+      await reset();
+    }
+
+    // A disconnected calendar: its last change stays to say so, without text,
+    // also when the event or task lives on in another calendar.
+    for (const uncertain of [false, true]) {
+      const e = await event({ deletedAt: null }), t = await task({ deletedAt: null });
+      const cut = { action: "update" as const, errorCode: "destination-disconnected" as const, uncertain };
+      const id = await eventRow(e, { ...cut, status: "cancelled" }), taskID = await taskRow(t, { ...cut, status: "blocked" });
+      const recent = [await eventRow(e, { ...cut, status: "cancelled", updatedAt: young }), await taskRow(t, { ...cut, status: "blocked", updatedAt: young })];
+      assert.deepEqual(await removeDeletedContent(limit), { events: 1, tasks: 1, unreadable: [] });
+      const [now, taskNow] = [await eventOf(id), await taskOf(taskID)];
+      assert.ok(!JSON.stringify([now, taskNow]).includes(MARK));
+      assert.deepEqual([now.status, now.errorCode, now.uncertain, taskNow.status, taskNow.errorCode], ["cancelled", cut.errorCode, uncertain, "blocked", cut.errorCode]);
+      assert.equal((await eventOf(recent[0]!)).payload.contentRemoved, undefined); assert.equal((await taskOf(recent[1]!)).payload.contentRemoved, undefined);
+      assert.equal((await db.select().from(events).where(eq(events.id, e.id)))[0]!.title, e.title); assert.equal((await db.select().from(tasks).where(eq(tasks.id, t.id)))[0]!.title, t.title);
+      assert.deepEqual(await removeDeletedContent(limit), { events: 0, tasks: 0, unreadable: [] });
+      await reset();
+    }
+
+    // The journal of an Outlook move that somebody works on is left alone.
+    {
+      const e = await event(), id = randomUUID();
+      await db.insert(outlookMoves).values({ id, eventID: e.id, actorID: owner, calendarID: links.google.calendarID, linkID: links.google.id, masterID: "master", expiresAt: young, status: "running",
+        journal: { items: [], title: MARK }, leaseToken: randomUUID(), leaseUntil: new Date(Date.now() + 60_000) } as never);
+      const journal = async () => JSON.stringify((await db.select().from(outlookMoves).where(eq(outlookMoves.id, id)))[0]!.journal);
+      const before = await journal();
+      await removeDeletedContent(limit); assert.equal(await journal(), before, "leased");
+      await db.update(outlookMoves).set({ leaseUntil: new Date(Date.now() - 60_000) }).where(eq(outlookMoves.id, id));
+      await removeDeletedContent(limit); assert.ok(!(await journal()).includes(MARK), "the lease ended");
       await reset();
     }
 

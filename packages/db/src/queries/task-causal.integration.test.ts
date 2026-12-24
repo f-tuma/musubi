@@ -112,7 +112,7 @@ async function main() {
         assert.equal((await f.prepare()).historyProfile, "legacy-compatible", "Present capture does not invent a missing v1 envelope");
       } finally { await f.cleanup(); }
     });
-    for (const mode of ["missing", "cycle", "pending", "foreign-behind-response"] as const) await run(`full-chain-${mode}`, async () => {
+    for (const mode of ["missing-without-evidence", "cycle", "pending", "foreign-behind-response"] as const) await run(`full-chain-${mode}`, async () => {
       const f = await fixture(); try {
         const prior = await getTaskOutbox(f.createID); assert(prior); const envelope = SyncOperationEnvelopeSchema.parse(prior.payload.operationEnvelope);
         if (mode === "pending") await db.update(taskOutbox).set({ status: "pending" }).where(eq(taskOutbox.id, f.createID));
@@ -120,9 +120,22 @@ async function main() {
           const next = mode === "cycle" ? f.createID : randomUUID();
           if (mode === "foreign-behind-response") { f.ids.push(next); await db.insert(taskOutbox).values({ ...prior, id: next, taskID: randomUUID(), mutationID: randomUUID(),
             predecessorID: null, payload: { task: prior.payload.task }, resultRef: null, remoteSnapshot: null, status: "not-needed" }); }
-          await db.update(taskOutbox).set({ predecessorID: next, payload: { ...prior.payload, operationEnvelope: { ...envelope, predecessorOperationId: next } } }).where(eq(taskOutbox.id, f.createID));
+          await db.update(taskOutbox).set({ predecessorID: next, payload: { ...prior.payload, operationEnvelope: { ...envelope, predecessorOperationId: next } },
+            ...(mode === "missing-without-evidence" ? { status: "not-needed" as const, resultRef: null, remoteSnapshot: null } : {}) }).where(eq(taskOutbox.id, f.createID));
         }
         await assert.rejects(f.prepare); assert.equal((await f.row())!.payload.dispatchResolution, undefined);
+      } finally { await f.cleanup(); }
+    });
+    // The cleanup deletes what lies below the last written row; the address and
+    // the baseline come from that row alone.
+    await run("chain-ends-below-the-last-written-row", async () => {
+      const f = await fixture(); try {
+        const prior = await getTaskOutbox(f.createID); assert(prior); const whole = await getTaskOutboxPredecessorEvidence(f.claim);
+        const envelope = SyncOperationEnvelopeSchema.parse(prior.payload.operationEnvelope), next = randomUUID();
+        await db.update(taskOutbox).set({ predecessorID: next, payload: { ...prior.payload, operationEnvelope: { ...envelope, predecessorOperationId: next } } }).where(eq(taskOutbox.id, f.createID));
+        assert.deepEqual(await getTaskOutboxPredecessorEvidence(f.claim), whole);
+        const prepared = await f.prepare(); assert.equal(prepared.predecessorAddress.kind, "predecessor-task-reference"); assert.deepEqual(prepared.projectionBaseline, baseline);
+        assert.equal(await assertTaskOutboxPredecessorResolution(f.claim, f.token, prepared.predecessorAddress), true);
       } finally { await f.cleanup(); }
     });
     await run("saved-baseline-and-mask-tamper-before-resolution", async () => {
