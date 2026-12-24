@@ -1,7 +1,7 @@
 import { withDeliveryBudgetScope, providerDeferral } from "./provider_budget";
 import { currentSyncWorkParking } from "./work_coordinator";
 import * as budgetPersistence from "@musubi/db";
-import { TaskSchema } from "@musubi/types";
+import { TaskSchema, unreadTaskDates } from "@musubi/types";
 import { claimTaskOutbox, decodeTaskOutboxOperation, assertPinnedOutboxSource, getTaskOutbox, getTaskOutboxPredecessorEvidence, renewTaskOutboxLease, assertTaskOutboxDeliverySource, setTaskOutboxProjection, finishTaskOutbox, acceptTaskOutboxDelivery, TaskOutboxPredecessorError, type TaskOutboxRow } from "@musubi/db";
 import type { CalendarAdapter } from "./adapter";
 import { deliveryNextAttemptAt, validateDeliveryAttemptOptions, type DeliveryAttemptOptions } from "./delivery_policy";
@@ -66,6 +66,31 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
   // provider-package portability or proof of To Do conditionality.
   let adapter: CalendarAdapter | null = null;
   const native = () => adapter!;
+  // Dates a CalDAV task holds that the stored state of an old import never
+  // read (`unreadTaskDates`): not known when the change was made, so a read
+  // differing only in them is no conflict, and a change that leaves the
+  // repetition alone keeps them. The read is otherwise compared and the
+  // write sent against its etag as always. `datesSeen` holds the dates once
+  // a read had them.
+  //
+  // A delete never asks about them: it removes the task the person saw, and
+  // the dates were part of it as long as the calendar kept the stored etag.
+  // Once the calendar changed, Musubi cannot tell dates that were there from
+  // dates added later; they count as unseen, and the etag check makes the
+  // delete conflict as any change does.
+  let unknownDates: { baseline: unknown; target: unknown } | null = null, datesSeen: string | null = null;
+  const readTask = async (ref: Parameters<NonNullable<CalendarAdapter["readTask"]>>[3], signal: AbortSignal) => {
+    const read = await native().readTask!(row.userID, row.accountID, row.externalCalendarID, ref, signal);
+    const dates = read?.projection.recurrence;
+    if (!read || !unknownDates || typeof dates !== "string" || dates === (unknownDates.target as { recurrence?: unknown }).recurrence
+      || !unreadTaskDates(unknownDates.baseline as Record<string, unknown> | null, read.projection)) return read;
+    datesSeen = dates;
+    // A repetition edit made without these dates would remove them: it waits
+    // until the person, shown them, applies it for exactly these dates.
+    if (row.action !== "delete" && (unknownDates.target as { recurrence?: unknown }).recurrence != null && row.payload.replaceUnseenDates !== dates)
+      throw new ProviderTaskWriteError("task-unseen-dates");
+    return { ...read, projection: { ...read.projection, recurrence: null } };
+  };
   const classifyError = (error: unknown) => error instanceof TaskOutboxPredecessorError
     ? new ProviderTaskWriteError("task-provider-conflict") : error instanceof ProviderTaskWriteError ? error : error instanceof ProviderEventWriteError
       ? new ProviderTaskWriteError("task-write-failed", error.outcome, error.providerStatus, error.retryAfterMs) : undefined;
@@ -95,7 +120,7 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     const providerError = outcome.error, facts = outcome.facts;
     const code = providerError?.code ?? "task-write-failed";
     const retryableStatus = providerError?.providerStatus === 429 || providerError?.providerStatus === 408 || (providerError?.providerStatus ?? 0) >= 500;
-    const blocked = ["task-source-read-only", "task-conditional-write-unsupported", "task-recurrence-projection-unsupported", "task-projection-unavailable"].includes(code);
+    const blocked = ["task-source-read-only", "task-conditional-write-unsupported", "task-recurrence-projection-unsupported", "task-projection-unavailable", "task-unseen-dates"].includes(code);
     const resourceAuthFailure = providerError?.providerStatus === 401 && !facts.possibleDispatch;
     const definite = !!providerError && !retryableStatus && !resourceAuthFailure && (providerError.providerStatus != null && providerError.providerStatus < 500 || blocked || code === "task-provider-conflict");
     // Preserve the historical complete-writer-return boundary independently of
@@ -107,6 +132,7 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     const uncertain = !readConflict && (row.reconciling || providerError?.outcome === "unconfirmed" || facts.possibleDispatch && !definiteRejection);
     const status = uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry";
     await finishTaskOutbox(row.id, token, status, code, { uncertain, resultRef: facts.resultRef ?? row.resultRef,
+      ...(code === "task-unseen-dates" && datesSeen !== null ? { unseenDates: datesSeen } : {}),
       ...(facts.acknowledgementProjection === undefined ? {} : { remoteSnapshot: facts.acknowledgementProjection }),
       nextAttemptAt: deliveryNextAttemptAt(row.attempts, providerError?.retryAfterMs) });
   };
@@ -137,6 +163,8 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
         representation: pinned ? "pinned-v1" : "retained-v0" });
       // The original envelope/NULL address stays unchanged. Only deterministic
       // DAV task UUID resources or a fully returned response address recover CREATE.
+      if (row.provider === "caldav") unknownDates = { target,
+        baseline: saved?.baseline ?? (row.predecessorID ? predecessor.projectionBaseline ?? row.payload.projectionBaseline : row.payload.projectionBaseline) ?? null };
       const recoveryRef = row.resultRef ?? (row.provider === "caldav" ? {
         externalTaskId: `${row.externalCalendarID.replace(/\/?$/, "/")}${task.id}.ics`, icalUid: task.id,
       } : undefined);
@@ -156,11 +184,11 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     classifyError,
     finish,
   }, {
-    read: (ref, signal) => native().readTask!(row.userID, row.accountID, row.externalCalendarID, ref, signal),
+    read: readTask,
     preflight: async (request, signal) => { await native().assertTaskWrite!(row.userID, row.accountID, row.externalCalendarID, { ...request, signal, nativePlan }); },
     create: (task, mark, signal) => native().pushTaskCreate!(row.userID, row.accountID, row.externalCalendarID, task, mark, signal, nativePlan),
     update: (task, ref, patch, mark, signal) => native().pushTaskUpdate!(row.userID, row.accountID, row.externalCalendarID,
-      ref.externalTaskId, task, { ...ref, beforeMutation: mark }, patch, signal, nativePlan),
+      ref.externalTaskId, datesSeen !== null && !("recurrence" in patch) ? { ...task, recurrence: datesSeen } : task, { ...ref, beforeMutation: mark }, patch, signal, nativePlan),
     delete: (ref, mark, signal) => native().pushTaskDelete!(row.userID, row.accountID, row.externalCalendarID,
       ref.externalTaskId, { ...ref, beforeMutation: mark }, signal),
   }, options));

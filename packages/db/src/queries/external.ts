@@ -10,7 +10,7 @@ import { assertExternalCalendarAccess, type ExternalCalendarAccessContext } from
 import { assertNoPendingGraphSeriesCreate } from "./graph-series-create";
 import { caldavSeriesDesired } from "./caldav-series-scope";
 import { expandRecurringEvents } from "@musubi/calendar";
-import { TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
+import { unreadTaskDates, TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, finishTaskOutboxInTransaction, assertTaskOutboxSourceInTransaction, taskOutboxLeaseGuard, getTaskOutboxPredecessorEvidenceInTransaction, assertTaskOutboxPredecessorResolutionInTransaction, TaskOutboxPredecessorError, type TaskOutboxRow, type TaskOutboxPredecessorResolution } from "./task-outbox";
@@ -1601,8 +1601,20 @@ export async function upsertExternalTaskInTransaction(tx: DbTransaction, read: {
       );
 
     if (mapping) {
-      if (!read.reread && etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
+      const healing = !read.reread && provider === "caldav" && unreadTaskDates(mapping.projectionBaseline, projection);
+      if (!read.reread && !healing && etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
         return false;
+      // A heal waits until no change is open for the task at this calendar:
+      // the open change's delivery treats the unread dates as not known
+      // when it was made, and the next read heals. A repetition change refused
+      // for those dates waits for the person: the heal records the dates for
+      // this calendar and leaves the task's waiting change as it is.
+      if (healing && mapping.etag === etag) {
+        const [open] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID),
+          sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
+          sql`not (${taskOutbox.status} = 'blocked' and ${taskOutbox.errorCode} = 'task-unseen-dates')`)).limit(1);
+        if (open) return false;
+      }
       const [current] = await tx.select().from(tasks).where(eq(tasks.id, mapping.taskID)).for("update");
       const [accepted] = await tx.select().from(externalTasks).where(eq(externalTasks.id, mapping.id)).for("update");
       if (!current || !accepted) return false;
@@ -2002,8 +2014,13 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
             Object.prototype.hasOwnProperty.call(row.payload, "projectionBaseline") ? row.payload.projectionBaseline : row.payload.dispatchProjection?.baseline;
           const legacyNullBaseline = !predecessor.hasPredecessorEvidence && mapping?.projectionBaseline == null &&
             row.payload.projectionBaseline == null;
+          // A change applied for dates it was made without: a read healed
+          // the stored state with exactly those dates meanwhile.
+          const healedFor = typeof row.payload.replaceUnseenDates === "string" && expectedBaseline != null
+            ? { ...expectedBaseline, recurrence: row.payload.replaceUnseenDates } : undefined;
           const matchesExpected = !!mapping && sameTaskAcknowledgementRef(mappingRef, mappingExpected) &&
-            (legacyNullBaseline || isDeepStrictEqual(mapping.projectionBaseline ?? null, expectedBaseline ?? null));
+            (legacyNullBaseline || isDeepStrictEqual(mapping.projectionBaseline ?? null, expectedBaseline ?? null)
+              || healedFor !== undefined && isDeepStrictEqual(mapping.projectionBaseline, healedFor));
           const isObservedEcho = !!mapping && !!observation && sameTaskAcknowledgementRef(mappingRef, observation.ref) &&
             isDeepStrictEqual(mapping.projectionBaseline ?? null, observation.projection);
           // An earlier inflight ACK may retain its native result while skipping

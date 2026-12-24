@@ -26,6 +26,7 @@ export {
   MIN_PEER_VERSION,
   PRODUCT_VERSION,
   SESSION_USER_CHANGED_CODE,
+  TASK_DATES_TURNED_SINCE,
   USER_CHECKED_HEADER,
 } from "./version";
 export * from "./event-scope";
@@ -40,4 +41,5 @@ export * from "./outlook-move";
 export * from "./provider-access";
 export * from "./sign-ins-ended";
 export { scrubBreadcrumb, scrubTelemetry, scrubTelemetryString, TELEMETRY_DATA_COLLECTION } from "./telemetry";
-export { isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, withoutUndefinedParts } from "./recurrence-rule";
+export { anyZoneDateTurn, hasRecurrenceDates, retypeRecurrenceDates, TASK_DATES_UNTURNED_MESSAGE, taskDatesLeftUnturned, zoneDateTurn } from "./all-day-dates";
+export { isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, unreadTaskDates, withoutUndefinedParts } from "./recurrence-rule";

@@ -12,13 +12,23 @@ export function taskDeliveryCanRetry(target: TaskDeliveryTarget) {
 export const taskDeliveryReason: Record<NonNullable<TaskDeliveryTarget["reason"]>, string> = {
   "recurrence-unsupported": "This calendar can't store the new repetition",
   "linked-recurrence-unsupported": "A shared calendar can't repeat this task",
+  "unseen-dates": "The calendar has dates this change would remove",
 };
+/** A repetition change refused for dates the calendar holds that it was made
+ * without: the person applies it, removing exactly those dates, or discards it. */
+export function taskDeliveryCanApply(target: TaskDeliveryTarget) {
+  return target.owned && target.status === "blocked" && target.reason === "unseen-dates" && !!target.unseenDates?.length;
+}
+/** The dates applying the change removes, by day. */
+export function taskDeliveryUnseenDetail(target: TaskDeliveryTarget) {
+  return `Apply removes ${[...new Set((target.unseenDates ?? []).map(date => date.slice(0, 10)))].join(", ")} from the calendar`;
+}
 /** A change to a task the home calendar holds can be discarded when that
  * calendar refused it or holds a version the person has not seen (a
  * conflict): Musubi drops the changes waiting for that calendar and takes its
  * version back. A task it never received has no version to go back to. */
 export function taskDeliveryCanDiscard(target: TaskDeliveryTarget) {
-  return (target.status === "blocked" && target.reason === "recurrence-unsupported" || target.status === "conflict" && target.issue === "conflict")
+  return (target.status === "blocked" && (target.reason === "recurrence-unsupported" || target.reason === "unseen-dates") || target.status === "conflict" && target.issue === "conflict")
     && target.discardDrops !== undefined;
 }
 const fieldName: Record<NonNullable<TaskDeliveryTarget["discardDrops"]>[number], string> = {

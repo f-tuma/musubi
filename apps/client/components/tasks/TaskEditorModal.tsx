@@ -4,7 +4,7 @@ import { Platform, ScrollView, Switch, Text, TextInput, View } from "react-nativ
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { TaskUpdateSchema, providerFlavor, type Calendar, type Task, type TaskUpdate } from "@musubi/types";
+import { TASK_DATES_UNTURNED_MESSAGE, TaskUpdateSchema, providerFlavor, retypeRecurrenceDates, taskDatesLeftUnturned, zoneDateTurn, type Calendar, type Task, type TaskUpdate } from "@musubi/types";
 import { ModalPortal } from "@/components/ui/ModalPortal";
 import { BottomSheetFrame } from "@/components/ui/BottomSheetFrame";
 import { ProviderIcon } from "@/components/calendar/ProviderIcon";
@@ -16,8 +16,10 @@ import { formatDateMedium, formatTime } from "@/lib/datetimeFormat";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { userFacingError } from "@/lib/network";
 
-/** All-day task dates are UTC calendar days, not instants in the device's zone. */
-function withTaskAllDay(draft: TaskUpdate, allDay: boolean): TaskUpdate {
+/** All-day task dates are UTC calendar days, not instants in the device's zone.
+ * The task's extra dates (RDATE, EXDATE) turn with the due, in the same zone;
+ * a line that cannot turn stays, and the server refuses the edit with why. */
+export function withTaskAllDay(draft: TaskUpdate, allDay: boolean): TaskUpdate {
   if (draft.isAllDay === allDay) return draft;
   const convert = (date: Date | null | undefined) => {
     if (!date) return date;
@@ -25,7 +27,8 @@ function withTaskAllDay(draft: TaskUpdate, allDay: boolean): TaskUpdate {
       ? new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
       : new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
   };
-  return { ...draft, isAllDay: allDay, start: convert(draft.start), due: convert(draft.due) };
+  const recurrence = draft.recurrence && (retypeRecurrenceDates(draft.recurrence, zoneDateTurn(Intl.DateTimeFormat().resolvedOptions().timeZone, allDay)) ?? draft.recurrence);
+  return { ...draft, isAllDay: allDay, start: convert(draft.start), due: convert(draft.due), ...(draft.recurrence ? { recurrence } : {}) };
 }
 
 export function TaskEditorModal({ task, calendarID, calendars, onSave, onClose }: {
@@ -53,9 +56,12 @@ export function TaskEditorModal({ task, calendarID, calendars, onSave, onClose }
   const pickerValue = value && draft.isAllDay ? new Date(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()) : value ?? new Date();
   async function save() {
     if (pending.current || !editable || !draft.title.trim()) return;
+    const update = TaskUpdateSchema.parse({ ...withTaskAllDay(draft, dateOnly), title: draft.title.trim() });
+    // The server stores the dates as sent; dates this zone could not turn stay here.
+    if (task && taskDatesLeftUnturned(task, update, Intl.DateTimeFormat().resolvedOptions().timeZone)) { setError(TASK_DATES_UNTURNED_MESSAGE); return; }
     pending.current = true; setBusy(true); setError("");
     try {
-      await onSave(TaskUpdateSchema.parse({ ...withTaskAllDay(draft, dateOnly), title: draft.title.trim() }));
+      await onSave(update);
       void motion.handleClose();
     } catch (error) { setError(userFacingError(error, "Could not save task.")); pending.current = false; setBusy(false); }
   }

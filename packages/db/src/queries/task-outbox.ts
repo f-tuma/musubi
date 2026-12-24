@@ -40,7 +40,8 @@ export function staleNotWrittenTaskOutbox(capture: { providerAccessRevision: num
       or ${taskOutbox.retiredGeneration} <> ${capture.retiredGeneration ?? 0})`;
 }
 
-/** A refused repetition change that never reached its calendar, and the
+/** A refused repetition change (one the calendar cannot store, or one made
+ * without dates the calendar holds) that never reached its calendar, and the
  * operations queued behind it that were never attempted. Each operation
  * carries the whole task, so a newer revision replaces them where nothing
  * the calendar holds must be compared with: a refused CREATE, a linked
@@ -55,7 +56,7 @@ export function staleNotWrittenTaskOutbox(capture: { providerAccessRevision: num
  * calendar change the person has not seen makes it conflict too. */
 export function replaceableRefusedTaskOutbox(taskID: string, externalCalendarLinkID: string, exceptUpdates: boolean, conflicts = false) {
   const unwritten = (row: string) => sql.raw(`${row}.uncertain = false and ${row}.result_ref is null and ${row}.remote_snapshot is null and ${row}.lease_token is null${exceptUpdates ? ` and ${row}.action = 'create'` : ""}`);
-  const stopped = (row: string) => sql.raw(`(${row}.status = 'blocked' and ${row}.error_code = 'task-recurrence-projection-unsupported'${conflicts ? ` or ${row}.status = 'conflict' and ${row}.error_code = 'task-provider-conflict'` : ""})`);
+  const stopped = (row: string) => sql.raw(`(${row}.status = 'blocked' and ${row}.error_code in ('task-recurrence-projection-unsupported', 'task-unseen-dates')${conflicts ? ` or ${row}.status = 'conflict' and ${row}.error_code = 'task-provider-conflict'` : ""})`);
   return sql`${taskOutbox.taskID} = ${taskID} and ${taskOutbox.externalCalendarLinkID} = ${externalCalendarLinkID} and ${unwritten("task_outbox")}
     and (${stopped("task_outbox")}
       or ${taskOutbox.status} = 'pending' and ${taskOutbox.attempts} = 0 and exists (
@@ -274,10 +275,12 @@ export async function setTaskOutboxProjection(id: string, leaseToken: string,
   return rows.length === 1;
 }
 
-type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextAttemptAt" | "resultRef" | "remoteSnapshot">;
+type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextAttemptAt" | "resultRef" | "remoteSnapshot"> & {
+  /** The dates a refused repetition edit would have removed, kept for the person to see. */
+  unseenDates?: string };
 export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
-  errorCode: string | null = null, details: TaskOutboxFinishDetails = {}) {
+  errorCode: string | null = null, { unseenDates, ...details }: TaskOutboxFinishDetails = {}) {
   const uncertain = details.uncertain ?? status === "unconfirmed";
   // A settled conflict holds nothing of this change at the calendar: it was
   // never written, or written and then overwritten there. Its result is no
@@ -287,6 +290,7 @@ export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: strin
   const rows = await tx.update(taskOutbox).set({
     status, errorCode, updatedAt: new Date(), leaseToken: null, leaseUntil: null,
     ...details, uncertain, ...(settledConflict ? { resultRef: null, remoteSnapshot: null } : {}),
+    ...(unseenDates !== undefined ? { payload: sql`${taskOutbox.payload} || jsonb_build_object('unseenDates', ${unseenDates}::text)` } : {}),
   }).where(taskOutboxLeaseGuard(id, leaseToken)).returning({ id: taskOutbox.id });
   return rows.length === 1;
 }
