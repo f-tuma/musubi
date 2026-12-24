@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
 import { createServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +16,128 @@ import { dayTotals, MOST_VERSIONS, sendTotals, type Total } from "./totals";
 const report = (change: Partial<TelemetryReport> = {}): TelemetryReport => ({ format: 1, id: randomBytes(16).toString("hex"), version: "0.2.26", arch: "x64",
   people: "0-9", calendars: "0-49", events: "0-999", providers: ["google"], features: ["tasks", "email"], errors: {}, ...change });
 
+/** Serves a receiver on a directory of its own while `run` uses it. */
+async function withReceiver(options: { now: () => number; forward: (dayStart: number, totals: Total[]) => Promise<void>; limits?: typeof LIMITS },
+  run: (receiver: Awaited<ReturnType<typeof createReceiver>>, send: (body: TelemetryReport, ip?: string) => Promise<number>, directory: string, logged: string[]) => Promise<void>) {
+  const directory = mkdtempSync(join(tmpdir(), "musubi-receiver-")), logged: string[] = [];
+  const log = (message: string) => { logged.push(message); };
+  const receiver = await createReceiver({ directory, logger: { info: log, warn: log, error: log }, ...options });
+  const server = receiver.app.listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/report`;
+  const send = async (body: TelemetryReport, ip = "203.0.113.1") => (await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify(body) })).status;
+  try { await run(receiver, send, directory, logged); }
+  finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    rmSync(directory, { recursive: true });
+  }
+}
+
+const servers = (totals: Total[]) => totals.filter(({ name }) => name === "musubi_servers").reduce((sum, { value }) => sum + value, 0);
+
+/** Every accepted report is in exactly one sample, and no day gets a second one. */
+async function midnight() {
+  const evening = Date.parse("2027-01-04T23:59:59.999Z"), DAY = 24 * 3600_000;
+  let now = evening;
+  const samples: [day: string, servers: number][] = [];
+  const forward = async (dayStart: number, totals: Total[]) => { samples.push([new Date(dayStart).toISOString().slice(0, 10), servers(totals)]); };
+  await withReceiver({ now: () => now, forward, limits: { ...LIMITS, perAddress: 10_000 } }, async (receiver, send, directory) => {
+    let accepted = 0;
+    // One after the other, as receiver_main.ts calls it.
+    let closing = Promise.resolve();
+    const close = () => closing = closing.then(receiver.forwardFinishedDays);
+    for (let round = 0; round < 25; round++) {
+      now = evening + round * DAY;
+      // The day ends while reports are being written.
+      const sending = Array.from({ length: 12 }, async (_, index) => {
+        if (index === 6) { now += 1; await close(); }
+        assert.equal(await send(report()), 204);
+        accepted++;
+        if (index % 4 === 0) { now = Math.max(now, evening + round * DAY + 1); await close(); }
+      });
+      await Promise.all(sending);
+    }
+    now += DAY;
+    await receiver.forwardFinishedDays();
+    assert.equal(new Set(samples.map(([day]) => day)).size, samples.length, "no day has a second sample");
+    assert.equal(samples.reduce((sum, [, count]) => sum + count, 0), accepted, "no report is lost or counted twice");
+
+    // A clock that is set back over midnight does not open a finished day again,
+    // and a day that is still open keeps its reports.
+    const before = samples.length;
+    const early = report();
+    await send(early);
+    now += DAY;
+    await send(report());
+    now -= DAY;
+    assert.equal(await send(early), 204);
+    const finished = new Date(now).toISOString().slice(0, 10);
+    now = Date.parse(finished) + 2 * DAY;
+    await receiver.forwardFinishedDays();
+    now -= 1;
+    const late = report();
+    assert.equal(await send(late), 204);
+    now += 1;
+    assert.equal(await send(late), 204);
+    assert.deepEqual(readdirSync(directory), [`${new Date(now).toISOString().slice(0, 10)}.jsonl`]);
+    now += DAY;
+    await receiver.forwardFinishedDays();
+    assert.deepEqual(samples.slice(before).map(([, count]) => count), [1, 1, 1]);
+  });
+}
+
+/** The day ends after a report was given to it and before the report is in its file. */
+async function slowWrite() {
+  let now = Date.parse("2027-01-04T23:59:59.999Z");
+  const samples: number[] = [];
+  const append = fsPromises.appendFile;
+  try {
+    await withReceiver({ now: () => now, forward: async (_dayStart, totals) => { samples.push(servers(totals)); } }, async (receiver, send) => {
+      assert.equal(await send(report()), 204);
+      let closing = Promise.resolve();
+      fsPromises.appendFile = async (...args) => {
+        now += 1;
+        closing = receiver.forwardFinishedDays();
+        // Closing the day has to wait for this write. Without that it is done long before the time is up.
+        await Promise.race([closing, new Promise(resolve => setTimeout(resolve, 200))]);
+        await append(...args);
+      };
+      syncBuiltinESMExports();
+      assert.equal(await send(report()), 204);
+      await closing;
+      assert.deepEqual(samples, [2]);
+      await receiver.forwardFinishedDays();
+      assert.deepEqual(samples, [2], "no second sample for the day");
+    });
+  } finally {
+    fsPromises.appendFile = append;
+    syncBuiltinESMExports();
+  }
+}
+
+/** A server that sends without a pause fills neither the disk nor the log, and does not keep others out. */
+async function storm() {
+  const now = Date.parse("2027-01-04T10:00:00Z");
+  await withReceiver({ now: () => now, forward: async () => {} }, async (receiver, send, directory, logged) => {
+    const count = () => readFileSync(join(directory, "2027-01-04.jsonl"), "utf8").split("\n").filter(Boolean).length;
+    for (let hour = 1; hour <= 3; hour++) {
+      for (let batch = 0; batch < 20; batch++) {
+        const answers = await Promise.all(Array.from({ length: 50 }, () => send(report())));
+        assert.ok(answers.every(status => status === (batch === 0 ? status : 429)));
+      }
+      assert.equal(await send(report(), "203.0.113.2"), 204, "another server still reports");
+      assert.equal(count(), hour * (LIMITS.perAddress + 1));
+      receiver.forgetAddresses();
+    }
+    assert.deepEqual(logged, []);
+  });
+}
+
 async function main() {
+  await midnight();
+  await slowWrite();
+  await storm();
   const directory = mkdtempSync(join(tmpdir(), "musubi-receiver-"));
   const logged: unknown[] = [];
   const log = (message: string, fields?: object) => { logged.push([message, fields]); };
@@ -34,7 +157,7 @@ async function main() {
   try {
     const first = report();
     assert.equal(await post(first, "203.0.113.1"), 204);
-    assert.equal(await post(first, "203.0.113.1"), 204, "a second try is taken and not counted");
+    assert.equal(await post(first, "203.0.113.1"), 204, "a report that arrives twice is taken and counted once");
     // Refused: anything outside the form, broken JSON and a large body. They count for the address too.
     assert.equal(await post({ ...report(), host: "secret-host" }, "203.0.113.2"), 400);
     assert.equal(await post("{secret-host", "203.0.113.2"), 400);
@@ -49,7 +172,7 @@ async function main() {
     receiver.forgetAddresses();
     assert.equal(await post({ ...report(), format: 2 }, "203.0.113.2"), 400, "forgotten after the hour");
 
-    // A restart on the same day keeps the reports and still knows the second try.
+    // A restart on the same day keeps the reports and still knows the report that arrives twice.
     await close();
     writeFileSync(join(directory, "2027-01-04.jsonl"), `${readFileSync(join(directory, "2027-01-04.jsonl"), "utf8")}{"format":1,"id"`);
     receiver = await createReceiver(options);
@@ -60,7 +183,7 @@ async function main() {
 
     // Nothing that was written or logged holds an address, a user agent or a refused body.
     const written = readdirSync(directory).map(name => readFileSync(join(directory, name), "utf8")).join() + JSON.stringify(logged) + errors.join();
-    assert.doesNotMatch(written, /203\.0\.113|2001:|db8|secret|127\.0\.0\.1/);
+    assert.doesNotMatch(written, /203\.0\.113|2001:|:db8|32\.1\.13\.184|secret|127\.0\.0\.1/);
     assert.ok(logged.some(entry => JSON.stringify(entry).includes("unreadable_reports")), "a damaged line is reported");
 
     // The running day stays here. A finished one goes out once, and not before Rustrak takes it.

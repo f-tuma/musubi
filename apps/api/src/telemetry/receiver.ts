@@ -9,6 +9,8 @@ import { trustPrivateProxies } from "../middleware/proxy";
 import { parseReport, type TelemetryReport } from "./report";
 import { dayTotals, type Total } from "./totals";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export const LIMITS = {
   /** Requests from one address between two calls of `forgetAddresses`. */
   perAddress: 20,
@@ -52,8 +54,32 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
     return reports;
   }
 
+  const idsOf = async (day: string) => new Set((await readDay(day)).map(({ id }) => id));
   let today = dayName(now());
-  let seen = new Set((await readDay(today)).map(({ id }) => id));
+  let seen = await idsOf(today);
+  /** The last day that was added up. No report is written into it or an earlier one. */
+  let closed = "";
+  /** One at a time: no report is still on its way into a day that is being closed. */
+  let turn: Promise<unknown> = Promise.resolve();
+  function inTurn<Result>(run: () => Promise<Result>): Promise<Result> {
+    const result = turn.then(run);
+    turn = result.catch(() => {});
+    return result;
+  }
+  /** Writes the report into the day that runs at the moment of writing, and returns the answer. */
+  async function store(report: TelemetryReport): Promise<204 | 429> {
+    const running = dayName(now());
+    // Only a clock that was set back still shows a closed day.
+    const day = running > closed ? running : dayName(Date.parse(closed) + DAY_MS);
+    if (day !== today) [today, seen] = [day, await idsOf(day)];
+    // The same report arrived before.
+    if (seen.has(report.id)) return 204;
+    if (seen.size >= limits.perDay) return 429;
+    // The first line break ends a line that a crash cut off.
+    await appendFile(fileOf(day), `\n${JSON.stringify(report)}\n`);
+    seen.add(report.id);
+    return 204;
+  }
   const requests = new Map<string, number>();
 
   const app = express();
@@ -69,17 +95,7 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
   }, express.json({ limit: "4kb" }), async (request, response) => {
     const report = parseReport(request.body);
     if (!report) return void response.sendStatus(400);
-    const day = dayName(now());
-    if (day !== today) [today, seen] = [day, new Set()];
-    // The second try of a report that did arrive.
-    if (seen.has(report.id)) return void response.sendStatus(204);
-    if (seen.size >= limits.perDay) return void response.sendStatus(429);
-    const ids = seen;
-    ids.add(report.id);
-    // The first line break ends a line that a crash cut off.
-    try { await appendFile(fileOf(day), `\n${JSON.stringify(report)}\n`); }
-    catch (error) { ids.delete(report.id); throw error; }
-    response.sendStatus(204);
+    response.sendStatus(await inTurn(() => store(report)));
   });
   app.use((_request, response) => { response.sendStatus(404); });
   // The answer and the log say nothing about the request: its body, address and headers may hold anything.
@@ -96,7 +112,11 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
     forgetAddresses: () => requests.clear(),
     /** Sends the totals of every finished day, oldest first, and deletes its reports once Rustrak has them. */
     async forwardFinishedDays(): Promise<void> {
-      const days = (await readdir(directory)).flatMap(name => /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(name)?.[1] ?? []).filter(day => day < dayName(now())).sort();
+      const days = await inTurn(async () => {
+        const finished = (await readdir(directory)).flatMap(name => /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(name)?.[1] ?? []).filter(day => day < dayName(now())).sort();
+        closed = [closed, ...finished].sort().pop()!;
+        return finished;
+      });
       for (const day of days) {
         const reports = await readDay(day);
         await forward(Date.parse(day), dayTotals(reports));
