@@ -32,6 +32,10 @@ const fieldName: Record<NonNullable<TaskDeliveryTarget["discardDrops"]>[number],
 };
 /** What a discard gives back to the calendar's version, by name when known. */
 export function taskDeliveryDiscardDetail(target: TaskDeliveryTarget) {
+  // A certain conflict on a removal means it was not made: the calendar holds
+  // another version, or the change before it did not end as Musubi expected.
+  // Either way the copy stays there. An uncertain one may have removed it.
+  if (target.actions.includes("drop") && target.action === "delete" && target.status === "conflict" && target.issue === "conflict") return "Not removed, so the task stays in the calendar. Discard stops the removal";
   if (target.actions.includes("drop")) return "Discard stops sending this change. The next sync decides what the task shows";
   if (target.action === "delete") return "Discard brings the task back as the calendar has it";
   const fields = target.discardDrops;

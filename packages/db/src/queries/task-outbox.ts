@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { TaskOutboxErrorCode } from "./task-delivery-codes";
+import { recordedTaskState, type TaskOutboxErrorCode } from "./task-delivery-codes";
 import { isDeepStrictEqual } from "node:util";
 import { admitTaskOperationInTransaction } from "./operation-admission";
 import { assertPinnedOutboxSourceInTransaction } from "./operation-admission";
@@ -205,7 +205,7 @@ export async function appendTaskOutbox(tx: DbTransaction, task: Task, intents: r
     let inserted: { id: string } | undefined;
     try {
       [inserted] = await tx.insert(taskOutbox).values({
-        ...based, revision: task.revision!, predecessorID: predecessor?.id ?? null,
+        ...based, ...recordedTaskState(based.status ?? "pending", based.errorCode ?? null, false), revision: task.revision!, predecessorID: predecessor?.id ?? null,
         createdAt: sql`greatest(clock_timestamp(), coalesce((select max(created_at) + interval '1 microsecond' from task_outbox where task_id = ${task.id} and external_calendar_link_id = ${intent.externalCalendarLinkID}), clock_timestamp()))`,
         payload,
       }).onConflictDoNothing().returning({ id: taskOutbox.id });
@@ -259,7 +259,7 @@ export async function claimTaskOutbox(id: string) {
       .where(and(eq(taskOutbox.id, id), eligibleTaskOutbox())).for("update", { skipLocked: true });
     if (!previous) return undefined;
     const [row] = await tx.update(taskOutbox).set({
-      status: "attempting", attempts: sql`${taskOutbox.attempts} + 1`,
+      ...recordedTaskState("attempting", previous.errorCode, true), attempts: sql`${taskOutbox.attempts} + 1`,
       // A claim spends the wait, so one held to the limit does not outlast this attempt.
       nextAttemptAt: outboxDueAt("task_outbox"),
       attemptedAt: new Date(), updatedAt: new Date(), uncertain: true,
@@ -302,7 +302,7 @@ export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: strin
   // change and the linked resend, which all wait on a written result.
   const settledConflict = status === "conflict" && !uncertain;
   const rows = await tx.update(taskOutbox).set({
-    status, errorCode, updatedAt: new Date(), leaseToken: null, leaseUntil: null,
+    ...recordedTaskState(status, errorCode, uncertain), updatedAt: new Date(), leaseToken: null, leaseUntil: null,
     ...details, uncertain, ...(settledConflict ? { resultRef: null, remoteSnapshot: null } : {}),
     ...(unseenDates !== undefined ? { payload: sql`${taskOutbox.payload} || jsonb_build_object('unseenDates', ${unseenDates}::text)` } : {}),
   }).where(taskOutboxLeaseGuard(id, leaseToken)).returning({ id: taskOutbox.id });

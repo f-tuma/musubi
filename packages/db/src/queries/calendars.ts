@@ -3,6 +3,7 @@ import type { SyncReadWorkExecution } from "./read-work-transaction";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { randomUUID } from "node:crypto";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, taskOutboxSnapshot } from "./task-outbox";
+import { recordedTaskState } from "./task-delivery-codes";
 import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "..";
@@ -165,7 +166,7 @@ export async function removeCalendarTasksInTransaction(
 	// Keep immutable task delivery evidence after disconnect. In-flight responses
 	// lose their lease and cannot resurrect mappings; uncertain effects stay visible.
 	await tx.update(taskOutbox).set({
-		status: "blocked", errorCode: "destination-disconnected",
+		...recordedTaskState("blocked", "destination-disconnected", [false, true]),
 		leaseToken: null, leaseUntil: null, updatedAt: new Date(),
 		uncertain: sql`${taskOutbox.uncertain} or ${taskOutbox.status} = 'attempting'`,
 	}).where(and(eq(taskOutbox.calendarID, calendarID),

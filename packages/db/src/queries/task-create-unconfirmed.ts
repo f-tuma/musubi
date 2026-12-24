@@ -10,9 +10,9 @@ import { appendTaskOutbox, prepareTaskOutboxInTransaction, taskOutboxSnapshot } 
 const open = sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`;
 
 /** Before a delete for a calendar: ends each CREATE there whose way out
- * offers Remove (`taskDeliveryWay`: it may have written the task) or Discard
- * (it certainly never wrote), with every change behind it, so the delete
- * never waits on it. Returns the address the
+ * offers Remove (`taskDeliveryWay`: it may have written the task), or Drop
+ * or Retry (it certainly never wrote, so the delete leaves nothing to send),
+ * with every change behind it, so the delete never waits on it. Returns the address the
  * CREATE's answer gave, if any: the delete is then written there, since a
  * task left at a known address would come back at the next pull. Without an
  * address nothing is sent; a task the CREATE did write comes back once, at
@@ -24,7 +24,7 @@ export async function endCreatesAwaitingChoiceInTransaction(tx: DbTransaction, t
   const removed: typeof waiting = [];
   for (const row of waiting) {
     const way = row.leaseToken ? null : await taskDeliveryWayInTransaction(tx, row, { lock: true });
-    if (way && (taskDeliveryOffers(way, "remove") || row.action === "create" && taskDeliveryOffers(way, "drop"))) removed.push(row);
+    if (way && (taskDeliveryOffers(way, "remove") || row.action === "create" && (taskDeliveryOffers(way, "drop") || taskDeliveryOffers(way, "retry")))) removed.push(row);
   }
   if (!removed.length) return null;
   await tx.update(taskOutbox).set({ status: "not-needed", errorCode: "unconfirmed-create-removed", updatedAt: new Date() })

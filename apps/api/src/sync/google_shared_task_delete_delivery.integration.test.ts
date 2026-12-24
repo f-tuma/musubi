@@ -7,6 +7,7 @@ import { mock } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { and, eq } from "drizzle-orm";
 import { TaskSchema, SyncOperationEnvelopeSchema } from "@musubi/types";
+import { taskDeliveryDiscardDetail } from "@musubi/calendar";
 import type { CalendarAdapter } from "./adapter";
 import type { DeliveryAttemptOptions } from "./delivery_policy";
 
@@ -276,6 +277,9 @@ async function main() {
         const stopped = (await getTaskOutbox(f.id))!;
         assert.deepEqual(await db.transaction(tx => taskDeliveryWayInTransaction(tx, stopped, { lock: false })), { end: "person", actions: ["drop"] }); assert.equal(requests.filter(r => r.method === "DELETE").length, 1);
         assert.equal(remote?.title, "Changed there"); assert.equal((await f.mapped())?.etag, '"v1"');
+        // The person is told the copy stays in that calendar.
+        const shown = (await database.getTaskDeliveryStatus(f.owner, f.taskID)).targets.find(target => target.operationId === f.id)!;
+        assert.equal(taskDeliveryDiscardDetail(shown), "Not removed, so the task stays in the calendar. Discard stops the removal");
         await database.discardUnconfirmedTaskChange(f.taskID, f.id, (await f.canonical()).revision!);
         assert.deepEqual([(await getTaskOutbox(f.id))?.status, (await getTaskOutbox(f.id))?.errorCode], ["not-needed", "unconfirmed-discarded"]);
         assert.equal(requests.filter(r => r.method === "DELETE").length, 1, "the drop sends nothing");

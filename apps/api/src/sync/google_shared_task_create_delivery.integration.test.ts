@@ -86,7 +86,7 @@ async function main() {
       }
       assert.equal(req.method, "POST"); assert.equal(req.url, collection); assert.equal(req.headers["if-match"], undefined);
       assert.equal(req.headers["content-type"], "application/json");
-      const rejection = { post401: 401, post412: 412, post429: 429, post408: 408, post503: 503 }[mode];
+      const rejection = { post400: 400, post401: 401, post412: 412, post429: 429, post408: 408, post503: 503 }[mode];
       if (rejection) { res.setHeader("retry-after", "90"); return json({}, rejection); }
       remote = { id: nativeId, ...JSON.parse(bytes), etag: '"created"' };
       if (mode === "lost-response") return res.destroy();
@@ -393,6 +393,24 @@ async function main() {
             ["create cancelled/superseded-admission-generation"], "never sent, so the unlink simply cancels it");
           assert.equal(requests.filter(r => r.method === "POST").length, 0, "the calendar is not written");
           passed++; console.log("Google task CREATE PG/HTTP: a never-sent CREATE behind changed access is removed: PASS");
+        } finally { await f.cleanup(); }
+      }
+      {
+        // A CREATE the calendar refused never wrote: removing the task from
+        // that calendar ends it at once, and nothing waits or is sent.
+        reset("post400"); const f = await seed();
+        try {
+          const stopped = await f.run(newAdapter);
+          assert.deepEqual([stopped?.status, stopped?.errorCode, stopped?.uncertain], ["not-written", "task-write-failed", false]);
+          const target = (await getTaskDeliveryStatus(f.owner, f.taskID)).targets.find(candidate => candidate.operationId === f.id)!;
+          assert.deepEqual(target.actions, ["retry"]);
+          const posts = requests.filter(r => r.method !== "GET").length;
+          const answer = await call(handlerRemoveTask, f, { expectedRevision: (await f.canonical()).revision, unlinkCalendarID: f.secondary });
+          assert.equal(answer.code, 200, JSON.stringify(answer.body));
+          assert.deepEqual((await db.select().from(taskOutbox).where(eq(taskOutbox.taskID, f.taskID))).map(row => `${row.action} ${row.status}/${row.errorCode}`),
+            ["create not-needed/unconfirmed-create-removed"], "nothing waits for the person");
+          assert.equal(requests.filter(r => r.method !== "GET").length, posts, "the calendar is not written");
+          assert.deepEqual(failures, []); passed++; console.log("Google task CREATE PG/HTTP: a refused CREATE ends with the unlink: PASS");
         } finally { await f.cleanup(); }
       }
       for (const choice of ["waits", "access changed", "matched no item", "remove", "resend"] as const) {
