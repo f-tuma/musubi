@@ -54,6 +54,15 @@ function seed(events: Event[] = [saved]) {
   client.setQueryData(listKey, { deletedIds: [], events, serverTime: "now" });
 }
 
+/** A change and its immediate repeat, both without an answer. */
+async function losing() {
+  store.update(rename("Planning"));
+  calls[0]!.reject(lost);
+  await settle();
+  calls[1]!.reject(lost);
+  await settle();
+}
+
 beforeEach(() => {
   calls = [];
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -285,14 +294,6 @@ it("sends and shows nothing more after signing out", async () => {
 });
 
 describe("the account a change was made for", () => {
-  async function losing() {
-    store.update(rename("Planning"));
-    calls[0]!.reject(lost);
-    await settle();
-    calls[1]!.reject(lost);
-    await settle();
-  }
-
   it("does not send a waiting change for another account in the same tab", async () => {
     await losing();
     getEventStore(client, "someone-else");
@@ -403,7 +404,8 @@ describe("asking again", () => {
   it.each([
     ["coming back to the tab", async () => comeBack()],
     ["a read that worked", () => read([saved])],
-  ])("starts after %s", async (_name, sign) => {
+  ])("starts after %s, once the change has rested", async (_name, sign) => {
+    vi.useFakeTimers();
     store.update(rename("Planning"));
     calls[0]!.reject(lost);
     await settle();
@@ -413,8 +415,95 @@ describe("asking again", () => {
     await settle();
     expect(calls).toHaveLength(2);
     await sign();
-    await settle();
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(calls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2_100);
     expect(calls).toHaveLength(3);
+  });
+
+  it("rests longer after every lost answer, however often the calendar is read", async () => {
+    vi.useFakeTimers();
+    await losing();
+    const pauses: number[] = [];
+    for (let turn = 0; turn < 9; turn += 1) {
+      const [since, { length }] = [Date.now(), calls];
+      while (calls.length === length) {
+        await read([saved]);
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      pauses.push((Date.now() - since) / 1_000);
+      calls[length]!.reject(lost);
+      await settle();
+    }
+    for (const [turn, shortest] of [2, 4, 8, 16, 32, 64, 128, 150, 150].entries()) {
+      expect(pauses[turn]).toBeGreaterThanOrEqual(shortest);
+      // The clock of this test goes on by a second.
+      expect(pauses[turn]).toBeLessThanOrEqual(2 * shortest + 1);
+    }
+    expect(new Set(calls.map(({ args }) => (args[2] as { key: string }).key)).size).toBe(1);
+  });
+
+  it.each([
+    ["was lost and is back", true, 5],
+    ["only says that it is there", false, 4],
+  ])("ends a long pause within 2 s only when the network %s", async (_name, wasLost, sent) => {
+    vi.useFakeTimers();
+    await losing();
+    for (let turn = 2; turn < 4; turn += 1) {
+      await read([saved]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      calls[turn]!.reject(lost);
+      await settle();
+    }
+    // The third pause is 8 s at least.
+    if (wasLost) window.dispatchEvent(new window.Event("offline"));
+    window.dispatchEvent(new window.Event("online"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toHaveLength(sent);
+  });
+
+  it("waits for as long as the server asks when it does not say whose session it is", async () => {
+    vi.useFakeTimers();
+    vi.mocked(serverChecksUser).mockReturnValue(false);
+    vi.mocked(checkSessionOwner).mockRejectedValue(new ApiError("Try later.", 429, undefined, undefined, undefined, Date.now() + 60_000));
+    store.update(rename("Planning"));
+    await settle();
+    expect(checkSessionOwner).toHaveBeenCalledOnce();
+    vi.mocked(checkSessionOwner).mockResolvedValue(true);
+    await read([saved]);
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect([vi.mocked(checkSessionOwner).mock.calls.length, calls.length]).toEqual([1, 0]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("starts the pauses anew when the person asks", async () => {
+    vi.useFakeTimers();
+    await losing();
+    for (let turn = 2; turn < 6; turn += 1) {
+      store.resume();
+      await settle();
+      expect(calls).toHaveLength(turn + 1);
+      calls[turn]!.reject(lost);
+      await settle();
+    }
+    await read([saved]);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(calls).toHaveLength(7);
+  });
+
+  it("goes on at once when another change was saved", async () => {
+    vi.useFakeTimers();
+    const other = { ...saved, id: "other", title: "Review" } as Event;
+    seed([saved, other]);
+    await losing();
+    await read([saved, other]);
+    expect(calls).toHaveLength(2);
+    store.update(editedEvent(other, { ...other, title: "Retro" }));
+    calls[2]!.resolve({ ...other, revision: 2, title: "Retro" });
+    await settle();
+    expect(calls).toHaveLength(4);
+    expect(calls[3]!.args[2]).toEqual(calls[0]!.args[2]);
   });
 
   it("gives one key one body, whatever was read meanwhile", async () => {
@@ -494,6 +583,18 @@ describe("a repeat that an older server refuses", () => {
     await refuseRepeat();
     expect(failed()).toEqual([]);
     expect(seen()[0]!.title).toBe("Planning");
+  });
+
+  it("waits for as long as the server asks when it does not answer that read", async () => {
+    vi.useFakeTimers();
+    vi.mocked(getEvents).mockReset().mockRejectedValue(new ApiError("Try later.", 503, undefined, undefined, undefined, Date.now() + 60_000));
+    store.update(rename("Planning"));
+    await refuseRepeat();
+    await read([saved]);
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(calls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(3);
   });
 
   it("is a delete that worked when the event is no longer there", async () => {
