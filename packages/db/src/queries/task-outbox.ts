@@ -111,9 +111,9 @@ export async function prepareTaskOutboxInTransaction(
     // CREATE replaces it instead of waiting behind it.
     await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
       .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" || !home));
-    // A delete never waits on a CREATE that may have written but that only
-    // the person can end: it removes the task from Musubi instead.
-    if (action === "delete") await endCreatesAwaitingChoiceInTransaction(tx, task.id, source.id);
+    // A delete never waits on a CREATE that only the person can end: it
+    // acts as that CREATE's Remove.
+    const removedAddress = action === "delete" ? await endCreatesAwaitingChoiceInTransaction(tx, task.id, source.id) : null;
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
@@ -121,7 +121,8 @@ export async function prepareTaskOutboxInTransaction(
     )).limit(1);
     // A local delete may precede acknowledgement of an earlier CREATE. Retain
     // that successor even without a mapping; the worker resolves its address.
-    if (action === "delete" && !mapping && !pending.length) continue;
+    // A removed CREATE whose answer gave an address is deleted there.
+    if (action === "delete" && !mapping && !pending.length && !removedAddress) continue;
     const effectiveAction = action === "update" && !mapping && !pending.length ? "create" : action;
     const proof = prepared?.find((p) => p.calendarID === calendarID);
     intents.push({
@@ -129,8 +130,9 @@ export async function prepareTaskOutboxInTransaction(
       taskID: task.id, calendarID, externalCalendarLinkID: source.id,
       provider: source.provider, userID: source.userID, accountID: source.accountID,
       externalCalendarID: source.externalCalendarID,
-      externalTaskID: mapping?.externalTaskID ?? null, expectedEtag: mapping?.etag ?? null,
-      icalUid: mapping?.icalUid ?? null, providerAccessRevision: source.providerAccessRevision,
+      externalTaskID: mapping?.externalTaskID ?? removedAddress?.externalTaskId ?? null,
+      expectedEtag: mapping ? mapping.etag : removedAddress?.etag ?? null,
+      icalUid: mapping ? mapping.icalUid : removedAddress?.icalUid ?? null, providerAccessRevision: source.providerAccessRevision,
       retiredGeneration: task.providerReadRetiredGeneration ?? 0,
       action: effectiveAction,
       ...(unavailable ? { status: "blocked" as const, errorCode: "task-source-read-only" } : {}),
@@ -311,15 +313,18 @@ export async function finishTaskOutbox(id: string, leaseToken: string,
 /** Caller first holds calendar lifecycle then task row locks. Fresh source scope
  * and privacy generation are required both before dispatch and map ACK. Global
  * delete evidence may outlive the canonical row; other actions cannot. */
+/** `lock: false` only reads, for a read-only transaction that decides
+ * nothing (the delivery status). */
 export async function assertTaskOutboxSourceInTransaction(tx: DbTransaction, row: TaskOutboxRow,
-  { allowDeletedTask = false }: { allowDeletedTask?: boolean } = {}) {
-  const [source] = await tx.select().from(externalCalendars).where(and(
+  { allowDeletedTask = false, lock = true }: { allowDeletedTask?: boolean; lock?: boolean } = {}) {
+  const query = tx.select().from(externalCalendars).where(and(
     eq(externalCalendars.id, row.externalCalendarLinkID), eq(externalCalendars.calendarID, row.calendarID),
     eq(externalCalendars.provider, row.provider), eq(externalCalendars.userID, row.userID),
     eq(externalCalendars.accountID, row.accountID), eq(externalCalendars.externalCalendarID, row.externalCalendarID),
     eq(externalCalendars.providerAccessRevision, row.providerAccessRevision), eq(externalCalendars.disabled, false),
     eq(externalCalendars.supportsTasks, true),
-  )).for("share");
+  ));
+  const [source] = lock ? await query.for("share") : await query;
   if (!source || source.providerAccessRole?.startsWith("caldav:read=no;")) return false;
   const [task] = await tx.select().from(tasks).where(eq(tasks.id, row.taskID));
   if (!task) return row.action === "delete" || allowDeletedTask;

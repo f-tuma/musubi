@@ -3,9 +3,7 @@ import { NotFoundError, isSyncOperationBlockCode, type TaskDelivery, type TaskDe
 import { db } from "..";
 import { calendars, calendarMembers, externalCalendars, taskOutbox, tasks } from "../schema";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
-import { assertTaskOutboxSourceInTransaction } from "./task-outbox";
-import { discardsWithoutRead } from "./task-discard";
-import { createAwaitsChoice } from "./task-create-unconfirmed";
+import { taskDeliveryOffers, taskDeliveryWayInTransaction, type TaskDeliveryWay } from "./task-delivery-actions";
 import { taskReadableMembership } from "./tasks";
 
 const unresolved = () => sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`;
@@ -46,7 +44,7 @@ const deliveryField: Record<string, TaskDeliveryField[]> = {
 };
 
 /** One delivery row as the status shows it to the person. */
-export type TaskDeliveryRow = Omit<TaskDeliveryTarget, "issue" | "reason" | "discardDrops" | "discardUnconfirmed" | "createUnconfirmed" | "unseenDates"> & {
+export type TaskDeliveryRow = Omit<TaskDeliveryTarget, "issue" | "reason" | "discardDrops" | "actions" | "unseenDates"> & {
   targetID: string; errorCode: string | null; uncertain: boolean; secondary: boolean;
   /** The dates a refused repetition edit would remove, as stored. */
   unseenDates: string | null;
@@ -54,28 +52,24 @@ export type TaskDeliveryRow = Omit<TaskDeliveryTarget, "issue" | "reason" | "dis
    * its calendar edited (null when one of them predates the record). */
   patchKeys: string[] | null; editedKeys: string[] | null };
 /** The target the status shows for a calendar: `shown`, its first open
- * change (or its newest one when none is open), and `last`, its newest. */
-export function toTaskDeliveryTarget(shown: TaskDeliveryRow, last: TaskDeliveryRow): TaskDeliveryTarget {
+ * change (or its newest one when none is open), `last`, its newest, and
+ * `way`, how `shown` ends (`taskDeliveryWay`). Only the connection's owner
+ * sends a change again or applies it. */
+export function toTaskDeliveryTarget(shown: TaskDeliveryRow, last: TaskDeliveryRow, way: TaskDeliveryWay): TaskDeliveryTarget {
   const { targetID: _targetID, errorCode, uncertain, secondary, patchKeys: _patchKeys, editedKeys: _editedKeys, unseenDates, ...display } = shown;
   const unseen = display.status === "blocked" && !uncertain && errorCode === "task-unseen-dates" && unseenDates !== null;
   const refused = unseen || display.status === "blocked" && !uncertain && errorCode === "task-recurrence-projection-unsupported";
+  const actions = way.end === "person" ? way.actions.filter(action => action !== "retry" && action !== "apply" || display.owned) : [];
   // The newest waiting change carries the whole task, so its difference
   // from what the calendar confirmed is everything a discard drops; of
   // that, the dialog names what the waiting changes edited, not a
   // value a pull brought in meanwhile.
   const edited = last.editedKeys && new Set(last.editedKeys);
   const keys = (last.patchKeys ?? []).filter(key => !edited || edited.has(key)), known = keys.every(key => Object.prototype.hasOwnProperty.call(deliveryField, key));
-  const conflict = display.status === "conflict" && !uncertain && errorCode === "task-provider-conflict";
-  // A change that reading the calendar again cannot end: discarded
-  // without a read, at the home and at a linked calendar alike.
-  const withoutRead = discardsWithoutRead({ ...display, errorCode, uncertain });
-  const createChoice = createAwaitsChoice({ ...display, errorCode, uncertain });
-  const discardDrops = (refused || conflict) && !secondary && display.action !== "create"
-    ? known ? [...new Set(keys.flatMap(key => deliveryField[key]!))] : null : undefined;
+  const discardDrops = actions.includes("discard") ? known ? [...new Set(keys.flatMap(key => deliveryField[key]!))] : null : undefined;
   return { ...display, issue: deliveryIssue(display.status, errorCode, uncertain),
     reason: unseen ? "unseen-dates" as const : refused ? secondary ? "linked-recurrence-unsupported" as const : "recurrence-unsupported" as const : null,
-    ...(unseen && unseenDates !== null ? { unseenDates: datesOf(unseenDates) } : {}), ...(discardDrops !== undefined ? { discardDrops } : {}), ...(withoutRead ? { discardUnconfirmed: true as const } : {}),
-    ...(createChoice ? { createUnconfirmed: secondary ? "linked" as const : "home" as const } : {}) };
+    ...(unseen && unseenDates !== null ? { unseenDates: datesOf(unseenDates) } : {}), ...(discardDrops !== undefined ? { discardDrops } : {}), actions };
 }
 
 /** One authorized snapshot. Only current readable links expose shared receipts;
@@ -123,9 +117,14 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
     const latest = await receipts(false);
     if ((!task || task.deletedAt) && !latest.length) throw new NotFoundError("Task not found.");
     const blockers = new Map((await receipts(true)).map((row) => [row.targetID, row]));
-    return { taskId: taskID, localRevision: task?.revision ?? null,
-      targets: latest.map((last) => toTaskDeliveryTarget(blockers.get(last.targetID) ?? last, last))
-        .sort((a, b) => a.calendarId.localeCompare(b.calendarId)) };
+    const targets: TaskDeliveryTarget[] = [];
+    for (const last of latest) {
+      const shown = blockers.get(last.targetID) ?? last;
+      const [row] = await tx.select().from(taskOutbox).where(eq(taskOutbox.id, shown.operationId));
+      if (!row) throw new Error("Task delivery row vanished inside its snapshot.");
+      targets.push(toTaskDeliveryTarget(shown, last, await taskDeliveryWayInTransaction(tx, row, { lock: false })));
+    }
+    return { taskId: taskID, localRevision: task?.revision ?? null, targets: targets.sort((a, b) => a.calendarId.localeCompare(b.calendarId)) };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
 
@@ -154,15 +153,9 @@ export class TaskDeliveryRetryError extends Error {
   constructor() { super("Delivery cannot be retried in its current state. Refresh its status."); }
 }
 
-/** A change the person may send again: proven not written, and not stopped
- * by the calendar's refusal of this very change. */
-export function taskDeliveryRetryAllowed(row: { uncertain: boolean; remoteSnapshot: unknown; status: string; errorCode: string | null }) {
-  return !row.uncertain && !row.remoteSnapshot && ["not-written", "blocked", "retry"].includes(row.status)
-    && !["task-conditional-write-unsupported", "task-recurrence-projection-unsupported", "task-provider-conflict"].includes(row.errorCode ?? "");
-}
-
-/** Re-admit only a proven not-written operation. In particular an uncertain
- * CREATE can never be turned into a second remote task by clicking Retry. */
+/** Re-admit an operation only when its way out offers sending it again
+ * (`taskDeliveryWay`): an uncertain CREATE never becomes a second remote
+ * task by clicking Retry. */
 export async function requestTaskDeliveryRetry(userID: string, taskID: string, operationID: string) {
   return db.transaction(async (tx) => {
     const owned = and(eq(taskOutbox.id, operationID), eq(taskOutbox.taskID, taskID), eq(taskOutbox.userID, userID));
@@ -177,8 +170,8 @@ export async function requestTaskDeliveryRetry(userID: string, taskID: string, o
         inArray(calendarMembers.role, ["owner", "editor"]))).for("share");
     // Applying an edit refused for dates it was made without replaces exactly
     // the dates the person was shown.
-    const apply = row.errorCode === "task-unseen-dates" && typeof row.payload.unseenDates === "string";
-    if (!member || !taskDeliveryRetryAllowed(row) || !await assertTaskOutboxSourceInTransaction(tx, row)) throw new TaskDeliveryRetryError();
+    const way = await taskDeliveryWayInTransaction(tx, row, { lock: true }), apply = taskDeliveryOffers(way, "apply");
+    if (!member || !apply && !taskDeliveryOffers(way, "retry")) throw new TaskDeliveryRetryError();
     if (row.predecessorID) {
       const [previous] = await tx.select({ status: taskOutbox.status }).from(taskOutbox).where(eq(taskOutbox.id, row.predecessorID));
       if (!previous || !["completed", "not-needed"].includes(previous.status)) throw new TaskDeliveryRetryError();
