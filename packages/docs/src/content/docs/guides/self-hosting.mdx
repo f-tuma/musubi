@@ -108,8 +108,21 @@ counts and timings. Logs never include request bodies, passwords, or tokens.
 The API starts a second HTTP listener for Prometheus on `METRICS_PORT` (default
 `9464`). It serves only `GET /metrics`; the public API and reverse proxy remain
 on `API_SERVER_PORT`. Docker Compose does not publish the metrics port to the
-host. The Dokploy Compose service attaches the stable `musubi-api` alias to the
-shared Docker network, so a Prometheus container on that network can scrape it:
+host. The Dokploy Compose service creates a network of its own for metrics,
+`musubi-metrics` (`MUSUBI_METRICS_NETWORK` names it otherwise), and gives the API
+the stable alias `musubi-api` there. The API stays off the shared Dokploy
+network, so other apps on the host reach it only through the gateway. Join
+Prometheus to that network:
+
+```yaml
+# Prometheus' own Compose file
+services:
+  prometheus:
+    networks: [default, musubi-metrics]
+networks:
+  musubi-metrics:
+    external: true
+```
 
 ```yaml
 scrape_configs:
@@ -118,6 +131,9 @@ scrape_configs:
       - targets:
           - musubi-api:9464
 ```
+
+Deploy Musubi first: it creates the network. A second Musubi deployment on the
+same host sets its own `MUSUBI_METRICS_NETWORK`.
 
 Metrics include Node.js/process health plus bounded HTTP request counts,
 in-flight requests, latency histograms, and external-calendar sync failures.

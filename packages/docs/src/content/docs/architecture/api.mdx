@@ -134,9 +134,11 @@ metrics (prefixed `musubi_`) and these application metrics:
 Unknown HTTP methods collapse to `OTHER`, unmatched paths collapse to
 `<unmatched>`, and registered Express patterns are used instead of concrete
 URLs. This bounds label cardinality and prevents identifiers or tokens in paths
-from entering the monitoring system. The Dokploy Compose network alias is
-`musubi-api`; Prometheus on the same Docker network scrapes
-`musubi-api:9464/metrics` without exposing the listener through Traefik.
+from entering the monitoring system. On Dokploy the API joins a network of its
+own, `musubi-metrics`, under the alias `musubi-api`; Prometheus joins that
+network and scrapes `musubi-api:9464/metrics`. The API never joins the shared
+Dokploy network, so neither the listener nor the API is reachable from other
+apps on the host.
 Ready-to-use availability, HTTP 5xx, and provider-sync alert rules live in
 `ops/prometheus/musubi-alerts.yml`.
 
