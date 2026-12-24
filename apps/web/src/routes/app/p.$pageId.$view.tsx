@@ -7,10 +7,12 @@ import {
   useChildMatches,
 } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
+import { keepsLoadedData, needsReload, readProblem } from "~/api/failed-read";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { useNewerServer } from "~/api/use-newer-server";
+import { useReadAgain } from "~/api/use-read-again";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { getEvents, getTasks } from "~/api/resources";
 import { refreshServerData, useServerStream } from "~/api/realtime";
@@ -18,7 +20,6 @@ import { useReminders } from "~/calendar/use-reminders";
 import { useProviderLinkReturn } from "~/calendar/connections";
 import { useSessionUser } from "~/auth/use-session-user";
 import { useSnapshot } from "~/offline/SnapshotProvider";
-import { canKeepOfflineQueryData } from "~/offline/query-error";
 import { signOutAndReset } from "~/offline/sign-out";
 import { parseDateKey } from "~/calendar/calendar-math";
 import { toDateKey } from "~/calendar/date-key";
@@ -28,7 +29,9 @@ import {
 } from "~/calendar/components/Workspace";
 import { useEventMutations } from "~/calendar/event-mutations";
 import { useTaskMutations } from "~/calendar/task-mutations";
-import { useTaskStore } from "~/calendar/use-change-store";
+import { unsavedTitles } from "~/calendar/unsaved-news";
+import { useEventStore, useTaskStore } from "~/calendar/use-change-store";
+import { useLeaveWarning } from "~/calendar/use-leave-warning";
 import { usePageMutations } from "~/calendar/page-editor";
 import { useCalendarTransfers } from "~/calendar/calendar-transfers";
 import { useSettingsMutations } from "~/calendar/settings-mutations";
@@ -82,6 +85,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
   const [pageDrafts, setPageDrafts] = useState<Map<string, PageWorkingDraft>>(
     () => new Map(),
   );
+  useLeaveWarning(useCallback(() => pageDrafts.size > 0, [pageDrafts]));
   // The first Tasks fetch temporarily unmounts Workspace while loading.
   const [taskCreateRequest, setTaskCreateRequest] = useState(0);
   useServerStream(userId);
@@ -119,6 +123,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
   }, [searchActive, queryClient, userId]);
   const eventMutations = useEventMutations(userId);
   const taskMutations = useTaskMutations(userId);
+  const { snapshot: eventChanges, store: eventStore } = useEventStore(userId);
   const { snapshot: taskChanges, store: taskStore } = useTaskStore(userId);
   const savedTasks = tasksQuery.data?.tasks;
   const tasks = useMemo(
@@ -155,10 +160,42 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
   // and filling it a frame later is worse than a moment of the loading state.
   const pending = queries.some((query) => query.isPending) || !snapshot.ready;
   const errorQuery = queries.find(
-    (query) => query.error && !canKeepOfflineQueryData(query, offline),
+    (query) =>
+      query.error &&
+      !(keepsLoadedData(query.error) && (query === workspace.events ? workspace.loadedEvents : query.data)),
   );
   const error =
     errorQuery?.error ?? workspace.expansionError ?? reminders?.error;
+
+  // The calendar is on screen and reading it again failed.
+  const failedQueries = errorQuery ? [] : queries.filter((query) => query.error);
+  const failedQuery = failedQueries.find((query) => needsReload(query.error)) ?? failedQueries[0];
+  const refreshProblem = useReadAgain({
+    fetching: queries.some((query) => query.isFetching),
+    problem: failedQuery && readProblem(workspace.events.data ? "calendar" : "dates", failedQuery.error),
+    read: useCallback(() => {
+      // The queries keep the failure, and the next pause starts from it.
+      refreshServerData(queryClient, userId).catch(() => undefined);
+    }, [queryClient, userId]),
+    retryAt: failedQuery?.error instanceof ApiError ? failedQuery.error.retryAt : undefined,
+  });
+
+  async function refreshByHand() {
+    try {
+      await refreshServerData(queryClient, userId);
+    } catch (failure) {
+      // `refreshProblem`, or the error screen, already tells about these reads.
+      const origin = getServerOrigin();
+      const told = [
+        workspace.eventsKey,
+        queryKeys.calendars(origin, userId),
+        queryKeys.pages(origin, userId),
+        queryKeys.settings(origin, userId),
+        queryKeys.tasks(origin, userId),
+      ].some((queryKey) => queryClient.getQueryState(queryKey)?.status === "error");
+      if (!told) throw failure;
+    }
+  }
 
   useEventReturnFocus(
     !editorOpen &&
@@ -189,6 +226,12 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
     });
   }, [activeView, date, taskLayout, editorOpen, fallbackPageId, navigate, pageId, view]);
 
+  const unsaved = [
+    ...(eventStore?.unsavedTitles(eventChanges) ?? []),
+    ...(taskStore?.unsavedTitles(taskChanges) ?? []),
+  ];
+  const unsavedNames = unsaved.length ? unsavedTitles(unsaved) : undefined;
+
   if (pending) {
     return (
       <WorkspaceDataState
@@ -202,7 +245,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
   if (
     error ||
     !workspace.calendars.data ||
-    !workspace.events.data ||
+    !workspace.loadedEvents ||
     (taskView && !tasksQuery.data) ||
     !workspace.pages.data ||
     !workspace.settings.data
@@ -214,6 +257,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
 
     return (
       <WorkspaceDataState
+        unsaved={unsavedNames}
         detail={
           offline
             ? "There is no saved copy of this calendar on this device yet. Reconnect and try again."
@@ -229,6 +273,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
             reminders?.retry?.(),
           ]);
         }}
+        reload={!offline && needsReload(error)}
         requestId={requestId}
         title={
           offline
@@ -254,6 +299,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
         kind="error"
         onRetry={() => void workspace.pages.refetch()}
         title="No calendar pages available."
+        unsaved={unsavedNames}
       />
     );
   }
@@ -300,7 +346,9 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       calendarsResolved={workspace.calendars.isSuccess && !workspace.calendars.isFetching && !workspace.calendars.isPlaceholderData}
       tasksResolved={tasksQuery.isSuccess && !tasksQuery.isFetching && !tasksQuery.isPlaceholderData}
       isRefreshing={queries.some((query) => query.isFetching)}
-      onRefreshServer={() => refreshServerData(queryClient, userId)}
+      refreshProblem={refreshProblem}
+      unsavedNames={unsavedNames}
+      onRefreshServer={refreshByHand}
       newerServer={newerServer}
       offline={offline}
       snapshotAt={snapshot.savedAt}
@@ -408,6 +456,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       providerLink={providerLink}
       onSignOut={() => {
         void signOutAndReset({
+          chosen: true,
           onDone: () => void navigate({ replace: true, to: "/login" }),
           queryClient,
         });

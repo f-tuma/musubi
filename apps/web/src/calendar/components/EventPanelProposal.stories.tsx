@@ -16,6 +16,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { ProviderIcon } from "./ProviderIcon";
 import { DetailList, DetailRow } from "./EventPanel";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../../.storybook/modes";
+import { settled } from "~/tests/settled";
 
 function shiftDate(date: string, days: number) {
   if (!date) return "";
@@ -120,12 +121,12 @@ function EventPanelProposal({ initialEdit = false, longNotes = false }: { initia
     <ConfirmationDialog returnFocus={confirmationReturn} elevated open={pending !== null} onOpenChange={value => { if (!value) setPending(null); }} title="Discard unsaved changes?" description="The original event stays unchanged." closeLabel="Close discard confirmation" cancelLabel="Keep editing" confirmLabel="Discard changes" onConfirm={() => { const next = pending?.next ?? null; if (pending?.target) returnTarget.current = pending.target; confirmationReturn.current = next === null ? returnTarget.current : editButton.current; setPending(null); setEditing(false); setSelected(next); if (next !== null) setDraft(events[next]!); }} />
   </>;
 }
-const meta = { title: "Calendar/Event panel proposal", component: EventPanelProposal, parameters: { layout: "fullscreen", chromatic: { modes: DESKTOP_MODES } }, args: { initialEdit: false, longNotes: false }, play: async ({ canvasElement }) => { const canvas = within(canvasElement); await userEvent.click(canvas.getByRole("button", { name: "Open Design review" })); await waitFor(() => expect(within(document.body).getByRole("dialog", { name: "Design review" })).toBeVisible()); } } satisfies Meta<typeof EventPanelProposal>;
+const meta = { title: "Calendar/Event panel proposal", component: EventPanelProposal, parameters: { layout: "fullscreen", chromatic: { modes: DESKTOP_MODES } }, args: { initialEdit: false, longNotes: false }, play: async ({ canvasElement }) => { const canvas = within(canvasElement); await userEvent.click(canvas.getByRole("button", { name: "Open Design review" })); expect(await settled(await within(document.body).findByRole("dialog", { name: "Design review" }))).toBeVisible(); } } satisfies Meta<typeof EventPanelProposal>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Detail: Story = {};
 export const LongInvitation: Story = { args: { longNotes: true } };
-export const Edit: Story = { args: { initialEdit: true }, play: async ({ canvasElement }) => { await userEvent.click(within(canvasElement).getByRole("button", { name: "Open Design review" })); await waitFor(() => expect(within(document.body).getByRole("dialog", { name: "Edit event" })).toBeVisible()); } };
+export const Edit: Story = { args: { initialEdit: true }, play: async ({ canvasElement }) => { await userEvent.click(within(canvasElement).getByRole("button", { name: "Open Design review" })); expect(await settled(await within(document.body).findByRole("dialog", { name: "Edit event" }))).toBeVisible(); } };
 export const Narrow: Story = { parameters: { chromatic: { modes: MOBILE_MODES } } };
 
 export const DraftProtection: Story = {
@@ -139,11 +140,13 @@ export const DraftProtection: Story = {
     await userEvent.clear(title);
     await userEvent.type(title, "Changed review");
     await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    const confirmation = await page.findByRole("dialog", { name: "Discard unsaved changes?" });
     await userEvent.click(page.getByRole("button", { name: "Keep editing" }));
+    await settled(confirmation);
     await expect(title).toHaveValue("Changed review");
     await waitFor(() => expect(title).toHaveFocus());
     await userEvent.click(page.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(page.getByRole("dialog", { name: "Changed review" })).toBeVisible());
+    expect(await settled(await page.findByRole("dialog", { name: "Changed review" }))).toBeVisible();
     await waitFor(() => expect(page.getByRole("button", { name: "Edit event" })).toHaveFocus());
     await userEvent.click(page.getByRole("button", { name: "Close event panel" }));
     await waitFor(() => expect(canvas.getByRole("button", { name: "Open Changed review" })).toHaveFocus());
@@ -158,12 +161,14 @@ export const SwitchWithDraft: Story = {
     await userEvent.click(page.getByRole("button", { name: "Edit event" }));
     await userEvent.type(page.getByRole("textbox", { name: "Title" }), " draft");
     await userEvent.click(canvas.getByRole("button", { name: "Open Weekly planning" }));
-    await waitFor(() => expect(page.getByRole("dialog", { name: "Discard unsaved changes?" })).toBeVisible());
+    const confirmation = await settled(await page.findByRole("dialog", { name: "Discard unsaved changes?" }));
+    expect(confirmation).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Discard changes" }));
-    await waitFor(() => expect(page.getByRole("dialog", { name: "Weekly planning" })).toBeVisible());
+    await settled(confirmation);
+    expect(await settled(await page.findByRole("dialog", { name: "Weekly planning" }))).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Close event panel" }));
     await waitFor(() => expect(canvas.getByRole("button", { name: "Open Weekly planning" })).toHaveFocus());
-    await waitFor(() => expect(canvas.getByRole("button", { name: "Open Design review" })).toBeVisible());
+    expect(await settled(await canvas.findByRole("button", { name: "Open Design review" }))).toBeVisible();
   },
 };
 
@@ -180,6 +185,6 @@ export const AllDay: Story = {
     await expect(page.getByLabelText("Start")).toHaveValue("10:00");
     await userEvent.click(page.getByRole("switch", { name: "All day" }));
     await userEvent.click(page.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(page.getByText("All day · through 2026-09-11", { exact: true })).toBeVisible());
+    expect(await settled(await page.findByText("All day · through 2026-09-11", { exact: true }))).toBeVisible();
   },
 };

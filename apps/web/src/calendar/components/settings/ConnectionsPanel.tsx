@@ -1,4 +1,6 @@
+import { counted } from "@musubi/calendar/text";
 import {
+  caldavHasFailedCalendar,
   parseInviteLink,
   providerAccessLeft,
   providerDisplayName,
@@ -12,6 +14,7 @@ import { type FormEvent, useRef, useState } from "react";
 import type { InvitePreview as InvitePreviewData } from "~/api/contracts";
 import { getFederatedInvitePreview, getInvitePreview } from "~/api/resources";
 import { authClient } from "~/auth/auth-client";
+import { setCaldavUnread, useCaldavUnread, type CaldavUnread } from "~/calendar/caldav-unread";
 import { providerConnectionScopes, rememberProviderLink, useConnections } from "~/calendar/connections";
 import { useFederatedWorkspace } from "~/calendar/federated-workspace";
 import { ProviderGlyph } from "~/components/provider-glyph";
@@ -29,6 +32,7 @@ import { CalendarDot } from "../CalendarDot";
 import { AccountMark, ProviderIcon } from "../ProviderIcon";
 import { APPLE_CALDAV_URL, CaldavDialog, type CaldavDraft } from "./CaldavDialog";
 import { Hint } from "./hint";
+import { UnreadCalendars } from "./UnreadCalendars";
 
 export type ConnectionsPanelProps = {
   calendars: Calendar[];
@@ -91,10 +95,16 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
   const [invite, setInvite] = useState<{ parsed: ParsedInvite; preview: InvitePreviewData }>();
   // Set by a disconnect that left Musubi's access in place at the provider.
   const [accessLeft, setAccessLeft] = useState<ProviderAccessLeft>();
+  // CalDAV accounts that were connected while some of their calendars were not read.
+  const unread = useCaldavUnread(userId);
+  const [retryingUnread, setRetryingUnread] = useState<string>();
+  const refreshButtonRef = useRef<HTMLButtonElement>(null);
 
   const providers = connections.capabilities.data?.syncProviders ?? [];
   const accounts = connectedAccounts(calendars);
   const federatedServers = federated.data?.servers ?? [];
+  const unreadLabel = (id: string) =>
+    accounts.find((account) => account.provider === "caldav" && account.accountId === id)?.label ?? "the new account";
 
   async function connectSocial(provider: "google" | "microsoft") {
     // Better Auth redirects the page to the provider. Only an early error
@@ -142,6 +152,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
       return { left: providerAccessLeft(response) };
     }, "Could not disconnect the account.");
     if (!disconnected) return;
+    if (account.provider === "caldav") setCaldavUnread(userId, account.accountId, undefined);
     setAccessLeft(disconnected.left);
     onNotice(`${account.label} disconnected.`);
   }
@@ -161,6 +172,40 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
         : await getInvitePreview(parsed.token);
       setInvite({ parsed, preview });
     }, "That invite could not be opened — it may have expired. Nothing was joined; ask for a fresh link.");
+  }
+
+  async function retryUnread({ account, failed }: CaldavUnread) {
+    setErrorArea("accounts");
+    setRetryingUnread(account.id);
+    const checked = await run(async () => {
+      const result = await connections.checkCaldavUnread(account);
+      // Each calendar is judged on its own: a repaired one leaves the list,
+      // one Musubi may not read stays as information.
+      setCaldavUnread(userId, account.id, result.left && { account: result.left, failed: result.failed ?? failed });
+      if (result.error) throw result.error;
+      return result;
+    }, "Its calendars could not be read.");
+    setRetryingUnread(undefined);
+    if (!checked) return;
+    if (checked.left && (checked.failed ?? failed)) return;
+    if (!checked.left) onNotice("All calendars read.");
+    // Try again is gone; focus stays with the accounts.
+    requestAnimationFrame(() => refreshButtonRef.current?.focus());
+  }
+
+  // A refresh of every account answers success even while a calendar may not
+  // be read, so each listed account is read again on its own to learn what is
+  // left, also when the refresh of every account failed. One that cannot be
+  // read now keeps its list.
+  async function refreshAll() {
+    try {
+      await connections.refreshConnectedCalendars();
+    } finally {
+      for (const { account, failed } of unread) {
+        const result = await connections.checkCaldavUnread(account).catch(() => undefined);
+        if (result) setCaldavUnread(userId, account.id, result.left && { account: result.left, failed: result.failed ?? failed });
+      }
+    }
   }
 
   function focusInviteInput() {
@@ -187,6 +232,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
       <Button
         aria-label="Refresh connected calendars"
         className="-my-2"
+        ref={refreshButtonRef}
         disabled={busy || importing}
         loading={connections.refreshing}
         size="icon-compact"
@@ -194,7 +240,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
         onClick={() => {
           setErrorArea("accounts");
           void run(async () => {
-            await connections.refreshConnectedCalendars();
+            await refreshAll();
             onNotice("Connected calendars refreshed.");
           }, "Could not refresh connected calendars.");
         }}
@@ -287,6 +333,18 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
             />
           </ItemGroup>
         ) : null}
+        {unread.map((entry) => (
+          <UnreadCalendars
+            account={entry.account}
+            busy={busy}
+            key={entry.account.id}
+            label={unreadLabel(entry.account.id)}
+            retrying={retryingUnread === entry.account.id}
+            // Only a failed read is worth repeating; what Musubi may not read
+            // changes at the provider.
+            onRetry={entry.failed ? () => void retryUnread(entry) : undefined}
+          />
+        ))}
         {importFailed && accounts.length === 0 ? (
           <InlineError>The account is linked, but its calendars could not be fetched. {importFailed}</InlineError>
         ) : null}
@@ -300,7 +358,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           userId={userId}
           onReconnect={() => void connectSocial("google")}
           onRefresh={async () => {
-            await connections.refreshConnectedCalendars();
+            await refreshAll();
             onNotice("Connected calendars refreshed.");
           }}
         />
@@ -463,8 +521,18 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           initial={caldav.draft}
           returnFocus={caldav.trigger}
           onConnect={async (input) => {
-            await connections.connectCaldav(input);
-            onNotice("Calendar connected.");
+            const { connectedAccount, notAllowed } = await connections.connectCaldav(input);
+            setAccessLeft(undefined);
+            // Only an answer that names the account says what was read; a
+            // list of another account, or one kept while reading waits, stays.
+            // Try again is offered only while a calendar failed; one Musubi may
+            // not read is information, also in a failed connect.
+            if (connectedAccount)
+              setCaldavUnread(userId, connectedAccount.id, { account: connectedAccount, failed: caldavHasFailedCalendar(connectedAccount) });
+            else {
+              if (notAllowed) setCaldavUnread(userId, notAllowed.id, { account: notAllowed, failed: false });
+              onNotice("Calendar connected.");
+            }
             return true;
           }}
           onOpenChange={(next) => {
@@ -495,7 +563,7 @@ function InvitePreview({
     <div aria-label="Invite preview" className="flex flex-col gap-3" role="region">
       <ItemGroup>
         <Row
-          detail={`${memberCount} member${memberCount === 1 ? "" : "s"} · ${eventCount} event${eventCount === 1 ? "" : "s"} this month`}
+          detail={`${counted(memberCount, "member")} · ${counted(eventCount, "event")} this month`}
           icon={<CalendarDot color={invite.preview.color} />}
           label={
             <>

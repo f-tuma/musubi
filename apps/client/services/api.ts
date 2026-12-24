@@ -1,16 +1,19 @@
 import { TaskForkAttempts } from "@musubi/calendar";
+import { taskProgress } from "@musubi/calendar/task-fields";
 import { uuidv7 } from "uuidv7";
 import { useTaskRefreshStore } from "@/store/useTaskRefreshStore";
 import {
   TaskDeliverySchema,
   TaskMutationResponseSchema, TaskPatchRequestSchema, TaskDeleteResponseSchema, requireTaskRevision,
-  TaskSchema, type Task, type TaskStatus, TaskCreateSchema, type TaskCreate, type TaskUpdate,
+  TaskSchema, TaskMutationError, TaskMutationFailureSchema, EXPECTED_USER_HEADER, type Task, type TaskContentPatch, type TaskStatus, TaskCreateSchema, type TaskCreate,
   ProviderOrganizerCalendarSchema, ProviderOrganizerReceiptSchema, type ProviderOrganizerRequest,
   ProviderRsvpReceiptSchema, type ProviderRsvpEdit,
   ProviderEventStateResponseSchema, ProviderReminderReceiptSchema, type AnyProviderReminderEdit,
   OutlookMoveOptionsSchema, OutlookMoveRequestSchema, OutlookMoveResultSchema, type OutlookMoveRequest,
   AvailabilitySourcesSchema, AvailabilityResponseSchema, AvailabilityRequestSchema, type AvailabilityRequest,
   AnnouncementsResponseSchema,
+  caldavConnectedAccount,
+  type CaldavConnectedAccount,
   CLIENT_VERSION_HEADER,
   PRODUCT_VERSION,
   CalendarInvitePreviewSchema,
@@ -57,7 +60,7 @@ import { setReminderWriter } from "@/services/notifications";
 import { OutlookMoveRequestError } from "@/lib/outlookMoveSession";
 import { SettingsConflictError } from "@/lib/settingsConflict";
 import { notifySessionExpired } from "@/lib/signOut";
-import { fetchWithTimeout } from "@/lib/network";
+import { fetchWithTimeout, readRetryAfter, retryAtOf } from "@/lib/network";
 import type { AttendanceChoice } from "@/lib/attendance";
 
 // Federation: calendars shared from another Musubi server live at that server.
@@ -83,13 +86,13 @@ function throwOnError(
   error: {
     status?: number | string;
     message?: string;
-    statusText?: string;
     error?: unknown;
     reason?: unknown;
     localCommitted?: unknown;
     current?: unknown;
     currentRevision?: unknown;
     code?: unknown;
+    retryAt?: number;
   } | null,
 ): asserts error is null {
   if (error) {
@@ -97,15 +100,50 @@ function throwOnError(
     // layout; a no-op on auth screens). Still throws so the caller fails loudly.
     if (error.status === 401) notifySessionExpired();
     console.error("API error", error);
+    const status = Number(error.status) || undefined;
+    const task = TaskMutationFailureSchema.safeParse(error);
+    if (task.success) throw new TaskMutationError(task.data, status, retryAtOf(error));
     if (typeof error.localCommitted === "boolean")
-      throw EventMutationError.from(error);
+      throw EventMutationError.from(error, status, retryAtOf(error));
     if (
       ["unsupported", "denied", "unknown"].includes(String(error.reason)) &&
       typeof error.error === "string"
     ) {
       throw new Error(error.error); // same server reason as web; keep the draft open
     }
-    throw new Error(`${error.status}: ${error.message ?? error.statusText}`);
+    // The API explains a refusal in `error`; `statusText` only names the HTTP
+    // layer and says nothing to the person who reads it.
+    const why = error.message ?? (typeof error.error === "string" ? error.error : "The server did not say why.");
+    throw Object.assign(new Error(`${error.status}: ${why}`), { retryAt: retryAtOf(error) });
+  }
+}
+
+/** Names one attempt of a write, the same at every repeat, whose it is, and the app version that made it. */
+export type WriteAttempt = Readonly<{ clientVersion: string; key: string; userId: string | undefined }>;
+
+function attemptHeaders(attempt: WriteAttempt | undefined): Record<string, string> {
+  if (!attempt) return {};
+  return {
+    [CLIENT_VERSION_HEADER]: attempt.clientVersion, "Idempotency-Key": attempt.key,
+    ...(attempt.userId ? { [EXPECTED_USER_HEADER]: attempt.userId } : {}),
+  };
+}
+
+/** A plain 400 of a connection request carries the server's sentence (wrong
+ * credentials, a calendar Musubi may not read, when to try again); without
+ * one the error stays as it was. */
+function throwConnectionError(error: Parameters<typeof throwOnError>[0]): asserts error is null {
+  const sentence = error?.error;
+  if (error?.status === 400 && typeof sentence === "string" && sentence.trim()) throw new Error(sentence);
+  throwOnError(error);
+}
+
+/** The failed Try again of one CalDAV account whose answer names each
+ * calendar still not read; the message is the server's sentence. */
+export class CaldavUnreadError extends Error {
+  constructor(message: string, readonly connectedAccount: CaldavConnectedAccount) {
+    super(message);
+    this.name = "CaldavUnreadError";
   }
 }
 
@@ -132,10 +170,13 @@ export function useApi() {
       else callerSignal?.addEventListener("abort", abort, { once: true });
       const timer = setTimeout(abort, 18_000);
       try {
-        return await baseAuthClient.$fetch<T>(url, {
+        let retryAt: number | undefined;
+        const result = await baseAuthClient.$fetch<T>(url, {
           ...options,
+          onError: ({ response }: { response: Response }) => { retryAt = readRetryAfter(response.headers); },
           signal: controller.signal,
         });
+        return retryAt === undefined || !result.error ? result : { ...result, error: { ...result.error, retryAt } };
       } finally {
         clearTimeout(timer);
         callerSignal?.removeEventListener("abort", abort);
@@ -261,9 +302,17 @@ export function useApi() {
       return readWire(TaskSchema.array(), data.tasks, "GET /tasks");
     },
 
-    async createTask(task: TaskCreate): Promise<Task | null> {
+    /** One task as it is now, or null when it does not exist for this person. */
+    async getTask(id: string): Promise<Task | null> {
+      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/tasks/${encodeURIComponent(id)}`);
+      if (Number(error?.status) === 404) return null;
+      throwOnError(error);
+      return readWire(TaskSchema, data, "GET /tasks/:id", { requireValid: true });
+    },
+
+    async createTask(task: TaskCreate, attempt?: WriteAttempt): Promise<Task | null> {
       const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(TaskCreateSchema.parse(task)),
+        method: "POST", headers: { "Content-Type": "application/json", ...attemptHeaders(attempt) }, body: JSON.stringify(TaskCreateSchema.parse(task)),
       });
       throwOnError(error);
       const result = readWire(TaskMutationResponseSchema, data, "POST /task-mutations", { requireValid: true });
@@ -271,11 +320,11 @@ export function useApi() {
       return result.task;
     },
 
-    async updateTask(task: Task, update: TaskUpdate): Promise<Task | null> {
-      const patch = TaskCreateSchema.omit({ calendarID: true, id: true }).parse(update);
-      const body = TaskPatchRequestSchema.parse({ patch, expectedRevision: requireTaskRevision({ revision: update.expectedRevision ?? task.revision }), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0 });
+    /** Changes only the named fields. */
+    async patchTask(task: Task, patch: TaskContentPatch, attempt?: WriteAttempt): Promise<Task | null> {
+      const body = TaskPatchRequestSchema.parse({ patch, expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0 });
       const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        method: "PATCH", headers: { "Content-Type": "application/json", ...attemptHeaders(attempt) }, body: JSON.stringify(body),
       });
       throwOnError(error);
       const result = readWire(TaskMutationResponseSchema, data, "PATCH /task-mutations", { requireValid: true });
@@ -283,12 +332,36 @@ export function useApi() {
       return result.task;
     },
 
-    async removeTask(task: Task, unlinkCalendarID?: string): Promise<Task | null> {
-      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0, unlinkCalendarID }) });
+    async removeTask(task: Task, unlinkCalendarID?: string, attempt?: WriteAttempt): Promise<Task | null> {
+      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, { method: "DELETE", headers: { "Content-Type": "application/json", ...attemptHeaders(attempt) }, body: JSON.stringify({ expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0, unlinkCalendarID }) });
       throwOnError(error);
       const result = readWire(TaskDeleteResponseSchema, data, "DELETE /task-mutations", { requireValid: true });
       useTaskRefreshStore.getState().refresh();
       return result.task;
+    },
+
+    /** Drops the changes waiting for the home calendar and takes its version
+     * back, if the task is still at `expectedRevision`; returns the new delivery state. */
+    async discardTaskRecurrence(taskId: string, operationId: string, expectedRevision: number) {
+      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/discard-recurrence`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision }) });
+      throwOnError(error);
+      const result = readWire(TaskMutationResponseSchema, data, "POST /task-mutations/discard-recurrence", { requireValid: true });
+      useTaskRefreshStore.getState().refresh();
+      return result.delivery;
+    },
+
+    /** Ends a CREATE that may already be in the calendar: `remove-create`
+     * deletes it there when its address is known and takes it out of Musubi;
+     * `resend-create` sends it again. Returns the new delivery state. */
+    async settleTaskCreate(taskId: string, operationId: string, expectedRevision: number, choice: "remove-create" | "resend-create") {
+      const address = choice === "remove-create"
+        ? `${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/remove-create`
+        : `${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/resend-create`;
+      const { error, data } = await authClient.$fetch(address, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision }) });
+      throwOnError(error);
+      const result = readWire(TaskMutationResponseSchema, data, `POST /task-mutations/${choice}`, { requireValid: true });
+      useTaskRefreshStore.getState().refresh();
+      return result.delivery;
     },
 
     async linkTask(task: Task, calendarID: string): Promise<Task | null> {
@@ -317,22 +390,8 @@ export function useApi() {
       }
     },
 
-    async setTaskPriority(task: Task, priority: number): Promise<Task | null> {
-      const body = TaskPatchRequestSchema.parse({ patch: { priority }, expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0 });
-      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      throwOnError(error);
-      const result = readWire(TaskMutationResponseSchema, data, "PATCH /task-mutations priority", { requireValid: true });
-      useTaskRefreshStore.getState().refresh();
-      return result.task;
-    },
-
     async setTaskStatus(task: Task, status: TaskStatus): Promise<Task | null> {
-      const body = TaskPatchRequestSchema.parse({ patch: { status, percentComplete: status === "completed" ? 100 : task.status === "completed" ? 0 : task.percentComplete, completedAt: status === "completed" ? task.completedAt ?? new Date() : null }, expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0 });
-      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      throwOnError(error);
-      const result = readWire(TaskMutationResponseSchema, data, "PATCH /task-mutations status", { requireValid: true });
-      useTaskRefreshStore.getState().refresh();
-      return result.task;
+      return this.patchTask(task, taskProgress(task, status));
     },
 
     async getCalendars() {
@@ -375,7 +434,7 @@ export function useApi() {
       );
     },
 
-    async createEvent(event: EventWriteRequest) {
+    async createEvent(event: EventWriteRequest, attempt?: WriteAttempt) {
       const operation = eventCreateOperation(event);
       const remote = remoteOf(eventHome(event));
       if (remote) {
@@ -384,6 +443,7 @@ export function useApi() {
           `/api/${apiVersion}${operation.path}`,
           {
             method: "POST",
+            headers: attemptHeaders(attempt),
             body: JSON.stringify(operation.body),
           },
         );
@@ -395,6 +455,7 @@ export function useApi() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            ...attemptHeaders(attempt),
           },
           body: JSON.stringify(operation.body),
         },
@@ -533,7 +594,7 @@ export function useApi() {
       return readWire(EventScopeResponseSchema, data, "POST event scope");
     },
 
-    async updateEvent(event: Event) {
+    async updateEvent(event: Event, attempt?: WriteAttempt) {
       const operation = eventUpdateOperation(event);
       const remote = remoteOf(eventHome(event));
       if (remote) {
@@ -541,6 +602,7 @@ export function useApi() {
           EventSchema,
           await fedFetch<Event>(remote, `/api/${apiVersion}${operation.path}`, {
             method: operation.method,
+            headers: attemptHeaders(attempt),
             body: JSON.stringify(operation.body),
           }),
           `${operation.method} ${operation.path} (federated)`,
@@ -552,6 +614,7 @@ export function useApi() {
           method: operation.method,
           headers: {
             "content-type": "application/json",
+            ...attemptHeaders(attempt),
           },
           body: JSON.stringify(operation.body),
         },
@@ -561,7 +624,7 @@ export function useApi() {
       return readWire(EventSchema, data, `${operation.method} ${operation.path}`);
     },
 
-    async removeEvent(event: Event, unlinkCalendarID?: string) {
+    async removeEvent(event: Event, unlinkCalendarID?: string, attempt?: WriteAttempt) {
       const remote = remoteOf(eventHome(event));
       if (remote) {
         return fedFetch<{
@@ -572,6 +635,7 @@ export function useApi() {
           event?: Event;
         }>(remote, `/api/${apiVersion}/events`, {
           method: "DELETE",
+          headers: attemptHeaders(attempt),
           body: JSON.stringify({
             id: event.id,
             expectedRevision: requireEventRevision(event),
@@ -589,6 +653,7 @@ export function useApi() {
         method: "DELETE",
         headers: {
           "content-type": "application/json",
+          ...attemptHeaders(attempt),
         },
 
         body: JSON.stringify({
@@ -1065,11 +1130,24 @@ export function useApi() {
         },
       );
 
-      throwOnError(error);
+      // Try again of one CalDAV account: a newer server names what is left.
+      const connectedAccount = input.provider === "caldav" && input.accountId ? caldavConnectedAccount(error) : undefined;
+      try {
+        throwConnectionError(error);
+      } catch (failure) {
+        // The same sentence as without the list.
+        throw connectedAccount && failure instanceof Error ? new CaldavUnreadError(failure.message, connectedAccount) : failure;
+      }
     },
 
-    async connectCaldav(serverUrl: string, username: string, password: string) {
-      const { error } = await authClient.$fetch(
+    /** Resolves when the account is connected; `connectedAccount` is set when
+     * the server kept it although some of its calendars could not be read. */
+    async connectCaldav(
+      serverUrl: string,
+      username: string,
+      password: string,
+    ): Promise<{ connectedAccount?: CaldavConnectedAccount; notAllowed?: CaldavConnectedAccount }> {
+      const { error, data } = await authClient.$fetch(
         `${apiUrl}/api/${apiVersion}/users/connections/caldav`,
         {
           method: "POST",
@@ -1078,7 +1156,13 @@ export function useApi() {
         },
       );
 
-      throwOnError(error);
+      // The error carries the fields of the answer next to its status.
+      const connectedAccount = caldavConnectedAccount(error);
+      if (connectedAccount) return { connectedAccount };
+      throwConnectionError(error);
+      // A success can name calendars that Musubi may not read.
+      const notAllowed = caldavConnectedAccount(data);
+      return notAllowed ? { notAllowed } : {};
     },
 
     async getCaldavAccounts() {

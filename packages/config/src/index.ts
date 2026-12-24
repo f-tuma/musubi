@@ -5,7 +5,7 @@ import { fileURLToPath } from "url";
 import { parseLogLevel, StructuredLogger, type LogLevel } from "./logger";
 import { parseProviderBudgetLimits, parseProviderBudgetNamespace, PROVIDER_BUDGET_CONTINUATION_WINDOW_MS, type ProviderBudgetLimits } from "./provider-budget";
 import { parseAndroidAppLinksSha256 } from "./android-app-links";
-export { parseProviderBudgetLimits, parseProviderBudgetNamespace } from "./provider-budget";
+export { parseProviderBudgetLimits, parseProviderBudgetNamespace, PROVIDER_WAIT_LIMIT_MS } from "./provider-budget";
 export { parseAndroidAppLinksSha256 } from "./android-app-links";
 
 export {

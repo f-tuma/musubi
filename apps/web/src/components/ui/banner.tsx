@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { CloudOff, Info, RefreshCw, Sparkles } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
@@ -7,13 +8,13 @@ export function describeAge(savedAt: number, now = Date.now()) {
   const minutes = Math.max(0, Math.round((now - savedAt) / 60_000));
 
   if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  if (minutes < 60) return `${counted(minutes, "minute")} ago`;
 
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  if (hours < 24) return `${counted(hours, "hour")} ago`;
 
   const days = Math.round(hours / 24);
-  return `${days} day${days === 1 ? "" : "s"} ago`;
+  return `${counted(days, "day")} ago`;
 }
 
 type BannerTone = "offline" | "refreshing" | "update";

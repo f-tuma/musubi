@@ -22,7 +22,8 @@ vi.mock("expo-sqlite", async () => {
   const handle = sqlitePlatform();
   return { openDatabaseSync: () => handle };
 });
-vi.mock("expo-secure-store", () => ({
+vi.mock("expo-secure-store", async () => ({
+  ...(await import("@/test/phone")).secureStorePlatform(),
   getItemAsync: async (key: string) => h.storage.get(key) ?? null,
   setItemAsync: async (key: string, value: string) => {
     if (h.markerFailure && key === "musubi_auth_storage_version") throw new Error("marker write failed");
@@ -33,6 +34,8 @@ vi.mock("expo-secure-store", () => ({
 }));
 vi.mock("@/services/auth-client", () => ({ createClient: h.createClient }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("@/lib/confirm", () => ({ chooseOption: vi.fn() }));
+vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
 vi.mock("@/constants/theme", () => ({ colors: { fg4: "gray" } }));
 vi.mock("expo-router", () => ({ router: { replace: vi.fn() } }));
 vi.mock("@react-native-google-signin/google-signin", () => ({ GoogleSignin: { signOut: vi.fn() } }));

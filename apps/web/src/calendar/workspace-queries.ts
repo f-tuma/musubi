@@ -2,7 +2,7 @@ import { CalendarTimeError } from "./calendar-time-error";
 import { expandRecurringEvents } from "@musubi/calendar";
 import type { Event } from "@musubi/types";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useEventStore } from "./use-change-store";
 import { useFederatedWorkspace } from "./federated-workspace";
 import { parseDateKey } from "./calendar-math";
@@ -76,6 +76,16 @@ export function useWorkspaceQueries(
     // Revalidate it immediately so saved filters are not temporarily reverted.
     staleTime: 0,
   });
+  const eventsKey = queryKeys.eventRange({
+    // The current endpoint is user-scoped rather than calendar-filtered.
+    // This sentinel is replaced by exact IDs when the range endpoint lands.
+    calendarIds: ["@all"],
+    end: range.end,
+    filterFingerprint: view,
+    serverOrigin: origin,
+    start: range.start,
+    userId,
+  });
   const events = useQuery({
     enabled,
     // Changing date or view changes the key. Without this the query is pending
@@ -86,17 +96,16 @@ export function useWorkspaceQueries(
     placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       getEvents(view === "agenda" ? undefined : range, signal),
-    queryKey: queryKeys.eventRange({
-      // The current endpoint is user-scoped rather than calendar-filtered.
-      // This sentinel is replaced by exact IDs when the range endpoint lands.
-      calendarIds: ["@all"],
-      end: range.end,
-      filterFingerprint: view,
-      serverOrigin: origin,
-      start: range.start,
-      userId,
-    }),
+    queryKey: eventsKey,
   });
+  // React Query drops the previous range when reading the new one fails. The
+  // calendar stays with what this account had loaded last. A placeholder may
+  // still be another account's.
+  const [lastEvents, setLastEvents] = useState<{ data: typeof events.data; userId: string }>({ data: undefined, userId });
+  if (events.data && !events.isPlaceholderData && (lastEvents.data !== events.data || lastEvents.userId !== userId)) {
+    setLastEvents({ data: events.data, userId });
+  }
+  const loadedEvents = events.data ?? (lastEvents.userId === userId ? lastEvents.data : undefined);
   // Calendars on other Musubi servers. Kept as its own query so an unreachable
   // server degrades to a status row instead of failing the whole workspace.
   const federated = useFederatedWorkspace(userId);
@@ -113,13 +122,13 @@ export function useWorkspaceQueries(
     [store, snapshot],
   );
   const merged = useMemo(() => {
-    if (!events.data) return { data: undefined, error: undefined };
+    if (!loadedEvents) return { data: undefined, error: undefined };
     try {
-      const home = overlayEvents(events.data.events);
+      const home = overlayEvents(loadedEvents.events);
       const remote = federated.data?.events ?? [];
       return {
         data: {
-          ...events.data,
+          ...loadedEvents,
           baseEvents: [...home, ...remote].filter((event) => !event.isCanceled),
           events: [home, remote].flatMap((source) =>
             expandForView(source, range, view, consumerTimeZone)),
@@ -135,12 +144,15 @@ export function useWorkspaceQueries(
             : new CalendarTimeError("calendar", cause),
       };
     }
-  }, [events.data, federated.data, overlayEvents, range, view, consumerTimeZone]);
+  }, [loadedEvents, federated.data, overlayEvents, range, view, consumerTimeZone]);
 
   return {
     calendars,
     events,
+    eventsKey,
     federated,
+    /** The events on screen: of this range, or the last ones when it could not be read. */
+    loadedEvents,
     mergedCalendars,
     mergedEvents: merged.data,
     expansionError: merged.error,

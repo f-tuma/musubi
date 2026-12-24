@@ -1,10 +1,11 @@
 import { taskCapabilities, taskHomeCalendarID } from "@musubi/calendar";
+import { contentPatch } from "@musubi/calendar/task-fields";
 import { useRef, useState } from "react";
 import { Platform, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { TaskUpdateSchema, providerFlavor, type Calendar, type Task, type TaskUpdate } from "@musubi/types";
+import { TASK_DATES_UNTURNED_MESSAGE, TaskUpdateSchema, providerFlavor, retypeRecurrenceDates, taskDatesLeftUnturned, zoneDateTurn, type Calendar, type Task, type TaskUpdate } from "@musubi/types";
 import { ModalPortal } from "@/components/ui/ModalPortal";
 import { BottomSheetFrame } from "@/components/ui/BottomSheetFrame";
 import { ProviderIcon } from "@/components/calendar/ProviderIcon";
@@ -15,9 +16,13 @@ import { colors, fonts, styles } from "@/constants/theme";
 import { formatDateMedium, formatTime } from "@/lib/datetimeFormat";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { userFacingError } from "@/lib/network";
+import { UnsavedNote } from "@/components/UnsavedNote";
+import type { Unsaved } from "@/store/useEventDetailStore";
 
-/** All-day task dates are UTC calendar days, not instants in the device's zone. */
-function withTaskAllDay(draft: TaskUpdate, allDay: boolean): TaskUpdate {
+/** All-day task dates are UTC calendar days, not instants in the device's zone.
+ * The task's extra dates (RDATE, EXDATE) turn with the due, in the same zone;
+ * a line that cannot turn stays, and the server refuses the edit with why. */
+export function withTaskAllDay(draft: TaskUpdate, allDay: boolean): TaskUpdate {
   if (draft.isAllDay === allDay) return draft;
   const convert = (date: Date | null | undefined) => {
     if (!date) return date;
@@ -25,19 +30,35 @@ function withTaskAllDay(draft: TaskUpdate, allDay: boolean): TaskUpdate {
       ? new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
       : new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
   };
-  return { ...draft, isAllDay: allDay, start: convert(draft.start), due: convert(draft.due) };
+  const recurrence = draft.recurrence && (retypeRecurrenceDates(draft.recurrence, zoneDateTurn(Intl.DateTimeFormat().resolvedOptions().timeZone, allDay)) ?? draft.recurrence);
+  return { ...draft, isAllDay: allDay, start: convert(draft.start), due: convert(draft.due), ...(draft.recurrence ? { recurrence } : {}) };
 }
 
-export function TaskEditorModal({ task, calendarID, calendars, onSave, onClose }: {
-  task?: Task; calendarID: string; calendars: Calendar[];
+/**
+ * The draft with what the person entered in another version. All-day is turned
+ * here, as if they had switched it now, so the repetition is the saved one and
+ * never what that version made of it.
+ */
+function withUnsaved(draft: TaskUpdate, { op }: Unsaved): TaskUpdate {
+  const { due, isAllDay, recurrence: _made, start, ...content } = contentPatch(op.patch ?? {});
+  const entered = { ...draft, ...content };
+  return isAllDay === undefined ? entered : { ...withTaskAllDay(entered, isAllDay), due, start };
+}
+
+export function TaskEditorModal({ task, unsaved, calendarID, calendars, onSave, onClose }: {
+  /** `unsaved`: opens with these values in place of the saved ones. */
+  task?: Task; unsaved?: Unsaved; calendarID: string; calendars: Calendar[];
   onSave: (draft: TaskUpdate) => Promise<void>; onClose: () => void;
 }) {
-  const [draft, setDraft] = useState<TaskUpdate>(() => TaskUpdateSchema.parse(task ? { ...task, calendarID: taskHomeCalendarID(task) ?? task.calendarID, expectedRevision: task.revision } : {
-    calendarID, title: "", status: "needs-action", isAllDay: false, priority: 0, percentComplete: 0,
-  }));
+  const [draft, setDraft] = useState<TaskUpdate>(() => {
+    const saved = TaskUpdateSchema.parse(task ? { ...task, calendarID: taskHomeCalendarID(task) ?? task.calendarID, expectedRevision: task.revision } : {
+      calendarID, title: "", status: "needs-action", isAllDay: false, priority: 0, percentComplete: 0,
+    });
+    return unsaved ? withUnsaved(saved, unsaved) : saved;
+  });
   const [busy, setBusy] = useState(false), pending = useRef(false);
   const [error, setError] = useState("");
-  const [detailsOpen, setDetailsOpen] = useState(!!(task?.description || task?.url));
+  const [detailsOpen, setDetailsOpen] = useState(!!(draft.description || draft.url));
   
   const [picker, setPicker] = useState<{ key: "start" | "due"; mode: "date" | "time" }>();
   const motion = useModalAnimation(true, onClose);
@@ -53,15 +74,19 @@ export function TaskEditorModal({ task, calendarID, calendars, onSave, onClose }
   const pickerValue = value && draft.isAllDay ? new Date(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()) : value ?? new Date();
   async function save() {
     if (pending.current || !editable || !draft.title.trim()) return;
+    const update = TaskUpdateSchema.parse({ ...withTaskAllDay(draft, dateOnly), title: draft.title.trim() });
+    // The server stores the dates as sent; dates this zone could not turn stay here.
+    if (task && taskDatesLeftUnturned(task, update, Intl.DateTimeFormat().resolvedOptions().timeZone)) { setError(TASK_DATES_UNTURNED_MESSAGE); return; }
     pending.current = true; setBusy(true); setError("");
     try {
-      await onSave(TaskUpdateSchema.parse({ ...withTaskAllDay(draft, dateOnly), title: draft.title.trim() }));
+      await onSave(update);
       void motion.handleClose();
     } catch (error) { setError(userFacingError(error, "Could not save task.")); pending.current = false; setBusy(false); }
   }
   return <ModalPortal visible onRequestClose={close}>
     <BottomSheetFrame motion={motion} onClose={close} dismissible={!busy}
       header={<View style={styles.modalTitleRow}><Text style={styles.modalTitle}>{task ? "Edit task" : "New task"}</Text><Tap onPress={close} disabled={busy} accessibilityLabel="Close task editor" style={{ padding: 12, marginLeft: "auto" }}><Feather name="x" size={20} color={colors.fg3} /></Tap></View>}>
+      {unsaved ? <UnsavedNote fields={unsaved.fields} /> : null}
       <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
         <View style={styles.fieldContainer}><Text style={styles.fieldLabel}>Title</Text>
           <TextInput accessibilityLabel="Task title" value={draft.title} editable={!busy && editable} onChangeText={title => patch({ title })} placeholder="What needs to be done?" placeholderTextColor={colors.fg4} multiline style={[styles.fieldValueBig, { fontFamily: fonts.sans }]} />
@@ -100,8 +125,8 @@ export function TaskEditorModal({ task, calendarID, calendars, onSave, onClose }
         {error || !editable ? <Text accessibilityRole="alert" style={styles.errorText}>{error || "This calendar is no longer editable."}</Text> : null}
       </ScrollView>
       <View style={[styles.modalButtons, { paddingBottom: 16 + insets.bottom }]}>
-        <Btn label="Cancel" variant="secondary" disabled={busy} onPress={close} />
-        <Btn label={task ? "Save" : "Create"} loading={busy} disabled={!editable || !draft.title.trim()} onPress={() => { void save(); }} />
+        <Btn label="Cancel" style={{ flex: 1 }} variant="secondary" disabled={busy} onPress={close} />
+        <Btn style={{ flex: 1 }} label={task ? "Save" : "Create"} loading={busy} disabled={!editable || !draft.title.trim()} onPress={() => { void save(); }} />
       </View>
     </BottomSheetFrame>
 

@@ -11,7 +11,7 @@ import {
   type SettingsDocument,
 } from "@musubi/types";
 import { Request, Response } from "express";
-import { notifyCalendarMembers } from "./stream";
+import { notifyUser } from "../member_notices";
 import { withProjectNewsReadMarker, type ProjectNewsReader } from "../project-news";
 
 function settingsDocument(
@@ -42,7 +42,7 @@ export function createSaveSettingsHandler(dependencies: {
   getSettings?: typeof getUserSettings;
   save?: typeof saveUserSettings;
   readNews?: ProjectNewsReader;
-  notify?: typeof notifyCalendarMembers;
+  notify?: typeof notifyUser;
 } = {}) {
   return async function saveSettings(req: Request, res: Response) {
   let settings: Settings;
@@ -57,7 +57,7 @@ export function createSaveSettingsHandler(dependencies: {
     getSettings: () => (dependencies.getSettings ?? getUserSettings)(req.user!.id), read: dependencies.readNews,
   });
   const result = await (dependencies.save ?? saveUserSettings)(req.user!.id, values);
-  (dependencies.notify ?? notifyCalendarMembers)([req.user!.id], "settings_updated", {
+  (dependencies.notify ?? notifyUser)(req.user!.id, "settings_updated", {
     revision: result.revision,
   });
 
@@ -68,13 +68,13 @@ export const handlerSaveSettings = createSaveSettingsHandler();
 
 export function createPatchSettingsHandler(
   dependencies: {
-    notify?: typeof notifyCalendarMembers;
+    notify?: typeof notifyUser;
     patch?: typeof patchUserSettings;
     getSettings?: typeof getUserSettings;
     readNews?: ProjectNewsReader;
   } = {},
 ) {
-  const notify = dependencies.notify ?? notifyCalendarMembers;
+  const notify = dependencies.notify ?? notifyUser;
   const patch = dependencies.patch ?? patchUserSettings;
 
   return async function patchSettings(req: Request, res: Response) {
@@ -105,7 +105,7 @@ export function createPatchSettingsHandler(
       });
     }
 
-    notify([req.user!.id], "settings_updated", {
+    notify(req.user!.id, "settings_updated", {
       revision: current.revision,
     });
     return res.status(200).json(current);

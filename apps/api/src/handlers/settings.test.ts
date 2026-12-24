@@ -150,7 +150,7 @@ async function run() {
     assert.equal(result().statusCode, 200);
     assert.equal((result().payload as { revision: number }).revision, 5);
     assert.deepEqual(notifications, [
-      [["user-1"], "settings_updated", { revision: 5 }],
+      ["user-1", "settings_updated", { revision: 5 }],
     ]);
   }
 

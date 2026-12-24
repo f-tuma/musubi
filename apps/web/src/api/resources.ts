@@ -1,6 +1,7 @@
 import type { TaskForkAttempt } from "@musubi/calendar";
 import { TaskSchema, TaskCreateSchema, TaskUpdateSchema, TaskPatchRequestSchema, TaskMutationResponseSchema, TaskDeleteResponseSchema, TaskDeliverySchema, TaskDeliveryInboxSchema, requireTaskRevision, type Task, type TaskPatchRequest } from "@musubi/types";
 import { ProviderOrganizerCalendarSchema, ProviderRsvpReceiptSchema, type ProviderRsvpEdit, type ProviderOrganizerRequest } from "@musubi/types";
+import { caldavConnectedAccount, type CaldavConnectedAccount } from "@musubi/types";
 import { ProviderEventStateResponseSchema, ProviderReminderReceiptSchema, type AnyProviderReminderEdit } from "@musubi/types";
 import {
   EventScopeResponseSchema,
@@ -148,6 +149,24 @@ export function getTaskDeliveryInbox(cursor?: string, signal?: AbortSignal) {
 }
 export function retryTaskDelivery(taskId: string, operationId: string) {
   return apiRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/retry`, { body: {}, method: "POST", responseSchema: TaskDeliverySchema });
+}
+
+/** Drops the changes waiting for the home calendar and takes its version
+ * back, if the task is still at `expectedRevision` (the revision the delivery
+ * state was shown for); returns the new delivery state. */
+export async function discardTaskRecurrence(taskId: string, operationId: string, expectedRevision: number) {
+  const result = await apiRequest(`/api/v1/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/discard-recurrence`, { body: { expectedRevision }, method: "POST", responseSchema: TaskMutationResponseSchema });
+  return result;
+}
+
+/** A CREATE that may already be in the calendar. Remove deletes it there
+ * when its address is known and takes it out of Musubi; Send again queues it
+ * as a new CREATE. Both expect the revision shown. */
+export function removeUnconfirmedTaskCreate(taskId: string, operationId: string, expectedRevision: number) {
+  return apiRequest(`/api/v1/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/remove-create`, { body: { expectedRevision }, method: "POST", responseSchema: TaskMutationResponseSchema });
+}
+export function resendUnconfirmedTaskCreate(taskId: string, operationId: string, expectedRevision: number) {
+  return apiRequest(`/api/v1/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/resend-create`, { body: { expectedRevision }, method: "POST", responseSchema: TaskMutationResponseSchema });
 }
 
 export function getPages(signal?: AbortSignal) {
@@ -497,18 +516,32 @@ export function getServerCapabilities(signal?: AbortSignal) {
   });
 }
 
-export function connectCaldav(input: {
+/**
+ * Resolves when the account is connected. `connectedAccount` is set when the
+ * server kept the account although some of its calendars could not be read;
+ * every other failure, including that answer from an older server, throws.
+ */
+export async function connectCaldav(input: {
   password: string;
   serverUrl: string;
   username: string;
-}) {
-  return apiRequest("/api/v1/users/connections/caldav", {
-    body: input,
-    method: "POST",
-    responseSchema: z.unknown(),
-    // Connection includes provider discovery and the initial calendar import.
-    timeoutMs: 60_000,
-  });
+}): Promise<{ connectedAccount?: CaldavConnectedAccount; notAllowed?: CaldavConnectedAccount }> {
+  try {
+    const answer = await apiRequest("/api/v1/users/connections/caldav", {
+      body: input,
+      method: "POST",
+      responseSchema: z.unknown(),
+      // Connection includes provider discovery and the initial calendar import.
+      timeoutMs: 60_000,
+    });
+    // A success can name calendars that Musubi may not read.
+    const notAllowed = caldavConnectedAccount(answer);
+    return notAllowed ? { notAllowed } : {};
+  } catch (error) {
+    const connectedAccount = error instanceof ApiError ? caldavConnectedAccount(error.body) : undefined;
+    if (connectedAccount) return { connectedAccount };
+    throw error;
+  }
 }
 
 // Federated servers are not provider accounts — they have their own connection

@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { isWaiting } from "../use-change-store";
 import { bucketEventsByDay, getDaySegments } from "@musubi/calendar/layout";
 import type { Calendar, Event, Settings } from "@musubi/types";
@@ -16,6 +17,7 @@ import { getReadableEventTextColor } from "../event-color";
 import { overlapPlacement } from "../time-grid-math";
 import type { EventActionHandlers } from "./EventDetailsPopover";
 import { EventDetailsPopover } from "./EventDetailsPopover";
+import { EventSavingMark, savingLabel } from "./EventMarks";
 import { EventPopover } from "./EventPopover";
 
 // ── Matrix tuning ────────────────────────────────────────────────────────────
@@ -281,9 +283,7 @@ function WeekBlock({
                 <Popover>
                   <PopoverTrigger asChild>
                     <button
-                      aria-label={`${hiddenLaneSpans.length} more all-day ${
-                        hiddenLaneSpans.length === 1 ? "item" : "items"
-                      } on ${day.toLocaleDateString("en", {
+                      aria-label={`${counted(hiddenLaneSpans.length, "more all-day item")} on ${day.toLocaleDateString("en", {
                         day: "numeric",
                         month: "long",
                       })}`}
@@ -316,6 +316,7 @@ function WeekBlock({
                           calendars={calendars}
                           event={span.event}
                           key={span.id}
+                          pending={isWaiting(busyEventIds, span.event)}
                           showLabel
                           timeFormat={timeFormat}
                           weekStartsOn={weekStartsOn}
@@ -387,6 +388,7 @@ function BlockEvent({
 }) {
   const calendar = calendars.find((item) => event.calendars.includes(item.id));
   const pigment = calendar?.color ?? event.color;
+  const pending = isWaiting(busyEventIds, event);
 
   return (
     <EventDetailsPopover
@@ -398,11 +400,11 @@ function BlockEvent({
       {...eventActions}
     >
       <button
-        aria-busy={isWaiting(busyEventIds, event) || undefined}
+        aria-busy={pending || undefined}
         aria-label={`${event.title}, ${getEventDateLabel(event)}, ${getEventRangeLabel(
           event,
           timeFormat,
-        )}, ${calendar?.name ?? "calendar"}`}
+        )}, ${calendar?.name ?? "calendar"}${savingLabel(pending)}`}
         className={
           timed
             ? "absolute top-(--block-top) left-(--block-left) z-1 h-(--block-height) min-h-1.5 w-(--block-width) cursor-pointer overflow-hidden rounded-sm bg-pigment px-0.5 text-left text-10 leading-none text-ellipsis whitespace-nowrap text-pigment-ink focus-inset"
@@ -420,7 +422,8 @@ function BlockEvent({
         }
         type="button"
       >
-        <span>{event.title}</span>
+        {pending ? <EventSavingMark size={10} /> : null}
+        <span data-event-title="">{event.title}</span>
       </button>
     </EventDetailsPopover>
   );

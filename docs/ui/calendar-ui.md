@@ -80,6 +80,12 @@ Ztracená odpověď není odmítnutí — změna zůstává vidět a posílá se
 stejným klíčem. Co se neuložilo, má jedno místo (`UnsavedChanges`): jeden toast,
 jedna `aria-live="polite"` oblast a dialog, kde rozepsaná hodnota čeká na
 rozhodnutí. Kalendáře, opakování, lidé a čas série dál čekají na server.
+Nepovedené čtení načtený kalendář nikdy neschová: totéž místo řekne, že se
+obnovení nepovedlo, a čte se znovu samo. Odpověď, která není JSON (stránka veřejné
+sítě, proxy), je ztracené spojení. Když server tuhle verzi aplikace odmítne (426)
+nebo pošle JSON, kterému nerozumí, samo se znovu nečte: místo požádá o načtení
+stránky a vyjmenuje, co není uložené, i když tak skončí ukládání. Nahradí ho jen konec přístupu (401, 403,
+404); obrazovka pak vyjmenuje, co není uložené, a zavření karty se zeptá.
 
 **R9 — Barva nikdy nenese význam sama.** Vždy doplněná textem, ikonou nebo
 borderem. Platí pro kalendáře, stavy i typy.
@@ -697,7 +703,11 @@ Tím je fáze C uzavřená.
   ne druhé oznámení. Barva zůstává jen identita kalendáře.
 - **`pending`**: `data-pending` + `aria-busy` na bloku i chipu, dokud změna
   čeká na server déle než asi sekundu (`useWaitingEvents`). Rychlá odpověď tak
-  nic neproblikne. Puls respektuje `prefers-reduced-motion`.
+  nic neproblikne. Čekání ukazuje mrak před titulkem (`EventSavingMark`),
+  stejný jako v telefonu a ve všech pohledech kalendáře: měsíc, týden, den,
+  celodenní řada, více týdnů, agenda i seznamy „+N“. Nehýbe se a má barvu textu,
+  takže má jeho kontrast, vydrží vynucené barvy a u krátkého bloku nevypadá jako
+  přeškrtnutí. Čtečce to říká jméno tlačítka („waiting for the server“).
 - **`read_only`**: `data-readonly` + zámek na bloku, ne až v popoveru.
 - **`error` záměrně nemá stav bloku.** Chyba zápisu se vrátí (rollback) a řekne
   toastem; zaseknutý červený blok by tvrdil, že data jsou v nějakém rozbitém

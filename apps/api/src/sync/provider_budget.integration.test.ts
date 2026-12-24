@@ -289,7 +289,7 @@ async function main() {
     await (await import("@musubi/db/migrate")).migrateDatabase();
     observer = new Pool({ connectionString: databaseURL.href, max: 1 });
     const { eq, and } = await import("drizzle-orm");
-    const { config } = await import("@musubi/config");
+    const { config, PROVIDER_WAIT_LIMIT_MS } = await import("@musubi/config");
     const budget = await import("./provider_budget");
     const work = await import("./work_coordinator");
     currentWorkSignal = work.currentSyncWorkSignal;
@@ -551,8 +551,9 @@ async function main() {
     assert.equal(trace.length, beforeRepeatedClosure, "The completed prepared closure cannot send again");
 
     // Untrusted malformed headers cannot close the shared persistence gate.
-    // A syntactically valid unrepresentable hint quarantines only its verified
-    // physical account; it does not manufacture an application-wide quota.
+    // A syntactically valid unrepresentable hint holds only its verified
+    // physical account, for the wait limit; it does not manufacture an
+    // application-wide quota.
     const malformed = (hint: string) => budget.withAccountBudgetScope("google", owners.e, accounts.e,
       () => metrics.observedProviderFetch(`https://www.googleapis.com/calendar/v3/malformed-throttle?hint=${hint}`,
         { headers: { authorization: "Bearer access-e" } }));
@@ -564,14 +565,15 @@ async function main() {
     assert.equal((await deadline(malformed("unsupported"), "Unsupported Retry-After")).status, 429);
     assert.equal(budget.providerBudgetReadiness().persistenceBlocked, false);
     const quarantined = (await s.loadActiveProviderCooldowns()).rows;
-    assert.equal(quarantined.find(row => row.scope.key === unsupportedKey)!.notBeforeEpochMs, 253402300799999);
+    const heldUntil = quarantined.find(row => row.scope.key === unsupportedKey)!.notBeforeEpochMs;
+    assert.ok(heldUntil > Date.now() + PROVIDER_WAIT_LIMIT_MS - 60_000 && heldUntil <= Date.now() + PROVIDER_WAIT_LIMIT_MS, `${heldUntil}`);
     assert.ok(quarantined.every(row => row.scope.dimension === "account"));
     const healthy = await deadline(budget.withAccountBudgetScope("google", owners.b, accounts.b,
       () => metrics.observedProviderFetch("https://www.googleapis.com/calendar/v3/probe", { headers: { authorization: "Bearer access-b" } })), "B after unsupported A hint");
     assert.equal(healthy.status, 200);
 
-    // Four durable long quota holds must not occupy every regular continuation
-    // slot forever. The host releases each claim at the exact persisted due
+    // Four durable long quota holds (asked beyond the limit, so stored at the
+    // limit) must not occupy every regular continuation slot. The host releases each claim at the exact persisted due
     // time; no native page or unread dirty generation is falsely acknowledged.
     const longAccounts: { userID: string; accountID: string; physicalID: string }[] = [];
     for (let index = 0; index < 4; index++) {
@@ -608,11 +610,43 @@ async function main() {
       const [row] = await s.db.select().from(s.syncReadWork).where(eq(s.syncReadWork.userID, value.userID)); assert.ok(row);
       const state = (await s.getSyncReadWorkStatus(row.id))!;
       assert.equal(state.requestedGeneration, "1"); assert.equal(state.completedGeneration, "0");
-      assert.equal(state.notBeforeEpochMs, 253402300799999); assert.equal(state.lastDeferralKind, "budget");
+      assert.ok(state.notBeforeEpochMs <= Date.now() + PROVIDER_WAIT_LIMIT_MS && state.notBeforeEpochMs > Date.now() + PROVIDER_WAIT_LIMIT_MS - 60_000, `${state.notBeforeEpochMs}`);
+      assert.equal(state.lastDeferralKind, "budget");
       assert.equal(state.claimToken, null); assert.equal(state.claimGeneration, null); assert.equal(state.leaseUntilEpochMs, null);
     }
     assert.equal((await deadline(budget.withAccountBudgetScope("google", owners.b, accounts.b,
       () => metrics.observedProviderFetch("https://www.googleapis.com/calendar/v3/probe", { headers: { authorization: "Bearer access-b" } })), "B after four long quota holds")).status, 200);
+
+    // Waits stored before the limit existed end by it, without a migration:
+    // a cooldown at its last update plus the limit, and a read paused for the
+    // budget at its last start plus the limit. A new wait then counts anew.
+    const [legacyNew, legacyOld] = longAccounts.map(value => s.providerBudgetScopeKey(config.api.providerBudgetNamespace,
+      { dimension: "account", provider: "google", physicalAccountRowID: value.physicalID }));
+    const legacyNow = Date.now(), hoursAgo = (hours: number) => new Date(legacyNow - hours * 3_600_000);
+    await s.db.update(s.providerBudgetCooldowns).set({ notBefore: new Date(253402300799999), updatedAt: hoursAgo(1) }).where(eq(s.providerBudgetCooldowns.scopeKey, legacyNew!));
+    await s.db.update(s.providerBudgetCooldowns).set({ notBefore: new Date(253402300799999), updatedAt: hoursAgo(25) }).where(eq(s.providerBudgetCooldowns.scopeKey, legacyOld!));
+    const legacyRows = (await s.loadActiveProviderCooldowns()).rows;
+    assert.equal(legacyRows.find(row => row.scope.key === legacyNew)!.notBeforeEpochMs, hoursAgo(1).getTime() + PROVIDER_WAIT_LIMIT_MS, "Held at most the limit from its update");
+    assert.ok(!legacyRows.some(row => row.scope.key === legacyOld), "A hold older than the limit is over");
+    const anew = (await s.extendProviderCooldowns([{ notBeforeEpochMs: Date.now() + 5000, scopes: [{ dimension: "account", key: legacyOld! }] }])).rows[0]!;
+    assert.ok(anew.notBeforeEpochMs <= Date.now() + 5000 && anew.minimumRemainingMs <= 5000, "A new wait counts anew");
+    const over = (await s.extendProviderCooldowns([{ notBeforeEpochMs: 253402300799999, minimumDelayMs: 365 * 86_400_000, scopes: [{ dimension: "account", key: legacyOld! }] }])).rows[0]!;
+    const [overRow] = await s.db.select().from(s.providerBudgetCooldowns).where(eq(s.providerBudgetCooldowns.scopeKey, legacyOld!));
+    assert.ok(over.minimumRemainingMs <= PROVIDER_WAIT_LIMIT_MS && overRow!.notBefore.getTime() <= Date.now() + PROVIDER_WAIT_LIMIT_MS, "A store never holds beyond the limit");
+    const [legacyRead] = await s.db.select().from(s.syncReadWork).where(eq(s.syncReadWork.userID, longAccounts[1]!.userID));
+    await s.db.update(s.syncReadWork).set({ notBefore: new Date(253402300799999), lastStartedAt: hoursAgo(25) }).where(eq(s.syncReadWork.id, legacyRead!.id));
+    assert.ok((await s.getSyncReadWorkStatus(legacyRead!.id))!.notBeforeEpochMs < Date.now(), "A read paused beyond the limit is due");
+    assert.equal((await s.getSyncWorkCandidate({ family: "pull", id: legacyRead!.id }))!.dueAtMs, hoursAgo(25).getTime() + PROVIDER_WAIT_LIMIT_MS);
+    // Once claimed, a short pause after it is short.
+    const legacyClaim = await s.claimSyncReadWork(legacyRead!.id);
+    assert.equal(legacyClaim.kind, "claimed");
+    const legacyRetryAt = Date.now() + 15_000;
+    assert.equal(await s.deferSyncReadWork((legacyClaim as { capture: Parameters<typeof s.deferSyncReadWork>[0] }).capture, legacyRetryAt, { reason: "failure" }), true);
+    assert.equal((await s.getSyncReadWorkStatus(legacyRead!.id))!.notBeforeEpochMs, legacyRetryAt, "A claim spends a legacy pause");
+    await s.db.update(s.syncReadWork).set({ notBefore: new Date(253402300799999) }).where(eq(s.syncReadWork.id, legacyRead!.id));
+    await s.db.update(s.syncReadWork).set({ lastStartedAt: hoursAgo(1) }).where(eq(s.syncReadWork.id, legacyRead!.id));
+    assert.equal((await s.getSyncReadWorkStatus(legacyRead!.id))!.notBeforeEpochMs, hoursAgo(1).getTime() + PROVIDER_WAIT_LIMIT_MS);
+    assert.equal((await s.getSyncWorkCandidate({ family: "pull", id: legacyRead!.id }))!.dueAtMs, hoursAgo(1).getTime() + PROVIDER_WAIT_LIMIT_MS);
 
     // Real tsdav fetchCalendars fans out supported-report-set requests with
     // Promise.all. All leaves inherit one regular work permit, but each nested

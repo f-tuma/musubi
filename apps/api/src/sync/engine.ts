@@ -1,15 +1,15 @@
-import { beginAvailabilityDiscovery, reconcileAvailabilitySources } from "@musubi/db";
+import { beginAvailabilityDiscovery, outboxDueAtMs, reconcileAvailabilitySources } from "@musubi/db";
 import { deliverEventOutbox } from "./event_delivery";
 import { deliverTaskOutbox as executeTaskOutbox } from "./task_delivery";
 import { diffTaskProjection, jsonTaskProjection, ProviderTaskWriteError } from "./task_write";
 import { randomUUID } from "node:crypto";
-import { SYNC_PROFILE_V1, SyncCoverageSchema, hasKnownEventTime, EventWriteError, type Event, type Task } from "@musubi/types";
-import { config, logger } from "@musubi/config";
+import { SYNC_PROFILE_V1, SyncCoverageSchema, hasKnownEventTime, EventWriteError, unreadTaskDates, type Event, type Task } from "@musubi/types";
+import { config, logger, PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
 import {
   type SyncReadWorkExecution,
   getEventOutboxRow,
   getDueEventOutboxIDs,
-  getDueTaskOutboxIDs, getTaskMirrorReadCalendars,
+  getDueTaskOutboxIDs,
   listGraphFamilyContexts, type GraphFamilyContext, type GraphFamilyObservation,
   beginGraphRead, applyGraphReadBatch, replaceGraphFamilyInTransaction, removeGraphFamilyInTransaction,
   upsertExternalEventInTransaction, deleteExternalEventInTransaction,
@@ -17,7 +17,6 @@ import {
   deleteExternalEvent,
   deleteExternalTask,
   diffEventContent,
-  getCalendarMembers,
   getEventCalendars,
   getExternalEvent,
   getExternalTask,
@@ -39,21 +38,24 @@ import {
   reconcileGoogleCalendarAccess,
   reconcileMicrosoftCalendarAccess,
   reconcileCaldavReadAccess, caldavHasRead,
-  getGoogleMirrorReadCalendars,
   sweepExternalEvents,
   sweepExternalTasks,
   upsertExternalEventFromRead,
   upsertExternalEvent,
   replaceExternalEventResource,
   upsertExternalTask,
+  discardRefusedTaskChange,
+  TaskDiscardError,
+  TaskSourceChangedError,
 } from "@musubi/db";
-import { notifyCalendarMembers } from "../handlers/stream";
+import { notifyMembersOf, notifyReadersOf, notifyUser } from "../member_notices";
 import type {
   CalendarAdapter,
   EventWriteOperation,
   NormalizedEvent,
   NormalizedChange,
   NormalizedTask,
+  TaskReadEvidence,
   TaskPreparedWrite,
 } from "./adapter";
 import { googleAdapter } from "./adapters/google";
@@ -67,7 +69,7 @@ import { recordExternalSyncFailure, recordSyncRun, recordSyncObjects, recordSync
 import { recordUsageSyncRun } from "../usage_sync";
 import { SyncWorkDeferred, observeSyncRun, observeSyncFailure } from "./sync_outcome";
 import { awaitCollectionReads } from "./collection_reads";
-import { CalendarReadAccessLost, type CalendarReadReport } from "./read_access_lost";
+import { CalendarReadAccessLost, emptyCalendarReadReport, type CalendarReadReport } from "./read_access_lost";
 export { SyncWorkDeferred } from "./sync_outcome";
 import { ProviderEventWriteError, requireEventPatch } from "./event_write";
 import { withDeliveryDeadline, type DeliveryAttemptOptions } from "./delivery_policy";
@@ -81,7 +83,7 @@ import type { WorkExecutionResult } from "@musubi/sync-runtime";
 import {
   ackSyncDiscoveryWork, requestSyncReadWork, claimSyncReadWork, renewSyncReadWork,
   deferSyncReadWork, getSyncReadWorkStatus, prepareGraphReadConfiguration,
-  postponeSyncReadWork, SyncReadWorkChanged,
+  postponeSyncReadWork, SyncReadWorkChanged, endSyncReadFailurePauses,
   type SyncReadWorkAddress, type SyncWorkReference, type SyncWorkFamily,
 } from "@musubi/db";
 import { providerDeferral } from "@musubi/sync-runtime";
@@ -98,7 +100,15 @@ export function getAdapter(provider: string): CalendarAdapter | null {
   return adapters[provider] ?? null;
 }
 
-export async function prepareTaskWrites(task: Task, actions: readonly { calendarID: string; action: "create" | "update" | "delete" }[]): Promise<TaskPreparedWrite[]> {
+/** With `refuseRecurrence`, a repetition change the task's home calendar
+ * cannot store is refused here, before anything is saved, with the reason the
+ * form shows. The home calendar alone decides: a linked calendar that cannot
+ * store the change never refuses the edit, it only blocks its own delivery,
+ * as every destination does for an edit that leaves the repetition alone. */
+export async function prepareTaskWrites(task: Task, actions: readonly { calendarID: string; action: "create" | "update" | "delete" }[],
+  // `from`: the task version an edit was made from, so a delivery status
+  // names only what the person changed.
+  options: { refuseRecurrence?: boolean; from?: Task } = {}): Promise<TaskPreparedWrite[]> {
   const prepared: TaskPreparedWrite[] = [];
   for (const { calendarID, action } of actions) {
     const source = await getExternalLinkForCalendar(calendarID);
@@ -109,25 +119,77 @@ export async function prepareTaskWrites(task: Task, actions: readonly { calendar
     let baseline = null;
     let patch = {};
     let errorCode: string | undefined;
+    let legacyRecurrence = false;
+    let edited: string[] | undefined;
+    let heal: { read: TaskReadEvidence; externalTaskId: string } | undefined;
     try {
       if (source.disabled || !source.supportsTasks || !adapter?.projectTask || !adapter.assertTaskWrite) throw new ProviderTaskWriteError("task-source-read-only");
-      const secondary = calendarID !== (task.originCalendarID ?? task.calendarID);
+      const secondary = secondaryOf(task, calendarID);
       if (secondary && action !== "delete" && task.recurrence) throw new ProviderTaskWriteError("task-recurrence-projection-unsupported");
       projection = jsonTaskProjection(adapter.projectTask(task));
       const external = await getExternalTask(source.provider, task.id, source.externalCalendarID, calendarID, { sourceID: source.id, accountID: source.accountID, providerAccessRevision: source.providerAccessRevision });
       baseline = external?.projectionBaseline ?? null;
       patch = baseline ? diffTaskProjection(baseline, projection) : projection;
+      if (options.from) edited = Object.keys(diffTaskProjection(jsonTaskProjection(adapter.projectTask(options.from)), projection)).sort();
       // A pending CREATE may not yet have an address. The immutable predecessor
       // resolves it in the executor; preflight never sends a speculative POST.
-      if (action !== "delete" || external) await withDeliveryDeadline(signal => adapter.assertTaskWrite!(source.userID, source.accountID, source.externalCalendarID, { task, action: action === "update" && !external ? "create" : action, external: external ?? undefined, projection, secondary, signal }));
+      if (action !== "delete" || external) {
+        const checked = await withDeliveryDeadline(signal => adapter.assertTaskWrite!(source.userID, source.accountID, source.externalCalendarID, { task, action: action === "update" && !external ? "create" : action, external: external ?? undefined, projection, secondary, signal }));
+        legacyRecurrence = checked?.legacyRecurrence === true;
+        if (checked?.read && external && !secondary && source.provider === "caldav" && unreadTaskDates(baseline, checked.read.projection)) heal = { read: checked.read, externalTaskId: external.externalTaskId };
+      }
     } catch (error) {
+      if (options.refuseRecurrence && action !== "delete" && !secondaryOf(task, calendarID) && error instanceof ProviderTaskWriteError && error.code === "task-recurrence-projection-unsupported")
+        throw new EventWriteError("recurrence", "unsupported", error.detail?.endsWith("No changes were saved.") ? error.detail
+          : `This calendar cannot store this repetition${error.detail ? ` (${error.detail.replace(/\.$/, "")})` : ""}. No changes were saved.`);
       // No provider validation result exists for a scheduler/budget refusal.
       // Keep the frozen projection; the real executor must preflight it again.
       if (!providerDeferral(error)) errorCode = error instanceof ProviderTaskWriteError ? error.code : "task-write-failed";
     }
-    prepared.push({ ...captured, providerProjection: { version: 1, projection, baseline, patch, ...(errorCode ? { errorCode } : {}) } });
+    // An edit made before the next read of a task imported without its dates:
+    // the read just made heals it as a pull would, and the edit is refused as
+    // made on an older revision, so the user sees the dates before saving.
+    if (heal?.read.task) {
+      const values = toTaskValues(heal.read.task);
+      if (await upsertExternalTask(source.provider, source.userID, calendarID, source.externalCalendarID, heal.externalTaskId, values, heal.read.ref.etag ?? null, heal.read.ref.icalUid ?? null, undefined,
+        { sourceID: source.id, accountID: source.accountID, providerAccessRevision: source.providerAccessRevision },
+        adapter!.projectTask!({ ...values, id: heal.read.task.externalId, creatorID: source.userID, calendarID }))) throw new TaskSourceChangedError();
+    }
+    prepared.push({ ...captured, providerProjection: { version: 1, projection, baseline, patch, ...(errorCode ? { errorCode } : {}), ...(legacyRecurrence ? { legacyRecurrence: true as const } : {}), ...(edited ? { edited } : {}) } });
   }
   return prepared;
+}
+
+/** Reads the task's home calendar for a discard of a change it refused and
+ * applies that version as a pull does (see `discardRefusedTaskChange`).
+ * Throws `TaskDiscardError` when there is nothing to go back to or the task
+ * changed meanwhile. Returns the deliveries queued for linked calendars. */
+export async function discardTaskChangeFromCalendar(local: Task, operationID: string, calendarID: string) {
+  const taskID = local.id, expectedRevision = local.revision!;
+  const source = await getExternalLinkForCalendar(calendarID);
+  const adapter = source && getAdapter(source.provider);
+  if (!source || !adapter?.readTask || !adapter.projectTask) throw new TaskDiscardError("stale");
+  const scope = { sourceID: source.id, accountID: source.accountID, providerAccessRevision: source.providerAccessRevision };
+  const external = await getExternalTask(source.provider, taskID, source.externalCalendarID, calendarID, scope);
+  if (!external) throw new TaskDiscardError("no-calendar-version");
+  let read: Awaited<ReturnType<NonNullable<CalendarAdapter["readTask"]>>>;
+  // A failed read changes nothing; the user can try again.
+  try { read = await withDeliveryDeadline(signal => adapter.readTask!(source.userID, source.accountID, source.externalCalendarID, external, signal)); }
+  catch (error) { logger.warn("tasks.discard.read_failed", { taskID, calendarID, error }); throw new TaskDiscardError("unavailable"); }
+  if (!read) return discardRefusedTaskChange(taskID, operationID, { revision: expectedRevision, etag: external.etag ?? null },
+    { provider: source.provider, calendarID, externalTaskID: external.externalTaskId, scope, gone: true });
+  if (!read.task) throw new Error(`${source.provider} task read has no task to apply.`);
+  if (read.ref.externalTaskId !== external.externalTaskId) throw new TaskDiscardError("stale");
+  const values = toTaskValues(read.task);
+  return discardRefusedTaskChange(taskID, operationID, { revision: expectedRevision, etag: external.etag ?? null }, {
+    provider: source.provider, userID: source.userID, calendarID, externalCalendarID: source.externalCalendarID, externalTaskID: external.externalTaskId,
+    values, etag: read.ref.etag ?? null, icalUid: read.ref.icalUid ?? null, scope,
+    projection: adapter.projectTask({ ...values, id: read.task.externalId, creatorID: source.userID, calendarID }), local: adapter.projectTask(local),
+  });
+}
+
+function secondaryOf(task: Task, calendarID: string) {
+  return calendarID !== (task.originCalendarID ?? task.calendarID);
 }
 
 export async function deliverTaskOutbox(id: string, adapterFor: (provider: string) => CalendarAdapter | null = getAdapter) {
@@ -142,8 +204,7 @@ async function executeTaskDeliveryAndNotify(id: string, adapterFor: (provider: s
   const result = await executeTaskOutbox(id, adapterFor);
   if (result) {
     if (!["completed", "not-needed", "cancelled"].includes(result.status)) recordExternalSyncFailure("push", result.provider);
-    const members = await getCalendarMembers(result.calendarID);
-    notifyCalendarMembers([...new Set([result.userID, ...members.map(member => member.userID)])], "external_sync", { calendars: [result.calendarID] });
+    await notifyMembersOf([result.calendarID], "external_sync", {}, [result.userID]);
   }
   return result;
 }
@@ -175,8 +236,7 @@ async function executeEventDeliveryAndNotify(id: string) {
     if (!result) return;
     if (!["completed", "not-needed", "cancelled"].includes(result.status))
       recordExternalSyncFailure("push", result.provider);
-    const members = await getCalendarMembers(result.calendarID);
-    notifyCalendarMembers([...new Set([result.userID, ...members.map((member) => member.userID)])], "external_sync", { calendars: [result.calendarID] });
+    await notifyMembersOf([result.calendarID], "external_sync", {}, [result.userID]);
     return result;
   } catch {
     // Never log driver-bound JSON or provider content. Persisted work survives.
@@ -286,24 +346,21 @@ export async function reconcileExternalChanges(
 async function reconcileMicrosoftAccessAndNotify(...args: Parameters<typeof reconcileMicrosoftCalendarAccess>) {
   const calendars = await reconcileMicrosoftCalendarAccess(...args);
   if (!calendars) return;
-  const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
-  notifyCalendarMembers([...new Set([args[0], ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
+  await notifyMembersOf(calendars, "external_sync", {}, [args[0]]);
 }
 
 async function reconcileCaldavAccessAndNotify(...args: Parameters<typeof reconcileCaldavReadAccess>) {
   const calendars = await reconcileCaldavReadAccess(...args);
   if (!calendars) return;
-  const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
-  notifyCalendarMembers([...new Set([args[0], ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
+  await notifyMembersOf(calendars, "external_sync", {}, [args[0]]);
 }
 
 async function reconcileGoogleAccessAndNotify(...args: Parameters<typeof reconcileGoogleCalendarAccess>) {
   const calendars = await reconcileGoogleCalendarAccess(...args);
   if (!calendars) return;
-  const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
   // Publish the committed downgrade before any subsequent provider fetch can
   // fail. Linked-calendar readers must refresh the same shared canonical row.
-  notifyCalendarMembers([...new Set([args[0], ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
+  await notifyMembersOf(calendars, "external_sync", {}, [args[0]]);
 }
 
 // A user who lost their last link is absent from subsequent event deltas.
@@ -312,23 +369,8 @@ async function notifyExternalEventUnlinks(
   calendarID: string,
   unlinks: { id: string; revision: number }[],
 ) {
-  if (unlinks.length === 0) return;
-  const previousMembers = await getCalendarMembers(calendarID);
-  for (const { id, revision } of unlinks) {
-    const remainingCalendars = await getEventCalendars(id);
-    const remainingMembers = new Set<string>();
-    for (const calendar of remainingCalendars) {
-      for (const member of await getCalendarMembers(calendar))
-        remainingMembers.add(member.userID);
-    }
-    notifyCalendarMembers(
-      previousMembers
-        .filter((member) => !remainingMembers.has(member.userID))
-        .map((member) => member.userID),
-      "event_removed",
-      { id, revision },
-    );
-  }
+  for (const { id, revision } of unlinks)
+    await notifyMembersOf([calendarID], "event_removed", { id, revision }, [], () => getEventCalendars(id));
 }
 
 // Pull: reconcile calendars, then pull each calendar's changes into Musubi. Scoped
@@ -390,13 +432,13 @@ export async function discoverProviderAccount(
     if (removed.calendarIDs.length) {
       // Memberships were captured before source deletion. Publish the committed
       // invalidation even when a later unrelated calendar fetch fails.
-      notifyCalendarMembers(removed.userIDs, "external_sync", { calendars: removed.calendarIDs });
+      await notifyMembersOf([], "external_sync", {}, removed.userIDs);
       changedCalendarIDs.push(...removed.calendarIDs);
     }
   }
   if (availabilityContext && availabilityCalendars) {
     await reconcileAvailabilitySources(userID, availabilityContext, availabilityCalendars, account.label, readWork);
-    notifyCalendarMembers([userID], "external_sync", {});
+    notifyUser(userID, "external_sync", {});
   }
   for (const link of absent) {
     if (!["google", "microsoft", "caldav"].includes(provider) || provider !== "caldav" && !link.supportsEvents) await removeCalendar(link.calendarID, readWork);
@@ -587,12 +629,10 @@ export async function syncProviderCollection(
       // IDs, native addresses, original slots and pending writes are retained.
       return { changed, unlinks };
     }, readWork);
-    await notifyExternalEventUnlinks(link.calendarID, committed.unlinks);
-    if (committed.changed) {
-      const calendars = [...new Set([link.calendarID, ...await getGoogleMirrorReadCalendars(link.calendarID)])];
-      const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
-      notifyCalendarMembers([...new Set([userID, ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
-      changedCalendarIDs.push(...calendars);
+    try {
+      await notifyExternalEventUnlinks(link.calendarID, committed.unlinks);
+    } finally {
+      if (committed.changed) changedCalendarIDs.push(...await notifyReadersOf(link.calendarID, userID));
     }
     recordSyncObjects(provider, changes.filter(({ kind }) => kind === "event").length, 0);
     logger.debug("sync.calendar.completed", {
@@ -676,14 +716,12 @@ export async function syncProviderCollection(
     });
   } finally {
     // Earlier unlinks have committed even if a later resource fails.
-    await notifyExternalEventUnlinks(link.calendarID, unlinkedEventIDs);
-    if (googleReadChanged) {
-      const calendars = [...new Set([...await getGoogleMirrorReadCalendars(link.calendarID), ...await getTaskMirrorReadCalendars(link.calendarID)])];
-      const members = await Promise.all(calendars.map(id => getCalendarMembers(id)));
+    try {
+      await notifyExternalEventUnlinks(link.calendarID, unlinkedEventIDs);
+    } finally {
       // Include committed partial reads if a later item fails. A linked-only
       // reader must hear about restoration as well as the earlier redaction.
-      notifyCalendarMembers([...new Set([userID, ...members.flat().map(member => member.userID)])], "external_sync", { calendars });
-      changedCalendarIDs.push(...calendars);
+      if (googleReadChanged) changedCalendarIDs.push(...await notifyReadersOf(link.calendarID, userID));
     }
   }
 
@@ -810,7 +848,14 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
       }),
     }));
   } catch (error) {
-    const deferral = providerDeferral(error), retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
+    // A calendar answering 429 with Retry-After asked for that wait, up to the
+    // provider wait limit: it is kept like a budget wait, which no press
+    // passes, and told as such. The coordinator holds the read in memory
+    // until this time, so the limit applies here and not only to the row.
+    const asked = error instanceof ProviderEventWriteError && error.providerStatus === 429 &&
+      error.retryAfterMs !== undefined && Number.isSafeInteger(error.retryAfterMs) && error.retryAfterMs > 0
+      ? { retryAtMs: Date.now() + Math.min(PROVIDER_WAIT_LIMIT_MS, error.retryAfterMs) } : undefined;
+    const deferral = providerDeferral(error) ?? asked, retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
     // Before the row says "failure", so whoever reads that finds the error.
     if (!deferral) saveBounded(readFailures, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken, error });
     await deferSyncReadWork(capture, retryAtMs, { reason: deferral ? "budget" : "failure" });
@@ -841,23 +886,63 @@ export async function awaitReadGeneration(request: { workID: string; requestedGe
   if (result.kind === "deferred") throw new SyncWorkDeferred(result.retryAtMs);
   throw new SyncWorkDeferred(Math.max(Date.now() + 1000, status?.notBeforeEpochMs ?? 0, status?.leaseUntilEpochMs ?? 0));
 }
-async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string }, report?: CalendarReadReport) {
+/** The coordinator holds a read back for this long after it failed. */
+const FAILED_READ_HOLD_MS = 1_000;
+/** A read a person asked for waits out the coordinator's short hold after a
+ * failed read, then answers with the result of the read that follows, instead
+ * of "try again in a second" while the calendar is still broken. A read that
+ * failed while this request waited for it (it asked for a later generation)
+ * left the pause after a failure again: that pause ends once more, as at the
+ * start of the request. A provider's wait or a running read is answered as
+ * before. Beyond the request's own, at most two more reads are asked for: one
+ * after the pause ends, one after the hold. */
+async function awaitAskedRead(request: { workID: string; requestedGeneration: string }): Promise<ReadReceipt> {
+  let pauseEnded = false;
+  for (;;) {
+    try { return await awaitReadGeneration(request); }
+    catch (error) {
+      if (!(error instanceof SyncWorkDeferred)) throw error;
+      const wait = error.retryAtMs - Date.now();
+      const status = await getSyncReadWorkStatus(request.workID);
+      if (!status || (status.leaseUntilEpochMs ?? 0) > Date.now()) throw error;
+      if (status.lastDeferralKind === "failure" && wait > FAILED_READ_HOLD_MS && !pauseEnded) {
+        pauseEnded = true;
+        await endSyncReadFailurePauses(status.binding);
+        continue;
+      }
+      // A reconnect binds the row again, which clears its deferral kind while
+      // the hold stays; a budget wait is never waited out.
+      if (wait > FAILED_READ_HOLD_MS || (status.lastDeferralKind !== "failure" && status.lastDeferralKind !== null)) throw error;
+      // The hold ends at a known time; the read after it is the answer.
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, wait)));
+      return awaitReadGeneration(request);
+    }
+  }
+}
+async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string },
+  report?: CalendarReadReport, asked = false) {
   const provider = adapter.provider as SyncReadWorkAddress["provider"];
-  const receipt = await awaitReadGeneration(await requestSyncReadWork({ userID, provider, accountID: account.id,
+  // A person who asks reads now, not after the pause that follows a failure.
+  if (asked) await endSyncReadFailurePauses({ userID, provider, accountID: account.id });
+  const read = asked ? awaitAskedRead : awaitReadGeneration;
+  const receipt = await read(await requestSyncReadWork({ userID, provider, accountID: account.id,
     stream: "discovery", configurationFingerprint: readConfiguration(provider, "discovery"), policyFingerprint: readPolicy() }));
   if (!receipt.discovery || !receipt.collections) throw new Error("Sync discovery receipt is unavailable.");
+  for (const link of receipt.discovery.links)
+    if (provider === "caldav" && caldavHasRead(link.providerAccessRole) === false) report?.passedOver.push(link.name);
   const changed = [...receipt.changedCalendarIDs];
   changed.push(...await awaitCollectionReads(receipt.collections, async collection => {
     try {
-      const result = await awaitReadGeneration(collection);
+      const result = await read(collection);
       if (report) report.read++;
       return result;
     } catch (error) {
       // Discovery passes over a calendar that it cannot read. One that became
       // unreadable or was removed since then is passed over as well.
-      if (!(error instanceof SyncReadWorkChanged)) throw error;
+      const failed = () => { report?.failed.push({ name: collection.name, error }); return error; };
+      if (!(error instanceof SyncReadWorkChanged)) throw failed();
       const link = (await getUserExternalCalendars(provider, userID, account.id)).find(value => value.sourceID === collection.sourceID);
-      if (link && caldavHasRead(link.providerAccessRole) !== false) throw error;
+      if (link && caldavHasRead(link.providerAccessRole) !== false) throw failed();
       logger.info("sync.calendar.access_lost", { provider, userId: userID, accountId: account.id, sourceId: collection.sourceID });
       report?.lost.push(collection.name);
       return { changedCalendarIDs: [] };
@@ -875,8 +960,11 @@ export function initializeSyncEngine(families: readonly SyncWorkFamily[]) {
       return result ? { kind: "deferred", retryAtMs: result.retryAtMs, changedCalendarIDs: [] } : { kind: "settled", changedCalendarIDs: [] };
     }
     const row = reference.family === "event-delivery" ? await executeEventDeliveryAndNotify(reference.id) : await executeTaskDeliveryAndNotify(reference.id);
-    if (row && ["retry", "unconfirmed", "pending"].includes(row.status) && row.nextAttemptAt.getTime() > Date.now())
-      return { kind: "deferred", retryAtMs: row.nextAttemptAt.getTime(), changedCalendarIDs: [row.calendarID] };
+    // An unclaimed row comes back as stored; the coordinator holds it in memory
+    // until this time, so it is read by the provider wait limit as well.
+    const retryAtMs = row ? outboxDueAtMs(row) : 0;
+    if (row && ["retry", "unconfirmed", "pending"].includes(row.status) && retryAtMs > Date.now())
+      return { kind: "deferred", retryAtMs, changedCalendarIDs: [row.calendarID] };
     return { kind: "settled", changedCalendarIDs: row ? [row.calendarID] : [] };
   } });
 }
@@ -886,13 +974,22 @@ async function syncProviderImpl(
   userID: string,
   account: { id: string; label: string },
   report?: CalendarReadReport,
+  /** Asked by a person, who is not kept waiting by an earlier failure. */
+  asked = false,
 ) {
   const startedAt = performance.now();
-  if (syncWorkCoordinatorEnabled()) return syncProviderQueued(adapter, userID, account, report);
+  if (syncWorkCoordinatorEnabled()) return syncProviderQueued(adapter, userID, account, report, asked);
   const discovery = await discoverProviderAccount(adapter, userID, account);
   const changedCalendarIDs = [...discovery.changedCalendarIDs];
   for (const link of discovery.links) {
-    const result = await syncProviderCollection(adapter, userID, account, link);
+    let result;
+    try { result = await syncProviderCollection(adapter, userID, account, link); }
+    catch (error) {
+      report?.failed.push({ name: link.name, error });
+      throw error;
+    }
+    if (result.kind === "read-unavailable") report?.passedOver.push(link.name);
+    else if (report) report.read++;
     changedCalendarIDs.push(...result.changedCalendarIDs);
   }
   // Tasks can commit independently, including their direct SSE invalidations,
@@ -921,17 +1018,21 @@ export async function syncProvider(...args: Parameters<typeof syncProviderImpl>)
 // When anything actually changed, the affected calendars' members get an SSE
 // "external_sync" nudge — connected clients run a silent delta refresh, which is
 // what makes provider changes land in the app without a manual pull-to-refresh.
+// It names no calendar: a member of one may not see the others that changed.
 export async function syncUser(
   userID: string,
-  options: ProviderSyncOptions = {},
+  options: ProviderSyncOptions & {
+    /** Filled in for a caller that tells the person what was read. */
+    report?: CalendarReadReport;
+  } = {},
 ) {
-  const report: CalendarReadReport = { read: 0, lost: [] };
+  const report = options.report ?? emptyCalendarReadReport();
   const changedCalendarIDs = await runProviderSyncs(
     Object.values(adapters),
     userID,
     options,
     {
-      syncAccount: (adapter, owner, account) => syncProvider(adapter, owner, account, report),
+      syncAccount: (adapter, owner, account) => syncProvider(adapter, owner, account, report, options.throwOnError === true),
       metadataOnly: syncWorkCoordinatorEnabled(),
       concurrent: syncWorkCoordinatorEnabled(),
       onFailure: failure => observeSyncFailure(failure, userID, {
@@ -943,13 +1044,7 @@ export async function syncUser(
   );
 
   if (changedCalendarIDs.length > 0) {
-    const memberIDs = new Set<string>();
-    for (const cal of changedCalendarIDs) {
-      for (const m of await getCalendarMembers(cal)) memberIDs.add(m.userID);
-    }
-    notifyCalendarMembers([...memberIDs], "external_sync", {
-      calendars: changedCalendarIDs,
-    });
+    await notifyMembersOf(changedCalendarIDs, "external_sync", {});
   }
   // Every account is done and its calendars are saved. Only a person who asked
   // for this sync is told; a scheduled one goes on like discovery does.

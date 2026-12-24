@@ -5,16 +5,22 @@ type WorkspaceDataStateProps = {
   detail: string;
   kind: "error" | "loading" | "offline";
   onRetry?: () => void;
+  /** Only a reload of the page can help: it replaces the retry. */
+  reload?: boolean;
   requestId?: string;
   title: string;
+  /** What the person changed and the server does not have. */
+  unsaved?: string;
 };
 
-export function WorkspaceDataState({ detail, kind, onRetry, requestId, title }: WorkspaceDataStateProps) {
+export function WorkspaceDataState({ detail, kind, onRetry, reload = false, requestId, title, unsaved }: WorkspaceDataStateProps) {
   return (
     <RouteState
-      actions={onRetry ? <Button onClick={onRetry}>Try again</Button> : undefined}
+      actions={reload
+        ? <Button onClick={() => window.location.reload()}>Reload</Button>
+        : onRetry ? <Button onClick={onRetry}>Try again</Button> : undefined}
       busy={kind === "loading"}
-      description={detail}
+      description={unsaved ? <>{detail}<strong className="mt-3 block font-medium wrap-break-word text-foreground">{unsaved}</strong></> : detail}
       requestId={requestId}
       title={title}
     />

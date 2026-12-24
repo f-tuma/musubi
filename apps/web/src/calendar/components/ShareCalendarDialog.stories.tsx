@@ -6,6 +6,7 @@ import { expect, screen, userEvent, waitFor, within } from "storybook/test";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../../.storybook/modes";
 import { ShareCalendarDialog } from "./ShareCalendarDialog";
+import { settled } from "~/tests/settled";
 
 const calendar: Calendar = {
   color: "#D4A574",
@@ -46,7 +47,7 @@ type Story = StoryObj<typeof meta>;
 export const Overview: Story = {
   play: async () => {
     const dialog = await screen.findByRole("dialog", { name: "Share Studio" });
-    await waitFor(() => expect(dialog).toBeVisible());
+    expect(await settled(dialog)).toBeVisible();
     expect(within(dialog).getByText(memberName)).toBeVisible();
     await userEvent.type(within(dialog).getByRole("textbox", { name: "Email an invitation" }), "studio.planning@example.com");
     expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled();
@@ -60,7 +61,7 @@ export const OwnershipConfirmation: Story = {
     await userEvent.click(trigger);
     await userEvent.click(await screen.findByRole("menuitem", { name: "Make owner" }));
     const confirmation = await screen.findByRole("dialog", { name: `Make ${memberName} the owner?` });
-    await waitFor(() => expect(confirmation).toBeVisible());
+    expect(await settled(confirmation)).toBeVisible();
     await userEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(trigger).toHaveFocus());
   },

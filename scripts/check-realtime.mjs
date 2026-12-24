@@ -17,7 +17,7 @@
 // Usage:
 //   node scripts/check-realtime.mjs
 import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const API_DIR = resolve(root, "apps/api/src");
@@ -25,9 +25,13 @@ const WEB_STREAM = resolve(root, "apps/web/src/api/realtime.ts");
 const PHONE_STREAM = resolve(root, "apps/client/hooks/useEventsStream.ts");
 
 /** The functions that put a frame on the wire. */
-// notifyEvent resolves calendar members, then delegates to notifyCalendarMembers.
+// notifyMembersOf (calendar members) and notifyUser delegate to notifyCalendarMembers;
+// notifyEvent and afterTaskCommit get the type from their caller and delegate to it.
 const EMITTERS = [
   "notifyCalendarMembers",
+  "notifyMembersOf",
+  "notifyUser",
+  "afterTaskCommit",
   "notifyEvent",
   "notifyPages",
   "notify",
@@ -45,6 +49,10 @@ const PHONE_MAY_IGNORE = new Set([
   "page_removed",
   "page_updated",
 ]);
+
+/** Writes the frames. Members are read, and a failure retried, by its one caller. */
+const SENDER = "notifyCalendarMembers";
+const SENDER_FILES = new Set(["handlers/stream.ts", "member_notices.ts"]);
 
 /** An event type: snake_case, which no payload key in these calls is. */
 const EVENT_TYPE = /^[a-z]+(?:_[a-z]+)+$/;
@@ -98,6 +106,13 @@ function emittedTypes() {
   return types;
 }
 
+/** Files that name the sender although they must go through member_notices.ts. */
+function directSenders() {
+  const name = new RegExp(`\\b${SENDER}\\b`);
+  return [...sourceFiles(API_DIR)].filter((file) => name.test(readFileSync(file, "utf8")))
+    .map((file) => relative(API_DIR, file).replaceAll("\\", "/"));
+}
+
 // --- What each client listens for -------------------------------------------
 
 function handledTypes(file) {
@@ -121,6 +136,17 @@ if (emitted.size < 10) {
     `only ${emitted.size} emitted frame types were found in apps/api/src — ` +
       "the emit call shape changed and this check is no longer reading it",
   );
+}
+const senders = directSenders();
+for (const file of senders) {
+  if (SENDER_FILES.has(file)) continue;
+  fail(
+    `apps/api/src/${file} names ${SENDER} — tell members with notifyMembersOf ` +
+      "and one user with notifyUser, both from member_notices.ts",
+  );
+}
+for (const file of SENDER_FILES) {
+  if (!senders.includes(file)) fail(`${file} no longer names ${SENDER} — update SENDER here`);
 }
 if (web.size < 10 || phone.size < 8) {
   fail(

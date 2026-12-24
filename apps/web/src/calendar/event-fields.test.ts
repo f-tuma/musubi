@@ -1,6 +1,6 @@
 import { editedEvent, type Event, type EventTimeModel } from "@musubi/types";
 import { describe, expect, it } from "vitest";
-import { eventDocument, eventWrite, movedEvent, shownPatch, withFields } from "./event-fields";
+import { eventDocument, eventWrite, movedEvent, shownPatch, withFields } from "@musubi/calendar/event-fields";
 
 const legacy = {
   calendars: ["home"], color: "#336699", description: null, end: new Date("2026-03-02T10:00:00Z"), id: "event",

@@ -11,7 +11,7 @@ import { z } from "zod";
 // A subscription is an address the browser vendor's push service handed out,
 // plus the keys a payload must be encrypted to. It is not a credential for
 // anything of ours — but it IS a way to make somebody's device buzz, so it is
-// stored against the session that produced it and only that session can drop it.
+// stored against the session that produced it and goes when that session is ended.
 
 const SubscriptionSchema = z
   .object({
@@ -68,6 +68,7 @@ export function createPushHandlers(
         auth: parsed.data.keys.auth,
         endpoint: parsed.data.endpoint,
         p256dh: parsed.data.keys.p256dh,
+        sessionID: req.sessionID ?? null,
         userID: req.user!.id,
       });
 
