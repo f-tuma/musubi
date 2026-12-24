@@ -57,6 +57,15 @@ repair, a repair only when nothing waits, and nothing is changed in Musubi
 after a delete. An order that ends with a refused change or a conflict is then
 discarded, and the task must hold what the calendar holds.
 
+After the table, the same run covers a write that lands and is answered but
+whose acknowledgement is never stored, followed by a change in the calendar
+and a pull (an edit then an edit, an edit then a delete, and a delete whose
+item the calendar creates again, for each home, and an edit at a linked
+calendar). The next delivery reads the calendar and finds a version that holds
+nothing of the write: that is a conflict, and a conflict keeps no result of a
+write (`finishTaskOutboxInTransaction`), so the discard, a delete behind it
+and the linked calendar's resend all go ahead.
+
 | Order | End |
 | --- | --- |
 | E S | edit completed |
