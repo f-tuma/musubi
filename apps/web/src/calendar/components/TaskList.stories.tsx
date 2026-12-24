@@ -1,9 +1,10 @@
 import type { Calendar, Task, TaskCreate, TaskUpdate } from "@musubi/types";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useState } from "react";
-import { expect, screen, userEvent, waitFor, within } from "storybook/test";
+import { expect, screen, userEvent, within } from "storybook/test";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../../.storybook/modes";
 import { TaskList } from "./TaskList";
+import { settled } from "~/tests/settled";
 
 const CALENDARS: Calendar[] = [
   {
@@ -159,7 +160,7 @@ export const Editor: Story = {
       canvas.getByRole("button", { name: /Prepare release/ }),
     );
     const dialog = await screen.findByRole("dialog", { name: "Edit task" });
-    await waitFor(() => expect(dialog).toBeVisible());
+    expect(await settled(dialog)).toBeVisible();
     await expect(within(dialog).getByLabelText("Title")).toHaveValue(
       "Prepare release",
     );

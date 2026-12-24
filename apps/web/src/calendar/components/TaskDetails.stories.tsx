@@ -1,11 +1,12 @@
 import { SettingsSchema, TaskSchema, type Task } from "@musubi/types";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useState } from "react";
-import { expect, screen, userEvent, waitFor, within } from "storybook/test";
+import { expect, screen, userEvent, within } from "storybook/test";
 import { DESKTOP_MODES } from "../../../.storybook/modes";
 import { Button } from "~/components/ui/button";
 import { fixtureCalendars } from "../fixtures";
 import { CalendarTaskContext, TaskDetails } from "./CalendarTaskDetails";
+import { settled } from "~/tests/settled";
 
 const settings = SettingsSchema.parse({ notificationsOnByDefault: true, defaultCalendarView: "month", weekStartsOn: "monday", dateFormat: "dmy", timeFormat: "24h" });
 function SharedTask({ mode = "home" }: { mode?: "home" | "mirror" | "legacy" | "unsupported" }) {
@@ -22,15 +23,15 @@ function SharedTask({ mode = "home" }: { mode?: "home" | "mirror" | "legacy" | "
 const meta = { title: "Calendar/Tasks/Shared detail", component: SharedTask, parameters: { chromatic: { modes: DESKTOP_MODES } } } satisfies Meta<typeof SharedTask>;
 export default meta;
 type Story = StoryObj<typeof meta>;
-export const Home: Story = { play: async () => { const dialog = await screen.findByRole("dialog", { name: "Review release notes" }); await waitFor(() => expect(within(dialog).getByRole("button", { name: "Edit" })).toBeVisible()); } };
-export const ReadOnlyMirror: Story = { args: { mode: "mirror" }, play: async () => { const dialog = await screen.findByRole("dialog", { name: "Review release notes" }); await expect(within(dialog).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument(); await expect(within(dialog).getByRole("combobox", { name: "Task status" })).toBeDisabled(); await waitFor(() => expect(within(dialog).getByRole("listitem", { name: "Studio · Linked calendar" })).toBeVisible()); } };
+export const Home: Story = { play: async () => { const dialog = await screen.findByRole("dialog", { name: "Review release notes" }); expect(await settled(await within(dialog).findByRole("button", { name: "Edit" }))).toBeVisible(); } };
+export const ReadOnlyMirror: Story = { args: { mode: "mirror" }, play: async () => { const dialog = await screen.findByRole("dialog", { name: "Review release notes" }); await expect(within(dialog).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument(); await expect(within(dialog).getByRole("combobox", { name: "Task status" })).toBeDisabled(); expect(await settled(await within(dialog).findByRole("listitem", { name: "Studio · Linked calendar" }))).toBeVisible(); } };
 export const LegacyReadOnly: Story = { args: { mode: "legacy" }, play: async () => { await expect(await screen.findByRole("combobox", { name: "Task status" })).toBeDisabled(); } };
-export const LinkDestination: Story = { play: async () => { await userEvent.click(await screen.findByRole("button", { name: "More task actions" })); await userEvent.click(screen.getByRole("menuitem", { name: "Link to another calendar" })); await userEvent.click(await screen.findByRole("button", { name: "Link to Client work" })); await waitFor(() => expect(screen.getByRole("listitem", { name: "Client work · Linked calendar" })).toBeVisible()); } };
+export const LinkDestination: Story = { play: async () => { await userEvent.click(await screen.findByRole("button", { name: "More task actions" })); await userEvent.click(screen.getByRole("menuitem", { name: "Link to another calendar" })); await userEvent.click(await screen.findByRole("button", { name: "Link to Client work" })); expect(await settled(await screen.findByRole("listitem", { name: "Client work · Linked calendar" }))).toBeVisible(); } };
 
 export const UnsupportedMicrosoftLink: Story = { args: { mode: "unsupported" }, play: async () => {
   const dialog = await screen.findByRole("dialog", { name: "Review release notes" });
-  await waitFor(() => expect(within(dialog).getByText("Unsupported link")).toBeVisible());
+  expect(await settled(await within(dialog).findByText("Unsupported link"))).toBeVisible();
   await userEvent.click(within(dialog).getByRole("button", { name: "More task actions" }));
   await userEvent.click(screen.getByRole("menuitem", { name: "Remove from Microsoft Tasks" }));
-  await waitFor(() => expect(screen.getByText("Only the Musubi link is removed; the Microsoft task stays in To Do.")).toBeVisible());
+  expect(await settled(await screen.findByText("Only the Musubi link is removed; the Microsoft task stays in To Do."))).toBeVisible();
 } };

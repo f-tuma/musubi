@@ -21,6 +21,7 @@ import { Input } from "~/components/ui/input";
 import { RowAction, RowToggle } from "~/components/ui/row";
 import { SettingsSection } from "~/components/ui/settings-section";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { settled } from "~/tests/settled";
 
 const meta = {
   title: "Design system/Dialogs",
@@ -58,6 +59,7 @@ export const Form: Story = {
   play: async () => {
     const dialog = await screen.findByRole("dialog", { name: "Rename calendar" });
     await userEvent.keyboard("{Escape}");
+    await settled(dialog);
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("button", { name: "Rename Studio" })).toHaveFocus());
   },

@@ -9,6 +9,8 @@ export type Answer =
   | Readonly<{ retryAt?: number; type: "lost" }>;
 
 export type QueuePorts = Ports & Readonly<{
+  /** Milliseconds that never go back, from any start. `now` follows the device's clock, which can be set. */
+  elapsed: () => number;
   /** A failure of the program itself, never of the network. */
   report: (error: unknown) => void;
   send: (request: Request) => Promise<Answer>;
@@ -31,13 +33,22 @@ export function createQueue(ports: QueuePorts): Queue {
   let state = emptyState;
   let stopped = false;
   let cancelWake: (() => void) | undefined;
+  let ahead = ports.now() - ports.elapsed();
+
+  /** A clock set back is told before anything else. One that jumps ahead, or a sleep, only ends pauses. */
+  function clockSetBack(): Event[] {
+    const next = ports.now() - ports.elapsed();
+    const by = Math.floor(ahead - next);
+    ahead = by > 0 ? ahead - by : Math.max(ahead, next);
+    return by > 0 ? [{ by, type: "clock-set-back" }] : [];
+  }
 
   function dispatch(...events: readonly Event[]) {
     if (stopped) return "the queue is stopped";
     const before = state;
     const requests: Request[] = [];
     let rejected: string | null = null;
-    for (const event of events) {
+    for (const event of [...clockSetBack(), ...events]) {
       const step = reduce(state, event, ports);
       state = step.state;
       rejected ??= step.rejected;
@@ -46,7 +57,7 @@ export function createQueue(ports: QueuePorts): Queue {
           requests.push(effect.request);
         } else {
           cancelWake?.();
-          cancelWake = ports.wake(effect.at, () => dispatch({ type: "resume" }));
+          cancelWake = ports.wake(effect.at, () => dispatch({ type: "wake" }));
         }
       }
     }

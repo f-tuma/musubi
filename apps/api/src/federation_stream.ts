@@ -1,6 +1,7 @@
 import { setTimeout as pause } from "node:timers/promises";
 import { getMusubiAccounts } from "@musubi/db";
 import { logger } from "@musubi/config";
+import { retryDelay } from "@musubi/optimistic/retry";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
 import { peerTooOld } from "./federation_peer";
 import { assertPublicOrigin, canonicalHttpOrigin, federationFetch } from "./federation_origin";
@@ -15,8 +16,6 @@ import { connectionMemberToken } from "./federation_connections";
 // without one SSE connection per server per tab.
 
 const LOOKUP_RETRY_MS = 5_000;
-const SHORTEST_PAUSE_MS = 2_000;
-const LONGEST_PAUSE_MS = 300_000;
 /** A stream that was open this long ends a row of failures. */
 const STABLE_MS = 60_000;
 /** The streams of one user open together after a restart; one read serves all that open in this time. */
@@ -78,13 +77,12 @@ export function parseSseFrames(buffer: string): {
 
 /**
  * The failures in a row after a stream dropped that was open for `openMs`, and
- * the pause before it opens again: at least 2 s, twice as long after each
- * failure more, never over 5 min. `random` (0 to 1) spreads the users of a
+ * the pause before it opens again. `random` (0 to 1) spreads the users of a
  * server that dropped them together.
  */
 export function afterDrop(failures: number, openMs: number, random: number) {
   const inARow = openMs >= STABLE_MS ? 1 : failures + 1;
-  return { failures: inARow, pauseMs: Math.min(SHORTEST_PAUSE_MS * 2 ** (inARow - 1), LONGEST_PAUSE_MS / 2) * (1 + random) };
+  return { failures: inARow, pauseMs: retryDelay(inARow, random) };
 }
 
 /**
