@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { caldavConnectedAccount, caldavUnreadSummary } from "./caldav-connect";
+import { caldavConnectedAccount, caldavUnreadTitle } from "./caldav-connect";
 
 const unread = [{ name: "Work", reason: "Musubi is not allowed to read it." }];
 const body = (connectedAccount: unknown) => ({ error: "Old text", requestId: "r", connectedAccount });
@@ -11,15 +11,12 @@ assert.equal(caldavConnectedAccount(null), undefined);
 
 const account = caldavConnectedAccount(body({ id: "a1", readCalendars: 2, unreadCalendars: unread }));
 assert.deepEqual(account, { id: "a1", readCalendars: 2, unreadCalendars: unread });
-assert.equal(caldavUnreadSummary(account!), "Connected, but one calendar could not be read: “Work”.");
-assert.equal(
-  caldavUnreadSummary({ id: "a1", readCalendars: 0, unreadCalendars: [...unread, { name: "Home", reason: "x" }] }),
-  "Connected, but no calendar could be read: “Work”, “Home”.",
-);
-assert.equal(
-  caldavUnreadSummary({ id: "a1", readCalendars: 1, unreadCalendars: [...unread, { name: "Home", reason: "x" }] }),
-  "Connected, but 2 calendars could not be read: “Work”, “Home”.",
-);
+const home = { name: "Home", reason: "x" };
+assert.equal(caldavUnreadTitle(account!), "1 calendar could not be read");
+assert.equal(caldavUnreadTitle({ id: "a1", readCalendars: 1, unreadCalendars: [...unread, home] }), "2 calendars could not be read");
+// Nothing was read: said apart from a partial import.
+assert.equal(caldavUnreadTitle({ id: "a1", readCalendars: 0, unreadCalendars: [...unread, home] }), "No calendar could be read");
+assert.equal(caldavUnreadTitle({ id: "a1", readCalendars: 0, unreadCalendars: unread }), "The calendar could not be read");
 
 // A malformed part is not half read: the whole field is ignored.
 for (const broken of [
@@ -32,4 +29,4 @@ for (const broken of [
   { id: "a1", readCalendars: 1, unreadCalendars: "Work" },
 ]) assert.equal(caldavConnectedAccount(body(broken)), undefined, JSON.stringify(broken));
 
-console.log("caldav connect: 14 checks passed");
+console.log("caldav connect: 15 checks passed");

@@ -1,6 +1,7 @@
 import type { TaskForkAttempt } from "@musubi/calendar";
 import { TaskSchema, TaskCreateSchema, TaskUpdateSchema, TaskPatchRequestSchema, TaskMutationResponseSchema, TaskDeleteResponseSchema, TaskDeliverySchema, TaskDeliveryInboxSchema, requireTaskRevision, type Task, type TaskPatchRequest } from "@musubi/types";
 import { ProviderOrganizerCalendarSchema, ProviderRsvpReceiptSchema, type ProviderRsvpEdit, type ProviderOrganizerRequest } from "@musubi/types";
+import { caldavConnectedAccount, type CaldavConnectedAccount } from "@musubi/types";
 import { ProviderEventStateResponseSchema, ProviderReminderReceiptSchema, type AnyProviderReminderEdit } from "@musubi/types";
 import {
   EventScopeResponseSchema,
@@ -497,18 +498,30 @@ export function getServerCapabilities(signal?: AbortSignal) {
   });
 }
 
-export function connectCaldav(input: {
+/**
+ * Resolves when the account is connected. `connectedAccount` is set when the
+ * server kept the account although some of its calendars could not be read;
+ * every other failure, including that answer from an older server, throws.
+ */
+export async function connectCaldav(input: {
   password: string;
   serverUrl: string;
   username: string;
-}) {
-  return apiRequest("/api/v1/users/connections/caldav", {
-    body: input,
-    method: "POST",
-    responseSchema: z.unknown(),
-    // Connection includes provider discovery and the initial calendar import.
-    timeoutMs: 60_000,
-  });
+}): Promise<{ connectedAccount?: CaldavConnectedAccount }> {
+  try {
+    await apiRequest("/api/v1/users/connections/caldav", {
+      body: input,
+      method: "POST",
+      responseSchema: z.unknown(),
+      // Connection includes provider discovery and the initial calendar import.
+      timeoutMs: 60_000,
+    });
+    return {};
+  } catch (error) {
+    const connectedAccount = error instanceof ApiError ? caldavConnectedAccount(error.body) : undefined;
+    if (connectedAccount) return { connectedAccount };
+    throw error;
+  }
 }
 
 // Federated servers are not provider accounts — they have their own connection

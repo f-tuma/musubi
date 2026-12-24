@@ -6,11 +6,11 @@ import { TooltipProvider } from "~/components/ui/tooltip";
 import type * as Connections from "~/calendar/connections";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 
-const { disconnectAccount, linkSocial, refreshConnectedCalendars } = vi.hoisted(() => ({ disconnectAccount: vi.fn(), linkSocial: vi.fn(), refreshConnectedCalendars: vi.fn() }));
+const { connectCaldav, disconnectAccount, linkSocial, refreshConnectedCalendars } = vi.hoisted(() => ({ connectCaldav: vi.fn(), disconnectAccount: vi.fn(), linkSocial: vi.fn(), refreshConnectedCalendars: vi.fn() }));
 vi.mock("~/auth/auth-client", () => ({ authClient: { linkSocial } }));
 vi.mock("~/calendar/connections", async (original) => ({
   ...await original<typeof Connections>(),
-  useConnections: () => ({ disconnectAccount, refreshConnectedCalendars, refreshing: false, capabilities: { data: { syncProviders: ["google", "microsoft"] } } }),
+  useConnections: () => ({ connectCaldav, disconnectAccount, refreshConnectedCalendars, refreshing: false, capabilities: { data: { syncProviders: ["google", "microsoft", "caldav"] } } }),
 }));
 vi.mock("~/calendar/federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: { servers: [] } }) }));
 beforeEach(() => { linkSocial.mockReset().mockResolvedValue({}); refreshConnectedCalendars.mockReset().mockResolvedValue(undefined); window.sessionStorage.clear(); });
@@ -73,4 +73,46 @@ it.each([
   const row = screen.queryByText(/Musubi still has access/);
   expect(row?.textContent).toBe(status);
   expect(screen.queryAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(hrefs);
+});
+
+it("a connected CalDAV account names the calendars it could not read, and reads them again", async () => {
+  const onNotice = vi.fn();
+  const calendar = { id: "home", name: "Home", color: "#7A8BA3", creatorID: "owner", role: "owner", members: [], accountId: "account-1", accountLabel: "me@icloud.com", provider: "caldav" };
+  mount(<ConnectionsPanel calendars={[calendar] as never} onNotice={onNotice} userId="owner" />);
+  const connect = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Apple / iCloud" }));
+    fireEvent.change(await screen.findByPlaceholderText("name@icloud.com"), { target: { value: "me@icloud.com" } });
+    fireEvent.change(screen.getByPlaceholderText("Password"), { target: { value: "app-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  };
+
+  // Wrong credentials keep the form open with the server's words.
+  connectCaldav.mockReset().mockRejectedValue(new Error("Could not connect to CalDAV server — check URL and credentials."));
+  await connect();
+  expect((await screen.findByRole("alert")).textContent).toContain("check URL and credentials");
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  connectCaldav.mockReset().mockResolvedValue({
+    connectedAccount: { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi is not allowed to read it." }] },
+  });
+  await connect();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const group = screen.getByRole("group", { name: "Calendars of me@icloud.com not read" });
+  expect(group.textContent).toContain("1 calendar could not be read");
+  expect(group.textContent).toContain("Work");
+  expect(group.textContent).toContain("Musubi is not allowed to read it.");
+  expect(onNotice).not.toHaveBeenCalledWith("Calendar connected.");
+
+  // A failed retry keeps the list and says why.
+  refreshConnectedCalendars.mockRejectedValueOnce(new Error("Musubi can no longer read the calendar “Work”."));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("can no longer read");
+  expect(screen.getByRole("group", { name: "Calendars of me@icloud.com not read" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("All calendars read."));
+  expect(refreshConnectedCalendars).toHaveBeenLastCalledWith({ provider: "caldav", accountId: "account-1" });
+  expect(screen.queryByRole("group", { name: "Calendars of me@icloud.com not read" })).toBeNull();
 });

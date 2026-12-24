@@ -164,7 +164,8 @@ export function useConnections(userId: string) {
 
   const refresh = useMutation({
     mutationKey: syncKey,
-    mutationFn: () => syncProviderCalendars(),
+    // Every own provider, or one account when it is given.
+    mutationFn: (input?: { provider: string; accountId: string }) => syncProviderCalendars(input),
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: ["availability", origin, userId] });
       queryClient.removeQueries({ queryKey: ["availability", origin, userId, "intervals"] });

@@ -3,6 +3,7 @@ import {
   providerAccessLeft,
   providerDisplayName,
   providerFlavor,
+  type CaldavConnectedAccount,
   type Calendar,
   type ParsedInvite,
   type ProviderAccessLeft,
@@ -29,6 +30,7 @@ import { CalendarDot } from "../CalendarDot";
 import { AccountMark, ProviderIcon } from "../ProviderIcon";
 import { APPLE_CALDAV_URL, CaldavDialog, type CaldavDraft } from "./CaldavDialog";
 import { Hint } from "./hint";
+import { UnreadCalendars } from "./UnreadCalendars";
 
 export type ConnectionsPanelProps = {
   calendars: Calendar[];
@@ -91,10 +93,16 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
   const [invite, setInvite] = useState<{ parsed: ParsedInvite; preview: InvitePreviewData }>();
   // Set by a disconnect that left Musubi's access in place at the provider.
   const [accessLeft, setAccessLeft] = useState<ProviderAccessLeft>();
+  // A CalDAV account that was connected while some of its calendars were not read.
+  const [unread, setUnread] = useState<CaldavConnectedAccount>();
+  const [retryingUnread, setRetryingUnread] = useState(false);
 
   const providers = connections.capabilities.data?.syncProviders ?? [];
   const accounts = connectedAccounts(calendars);
   const federatedServers = federated.data?.servers ?? [];
+  const unreadAccount = unread
+    ? accounts.find((account) => account.provider === "caldav" && account.accountId === unread.id)
+    : undefined;
 
   async function connectSocial(provider: "google" | "microsoft") {
     // Better Auth redirects the page to the provider. Only an early error
@@ -142,6 +150,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
       return { left: providerAccessLeft(response) };
     }, "Could not disconnect the account.");
     if (!disconnected) return;
+    if (unread?.id === account.accountId) setUnread(undefined);
     setAccessLeft(disconnected.left);
     onNotice(`${account.label} disconnected.`);
   }
@@ -161,6 +170,19 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
         : await getInvitePreview(parsed.token);
       setInvite({ parsed, preview });
     }, "That invite could not be opened — it may have expired. Nothing was joined; ask for a fresh link.");
+  }
+
+  async function retryUnread(account: CaldavConnectedAccount) {
+    setErrorArea("accounts");
+    setRetryingUnread(true);
+    const read = await run(async () => {
+      await connections.refreshConnectedCalendars({ provider: "caldav", accountId: account.id });
+      return true;
+    }, "Its calendars could not be read.");
+    setRetryingUnread(false);
+    if (!read) return;
+    setUnread(undefined);
+    onNotice("All calendars read.");
   }
 
   function focusInviteInput() {
@@ -286,6 +308,15 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
               ))}
             />
           </ItemGroup>
+        ) : null}
+        {unread ? (
+          <UnreadCalendars
+            account={unread}
+            busy={busy}
+            label={unreadAccount?.label ?? "the new account"}
+            retrying={retryingUnread}
+            onRetry={() => void retryUnread(unread)}
+          />
         ) : null}
         {importFailed && accounts.length === 0 ? (
           <InlineError>The account is linked, but its calendars could not be fetched. {importFailed}</InlineError>
@@ -463,8 +494,10 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           initial={caldav.draft}
           returnFocus={caldav.trigger}
           onConnect={async (input) => {
-            await connections.connectCaldav(input);
-            onNotice("Calendar connected.");
+            const { connectedAccount } = await connections.connectCaldav(input);
+            setAccessLeft(undefined);
+            setUnread(connectedAccount);
+            if (!connectedAccount) onNotice("Calendar connected.");
             return true;
           }}
           onOpenChange={(next) => {

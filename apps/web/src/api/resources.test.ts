@@ -160,6 +160,29 @@ it("allows CalDAV discovery and initial import to outlast an ordinary request", 
   expect(await outcome).toBe("connected");
 });
 
+it("tells a connected CalDAV account with unread calendars from a failed connect", async () => {
+  const input = { serverUrl: "https://caldav.example.test", username: "fixture", password: "fixture" };
+  const answer = (body: unknown, status = 400) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })));
+  const connectedAccount = { id: "account-1", readCalendars: 2, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }] };
+
+  answer({ error: "Credentials were accepted, but the initial calendar sync failed.", connectedAccount, requestId: "r1" });
+  await expect(connectCaldav(input)).resolves.toEqual({ connectedAccount });
+
+  // Wrong credentials, and the same failure from an older server, stay errors.
+  answer({ error: "Could not connect to CalDAV server — check URL and credentials.", requestId: "r2" });
+  await expect(connectCaldav(input)).rejects.toMatchObject({ message: "Could not connect to CalDAV server — check URL and credentials.", status: 400 });
+  answer({ error: "Credentials were accepted, but the initial calendar sync failed. HTTP 500", requestId: "r3" });
+  await expect(connectCaldav(input)).rejects.toMatchObject({ message: "Credentials were accepted, but the initial calendar sync failed. HTTP 500" });
+  answer({ error: "Broken", connectedAccount: { id: "account-1", readCalendars: 1, unreadCalendars: [] } });
+  await expect(connectCaldav(input)).rejects.toMatchObject({ message: "Broken" });
+
+  answer(null, 200);
+  await expect(connectCaldav(input)).resolves.toEqual({});
+  answer({ status: "pending", retryAt: "2026-07-01T00:00:00.000Z" }, 202);
+  await expect(connectCaldav(input)).resolves.toEqual({});
+});
+
 
 it("preserves explicit-time create and refuses a legacy copy on home and federation", async () => {
   const { EventSchema } = await import("@musubi/types");

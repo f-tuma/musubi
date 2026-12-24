@@ -36,10 +36,9 @@ export function caldavConnectedAccount(body: unknown): CaldavConnectedAccount | 
   return { id: value.id, readCalendars: value.readCalendars, unreadCalendars: unread };
 }
 
-/** One line that names what could not be read, for a notice or an alert. */
-export function caldavUnreadSummary(account: CaldavConnectedAccount): string {
-  const names = account.unreadCalendars.map((calendar) => `“${calendar.name}”`).join(", ");
-  return account.readCalendars === 0
-    ? `Connected, but no calendar could be read: ${names}.`
-    : `Connected, but ${account.unreadCalendars.length === 1 ? "one calendar" : `${account.unreadCalendars.length} calendars`} could not be read: ${names}.`;
+/** A short title for what could not be read; the calendars follow it. */
+export function caldavUnreadTitle(account: CaldavConnectedAccount): string {
+  const count = account.unreadCalendars.length;
+  if (account.readCalendars === 0) return count === 1 ? "The calendar could not be read" : "No calendar could be read";
+  return count === 1 ? "1 calendar could not be read" : `${count} calendars could not be read`;
 }

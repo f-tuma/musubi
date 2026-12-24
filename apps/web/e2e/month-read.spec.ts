@@ -3524,6 +3524,92 @@ test("connects and disconnects calendar providers", async ({ page }) => {
 	expect(runtimeErrors).toEqual([]);
 });
 
+test("names the calendars a new CalDAV account could not read", async ({
+	page,
+}) => {
+	const runtimeErrors: string[] = [];
+	page.on("pageerror", (error) => runtimeErrors.push(error.message));
+	await mockAuthenticatedReads(page, events, [
+		...calendars,
+		{
+			accountId: "acc-dav",
+			accountLabel: "me@icloud.com",
+			color: "#7a8ba3",
+			creatorID: "user-web-qa",
+			id: "dav-cal-1",
+			members: [],
+			name: "Home",
+			provider: "caldav",
+			role: "owner",
+			syncStatus: "active",
+		},
+	]);
+	await page.route("**/api/v1/server", (route) =>
+		respond(route, {
+			email: true,
+			minClientVersion: "0.1.2",
+			socials: ["google"],
+			syncProviders: ["google", "microsoft", "caldav"],
+		}),
+	);
+	const answers = [
+		{ error: "Could not connect to CalDAV server — check URL and credentials. (iCloud requires an app-specific password.)" },
+		{
+			connectedAccount: {
+				id: "acc-dav",
+				readCalendars: 1,
+				unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }],
+			},
+			error: "Credentials were accepted, but the initial calendar sync failed. Calendar query failed.",
+		},
+	];
+	await page.route("**/api/v1/users/connections/caldav", (route) =>
+		route.request().method() === "POST"
+			? respond(route, { ...answers.shift(), requestId: "req-dav" }, 400)
+			: route.fallback(),
+	);
+	let syncBody: unknown;
+	await page.route("**/api/v1/users/connections/sync", (route) => {
+		syncBody = route.request().postDataJSON();
+		return route.fulfill({ body: "", status: 200 });
+	});
+
+	await page.goto(`/app/p/${DEFAULT_PAGE_ID}/month?date=2026-07-26`);
+	await page.getByRole("button", { name: "Connections" }).click();
+	const icloud = page.getByRole("dialog", { name: "Connect iCloud" });
+	const connect = async () => {
+		await page.getByRole("button", { exact: true, name: "Apple / iCloud" }).click();
+		await icloud.getByRole("textbox", { name: "Apple ID email" }).fill("me@icloud.com");
+		await icloud.getByPlaceholder("Password").fill("app-specific-pw");
+		await icloud.getByRole("button", { exact: true, name: "Connect" }).click();
+	};
+
+	// Wrong credentials keep the form open.
+	await connect();
+	await expect(icloud.getByRole("alert")).toContainText("check URL and credentials");
+	await icloud.getByRole("button", { name: "Cancel" }).click();
+	await expect(icloud).toHaveCount(0);
+
+	// Connected, with a calendar that was not read: the form closes.
+	await connect();
+	await expect(icloud).toHaveCount(0);
+	const unread = page.getByRole("group", { name: "Calendars of me@icloud.com not read" });
+	await expect(unread).toContainText("1 calendar could not be read");
+	await expect(unread).toContainText("Work");
+	await expect(unread).toContainText("Musubi could not read it.");
+	await expect(page.getByText("Calendar connected.")).toHaveCount(0);
+	const accessibility = await new AxeBuilder({ page })
+		.include('[role="dialog"]')
+		.analyze();
+	expect(accessibility.violations).toEqual([]);
+
+	await unread.getByRole("button", { name: "Try again" }).click();
+	await expect(page.locator('[data-slot="toast-region"]')).toContainText("All calendars read.");
+	await expect(unread).toHaveCount(0);
+	expect(syncBody).toEqual({ accountId: "acc-dav", provider: "caldav" });
+	expect(runtimeErrors).toEqual([]);
+});
+
 test("keeps connections usable as a mobile sheet", async ({ page }) => {
 	await page.setViewportSize({ height: 720, width: 390 });
 	await mockAuthenticatedReads(page, events, [
