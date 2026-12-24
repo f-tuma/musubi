@@ -180,14 +180,16 @@ async function main() {
       assert.equal(await acceptTaskOutboxDelivery(deletion, deletion.leaseToken, null, f.evidence.ref, undefined, f.evidence.ref), true);
       assert.equal(await mapping(f), undefined); assert.deepEqual((await receipt(f.claim.id)).remoteSnapshot, f.evidence.projection); assert.equal((await receipt(deleteID)).status, "completed");
     });
-    await run("historical-lineage-rejects-newer-mapping", async () => {
+    await run("historical-lineage-delete-ends-past-newer-mapping", async () => {
       const f = await fixture(), deleteID = await successor(f, f.claim.id, "delete", 2);
       await db.delete(calendarTasks).where(and(eq(calendarTasks.taskID, f.taskID), eq(calendarTasks.calendarID, f.calendarID)));
       assert.equal(await acceptTaskOutboxDelivery(f.claim, f.claim.leaseToken!, f.evidence), true);
       await db.update(externalTasks).set({ etag: '\"v3\"', projectionBaseline: { ...baseline, title: "Newer scoped native version" } }).where(eq(externalTasks.id, f.mapping.id));
       const deletion = await claimTaskOutbox(deleteID); assert(deletion?.leaseToken);
-      assert.equal(await acceptTaskOutboxDelivery(deletion, deletion.leaseToken, null, f.evidence.ref, undefined, f.evidence.ref), false);
-      assert.equal((await mapping(f)).etag, '\"v3\"'); assert.equal((await receipt(deleteID)).status, "unconfirmed", "A newer version of the same item is read again");
+      // The item is gone from the address the newer version was read at, so
+      // that version is gone too and the delete ends with its mapping.
+      assert.equal(await acceptTaskOutboxDelivery(deletion, deletion.leaseToken, null, f.evidence.ref, undefined, f.evidence.ref), true);
+      assert.equal(await mapping(f), undefined); assert.equal((await receipt(deleteID)).status, "completed");
     });
     await run("pinned-capture", async () => {
       const f = await fixture({ pinned: true }), decoded = decodeTaskOutboxOperation(f.claim); assert.equal(decoded.kind, "pinned-v1");
