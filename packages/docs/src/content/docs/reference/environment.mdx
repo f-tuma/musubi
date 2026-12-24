@@ -94,7 +94,7 @@ directly:
 | `POSTGRES_DB` | Yes | Example uses `musubi` |
 | `POSTGRES_PASSWORD` | Yes | Compose refuses to start when missing |
 | `MUSUBI_TAG` | No | `latest`; pin a published image tag for controlled upgrades. One tag covers both the API and web images, so they can't end up mismatched |
-| `MUSUBI_METRICS_NETWORK` | No | `musubi-metrics`; Dokploy only. The network the API shares with Prometheus, created by the deployment. A second deployment on the same host needs its own name |
+| `MUSUBI_METRICS_NETWORK` | No | `musubi-metrics`; Dokploy only. The API's own network, created by the deployment, which Prometheus and any service the API calls by name join ([services on the same host](/docs/guides/self-hosting/#services-the-api-calls-on-the-same-host)). The API is not on `dokploy-network`. A second deployment on the same host needs its own name |
 | `PUBLIC_HOST` | Default full stack | Hostname Caddy serves — a domain gets automatic HTTPS; `:80` serves HTTP behind another proxy. Dokploy fixes the internal gateway to `:80` and takes its public hostname from the UI Domain |
 | `MARKETING_UPSTREAM` | No | `host:port` of a landing page for `/`, reachable from the gateway's network. Unset, `/` opens the app: the web client redirects it to `/app`. The app's own routes are never handed over, so only the apex and unknown paths reach it |
 | `APPLE_SERVICES_ID` | No | Services ID for Sign in with Apple in a browser. With `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` and `APPLE_TEAM_ID` it turns the web Apple button on; the phone's native flow uses `APPLE_CLIENT_ID` and needs none of them |
