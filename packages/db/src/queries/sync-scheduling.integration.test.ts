@@ -558,6 +558,9 @@ async function main() {
           await insert(2, sql`(array['conflict','pending'])[i]`, sql`clock_timestamp()`);
           await s.db.execute(sql`update ${sql.raw(table)} set predecessor_id=(select id from ${sql.raw(table)} where user_id=${f.userID} and status='conflict')
             where user_id=${f.userID} and status='pending' and predecessor_id is null and next_attempt_at=(select max(next_attempt_at) from ${sql.raw(table)} where user_id=${f.userID} and status='pending')`);
+          // A due row with a finished predecessor, so the candidates query evaluates the check too.
+          await s.db.execute(sql`update ${sql.raw(table)} set predecessor_id=(select id from ${sql.raw(table)} where user_id=${f.userID} and status='completed' limit 1)
+            where id=(select id from ${sql.raw(table)} where user_id=${f.userID} and status='pending' and predecessor_id is null and next_attempt_at<clock_timestamp()-interval '30 minutes' limit 1)`);
         }
         await s.db.execute(sql`insert into outlook_moves(id,actor_id,calendar_id,link_id,event_id,master_id,status,journal,expires_at,next_attempt_at)
           select gen_random_uuid(),${f.userID},${calendar.id},${source.id},gen_random_uuid(),'history-'||i,(array['completed','stopped','preview'])[1+i%3],'{}'::jsonb,
@@ -587,6 +590,7 @@ async function main() {
             for (const child of node.Plans ?? []) walk(child);
           };
           walk(plan);
+          assert.deepEqual([...read.keys()].sort(), ["event_outbox", "outlook_moves", "task_outbox"], `${index ? "next wake" : "candidates"} reads all three tables`);
           for (const [relation, rows] of read) assert(rows <= open + 10, `${index ? "next wake" : "candidates"} read ${rows} rows of ${relation}, not only its open ones`);
         }
       } finally { await f.cleanup(); }
