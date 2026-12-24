@@ -151,7 +151,7 @@ export async function startTelemetry({
     plan();
     logger.info("telemetry.enabled", {
       purpose: "One small anonymous report a day tells the Musubi project how many servers run which version, how large they roughly are, what they use and which errors they meet.",
-      switchOff: "Set MUSUBI_TELEMETRY=off and recreate the API container.",
+      switchOff: "Change or add the line MUSUBI_TELEMETRY=off once in .env, then run docker compose up -d.",
       fields: FIELD_LIST_URL,
       firstReportNotBefore: new Date(firstStart + DAY_MS).toISOString(),
     });

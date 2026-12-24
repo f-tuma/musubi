@@ -3,7 +3,7 @@
 // production with telemetry on ever makes a request.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -352,6 +352,39 @@ function documentation() {
   }
 }
 
+/** Whoever follows the documented steps with the example file switches the report off. */
+function documentedSwitch() {
+  const example = read(".env.example"), line = "MUSUBI_TELEMETRY=off";
+  assert.doesNotMatch(example, /^\s*(export\s+)?(MUSUBI_TELEMETRY|DO_NOT_TRACK)\s*=/m, "an active line would win over one added above it");
+  for (const page of ["operations/telemetry.mdx", "guides/self-hosting.mdx"])
+    assert.match(read(`packages/docs/src/content/docs/${page}`), /[Cc]hange or add this line once in `\.env`, then run\s`docker compose up -d`:\n\n```sh\nMUSUBI_TELEMETRY=off\n```/, page);
+  const uncommented = example.replace(`\n#${line}\n`, `\n${line}\n`);
+  assert.notEqual(uncommented, example, "the example holds the line to uncomment");
+  const directory = mkdtempSync(join(tmpdir(), "musubi-compose-"));
+  const { MUSUBI_TELEMETRY: _telemetry, DO_NOT_TRACK: _track, ...env } = process.env;
+  /** What the API container gets from this .env. */
+  const setting = (file: string, dotenv: string) => {
+    writeFileSync(join(directory, ".env"), dotenv);
+    const config = execFileSync("docker", ["compose", "--project-directory", directory, "-f", join(directory, file), "config", "--format", "json"],
+      { env: { ...env, POSTGRES_PASSWORD: "made-up" }, encoding: "utf8" });
+    return (JSON.parse(config) as { services: { api: { environment: Record<string, string> } } }).services.api.environment.MUSUBI_TELEMETRY;
+  };
+  try {
+    for (const file of ["docker-compose.yml", "docker-compose.api.yml", "docker-compose.dokploy.yml"]) {
+      copyFileSync(join(root, file), join(directory, file));
+      assert.equal(setting(file, example), undefined, `${file}: the example leaves the default`);
+      for (const [where, dotenv] of Object.entries({ uncommented, above: `${line}\n${example}`, below: `${example}\n${line}\n` }))
+        assert.equal(setting(file, dotenv), "off", `${file}: ${where}`);
+    }
+    // An .env copied from an earlier example: the line in it has to be changed.
+    const earlier = example.replace(`\n#${line}\n`, "\nMUSUBI_TELEMETRY=on\n");
+    assert.equal(setting("docker-compose.yml", `${line}\n${earlier}`), "on", "the last line counts");
+    assert.equal(setting("docker-compose.yml", earlier.replace("MUSUBI_TELEMETRY=on", line)), "off");
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+}
+
 async function main() {
   closedForm();
   ranges();
@@ -364,6 +397,7 @@ async function main() {
   await off();
   await network();
   documentation();
+  documentedSwitch();
   console.log("telemetry report: PASS");
 }
 

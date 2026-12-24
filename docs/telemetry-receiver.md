@@ -53,10 +53,15 @@ reports of the running day are in the volume `telemetry-data`. Run one copy.
 - **The sender's address comes from Cloudflare only.** `CF-Connecting-IP` counts when
   the other end of the connection is in
   [Cloudflare's ranges](https://www.cloudflare.com/ips/). A request that goes around
-  Cloudflare gets a 403, whatever its headers say. Compare the ranges in the file with
-  the published ones when you update it: a missing range means refused reports.
+  Cloudflare gets a 403, whatever its headers say.
   Another Cloudflare customer who knows the origin might still get an invented address
   through. That gains only more invented reports, up to the limit for a day.
+- **A new Cloudflare range shows up as `musubi_refused_reports`.** Its reports are
+  refused until the range is in the file. The edge tells the receiver only that it
+  refused a report, without the address, headers or body, and the receiver counts
+  them for the day, up to 50 000. A few are people who try the origin. When the
+  number rises, compare the ranges in the file with the published ones. Compare them
+  also when you update the file.
 - Traefik must see the real other end of the connection and must not trust forwarded
   headers of others: no `forwardedHeaders.insecure` on its entry points.
 - **Nothing may log addresses for this name.** Both routes switch off Traefik's access
@@ -77,7 +82,7 @@ reports of the running day are in the volume `telemetry-data`. Run one copy.
 ## Read it
 
 Every metric is a gauge with one sample for each day, at noon UTC of the day it
-describes. The value is the number of servers.
+describes. The value is the number of servers, except in the last row.
 
 | Metric | Attributes |
 |---|---|
@@ -87,10 +92,14 @@ describes. The value is the number of servers.
 | `musubi_servers_by_provider` | `provider` |
 | `musubi_servers_by_feature` | `feature` |
 | `musubi_servers_by_error` | `code`, `count`, `version` |
+| `musubi_refused_reports` | None. Reports that did not come through Cloudflare. 0 on a day with reports and no refused one; a day with neither has no sample |
 
 The sum of `musubi_servers` is the number of servers that reported on that day.
 There is no number of different servers in a week or month: the random number in a
 report is new every day, and only the totals of a finished day are kept.
+
+Rustrak keeps the totals for as long as its retention for **metrics** says, which is
+separate from the one for errors. A new Rustrak 0.40.2 has no limit.
 
 `telemetry.receiver.forward_failed` in its log means that Rustrak did not take a
 finished day. The file stays and the next hour tries again.

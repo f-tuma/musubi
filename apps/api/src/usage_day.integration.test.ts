@@ -26,7 +26,7 @@ async function main() {
   process.env.SENTRY_DSN = `http://public@127.0.0.1:${(rustrak.address() as AddressInfo).port}/1`;
   await import("./instrument");
   const Sentry = await import("@sentry/node");
-  const { and, eq, inArray, isNotNull } = await import("drizzle-orm");
+  const { and, eq, inArray, isNotNull, sql } = await import("drizzle-orm");
   const t = await import("@musubi/db");
   const { db } = t;
   const { metricsRegistry } = await import("./metrics");
@@ -57,10 +57,18 @@ async function main() {
     await db.insert(t.calendarMembers).values([creatorID, ...members].map(userID => ({ calendarID: id, userID })));
     return id;
   };
-  const event = async (creatorID: string, values: Partial<typeof t.events.$inferInsert> = {}) => {
+  /** As a sync stores it: without anybody's answer. */
+  const synced = async (creatorID: string, values: Partial<typeof t.events.$inferInsert> = {}) => {
     const id = randomUUID();
     const start = values.start ?? new Date("1999-01-01T00:00:00Z");
     await db.insert(t.events).values({ id, creatorID, title: "Private title", color: "#123456", organizer: "Private", start, end: start, createdAt: before(300 * DAY), ...values });
+    return id;
+  };
+  /** As a person creates it: with their own answer from the same moment. */
+  const event = async (creatorID: string, values: Partial<typeof t.events.$inferInsert> = {}) => {
+    const id = await synced(creatorID, values);
+    const createdAt = values.createdAt ?? before(300 * DAY);
+    await db.insert(t.eventUsers).values({ eventID: id, userID: creatorID, createdAt, updatedAt: createdAt });
     return id;
   };
   const outbox = (userID: string, eventID: string, values: Partial<typeof t.eventOutbox.$inferInsert> = {}) => db.insert(t.eventOutbox).values({
@@ -134,8 +142,13 @@ async function main() {
     await event(bob, { createdAt: new Date("2001-03-25T01:30:00Z"), deletedAt: before(1) }); // Saturday 17:30 in Los Angeles
     const sent = await event(ann, { createdAt: before(1) });
     await imported(sent, pair); await outbox(ann, sent, { status: "completed" });
-    const received1 = await event(ann, { createdAt: before(HOUR) });
-    await imported(received1, pair);
+    // What only arrived through a sync stays out: passed on to another provider, answered later, or disconnected since.
+    const passedOn = await synced(ann, { createdAt: before(HOUR) });
+    await imported(passedOn, pair); await outbox(ann, passedOn, { status: "completed" });
+    const answered = await synced(ann, { createdAt: before(HOUR) });
+    await imported(answered, pair);
+    await db.insert(t.eventUsers).values({ eventID: answered, userID: ann, createdAt: before(HOUR - 1), updatedAt: before(HOUR - 1) });
+    await synced(ann, { createdAt: before(HOUR) });
     await event(ann, { createdAt: end });
     await event(ann, { createdAt: before(7 * DAY) });  // Monday the 19th, 01:00 in Prague
     await event(ann, { createdAt: before(7 * DAY + 1) });
@@ -153,13 +166,26 @@ async function main() {
     await event(ann, { start: before(5 * HOUR), isAllDay: true });
     await event(ann, { start: before(5 * HOUR), isCanceled: true });
     await event(ann, { start: before(5 * HOUR), deletedAt: before(1) });
+    // A sync may have moved what reached a provider and was changed since. What never reached one, only people move.
+    await synced(ann, { start: before(5 * HOUR) });
+    await imported(await event(ann, { start: new Date("2001-03-25T08:00:00Z") }), pair); // 10:00 Sunday
+    await imported(await event(ann, { start: before(5 * HOUR), revision: 2 }), pair);
+    await outbox(ann, await event(ann, { start: before(5 * HOUR), revision: 2 }), { createdAt: before(2 * DAY) });
+    await event(ann, { start: new Date("2001-03-25T09:00:00Z"), revision: 3 });          // 11:00 Sunday
 
     // --- Writes, tasks and features -------------------------------------------
     for (const status of ["not-needed", "conflict", "blocked", "not-written", "cancelled", "retry"] as const) await outbox(bob, series, { action: "update", status });
     await outbox(bob, series, { action: "update", createdAt: before(DAY + 1) });
-    await db.insert(t.tasks).values({ id: randomUUID(), creatorID: ann, calendarID: pair, title: "Private task", createdAt: before(HOUR) });
-    await db.insert(t.taskMutations).values({ actorID: ann, mutationID: randomUUID(), taskID: randomUUID(), revision: 1, operation: "create", createdAt: before(7 * DAY) });
-    await db.insert(t.eventUsers).values([{ eventID: series, userID: ann, updatedAt: before(HOUR) }, { eventID: series, userID: cyd, status: "maybe", updatedAt: before(HOUR) }]);
+    const task = async (values: Partial<typeof t.taskMutations.$inferInsert>[]) => {
+      const id = randomUUID();
+      await db.insert(t.tasks).values({ id, creatorID: ann, calendarID: pair, title: "Private task", createdAt: before(HOUR) });
+      for (const value of values) await db.insert(t.taskMutations).values({ actorID: ann, mutationID: randomUUID(), taskID: id, revision: 1, operation: "create", createdAt: before(7 * DAY), ...value });
+    };
+    await task([{}]);
+    await task([]); // arrived through a sync, as did the next: changed here, and a copy of it refused
+    await task([{ operation: "update" }, { operation: "fork", forkOutcome: "not-committed" }]);
+    await db.update(t.eventUsers).set({ updatedAt: before(HOUR) }).where(eq(t.eventUsers.eventID, series));
+    await db.insert(t.eventUsers).values([{ eventID: series, userID: cyd, status: "maybe", updatedAt: before(HOUR) }]);
     await db.insert(t.eventReminders).values({ eventID: series, userID: dan, rule: { minutesBefore: 10 } as never, updatedAt: before(7 * DAY + 1) });
 
     const counts = await countUsage("day", end, true), week = await countUsage("week", end, true);
@@ -174,19 +200,43 @@ async function main() {
     assert.deepEqual(grown(counts, "musubi_usage_shared_calendars"), { 2: 1, "3-5": 1 });
     assert.deepEqual(grown(counts, "musubi_usage_connected_people"), { caldav: 1, google: 2 });
     assert.deepEqual(grown(counts, "musubi_usage_reconnect_people"), { google: 1 });
-    assert.deepEqual(pick(counts, "musubi_usage_new_events"), { musubi: [4, 2], provider: [1, 1] });
-    assert.deepEqual(pick(counts, "musubi_usage_new_tasks"), { musubi: [1, 1] });
+    assert.deepEqual(pick(counts, "musubi_usage_new_events"), { "": [4, 2] });
+    assert.deepEqual(pick(counts, "musubi_usage_new_tasks"), { "": [1, 1] });
     assert.deepEqual(pick(week, "musubi_usage_created_events_by_hour"), { "01": [3, 1], "03": [1, 1], 17: [1, 1] }, "the skipped hour stays empty");
     assert.ok(week.filter(count => count.name === "musubi_usage_created_events_by_hour").every(count => count.leftOutBeside), "one of the week's days is small");
-    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_hour"), { "00": [1, 1], "01": [1, 1], 19: [1, 1], 23: [1, 1] });
-    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_weekday"), { mon: [1, 1], sun: [3, 2] });
+    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_hour"), { "00": [1, 1], "01": [1, 1], 10: [1, 1], 11: [1, 1], 19: [1, 1], 23: [1, 1] });
+    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_weekday"), { mon: [1, 1], sun: [5, 2] });
     assert.deepEqual(pick(counts, "musubi_usage_provider_writes"), {
-      "google cancelled": [1, 1], "google conflict": [1, 1], "google done": [2, 2], "google failed": [2, 1], "google open": [1, 1] });
+      "google cancelled": [1, 1], "google conflict": [1, 1], "google done": [3, 2], "google failed": [2, 1], "google open": [1, 1] });
     assert.deepEqual(pick(week, "musubi_usage_feature_people"), { events: [2, 2], rsvp: [1, 1], tasks: [1, 1] });
     assert.deepEqual(await countUsage("day", end, false), counts.filter(count => !/active_people/.test(count.name)), "a late count leaves out only who was seen");
     assert.deepEqual(await countUsage("week", end, false), week.filter(count => !/active_people|joined_people|feature_people/.test(count.name)), "and what keeps only its last use");
     // Nobody can be counted in two weeks: the next one begins where this one ends.
     assert.deepEqual(pick(await countUsage("week", new Date(end.getTime() + 7 * DAY), false), "musubi_usage_new_people"), { "": [1, 1] });
+
+    // --- The real writers: a person's event and task, and the same from a sync ---
+    const home = (await t.createCalendar({ creatorID: eve, name: "Private calendar", color: "#123456" })).id;
+    const written = { title: "Private title", color: "#123456", organizer: "Private", start: new Date("2001-02-01T09:00:00Z"), end: new Date("2001-02-01T10:00:00Z"), isAllDay: false, description: null, location: null, recurrence: null, url: null };
+    await t.createEvent({ id: randomUUID(), creatorID: eve, ...written }, [home]);
+    assert.equal(await t.upsertExternalEvent("google", eve, home, "private", randomUUID(), written, '"v1"'), true);
+    await t.createTask({ id: randomUUID(), creatorID: eve, calendarID: home, title: "Private task" });
+    assert.equal(await t.upsertExternalTask("google", eve, home, "private", randomUUID(), { title: "Private task", description: null, status: "needs-action", start: null, due: null,
+      isAllDay: false, completedAt: null, percentComplete: 0, priority: 0, recurrence: null, relatedTo: null, sequence: 0, url: null }), true);
+    // Created moments ago; moved back as they are, by the same interval.
+    const back = sql`now()::timestamp - ${"2001-02-01T12:30:00"}::timestamp`;
+    await db.transaction(async (tx) => {
+      const own = tx.select({ id: t.events.id }).from(t.events).where(eq(t.events.creatorID, eve));
+      await tx.update(t.eventUsers).set({ createdAt: sql`${t.eventUsers.createdAt} - (${back})` }).where(inArray(t.eventUsers.eventID, own));
+      await tx.update(t.events).set({ createdAt: sql`${t.events.createdAt} - (${back})` }).where(eq(t.events.creatorID, eve));
+      await tx.update(t.tasks).set({ createdAt: sql`${t.tasks.createdAt} - (${back})` }).where(eq(t.tasks.creatorID, eve));
+    });
+    assert.equal((await db.select().from(t.events).where(eq(t.events.creatorID, eve))).length, 2);
+    assert.equal((await db.select().from(t.tasks).where(eq(t.tasks.creatorID, eve))).length, 2);
+    const real = await countUsage("day", new Date("2001-02-02T00:00:00Z"), false), realWeek = await countUsage("week", new Date("2001-02-05T00:00:00Z"), false);
+    assert.deepEqual(pick(real, "musubi_usage_new_events"), { "": [1, 1] });
+    assert.deepEqual(pick(real, "musubi_usage_new_tasks"), { "": [1, 1] });
+    assert.deepEqual(pick(realWeek, "musubi_usage_created_events_by_hour"), { 12: [1, 1] });
+    assert.deepEqual(pick(realWeek, "musubi_usage_planned_events_by_hour"), { "09": [1, 1] });
 
     // --- One sample per number and period --------------------------------------
     await clearCursors();
@@ -255,7 +305,7 @@ async function main() {
     assert.ok(!lateWeek.samples.some(item => /active_people|joined_people|feature_people/.test(item.name)));
 
     // --- Nothing private left --------------------------------------------------
-    const allowed = new Set(["client", "joined_weeks_ago", "seen", "members", "provider", "origin", "outcome", "result", "feature", "hour", "weekday", "part",
+    const allowed = new Set(["client", "joined_weeks_ago", "seen", "members", "provider", "outcome", "result", "feature", "hour", "weekday", "part",
       "sentry.release", "sentry.environment", "sentry.sdk.name", "sentry.sdk.version", "sentry.timestamp.sequence"]);
     for (const item of received) for (const key of Object.keys(item.attributes)) assert.ok(allowed.has(key), key);
     assert.doesNotMatch(JSON.stringify(received), new RegExp(`${mark}|private|runner|example\\.test|192\\.0\\.2`, "i"));

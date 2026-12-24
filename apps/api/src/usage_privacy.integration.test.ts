@@ -11,6 +11,8 @@ const HOUR = 3600_000, DAY = 24 * HOUR, DAYS = 60;
 const FIRST = Date.parse("2001-07-02T00:00:00Z"); // a Monday
 /** Weeks whose people come on one day only, with how many come on the small day. */
 const TIGHT: Record<number, number> = { 2: 4, 5: 3 };
+/** The Sunday that only three people plan. */
+const SPARSE = FIRST + (4 * 7 + 6) * DAY;
 
 /** Unknown counts by name; a cell is the sum of some of them. */
 type Cell = { key: string; total: string; atoms: string[]; people: Set<string> | number };
@@ -120,16 +122,17 @@ async function main() {
       if (!lone && (random() > mood || office && person.offset)) continue;
       for (let index = upTo(3); index >= 0; index--) {
         const createdAt = day + (late && lone ? 22 : office || random() < 0.7 ? 8 + upTo(4) : upTo(24)) * HOUR + upTo(HOUR);
-        const start = day + upTo(5) * DAY + (office || random() < 0.7 ? 9 + upTo(5) : upTo(24)) * HOUR;
+        let start = day + upTo(5) * DAY + (office || random() < 0.7 ? 9 + upTo(5) : upTo(24)) * HOUR;
+        const wall = dayOf(start + person.offset * HOUR);
+        if (here.indexOf(person) < 3 ? weekOf(day) === weekOf(SPARSE) : wall === SPARSE) start += here.indexOf(person) < 3 ? SPARSE - wall : -DAY;
         const id = randomUUID();
         events.push({ id, creatorID: person.id, title: "Played", color: "#123456", organizer: "Played", start: new Date(start), end: new Date(start), createdAt: new Date(createdAt) });
         if (random() < 0.2) {
-          imports.push(id);
-          file(person.id, `imported ${day}`, [["musubi_usage_new_events", { origin: "provider" }, day]]);
-        } else {
-          const hour = clock(createdAt + person.offset * HOUR);
-          file(person.id, `made ${day} ${hour}`, [["musubi_usage_new_events", { origin: "musubi" }, day], ["musubi_usage_created_events_by_hour", { hour }, weekOf(day)]]);
+          imports.push(id); // counts nowhere
+          continue;
         }
+        const hour = clock(createdAt + person.offset * HOUR);
+        file(person.id, `made ${day} ${hour}`, [["musubi_usage_new_events", {}, day], ["musubi_usage_created_events_by_hour", { hour }, weekOf(day)]]);
         const local = start + person.offset * HOUR;
         const week = weekOf(local);
         file(person.id, `planned ${dayOf(local)} ${clock(local)}`, [["musubi_usage_planned_events_by_hour", { hour: clock(local) }, week],
@@ -147,6 +150,9 @@ async function main() {
     await db.insert(t.session).values(people.flatMap(({ id, clients }) => clients.map(client => ({ id: `${id}-${client}`, token: randomUUID(), userId: id,
       createdAt: new Date(0), updatedAt: new Date(0), expiresAt: new Date(end + 30 * DAY), userAgent: USER_AGENT[client] }))));
     for (let index = 0; index < events.length; index += 500) await db.insert(t.events).values(events.slice(index, index + 500));
+    const synced = new Set(imports), made = events.filter(({ id }) => !synced.has(id!));
+    for (let index = 0; index < made.length; index += 500)
+      await db.insert(t.eventUsers).values(made.slice(index, index + 500).map(({ id, creatorID, createdAt }) => ({ eventID: id!, userID: creatorID, createdAt })));
     const calendarID = randomUUID();
     await db.insert(t.calendars).values({ id: calendarID, creatorID: people[0].id, name: "Played", color: "#123456" });
     await db.insert(t.externalEvents).values(imports.map(eventID => ({ provider: "google", eventID, calendarID, externalCalendarID: "played", externalEventID: randomUUID() })));
