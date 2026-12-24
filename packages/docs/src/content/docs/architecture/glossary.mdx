@@ -138,7 +138,8 @@ projection; only the home pull changes canonical task content.
 An outbox is the durable journal of provider operations committed with local
 changes (`event_outbox` or `task_outbox`). Ordered operations capture their
 destination and payload, use renewable leases, and retain conflict/uncertainty
-evidence across restart. A **delivery receipt** is its sanitized, authorized
+evidence across restart. Rows that finished more than 30 days ago are deleted
+hourly, unless an unfinished change still depends on them. A **delivery receipt** is its sanitized, authorized
 public status, not the private payload or remote address. It is distinct from
 the local mutation receipt and session-only activity notice.
 

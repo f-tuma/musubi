@@ -6,6 +6,7 @@ export * from './queries/users';
 export * from './queries/events';
 export * from './queries/event-outbox';
 export * from './queries/event-mutations';
+export * from './queries/finished-deliveries';
 export * from './queries/outbox-operation';
 export * from './queries/event-delivery-status';
 export * from './queries/event-delivery-inbox';

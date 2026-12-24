@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { eq, inArray, sql } from "drizzle-orm";
+import { Pool } from "pg";
+import { resolveEventTimeEdit } from "@musubi/calendar";
+import type { Event, Task } from "@musubi/types";
+// Test support shared with the reference conformance; pg is the only port it uses.
+import { dropIdleDatabase } from "../../../../apps/sync-reference/conformance/sessions.mjs";
+import type { EventOutboxRow } from "./event-outbox";
+import type { TaskOutboxRow } from "./task-outbox";
+
+// The cleanup reads every row of its tables, so it gets a database of its own.
+async function main() {
+  assert.equal(process.env.ENVIRONMENT, "test", "Use a disposable test database");
+  const adminUrl = process.env.DATABASE_URL; assert(adminUrl, "Explicit disposable PostgreSQL URL required");
+  const databaseName = `finished_deliveries_${randomUUID().replaceAll("-", "")}`, databaseUrl = new URL(adminUrl); databaseUrl.pathname = `/${databaseName}`;
+  const admin = new Pool({ connectionString: adminUrl, max: 1 });
+  let created = false, closeDb: (() => Promise<void>) | undefined;
+  try {
+    await admin.query(`CREATE DATABASE "${databaseName}"`); created = true;
+    process.env.DATABASE_URL = databaseUrl.href;
+    const { db, user, calendarEvents, events, tasks, externalCalendars, externalEvents, externalTasks, eventOutbox, taskOutbox,
+      taskMutations, eventScopeOperations, createCalendar, createTask, updateTask, forkTask, removeTask, getTaskForkReplay,
+      getTaskMutationReceipt, applyLocalEventScope, purgeFinishedRecords, DuplicateTaskMutationError } = await import("..");
+    closeDb = () => db.$client.end();
+    const { migrateDatabase } = await import("../migrate");
+    await migrateDatabase();
+
+    const limit = new Date("2026-06-01T12:00:00.000Z"), old = new Date(limit.getTime() - 1), young = limit;
+    const owner = `finished-${randomUUID()}`;
+    await db.insert(user).values({ id: owner, name: owner, email: `${owner}@example.test` });
+    const home = await createCalendar({ creatorID: owner, name: "Home", color: "#112233" });
+    const other = await createCalendar({ creatorID: owner, name: "Other", color: "#112233" });
+    const [link] = await db.insert(externalCalendars).values({ calendarID: home.id, provider: "google", userID: owner, accountID: "fixture",
+      externalCalendarID: "fixture-home", supportsTasks: true }).returning();
+    const time = resolveEventTimeEdit({ kind: "zoned", timeZone: "Europe/Prague", startLocal: "2026-03-28T09:00:00", endLocal: "2026-03-28T10:00:00" });
+
+    const event = async (values: Partial<typeof events.$inferInsert> = {}) => {
+      const [row] = await db.insert(events).values({ id: randomUUID(), creatorID: owner, originCalendarID: home.id, organizer: "", title: "Event", color: "#112233", ...time, ...values }).returning();
+      return row!;
+    };
+    const eventRow = async (eventID: string, values: Partial<EventOutboxRow> = {}) => {
+      const id = values.id ?? randomUUID(), revision = values.revision ?? 1;
+      await db.insert(eventOutbox).values({ id, actorID: owner, mutationID: randomUUID(), position: 0, eventID, revision, calendarID: home.id,
+        externalCalendarLinkID: link!.id, provider: "google", userID: owner, accountID: "fixture", externalCalendarID: "fixture-home", action: "update",
+        payload: { event: { id: eventID, title: "Private text" } as Event }, status: "completed", createdAt: old, updatedAt: old, ...values });
+      return id;
+    };
+    const task = async (values: Partial<typeof tasks.$inferInsert> = {}) => {
+      const [row] = await db.insert(tasks).values({ id: randomUUID(), creatorID: owner, calendarID: home.id, originCalendarID: home.id, title: "Task", ...values }).returning();
+      return row!;
+    };
+    const taskRow = async (taskID: string, values: Partial<TaskOutboxRow> = {}) => {
+      const id = values.id ?? randomUUID(), revision = values.revision ?? 1;
+      await db.insert(taskOutbox).values({ id, actorID: owner, mutationID: randomUUID(), position: 0, taskID, revision, calendarID: home.id,
+        externalCalendarLinkID: link!.id, provider: "google", userID: owner, accountID: "fixture", externalCalendarID: "fixture-home", providerAccessRevision: 0,
+        action: "update", payload: { task: { id: taskID, title: "Private text" } as Task }, status: "completed", createdAt: old, updatedAt: old, ...values });
+      return id;
+    };
+    const left = async (ids: string[]) => [
+      ...await db.select({ id: eventOutbox.id }).from(eventOutbox).where(inArray(eventOutbox.id, ids)),
+      ...await db.select({ id: taskOutbox.id }).from(taskOutbox).where(inArray(taskOutbox.id, ids)),
+    ].map(row => row.id).sort();
+    const expectLeft = async (name: string, all: string[], kept: string[]) => {
+      await purgeFinishedRecords(limit);
+      assert.deepEqual(await left(all), [...kept].sort(), name);
+    };
+
+    // Each status, and the age limit from both sides.
+    const statuses = ["pending", "attempting", "completed", "not-needed", "conflict", "not-written", "unconfirmed", "retry", "blocked", "cancelled"] as const;
+    const all: string[] = [], kept: string[] = [];
+    for (const status of statuses) for (const updatedAt of [old, young]) for (const kind of ["event", "task"] as const) {
+      const errorCode = status !== "cancelled" ? null : kind === "event" ? "superseded-by-resolution" : "conflict-discarded";
+      const id = kind === "event" ? await eventRow((await event()).id, { status, updatedAt, errorCode })
+        : await taskRow((await task()).id, { status, updatedAt, errorCode: errorCode as TaskOutboxRow["errorCode"] });
+      all.push(id);
+      if (updatedAt === young || !["completed", "not-needed", "cancelled"].includes(status)) kept.push(id);
+    }
+    await expectLeft("only finished rows from before the limit go", all, kept);
+    await db.delete(eventOutbox); await db.delete(taskOutbox);
+
+    // A finished row stays while an unfinished row of the same history is left.
+    for (const status of statuses.filter(status => !["completed", "not-needed", "cancelled"].includes(status))) {
+      const e = await event(), t = await task();
+      const done = await eventRow(e.id), open = await eventRow(e.id, { revision: 2, status, predecessorID: done });
+      const taskDone = await taskRow(t.id), taskOpen = await taskRow(t.id, { revision: 2, status, predecessorID: taskDone });
+      const ids = [done, open, taskDone, taskOpen];
+      await expectLeft(`${status} keeps its history`, ids, ids);
+      await db.update(eventOutbox).set({ status: "completed", updatedAt: old }).where(eq(eventOutbox.id, open));
+      await db.update(taskOutbox).set({ status: "completed", updatedAt: old }).where(eq(taskOutbox.id, taskOpen));
+      await expectLeft("a settled history goes", ids, []);
+    }
+
+    // References to rows of other events, through more than one step.
+    {
+      const [a, b, c, d] = await Promise.all([event(), event(), event(), event()]);
+      const source = await eventRow(a.id), replaced = await eventRow(d.id);
+      const creation = await eventRow(b.id, { payload: { event: { id: b.id } as Event, resolution: { replacedOperationIDs: [replaced] } } as unknown as EventOutboxRow["payload"] });
+      const open = await eventRow(c.id, { status: "blocked", payload: { event: { id: c.id } as Event, caldavSplit: { sourceOperationID: source, creationOperationID: creation } } as unknown as EventOutboxRow["payload"] });
+      const ids = [source, replaced, creation, open];
+      await expectLeft("an unfinished split keeps the rows it refers to", ids, ids);
+      await db.update(eventOutbox).set({ status: "not-needed", updatedAt: old }).where(eq(eventOutbox.id, open));
+      await expectLeft("a settled split keeps nothing", ids, []);
+    }
+
+    // An old row never becomes the newest of its history again.
+    {
+      const e = await event();
+      const first = await eventRow(e.id), refused = await eventRow(e.id, { revision: 2, status: "cancelled", errorCode: "organizer-not-dispatched" });
+      const third = await eventRow(e.id, { revision: 3 });
+      await expectLeft("a cancelled change without a known end and what follows it stay", [first, refused, third], [refused, third]);
+      const removal = await eventRow(e.id, { revision: 4, action: "delete" });
+      await expectLeft("a written delete ends it", [refused, third, removal], []);
+      for (const uncertain of [true, false]) {
+        const cut = await eventRow((await event()).id, { status: "cancelled", errorCode: "destination-disconnected", uncertain });
+        const taskCut = await taskRow((await task()).id, { status: "cancelled", errorCode: "destination-disconnected", uncertain });
+        await expectLeft(`disconnected, uncertain ${uncertain}`, [cut, taskCut], uncertain ? [cut, taskCut] : []);
+      }
+      const middle = await event();
+      const rows = [await eventRow(middle.id), await eventRow(middle.id, { revision: 2, updatedAt: young }), await eventRow(middle.id, { revision: 3 })];
+      await expectLeft("rows after a younger one stay", rows, rows.slice(1));
+    }
+
+    // The create of a copy is the proof that Musubi made it, while the copy is mapped.
+    {
+      const e = await event({ originCalendarID: other.id }), create = await eventRow(e.id, { action: "create" });
+      await db.insert(externalEvents).values({ provider: "google", eventID: e.id, calendarID: home.id, externalCalendarID: "fixture-home", externalEventID: "copy" });
+      await expectLeft("the create of a mapped copy stays", [create], [create]);
+      await db.delete(externalEvents).where(eq(externalEvents.eventID, e.id));
+      await expectLeft("without the copy it goes", [create], []);
+    }
+
+    // Tasks: the delivery base of the next change, and the addresses of deletes.
+    {
+      const t = await task({ revision: 2 });
+      const mapping = { provider: "google", taskID: t.id, calendarID: home.id, externalCalendarID: "fixture-home", externalTaskID: "shown", externalCalendarLinkID: link!.id };
+      await db.insert(externalTasks).values({ ...mapping, acceptedRevision: 1 });
+      const ids = [await taskRow(t.id), await taskRow(t.id, { revision: 2, status: "cancelled", errorCode: "conflict-discarded" })];
+      await expectLeft("a discarded change still shown at home keeps the base", ids, ids);
+      await db.update(externalTasks).set({ acceptedRevision: 2 }).where(eq(externalTasks.taskID, t.id));
+      await expectLeft("a later accepted version ends it", ids, []);
+
+      const gone = await task({ deletedAt: old }), removal = await taskRow(gone.id, { action: "delete", status: "cancelled", errorCode: "conflict-discarded" });
+      await expectLeft("a cancelled delete keeps the address of the copy left in the calendar", [removal], [removal]);
+      const written = await taskRow(gone.id, { action: "delete", revision: 2, updatedAt: young }), base = await taskRow(gone.id, { action: "create", createdAt: new Date(0) });
+      await expectLeft("rows before a younger delete stay", [base, removal, written], [base, removal, written]);
+      await db.update(taskOutbox).set({ updatedAt: old }).where(eq(taskOutbox.id, written));
+      await expectLeft("a written delete ends them", [base, removal, written], []);
+    }
+
+    // A repeated request, right before and right after its key goes.
+    {
+      const native = await createCalendar({ creatorID: owner, name: "Native", color: "#112233" });
+      const options = (expectedRevision: number) => ({ actorID: owner, mutationID: randomUUID(), expectedRevision });
+      const keysAt = async (at: Date) => { await db.update(taskMutations).set({ createdAt: at }); await db.update(eventScopeOperations).set({ createdAt: at }); await purgeFinishedRecords(limit); };
+      const count = async () => (await db.select().from(tasks).where(eq(tasks.calendarID, native.id))).length;
+      const create = { id: randomUUID(), creatorID: owner, calendarID: native.id, title: "Once" }, createKey = { actorID: owner, mutationID: randomUUID() };
+      await createTask(create, createKey);
+      const edit = options(1); await updateTask(create.id, { title: "Twice" }, edit);
+      const copy = options(2), copyID = randomUUID(); await forkTask(create.id, { id: copyID, calendarID: native.id }, copy);
+      assert.equal(await count(), 2);
+
+      const master = await event({ originCalendarID: native.id, recurrence: "RRULE:FREQ=DAILY;COUNT=4" });
+      await db.insert(calendarEvents).values({ eventID: master.id, calendarID: native.id });
+      const split = { operationID: randomUUID(), expectedRevision: 1, scope: "following", originalStart: { kind: "instant", value: "2026-03-30T07:00:00.000Z" }, expectedOccurrenceRevision: null, action: "update", patch: { title: "Future" } };
+      const saved = await applyLocalEventScope(master.id, owner, split); assert.equal(saved.status, "saved");
+      const series = async () => (await db.select({ id: calendarEvents.eventID }).from(calendarEvents).where(eq(calendarEvents.calendarID, native.id))).length;
+      const eventsBefore = await series();
+
+      await keysAt(young);
+      await assert.rejects(createTask(create, createKey), DuplicateTaskMutationError);
+      await assert.rejects(updateTask(create.id, { title: "Twice" }, edit), DuplicateTaskMutationError);
+      await assert.rejects(forkTask(create.id, { id: randomUUID(), calendarID: native.id }, copy), DuplicateTaskMutationError);
+      assert.equal((await applyLocalEventScope(master.id, owner, split)).status, "replayed");
+
+      await keysAt(old);
+      assert.equal(await getTaskMutationReceipt(owner, createKey.mutationID), undefined);
+      assert.equal(await getTaskMutationReceipt(owner, edit.mutationID), undefined);
+      assert.equal((await db.select().from(eventScopeOperations)).length, 0);
+      await assert.rejects(createTask(create, createKey), "the task's own ID refuses a second create");
+      assert.equal(await updateTask(create.id, { title: "Twice" }, edit), null);
+      assert.equal((await applyLocalEventScope(master.id, owner, split)).status, "conflict");
+      assert.deepEqual(await getTaskForkReplay(create.id, native.id, copy), { kind: "committed", taskID: copyID, revision: 1 }, "a copy's key stays while the request could still copy");
+      await assert.rejects(forkTask(create.id, { id: randomUUID(), calendarID: native.id }, copy), DuplicateTaskMutationError);
+      assert.equal(await count(), 2); assert.equal(await series(), eventsBefore);
+
+      await updateTask(create.id, { title: "Moved on" }, options(2));
+      await keysAt(old);
+      assert.equal(await getTaskForkReplay(create.id, native.id, copy), null);
+      assert.equal(await forkTask(create.id, { id: randomUUID(), calendarID: native.id }, copy), null, "the source's revision refuses it from now on");
+      assert.equal(await count(), 2);
+
+      // A deleted task keeps refusing its own create for as long as the key would have.
+      await removeTask(create.id, options(3));
+      await db.update(tasks).set({ deletedAt: young }).where(eq(tasks.id, create.id)); await keysAt(old);
+      await assert.rejects(createTask(create, createKey));
+    }
+
+    // A change being saved right now: the cleanup does not wait for it and does not cut its base away.
+    {
+      const e = await event(), t = await task(), ids = [await eventRow(e.id), await taskRow(t.id)];
+      await db.transaction(async tx => {
+        await tx.select().from(events).where(eq(events.id, e.id)).for("update");
+        await tx.select().from(tasks).where(eq(tasks.id, t.id)).for("update");
+        await expectLeft("a busy history is left alone", ids, ids);
+      });
+      await expectLeft("and goes in the next run", ids, []);
+    }
+
+    // Two cleanups at once, over more than one batch: no error, no row counted twice.
+    {
+      const total = 250, ids: string[] = [];
+      for (let at = 0; at < total; at++) ids.push(await eventRow((await event()).id), await taskRow((await task()).id));
+      const waiting = await event(); const base = await eventRow(waiting.id), open = await eventRow(waiting.id, { revision: 2, status: "retry", predecessorID: base });
+      const runs = await Promise.all([purgeFinishedRecords(limit), purgeFinishedRecords(limit)]);
+      assert.equal(runs[0].eventDeliveries + runs[1].eventDeliveries + runs[0].taskDeliveries + runs[1].taskDeliveries, ids.length - (await left(ids)).length);
+      await expectLeft("everything finished is gone after the next run", [...ids, base, open], [base, open]);
+      const again = await purgeFinishedRecords(limit);
+      assert.deepEqual([again.eventDeliveries, again.taskDeliveries], [0, 0]);
+    }
+
+    // The search for finished rows can use its index.
+    for (const table of ["event_outbox", "task_outbox"]) await db.transaction(async tx => {
+      await tx.execute(sql`set local enable_seqscan = off`);
+      const plan = JSON.stringify((await tx.execute(sql`explain (format json) select id from ${sql.raw(table)} where status in ('completed', 'not-needed', 'cancelled') and updated_at < ${limit.toISOString()}::timestamp`)).rows);
+      assert.ok(plan.includes(`${table}_finished_idx`), `${table}: ${plan}`);
+    });
+  } finally {
+    await closeDb?.();
+    try { if (created) await dropIdleDatabase((text, values) => admin.query(text, values), databaseName); } finally { await admin.end(); }
+  }
+  console.log("Finished records: statuses, age limit, dependent rows, order, repeated requests, busy and concurrent cleanups: OK");
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

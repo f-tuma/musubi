@@ -82,9 +82,12 @@ timestamps against a lossy provider representation.
 
 `musubi_event_outbox_operations` and `musubi_event_outbox_oldest_seconds` expose
 bounded provider/state labels. Payloads and snapshots remain private DB records,
-never log fields or metric labels. Owner deletion cascades them. Receipts are
-retained because deleting create identity evidence would make later echoes and
-ambiguous retries unsafe; no automatic success-receipt pruning is enabled.
+never log fields or metric labels. Owner deletion cascades them. The hourly
+cleanup (`purgeFinishedRecords`) deletes rows that finished more than 30 days
+ago. It keeps the whole history of an event with an unfinished change, every row
+such a change refers to, a cancelled change whose end is not known, and the
+create of a copy outside the event's home while that copy is mapped: later echoes
+and ambiguous retries still need that create identity.
 
 Validation uses disposable PostgreSQL and local HTTP fixtures: lost create
 responses with all three adapters, restart and two claimers, pending echo before

@@ -15,6 +15,7 @@ import {
   deleteExpiredProviderCooldowns,
   purgeDeletedEvents,
   purgeEventMutations,
+  purgeFinishedRecords,
 } from "@musubi/db";
 import { migrateDatabase } from "@musubi/db/migrate";
 import { runMemberConversions } from "./member_conversions";
@@ -588,6 +589,7 @@ async function cleanupExpired() {
     const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     await purgeDeletedEvents(monthAgo);
     await purgeEventMutations(monthAgo);
+    await purgeFinishedRecords(monthAgo);
     logger.debug("cleanup.completed", {
       durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
     });

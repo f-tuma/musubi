@@ -206,8 +206,8 @@ for new persisted intents. Automatic recovery still belongs to K08b.
   K08 must implement recovery, provider-specific create identity/reconciliation,
   retry/backoff, pull coordination/fan-out and disconnect cleanup. Checks before
   HTTP do not eliminate races during HTTP. K09 owns user-visible delivery state.
-  Completed payload retention also needs a deliberate cleanup policy; do not drop
-  pending rows or roll back to an outbox-unaware binary while writes are active.
+  Payloads of finished operations go 30 days after they finished
+  ([worker rules](event-outbox-worker.md)); do not drop pending rows or roll back to an outbox-unaware binary while writes are active.
 
 ## Integrated API / CAS / client ordering
 

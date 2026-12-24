@@ -416,7 +416,8 @@ export type TaskForkMutationRequest = {
 };
 
 /** Idempotency applies to native-only operations too. Identity survives a task
- * tombstone; user removal purges it. No private content is stored here. */
+ * tombstone; `purgeTaskMutations` and user removal end it. No private content
+ * is stored here. */
 export const taskMutations = pgTable("task_mutations", {
   actorID: text("actor_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   mutationID: uuid("mutation_id").notNull(),
@@ -431,6 +432,7 @@ export const taskMutations = pgTable("task_mutations", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [
   primaryKey({ columns: [t.actorID, t.mutationID] }),
+  index("task_mutations_created_at_idx").on(t.createdAt),
   check("task_mutations_revision_check", sql`${t.revision} > 0`),
 ]);
 
@@ -1075,6 +1077,7 @@ export const eventOutbox = pgTable(
     index("event_outbox_pending_idx")
       .on(t.nextAttemptAt, t.id)
       .where(sql`${t.status} in ('pending', 'retry', 'attempting', 'unconfirmed')`),
+    index("event_outbox_finished_idx").on(t.updatedAt).where(sql`${t.status} in ('completed', 'not-needed', 'cancelled')`),
     check("event_outbox_revision_check", sql`${t.revision} > 0`),
     check(
       "event_outbox_attempts_check",
@@ -1158,6 +1161,7 @@ export const taskOutbox = pgTable("task_outbox", {
   index("task_outbox_task_revision_idx").on(t.taskID, t.revision),
   index("task_outbox_source_order_idx").on(t.taskID, t.externalCalendarLinkID, t.createdAt),
   index("task_outbox_pending_idx").on(t.nextAttemptAt, t.id).where(sql`${t.status} in ('pending', 'retry', 'attempting', 'unconfirmed')`),
+  index("task_outbox_finished_idx").on(t.updatedAt).where(sql`${t.status} in ('completed', 'not-needed', 'cancelled')`),
   check("task_outbox_revision_check", sql`${t.revision} > 0`),
   check("task_outbox_attempts_check", sql`${t.attempts} >= 0 and ${t.position} >= 0`),
   check("task_outbox_action_check", sql`${t.action} in ('create', 'update', 'delete')`),
@@ -1310,7 +1314,10 @@ export const eventScopeOperations = pgTable("event_scope_operations", {
   fingerprint: text("fingerprint").notNull(),
   result: jsonb("result").$type<EventScopeOutcome>().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-}, table => [primaryKey({ columns: [table.actorID, table.operationID] })]);
+}, table => [
+  primaryKey({ columns: [table.actorID, table.operationID] }),
+  index("event_scope_operations_created_at_idx").on(table.createdAt),
+]);
 
 export type EventMutationResult = {
   id: string;
