@@ -1,6 +1,6 @@
 import type { StorybookConfig } from "@storybook/tanstack-react";
 
-const STORYBOOK_ALLOWED_HOSTS = ["storybook.f-tuma.dev"];
+import { devAllowedHosts } from "../dev-allowed-hosts";
 
 const config: StorybookConfig = {
   addons: [
@@ -10,7 +10,7 @@ const config: StorybookConfig = {
     "@chromatic-com/storybook",
   ],
   core: {
-    allowedHosts: STORYBOOK_ALLOWED_HOSTS,
+    allowedHosts: devAllowedHosts,
   },
   framework: {
     name: "@storybook/tanstack-react",

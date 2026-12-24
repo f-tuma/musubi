@@ -1,10 +1,10 @@
 # Releasing
 
-Current published release: **[0.2.24](https://github.com/f-tuma/musubi/releases/tag/v0.2.24)**
-(23 December 2026), source `2aef64a05877ab20055c8abe376589d66933ca4c`.
-[Publication](https://github.com/f-tuma/musubi/actions/runs/51340472412)
+Current published release: **[0.2.25](https://github.com/f-tuma/musubi/releases/tag/v0.2.25)**
+(24 December 2026), source `295f513e0f7f66b8f87b19cbde1f503184d6eb9c`.
+[Publication](https://github.com/f-tuma/musubi/actions/runs/51572431680)
 passed all nine jobs after the exact-main
-[Quality run](https://github.com/f-tuma/musubi/actions/runs/51337301783)
+[Quality run](https://github.com/f-tuma/musubi/actions/runs/51563819499)
 passed all 22 jobs.
 
 This document is the only current release pointer. README, docs/README and the
@@ -13,11 +13,11 @@ page link here instead of restating a version; dated release records under
 [`releases/`](releases/) keep their original scope. Which file owns the other
 project facts is mapped in [docs/project/brief.md](project/brief.md).
 
-This release changes the database. It withdraws provider access when an account
-is deleted and keeps the last occurrence of a repeating event that moves to a
-later time. Installed mobile apps remain compatible; no new mobile distribution
-is included. See the [release notes](releases/0.2.24-notes.md) and
-[preparation record](releases/0.2.24-readiness.md).
+This release changes the database. The web app shows changes to events and tasks
+at once and saves them in the background. Installed mobile apps remain compatible;
+no new mobile distribution is included. See the
+[release notes](releases/0.2.25-notes.md) and
+[preparation record](releases/0.2.25-readiness.md).
 
 The earlier [0.2.16 acceptance](releases/0.2.16-acceptance.md),
 [0.2.15 acceptance](releases/0.2.15-acceptance.md) and

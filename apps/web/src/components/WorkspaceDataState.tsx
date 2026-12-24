@@ -7,14 +7,16 @@ type WorkspaceDataStateProps = {
   onRetry?: () => void;
   requestId?: string;
   title: string;
+  /** What the person changed and the server does not have. */
+  unsaved?: string;
 };
 
-export function WorkspaceDataState({ detail, kind, onRetry, requestId, title }: WorkspaceDataStateProps) {
+export function WorkspaceDataState({ detail, kind, onRetry, requestId, title, unsaved }: WorkspaceDataStateProps) {
   return (
     <RouteState
       actions={onRetry ? <Button onClick={onRetry}>Try again</Button> : undefined}
       busy={kind === "loading"}
-      description={detail}
+      description={unsaved ? <>{detail}<strong className="mt-3 block font-medium wrap-break-word text-foreground">{unsaved}</strong></> : detail}
       requestId={requestId}
       title={title}
     />

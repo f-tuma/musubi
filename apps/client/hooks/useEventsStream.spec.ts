@@ -9,9 +9,9 @@ import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
 const h = vi.hoisted(() => ({
   effects: [] as { run: () => undefined | (() => void); deps?: readonly unknown[] }[],
   refs: [] as { current: unknown }[], refIndex: 0,
-  apiUrl: "https://old.example.test", authClient: undefined as undefined | { useSession: ReturnType<typeof vi.fn> },
+  apiUrl: "https://old.example.test", authClient: undefined as undefined | { getSession: ReturnType<typeof vi.fn>; useSession: ReturnType<typeof vi.fn> },
   streams: [] as { url: string; options: { headers: Record<string, string> }; close: ReturnType<typeof vi.fn>; open: ReturnType<typeof vi.fn>; emit: (type: string, event: unknown) => void }[],
-  session: vi.fn(), refresh: vi.fn(), network: undefined as undefined | ((value: { isConnected: boolean }) => void),
+  expired: vi.fn(), session: vi.fn(), asked: vi.fn(), refresh: vi.fn(), network: undefined as undefined | ((value: { isConnected: boolean }) => void),
   atStart: vi.fn(async () => ({ isConnected: true })), reconnected: vi.fn(),
 }));
 vi.mock("react", async original => ({
@@ -30,6 +30,7 @@ vi.mock("react-native-sse", () => ({ default: class {
   addEventListener(type: string, listener: (event: unknown) => void) { this.listeners.set(type, listener); }
   emit(type: string, event: unknown) { this.listeners.get(type)?.(event); }
 } }));
+vi.mock("@/lib/signOut", () => ({ notifySessionExpired: h.expired }));
 vi.mock("expo-network", () => ({ addNetworkStateListener: (callback: typeof h.network) => { h.network = callback; return { remove: vi.fn() }; }, getNetworkStateAsync: h.atStart }));
 vi.mock("@/services/changes", () => ({ reconnectChanges: h.reconnected }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: h.apiUrl, authClient: h.authClient }) }));
@@ -75,7 +76,7 @@ function frame() { h.streams[0].emit("message", { data: JSON.stringify({ type: "
 beforeEach(async () => {
   await serializeEventRefresh(async () => undefined);
   h.effects = []; h.refs = []; h.refIndex = 0; h.streams = []; h.network = undefined;
-  h.apiUrl = "https://old.example.test"; h.authClient = { useSession: h.session };
+  h.apiUrl = "https://old.example.test"; h.authClient = { getSession: h.asked, useSession: h.session };
   vi.clearAllMocks();
   h.session.mockReturnValue({ data: { session: { token: "synthetic-session" } } });
   h.refresh.mockResolvedValue(undefined);
@@ -213,7 +214,7 @@ it.each(["server", "auth-client"])("replaces the network listener for a new %s s
   const oldStream = h.streams[0];
   useEventsStore.getState().resetEvents();
   if (boundary === "server") h.apiUrl = "https://new.example.test";
-  h.authClient = { useSession: h.session };
+  h.authClient = { getSession: h.asked, useSession: h.session };
   hook.rerender(); await settle();
 
   oldNetwork({ isConnected: false }); oldNetwork({ isConnected: true });
@@ -224,5 +225,48 @@ it.each(["server", "auth-client"])("replaces the network listener for a new %s s
   h.network!({ isConnected: false }); h.network!({ isConnected: true });
   await settle();
   expect(h.refresh).toHaveBeenCalledExactlyOnceWith({ providerSync: false, full: true });
+  hook.unmount();
+});
+
+const refused = { type: "error", xhrStatus: 401 };
+
+it("hands over to the sign-out when the refused stream's session is gone", async () => {
+  const unmount = mount(); await settle();
+  h.asked.mockResolvedValue({ data: null, error: null });
+  h.streams[0].emit("error", refused); h.streams[0].emit("error", refused); await settle();
+  expect(h.expired).toHaveBeenCalledOnce();
+  expect(h.streams).toHaveLength(1);
+  unmount();
+});
+
+it.each([
+  ["another failure", { type: "error", xhrStatus: 503 }, { data: null, error: null }],
+  ["no answer about the session", refused, { data: null, error: { status: 0 } }],
+  ["a refusal of a session that goes on", refused, { data: { session: { token: "synthetic-session" } }, error: null }],
+])("stays signed in after %s", async (_name, failure, session) => {
+  const unmount = mount(); await settle();
+  h.asked.mockResolvedValue(session);
+  h.streams[0].emit("error", failure); await settle();
+  expect(h.expired).not.toHaveBeenCalled();
+  expect(h.streams[0].close).not.toHaveBeenCalled();
+  unmount();
+});
+
+it.each([1, 2])("goes on with the session that replaced the refused one and catches up, over %i new streams", async (replacements) => {
+  const hook = mountedHook(); await settle();
+  h.asked.mockResolvedValue({ data: { session: { token: "next-session" } }, error: null });
+  h.streams[0].emit("error", refused); await settle();
+  // The stored session changes with the answer, and that replaces the stream too.
+  if (replacements === 2) {
+    h.session.mockReturnValue({ data: { session: { token: "next-session" } } });
+    hook.rerender();
+  }
+  expect(h.streams).toHaveLength(1 + replacements);
+  const last = h.streams.at(-1)!;
+  h.streams.slice(0, -1).forEach(stream => expect(stream.close).toHaveBeenCalled());
+  expect(last.options.headers.Authorization).toBe("Bearer next-session");
+  last.emit("open", {}); await settle();
+  expect(h.refresh).toHaveBeenCalledExactlyOnceWith({ providerSync: false, full: true });
+  expect(h.expired).not.toHaveBeenCalled();
   hook.unmount();
 });

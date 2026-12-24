@@ -1,9 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useRef, useState } from "react";
 import { TaskSchema } from "@musubi/types";
-import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
+import { expect, fn, screen, userEvent, within } from "storybook/test";
 import { fixtureCalendars, fixtureEvents } from "../fixtures";
 import { SearchDialog } from "./SearchDialog";
+import { settled } from "~/tests/settled";
 
 const retry = fn();
 
@@ -22,7 +23,7 @@ const meta = { title: "Calendar/SearchDialog", component: Example } satisfies Me
 export default meta;
 export const Overview: StoryObj<typeof meta> = {
   play: async () => {
-    await waitFor(() => expect(screen.getByRole("region", { name: "Visible events" })).toBeVisible());
+    expect(await settled(await screen.findByRole("region", { name: "Visible events" }))).toBeVisible();
     await expect(screen.getByRole("region", { name: "Elsewhere in your account" })).toBeVisible();
     await userEvent.keyboard("{ArrowDown}");
     await expect(screen.getByRole("button", { name: /Review project notes/ })).toHaveAttribute("data-active");
@@ -34,7 +35,7 @@ export const AccountError: StoryObj<typeof meta> = {
   play: async () => {
     retry.mockClear();
     const alert = await screen.findByRole("alert");
-    await waitFor(() => expect(alert).toBeVisible());
+    expect(await settled(alert)).toBeVisible();
     await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
     expect(screen.getByRole("region", { name: "Visible events" })).toBeVisible();

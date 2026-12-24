@@ -38,7 +38,7 @@ import {
 	type TimeGeometry,
 } from "../time-geometry";
 import { canEditEvent, eventHomeCalendarId } from "../event-permissions";
-import { EventMarks } from "./EventMarks";
+import { EventMarks, EventSavingMark, savingLabel } from "./EventMarks";
 import {
 	nextAxisDragTimes,
 	type DragMode,
@@ -367,7 +367,7 @@ const TimelineEvent = memo(function TimelineEvent({
 				type="button"
 				aria-label={`${isCalendarTask(event) ? "Task, " : ""}${event.title}, ${getEventDateLabel(
 					event,
-				 )}, ${getEventRangeLabel(event, timeFormat)}, ${axisTimeLabel(axis, dayIndex, daySegment.startMin, timeFormat)}, ${calendar?.name ?? "calendar"}`}
+				 )}, ${getEventRangeLabel(event, timeFormat)}, ${axisTimeLabel(axis, dayIndex, daySegment.startMin, timeFormat)}, ${calendar?.name ?? "calendar"}${savingLabel(pending)}`}
 				aria-busy={pending || undefined}
 				data-dragging={dragTimes ? "" : undefined}
 				data-ghost={ghost ? "" : undefined}
@@ -392,7 +392,7 @@ const TimelineEvent = memo(function TimelineEvent({
 					col > 0 && "ring-2 ring-canvas",
 					draggable && "cursor-grab",
 					pieces.length > 1 && "border-l border-dashed border-l-current",
-					pending && "animate-pulse cursor-progress motion-reduce:animate-none motion-reduce:opacity-70",
+					pending && "cursor-progress",
 					// Held: lifted and slightly translucent, so the grid underneath
 					// stays readable and it is obvious the block is in hand.
 					dragTimes && "z-40 cursor-grabbing opacity-90 shadow-overlay motion-reduce:opacity-100",
@@ -426,7 +426,11 @@ const TimelineEvent = memo(function TimelineEvent({
 						? `${axisTimeLabel(axis, dayIndex, startMin, timeFormat)}–${axisTimeLabel(axis, dayIndex, endMin, timeFormat, "end")}`
 						: getEventRangeLabel(event, timeFormat).replace(" – ", "–")}
 				</span>
-				<span className="truncate text-11 leading-tight block-wrap:line-clamp-2 block-wrap:whitespace-normal" data-event-title="">
+				{/* The mark stands in the indent of the first line, so that a title which
+            wraps cannot leave it there alone. The line keeps its height for it when
+            there is no title. */}
+				<span className={cn("truncate text-11 leading-tight block-wrap:line-clamp-2 block-wrap:whitespace-normal", pending && "relative min-h-lh indent-3.5")} data-event-title="">
+					{pending ? <EventSavingMark className="absolute top-px left-0" /> : null}
           {isCalendarTask(event) ? <EventMarks event={event} /> : null}
 					{isCalendarTask(event) && event.calendarTask.status === "completed" ? <s>{event.title}</s> : event.title}
           {!isCalendarTask(event) ? <EventMarks event={event} readOnly={!editable} /> : null}
@@ -874,6 +878,7 @@ export function TimeGridView({
 								eventHomeCalendarId(span.event) ?? "",
 							);
 							const eventColor = calendar?.color ?? span.event.color;
+							const pending = isWaiting(busyEventIds, span.event);
 							return (
 								<EventDetailsPopover
 									anchorInsideTrigger={dayMode}
@@ -892,7 +897,8 @@ export function TimeGridView({
 										type="button"
 										aria-label={`${isCalendarTask(span.event) ? "Task deadline" : "All-day event"}, ${span.event.title}, ${getEventDateLabel(
 											span.event,
-										)}, ${calendar?.name ?? "calendar"}`}
+										)}, ${calendar?.name ?? "calendar"}${savingLabel(pending)}`}
+										aria-busy={pending || undefined}
 										data-all-day-event={span.event.id}
 										style={
 											{
@@ -906,6 +912,7 @@ export function TimeGridView({
 											} as CSSProperties
 										}
 									>
+										{pending ? <EventSavingMark /> : null}
 										{isCalendarTask(span.event) && span.event.calendarTask.status === "completed" ? <s>{span.event.title}</s> : span.event.title}<EventMarks event={span.event} />
 									</button>
 								</EventDetailsPopover>
@@ -940,6 +947,7 @@ export function TimeGridView({
 												calendars={calendars}
 												event={span.event}
 												key={span.id}
+												pending={isWaiting(busyEventIds, span.event)}
 												showLabel
 												timeFormat={timeFormat}
 												weekStartsOn={weekStartsOn}
