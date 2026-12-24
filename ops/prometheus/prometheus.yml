@@ -1,5 +1,6 @@
-# Example for the repository's Compose service named `api` on a shared,
-# private Docker network. Change the target for other deployment topologies.
+# Example for the repository's Compose service named `api` on a private Docker
+# network. On Dokploy, Prometheus joins the `musubi-metrics` network and the
+# target is `musubi-api:9464`. Change the target for other deployment topologies.
 # Configure retention on the Prometheus process, e.g. --storage.tsdb.retention.time=90d.
 global:
   scrape_interval: 30s
