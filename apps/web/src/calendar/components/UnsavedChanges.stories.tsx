@@ -1,9 +1,10 @@
 import type { Op } from "@musubi/optimistic";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useRef } from "react";
-import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
+import { expect, fn, screen, userEvent, within } from "storybook/test";
 import type { UnsavedEntry } from "../use-unsaved-changes";
 import { UnsavedChanges } from "./UnsavedChanges";
+import { settled } from "~/tests/settled";
 
 const onResume = fn();
 const insist = fn();
@@ -50,7 +51,7 @@ export const RefreshFailed: Story = {
   args: { entries: [], problem: "The calendar could not be refreshed.", waiting: [change("1", "unanswered", review).op] },
   play: async () => {
     const notice = within(screen.getByRole("region", { name: "Notice" }));
-    await waitFor(() => expect(notice.getByText("The calendar could not be refreshed. 1 change not saved yet.")).toBeVisible());
+    expect(await settled(await notice.findByText("The calendar could not be refreshed. 1 change not saved yet."))).toBeVisible();
     onResume.mockClear();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await expect(onResume).toHaveBeenCalledOnce();
@@ -68,7 +69,7 @@ export const Review: Story = {
   play: async () => {
     await userEvent.click(screen.getByRole("button", { name: "Review" }));
     const dialog = await screen.findByRole("dialog", { name: "Unsaved changes" });
-    await waitFor(() => expect(dialog).toBeVisible());
+    expect(await settled(dialog)).toBeVisible();
     insist.mockClear();
     await userEvent.click(within(dialog).getByRole("button", { name: /^Use mine/ }));
     await expect(insist).toHaveBeenCalledOnce();

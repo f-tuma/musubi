@@ -1,8 +1,9 @@
 import type { Announcement } from "@musubi/types";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
-import { expect, screen, waitFor, within } from "storybook/test";
+import { expect, screen, within } from "storybook/test";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../../.storybook/modes";
 import { AnnouncementDialogView } from "./AnnouncementDialog";
+import { settled } from "~/tests/settled";
 
 const SINGLE: Announcement[] = [
   {
@@ -57,7 +58,7 @@ export const SingleAnnouncement: Story = {
     const dialog = await screen.findByRole("dialog", {
       name: "News and updates",
     });
-    await waitFor(() => expect(dialog).toBeVisible());
+    expect(await settled(dialog)).toBeVisible();
     within(dialog).getByRole("heading", { name: "Tasks across your accounts", level: 3 });
     within(dialog).getByText(
       "Google Tasks, Microsoft To Do, and CalDAV tasks now stay together with your calendars.",
@@ -76,7 +77,7 @@ export const MultipleAnnouncements: Story = {
   },
   play: async () => {
     const dialog = await screen.findByRole("dialog", { name: "News and updates" });
-    await waitFor(() => expect(dialog).toBeVisible());
+    expect(await settled(dialog)).toBeVisible();
     const scoped = within(dialog);
     scoped.getByText("Faster recurring events");
     const link = scoped.getByRole("link", {

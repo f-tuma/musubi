@@ -19,6 +19,7 @@ import { Label } from "~/components/ui/label";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "~/components/ui/tooltip";
+import { settled } from "~/tests/settled";
 
 const meta = {
   title: "Design system/Anchored surfaces",
@@ -125,7 +126,9 @@ export const CommandMenuFromFooter: Story = {
     await userEvent.click(screen.getByRole("button", { name: "Page actions" }));
     await expect(await screen.findByRole("menu", { name: "Page actions" })).toBeInTheDocument();
     await expect(screen.getByRole("status")).toHaveTextContent("No command selected");
+    const menu = screen.getByRole("menu", { name: "Page actions" });
     await userEvent.keyboard("{Escape}");
+    await settled(menu);
     await waitFor(() => expect(screen.getByRole("button", { name: "Page actions" })).toHaveFocus());
   },
 };
@@ -184,8 +187,10 @@ export const Tooltips: Story = {
     </TooltipProvider>
   ),
   play: async () => {
+    const today = await screen.findByRole("tooltip");
     await userEvent.tab();
     await userEvent.tab();
+    await settled(today);
     await expect(await screen.findByRole("tooltip")).toHaveTextContent("Existing events keep their reminders");
   },
 };
