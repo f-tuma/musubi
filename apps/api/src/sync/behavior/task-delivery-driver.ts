@@ -7,6 +7,7 @@ import { encodeTaskV1 } from "@musubi/sync-codec";
 import type { TaskOutboxRow } from "@musubi/db";
 import type { CalendarAdapter, TaskReadEvidence } from "../adapter";
 import { mockConfig } from "./config-fixture";
+import * as taskDeliveryCodes from "../../../../../packages/db/src/queries/task-delivery-codes";
 
 export class TaskDeliveryScenarioFailure extends Error {
   constructor(readonly code: "invalid-suite" | "invalid-arguments" | "unknown-scenario" | "unexpected-port" | "unconsumed-port" | "expectation-mismatch" | "suite-unavailable" | "concurrent-run", message: string) { super(message); this.name = "TaskDeliveryScenarioFailure"; }
@@ -170,6 +171,8 @@ async function beforeMutation(fixture: ActiveFixture, step: { skipMutation?: boo
   try { port("fixture.late-mutation-callback"); await mark?.(); } finally { settled(); }
 }
 const dbExports = {
+  // The production codes and the state each gives a failed write; no port.
+  ...taskDeliveryCodes,
   TaskOutboxPredecessorError: class extends Error {},
   prepareTaskOutboxPredecessorResolution() { return unexpected("causal-resolution"); },
   assertTaskOutboxPredecessorResolution() { return unexpected("causal-revalidation"); },

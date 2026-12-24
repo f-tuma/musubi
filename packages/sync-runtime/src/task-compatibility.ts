@@ -79,9 +79,17 @@ export async function runClaimedTaskCompatibility(claim: ClaimedTaskCompatibilit
         ref = prepared.recovery.ref;
         if (!ref) fail("task-create-unconfirmed", "unconfirmed");
         const observed = await native.read(ref!, attempt.signal);
-        if (!observed || !sameTaskProjection(observed.projection, target)) fail("task-create-unconfirmed", "unconfirmed");
-        await acknowledge(observed);
-        return { status: "acknowledged", facts };
+        // A VTODO's address is made from its UID: found there, the CREATE
+        // landed (also when the calendar changed it since); absent, it never
+        // did, and it is sent again below. A returned address proves only
+        // the item it names, so there only the exact task completes it.
+        const byUid = prepared.recovery.kind === "task-uuid-resource";
+        if (observed && (byUid || sameTaskProjection(observed.projection, target))) {
+          await acknowledge(observed);
+          return { status: "acknowledged", facts };
+        }
+        if (!byUid) fail("task-create-unconfirmed", "unconfirmed");
+        ref = undefined;
       }
       const current = ref ? await native.read(ref, attempt.signal) : null;
       if (action === "delete" && !current) {

@@ -34,6 +34,16 @@ as the web and mobile apps send it.
 | CalDAV mirror | yes (the task ends up not repeating) | 200: clearing the rule writes both calendars | 200, both written | 200, both written | 409, nothing to discard |
 | CalDAV mirror | no (the task repeats) | 200: home written, mirror blocked and never written; adding a repetition leaves the mirror copy as it was | 200: home written, mirror blocked | 200: home written, mirror blocked | the mirror's own row: 409; the home refusal: 200 while the mirror stays blocked |
 | Google home | no repetition (Google Tasks cannot repeat and keeps a date without a time) | 200, the task is kept there without the repetition, nothing to send | 200, nothing to send | 200, written | 409 when nothing was refused; a refused row made by hand (Google's writer never refuses): 200, the fields Google stores come back from it (a title changed there), the repetition, the flag and the time of day it cannot store stay |
+| To Do home | no repetition (Musubi neither reads nor writes a To Do repetition; one set in To Do stays there) | 200, nothing to send; To Do keeps its own repetition | 200, written as midnight | 200, written; completing a task that repeats in To Do writes its status alone, To Do completes that item and adds the next occurrence as a new one, which the next pull imports once | 409, nothing to discard |
 
 Linking a repeating task to a mirror is accepted (200) and the mirror is
 blocked.
+
+Completing a task of a To Do series: Microsoft Graph names the repetition of
+a To Do task (`recurrence`, a `patternedRecurrence`,
+https://learn.microsoft.com/en-us/graph/api/resources/todotask) and, for the
+Outlook tasks To Do stores, answers a completed task of a recurring series
+with "the completed task in the series, and the next task in the series"
+(https://learn.microsoft.com/en-us/graph/api/outlooktask-complete?view=graph-rest-beta).
+The fixture follows that: the completed item keeps its address and the next
+occurrence is a new item.

@@ -2,7 +2,7 @@ import { reserveProviderMutation } from "./provider_budget";
 import { randomUUID } from "node:crypto";
 import {
   assertPinnedOutboxSource, assertTaskOutboxDeliverySource, getTaskOutboxPredecessorEvidence,
-  setTaskOutboxProjection, renewTaskOutboxLease, acceptTaskOutboxDelivery, finishTaskOutbox, getTaskOutbox,
+  setTaskOutboxProjection, renewTaskOutboxLease, acceptTaskOutboxDelivery, finishTaskOutbox, getTaskOutbox, isTaskWriteFailureCode, blocksTaskWrite, taskWriteFailureStatus,
   type TaskOutboxRow,
   prepareTaskOutboxPredecessorResolution, assertTaskOutboxPredecessorResolution, setTaskOutboxCausalProjection, TaskOutboxPredecessorError,
 } from "@musubi/db";
@@ -77,10 +77,9 @@ export async function deliverSharedGoogleTaskUpdate(row: TaskOutboxRow & { recon
     const code = info.code === "runtime-ack-authority-changed" || info.code === "runtime-attempt-aborted" ? "task-write-failed" :
       info.code === "account-session-changed" ? "task-source-read-only" :
       info.code.startsWith("operation-") || info.code === "runtime-task-plan-unavailable" ? "task-projection-unavailable" :
-      ["task-provider-conflict", "task-version-unavailable", "task-write-failed", "task-conditional-write-unsupported",
-        "task-recurrence-projection-unsupported", "task-source-read-only", "task-create-unconfirmed", "task-projection-unavailable", "task-source-changed"].includes(info.code)
+      isTaskWriteFailureCode(info.code)
         ? info.code : "task-write-failed";
-    const blocked = ["task-source-read-only", "task-conditional-write-unsupported", "task-recurrence-projection-unsupported", "task-projection-unavailable", "task-source-changed"].includes(code);
+    const blocked = blocksTaskWrite(code);
     const retryableStatus = info.providerStatus === 429 || info.providerStatus === 408 || (info.providerStatus ?? 0) >= 500;
     const resourceAuthFailure = info.providerStatus === 401 && !outcome.facts.possibleDispatch;
     const definite = !retryableStatus && !resourceAuthFailure && (info.providerStatus != null && info.providerStatus < 500 || blocked || code === "task-provider-conflict");
@@ -93,7 +92,7 @@ export async function deliverSharedGoogleTaskUpdate(row: TaskOutboxRow & { recon
     const readConflict = row.reconciling && code === "task-provider-conflict" && info.outcome === "not-written"
       && outcome.facts.remote.kind === "conflict" && outcome.facts.provider.kind !== "accepted";
     const uncertain = !readConflict && (row.reconciling || outcome.facts.possibleDispatch && !definiteRejection);
-    const status = uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry";
+    const status = taskWriteFailureStatus(code, uncertain, definite);
     await finishTaskOutbox(row.id, token, status, code, { uncertain, resultRef: resultRef ?? row.resultRef,
       ...(remoteSnapshot === undefined ? {} : { remoteSnapshot }), nextAttemptAt: deliveryNextAttemptAt(row.attempts, info.retryAfterMs) });
   };

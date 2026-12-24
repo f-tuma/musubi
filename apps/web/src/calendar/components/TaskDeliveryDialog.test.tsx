@@ -101,3 +101,38 @@ it("names the dates a waiting repetition change would remove and applies it", as
   expect(fetch.mock.calls.some(([url]) => url.endsWith(`/delivery/${refused.operationId}/retry`))).toBe(true);
   client.clear();
 });
+
+it("lets the person remove or send again a task that may already be in the calendar", async () => {
+  const waiting = { ...target, provider: "google", calendarId: "33333333-3333-4333-8333-333333333333", createUnconfirmed: "linked" as const };
+  expect(taskDeliveryCanRetry(waiting)).toBe(false);
+  const delivery = TaskDeliverySchema.parse({ taskId: "unconfirmed-create", localRevision: 3, targets: [waiting] });
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(init?.method === "DELETE" ? { task: null, localCommitted: true, id: "unconfirmed-create", revision: 4, removed: false }
+    : url.endsWith("/resend-create") ? { task: null, localCommitted: true, delivery: { ...delivery, localRevision: 3, targets: [] } } : delivery), { status: 200, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TaskDeliveryDialog taskId={delivery.taskId} userId="me" onClose={vi.fn()} /></QueryClientProvider>);
+  expect(await screen.findByText(/may already be in the calendar/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Discard change" })).toBeNull();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Send again" }));
+  expect(await screen.findByText("If the first copy arrived, the calendar will have this task twice.")).toBeTruthy();
+  expect(fetch.mock.calls.some(([url]) => url.endsWith("/resend-create"))).toBe(false);
+  await user.click(screen.getAllByRole("button", { name: "Send again" }).at(-1)!);
+  const resend = await vi.waitFor(() => { const call = fetch.mock.calls.find(([url]) => url.endsWith(`/task-mutations/unconfirmed-create/delivery/${waiting.operationId}/resend-create`)); expect(call).toBeTruthy(); return call as unknown as [string, RequestInit]; });
+  expect(JSON.parse(String(resend[1].body))).toEqual({ expectedRevision: 3 });
+  client.clear();
+});
+
+it("removes a task that may already be in a linked calendar by unlinking that calendar", async () => {
+  const waiting = { ...target, provider: "google", calendarId: "33333333-3333-4333-8333-333333333333", createUnconfirmed: "linked" as const };
+  const delivery = TaskDeliverySchema.parse({ taskId: "unconfirmed-create", localRevision: 3, targets: [waiting] });
+  const fetch = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify(init?.method === "DELETE" ? { task: null, localCommitted: true, id: "unconfirmed-create", revision: 4, removed: false } : delivery), { status: 200, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TaskDeliveryDialog taskId={delivery.taskId} userId="me" onClose={vi.fn()} /></QueryClientProvider>);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Remove from Musubi" }));
+  const removal = await vi.waitFor(() => { const call = fetch.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "DELETE"); expect(call).toBeTruthy(); return call as unknown as [string, RequestInit]; });
+  expect(removal[0]).toMatch(/\/task-mutations\/unconfirmed-create$/);
+  expect(JSON.parse(String(removal[1].body))).toEqual({ expectedRevision: 3, unlinkCalendarID: waiting.calendarId });
+  client.clear();
+});

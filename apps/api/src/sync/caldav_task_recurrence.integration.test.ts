@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import express from "express";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, TaskDeliverySchema, TaskSchema, type Task } from "@musubi/types";
-import { db, user, account as authAccount, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox, saveCaldavAccount, createTask, updateTask, removeTask, replaceMemberToken, upsertExternalTask, discardRefusedTaskChange, TaskDiscardError, TaskSourceChangedError } from "@musubi/db";
+import { db, user, account as authAccount, CALENDAR_SCOPE, TASK_SCOPE, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox, saveCaldavAccount, createTask, updateTask, removeTask, replaceMemberToken, upsertExternalTask, discardRefusedTaskChange, TaskDiscardError, TaskSourceChangedError } from "@musubi/db";
 import { config } from "@musubi/config";
 import { issueMemberToken } from "../federation_tokens";
 import { registerTaskRoutes } from "../task_routes";
@@ -14,6 +14,7 @@ import { middlewareErrorHandler } from "../middleware/error_handler";
 import { handlerStream } from "../handlers/stream";
 import { caldavAdapter, icalToNormalizedTask, normalizedObjectChanges } from "./adapters/caldav";
 import { toGoogleTask } from "./adapters/google";
+import { toGraphTask, toNormalizedMicrosoftTask } from "./adapters/microsoft";
 import { canonicalTaskProjection } from "./task_write";
 import { discardTaskChangeFromCalendar, getAdapter, prepareTaskWrites } from "./engine";
 import { deliverTaskOutbox } from "./task_delivery";
@@ -23,7 +24,8 @@ import { encryptSecret } from "./crypto";
 // delivery) against an owned DAV server: a recurrence change no writer can
 // express is refused before any PUT, an edit beside it still goes through,
 // and a native EXRULE Musubi never imported survives every edit but clearing.
-// The same server answers as Google Tasks for a Google home.
+// The same server answers as Google Tasks for a Google home, and as Microsoft
+// To Do for a To Do home.
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Use a disposable test database");
   assert.equal(config.api.syncOperationV1EncoderEnabled, true);
@@ -32,6 +34,12 @@ async function main() {
   const puts: string[] = [], putPaths: string[] = [];
   const xmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const googleTasks = new Map<string, Record<string, unknown>>(), googlePatches: string[] = [];
+  // To Do items by path. Completing an item that repeats in To Do completes
+  // it and adds the next occurrence as a new item in the list: Graph names
+  // the repetition (todoTask.recurrence, a patternedRecurrence) and returns
+  // "the completed task in the series, and the next task in the series" when
+  // a task of a recurring series is completed (outlookTask: complete).
+  const todoItems = new Map<string, Record<string, unknown>>(), todoPatches: string[] = [];
   // Paths the DAV server answers with 503, as a calendar that is down.
   const down = new Set<string>();
   const server = createServer(async (req, res) => {
@@ -44,6 +52,23 @@ async function main() {
         if (method === "PATCH") {
           assert.equal(req.headers["if-match"], remote.etag); googlePatches.push(id);
           Object.assign(remote, JSON.parse(body), { etag: `"g${googlePatches.length}"` });
+        } else assert.equal(method, "GET");
+        res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(remote));
+      }
+      const todoList = /^\/graph\/me\/todo\/lists\/([^/]+)$/.exec(url.pathname);
+      if (todoList) { assert.equal(method, "GET"); res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ id: decodeURIComponent(todoList[1]!), isOwner: true })); }
+      if (url.pathname.startsWith("/graph/me/todo/lists/")) {
+        const remote = todoItems.get(url.pathname)!;
+        if (method === "PATCH") {
+          assert.equal(req.headers["if-match"], remote["@odata.etag"]); todoPatches.push(url.pathname);
+          const patch = JSON.parse(body), repeats = remote.recurrence && remote.status !== "completed" && patch.status === "completed";
+          Object.assign(remote, patch, { "@odata.etag": `W/"t${todoPatches.length}"` });
+          if (repeats) {
+            const due = new Date(`${(remote.dueDateTime as { dateTime: string }).dateTime}Z`); due.setUTCDate(due.getUTCDate() + 1);
+            const id = `next-${todoPatches.length}`;
+            todoItems.set(url.pathname.replace(/[^/]+$/, id), { ...remote, id, status: "notStarted", "@odata.etag": `W/"n${todoPatches.length}"`,
+              dueDateTime: { dateTime: due.toISOString().replace(/Z$/, ""), timeZone: "UTC" } });
+          }
         } else assert.equal(method, "GET");
         res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(remote));
       }
@@ -82,6 +107,7 @@ async function main() {
   globalThis.fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.origin === "https://tasks.googleapis.com") return originalFetch(`${origin}${url.pathname}${url.search}`, init);
+    if (url.origin === "https://graph.microsoft.com") return originalFetch(`${origin}/graph${url.pathname.replace(/^\/v1\.0/, "")}${url.search}`, init);
     assert.ok(url.origin === origin || url.origin === apiOrigin, "no live provider");
     return originalFetch(input, init);
   };
@@ -271,6 +297,39 @@ async function main() {
       await db.insert(externalTasks).values({ taskID, calendarID, provider: "google", externalCalendarID: source!.externalCalendarID, externalTaskID: nativeID, etag: '"g0"',
         accountID: googleAccount, externalCalendarLinkID: source!.id, providerAccessRevision: source!.providerAccessRevision, projectionBaseline: projection, acceptedRevision: 1 });
       return { taskID, calendarID, remote: () => googleTasks.get(nativeID)!, patches: () => googlePatches.filter(id => id === nativeID).length };
+    };
+    // A task whose home is a To Do list and that repeats there; Musubi reads
+    // and writes no To Do repetition, so it shows none.
+    const todoAccount = randomUUID();
+    await db.insert(authAccount).values({ id: randomUUID(), userId: owner, providerId: "microsoft", accountId: todoAccount, scope: `${CALENDAR_SCOPE.microsoft},${TASK_SCOPE.microsoft}`,
+      accessToken: "fixture.access", refreshToken: "fixture.refresh", accessTokenExpiresAt: new Date(Date.now() + 3_600_000) });
+    const seedTodo = async () => {
+      const calendarID = randomUUID(), taskID = randomUUID(), nativeID = `native-${taskID}`, list = `list-${calendarID}`, path = `/graph/me/todo/lists/${list}/tasks/${nativeID}`;
+      await db.insert(calendars).values({ id: calendarID, creatorID: owner, name: "To Do", color: "#112233" });
+      await db.insert(calendarMembers).values({ calendarID, userID: owner, role: "owner" });
+      const [source] = await db.insert(externalCalendars).values({ calendarID, provider: "microsoft", userID: owner, accountID: todoAccount, externalCalendarID: `musubi-microsoft-task-list:${list}`, supportsEvents: false, supportsTasks: true }).returning();
+      const native = { id: nativeID, "@odata.etag": 'W/"t0"', title: "Water", body: { content: "", contentType: "text" }, importance: "normal", status: "notStarted",
+        dueDateTime: { dateTime: "2026-10-19T16:00:00.0000000", timeZone: "UTC" }, startDateTime: null,
+        recurrence: { pattern: { type: "daily", interval: 1 }, range: { type: "noEnd", startDate: "2026-10-19" } } };
+      todoItems.set(path, native);
+      const read = toNormalizedMicrosoftTask(native); assert.equal(read.recurrence, null);
+      const [row] = await db.insert(tasks).values({ id: taskID, creatorID: owner, calendarID, originCalendarID: calendarID, revision: 1, title: read.title, status: read.status, due: read.due ?? null, isAllDay: read.isAllDay }).returning();
+      await db.insert(calendarTasks).values({ taskID, calendarID });
+      const projection = toGraphTask(TaskSchema.parse({ ...row, calendarIDs: [calendarID] }));
+      await db.insert(externalTasks).values({ taskID, calendarID, provider: "microsoft", externalCalendarID: source!.externalCalendarID, externalTaskID: nativeID, etag: 'W/"t0"',
+        accountID: todoAccount, externalCalendarLinkID: source!.id, providerAccessRevision: source!.providerAccessRevision, projectionBaseline: projection, acceptedRevision: 1 });
+      // A pull of every item in the list, as the sync engine applies it.
+      const pullList = async () => {
+        for (const [itemPath, item] of todoItems) if (itemPath.startsWith(path.replace(/[^/]+$/, ""))) {
+          const task = toNormalizedMicrosoftTask(item);
+          await upsertExternalTask("microsoft", owner, calendarID, source!.externalCalendarID, String(item.id), { title: task.title, description: task.description, status: task.status,
+            start: task.start, due: task.due, isAllDay: task.isAllDay, completedAt: task.completedAt, percentComplete: task.percentComplete, priority: task.priority, recurrence: task.recurrence,
+            relatedTo: task.relatedTo, sequence: task.sequence, url: task.url }, String(item["@odata.etag"]), null, undefined,
+          { sourceID: source!.id, accountID: source!.accountID, providerAccessRevision: source!.providerAccessRevision }, toGraphTask(TaskSchema.parse({ ...task, id: randomUUID(), creatorID: owner, calendarID })));
+        }
+      };
+      return { taskID, calendarID, remote: () => todoItems.get(path)!, patches: () => todoPatches.filter(patched => patched === path).length, pullList,
+        listed: async () => db.select({ title: tasks.title, status: tasks.status, due: tasks.due }).from(tasks).where(eq(tasks.calendarID, calendarID)).orderBy(asc(tasks.due)) };
     };
     const unwritable = `${daily}\nRDATE;VALUE=PERIOD:20261025T090000Z/PT1H`, untilSeries = `RRULE:FREQ=DAILY;COUNT=9\n${untilRule}`;
     const blocked = ["blocked", "task-recurrence-projection-unsupported"], completed = ["completed", null];
@@ -489,13 +548,44 @@ async function main() {
         assert.deepEqual([task.title, task.recurrence, task.isAllDay, task.due?.toISOString()], ["Remote", daily, false, "2026-10-19T16:00:00.000Z"]);
         assert.deepEqual(await state(g.taskID, g.calendarID), ["not-needed", "recurrence-discarded"]); assert.equal(g.patches(), 1);
       },
+      "To Do home | no repetition | rule": async () => {
+        const t = await seedTodo();
+        assert.equal((await patchApp(t.taskID, { recurrence: daily })).status, 200);
+        assert.deepEqual(await state(t.taskID, t.calendarID), completed); assert.equal(t.patches(), 0);
+        assert.deepEqual(t.remote().recurrence, { pattern: { type: "daily", interval: 1 }, range: { type: "noEnd", startDate: "2026-10-19" } }, "To Do keeps its own repetition");
+      },
+      "To Do home | no repetition | all-day": async () => {
+        const t = await seedTodo();
+        assert.equal((await patchApp(t.taskID, allDay)).status, 200);
+        assert.deepEqual(await state(t.taskID, t.calendarID), completed); assert.equal(t.patches(), 1);
+        assert.deepEqual(t.remote().dueDateTime, { dateTime: "2026-10-19T00:00:00.000", timeZone: "UTC" }); assert.ok(t.remote().recurrence);
+      },
+      "To Do home | no repetition | plain": async () => {
+        // Completing the task writes its status alone. To Do completes that
+        // item and adds the next occurrence as a new one, which the next
+        // pull imports once as a task of its own.
+        const t = await seedTodo();
+        assert.equal((await patchApp(t.taskID, { status: "completed" })).status, 200);
+        assert.deepEqual(await state(t.taskID, t.calendarID), completed); assert.equal(t.patches(), 1);
+        assert.equal(t.remote().status, "completed"); assert.ok(t.remote().recurrence, "the repetition stays To Do's");
+        await t.pullList(); await t.pullList();
+        assert.deepEqual((await t.listed()).map(task => [task.title, task.status, task.due?.toISOString()]),
+          [["Water", "completed", "2026-10-19T16:00:00.000Z"], ["Water", "needs-action", "2026-10-20T16:00:00.000Z"]]);
+        assert.deepEqual(await state(t.taskID, t.calendarID), completed);
+      },
+      "To Do home | no repetition | discard": async () => {
+        const t = await seedTodo();
+        assert.equal((await patchApp(t.taskID, { title: "Plain" })).status, 200);
+        assert.equal((await discard(t.taskID, (await at(t.taskID, t.calendarID)).id)).status, 409);
+        assert.equal(t.remote().title, "Plain");
+      },
     };
     // The cells of docs/testing/task-repetition-cases.md, one case each.
     const changes = ["rule", "all-day", "plain", "discard"];
     const table = readFileSync(new URL("../../../../docs/testing/task-repetition-cases.md", import.meta.url), "utf8").split("\n")
       .filter(line => line.startsWith("| ") && !line.startsWith("| Calendar |"))
       .flatMap(line => { const [calendar, stores] = line.split("|").slice(1, 3).map(cell => cell.trim()); return changes.map(change => `${calendar} | ${stores!.split(" (")[0]} | ${change}`); });
-    assert.equal(table.length, 20); assert.deepEqual(Object.keys(cases).sort(), [...table].sort());
+    assert.equal(table.length, 24); assert.deepEqual(Object.keys(cases).sort(), [...table].sort());
     for (const [name, run] of Object.entries(cases)) {
       try { await run(); } catch (error) { if (error instanceof Error) error.message = `case ${name}: ${error.message}`; throw error; }
     }
