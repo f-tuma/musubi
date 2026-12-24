@@ -31,6 +31,12 @@ export function readRetryAfter(headers: Headers) {
   return Number.isSafeInteger(at) ? at : undefined;
 }
 
+/** When the server takes requests again (`Retry-After`), and its clock when it answered (`Date`). */
+export function answerTimes(headers: Headers) {
+  const date = Date.parse(headers.get("date") ?? "");
+  return { answeredAt: Number.isSafeInteger(date) ? date : undefined, comeBackAt: readRetryAfter(headers) };
+}
+
 /** When the server asked to be tried again, if it did. */
 export function retryAtOf(error: unknown) {
   const { retryAt } = (error ?? {}) as { retryAt?: unknown };

@@ -386,7 +386,7 @@ readers offered to the actual scheduler and held inside fixture HTTP (three
 admitted, one pending) and asserts an authenticated CREATE returns 201 with a
 completed outbox before any reader releases; it also covers the actual 45 s
 preflight deadline and an actual budget cooldown deferral, both answered as
-503 `provider-busy` with `Retry-After`, no local rows, and a later normal
+503 `provider-busy` with `retryAt` and no `Retry-After`, no local rows, and a later normal
 create of the same identity. Fixture provider HTTP proves only the provider
 boundary, not remote Google behavior.
 The same integration exercises interactive connection/revocation capability

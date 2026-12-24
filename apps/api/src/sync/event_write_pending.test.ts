@@ -62,28 +62,27 @@ test("only the two typed classes qualify; lookalike timeouts, network codes and 
   assert.throws(() => new EventWritePending("timeout", 0.5), RangeError);
 });
 
-test("Retry-After is whole seconds rounded up and never below one", async () => {
-  const { EventWritePending, eventWritePendingRetryAfterSeconds } = await modules;
-  assert.equal(eventWritePendingRetryAfterSeconds(new EventWritePending("deferred", 10_000), 9_999), 1);
-  assert.equal(eventWritePendingRetryAfterSeconds(new EventWritePending("deferred", 10_000), 10_000), 1);
-  assert.equal(eventWritePendingRetryAfterSeconds(new EventWritePending("deferred", 10_000), 20_000), 1);
-  assert.equal(eventWritePendingRetryAfterSeconds(new EventWritePending("deferred", 11_001), 10_000), 2);
-  assert.equal(eventWritePendingRetryAfterSeconds(new EventWritePending("timeout", 15_000), 10_000), 5);
-  assert.equal(eventWritePendingRetryAfterSeconds(new EventWritePending("deferred", 130_000), 10_000), 120);
-});
-
-test("the HTTP contract is 503 + Retry-After, provider-busy, localCommitted false and an ISO retryAt", async () => {
+// Retry-After asks a client to hold every request to this server; the wait of
+// one calendar account is only the body's retryAt.
+test("the HTTP contract is 503 without Retry-After, provider-busy, localCommitted false and an ISO retryAt", async () => {
   const { EventWritePending } = await modules;
   const retryAtMs = Date.now() + 4_200;
   const { status, headers, body } = await respond(new EventWritePending("deferred", retryAtMs));
   assert.equal(status, 503);
-  assert.ok(["4", "5"].includes(headers.get("retry-after")!), headers.get("retry-after"));
+  assert.equal(headers.has("retry-after"), false);
   assert.deepEqual(body, { error: "Calendar writing is temporarily unavailable. No changes were saved. Try again shortly.",
     code: "provider-busy", localCommitted: false, retryAt: new Date(retryAtMs).toISOString(), requestId: "fixture-request" });
   const past = await respond(new EventWritePending("timeout", 1));
-  assert.equal(past.status, 503); assert.equal(past.headers.get("retry-after"), "1");
+  assert.equal(past.status, 503); assert.equal(past.headers.has("retry-after"), false);
+  assert.equal(past.body.retryAt, new Date(1).toISOString());
   // Unchanged neighbours: the fail-closed preflight refusal stays a 403 without the pending fields.
   const refusal = await respond(new EventWriteError("event-write", "unknown"));
   assert.equal(refusal.status, 403); assert.equal(refusal.headers.has("retry-after"), false);
   assert.deepEqual(refusal.body, { error: "Event writing is unknown. No changes were saved.", reason: "unknown", capability: "event-write", requestId: "fixture-request" });
+});
+
+test("a client keeps the wait of one account no longer than the server does", async () => {
+  const { ACCOUNT_WAIT_LIMIT_MS } = await import("@musubi/types");
+  const { PROVIDER_WAIT_LIMIT_MS } = await import("@musubi/config");
+  assert.equal(ACCOUNT_WAIT_LIMIT_MS, PROVIDER_WAIT_LIMIT_MS);
 });

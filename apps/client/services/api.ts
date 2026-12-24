@@ -60,7 +60,7 @@ import { setReminderWriter } from "@/services/notifications";
 import { OutlookMoveRequestError } from "@/lib/outlookMoveSession";
 import { SettingsConflictError } from "@/lib/settingsConflict";
 import { notifySessionExpired } from "@/lib/signOut";
-import { fetchWithTimeout, readRetryAfter, retryAtOf } from "@/lib/network";
+import { answerTimes, fetchWithTimeout } from "@/lib/network";
 import type { AttendanceChoice } from "@/lib/attendance";
 
 // Federation: calendars shared from another Musubi server live at that server.
@@ -92,7 +92,10 @@ function throwOnError(
     current?: unknown;
     currentRevision?: unknown;
     code?: unknown;
-    retryAt?: number;
+    /** From `Retry-After`: when the server takes requests again. The body's `retryAt` stays as it was sent. */
+    comeBackAt?: number;
+    /** From `Date`: the server's clock when it answered. */
+    answeredAt?: number;
   } | null,
 ): asserts error is null {
   if (error) {
@@ -102,9 +105,9 @@ function throwOnError(
     console.error("API error", error);
     const status = Number(error.status) || undefined;
     const task = TaskMutationFailureSchema.safeParse(error);
-    if (task.success) throw new TaskMutationError(task.data, status, retryAtOf(error));
+    if (task.success) throw new TaskMutationError(task.data, status, error.comeBackAt);
     if (typeof error.localCommitted === "boolean")
-      throw EventMutationError.from(error, status, retryAtOf(error));
+      throw EventMutationError.from(error, status, error.comeBackAt, error.answeredAt);
     if (
       ["unsupported", "denied", "unknown"].includes(String(error.reason)) &&
       typeof error.error === "string"
@@ -114,7 +117,7 @@ function throwOnError(
     // The API explains a refusal in `error`; `statusText` only names the HTTP
     // layer and says nothing to the person who reads it.
     const why = error.message ?? (typeof error.error === "string" ? error.error : "The server did not say why.");
-    throw Object.assign(new Error(`${error.status}: ${why}`), { retryAt: retryAtOf(error) });
+    throw Object.assign(new Error(`${error.status}: ${why}`), { retryAt: error.comeBackAt });
   }
 }
 
@@ -170,13 +173,13 @@ export function useApi() {
       else callerSignal?.addEventListener("abort", abort, { once: true });
       const timer = setTimeout(abort, 18_000);
       try {
-        let retryAt: number | undefined;
+        let heard: { answeredAt?: number; comeBackAt?: number } = {};
         const result = await baseAuthClient.$fetch<T>(url, {
           ...options,
-          onError: ({ response }: { response: Response }) => { retryAt = readRetryAfter(response.headers); },
+          onError: ({ response }: { response: Response }) => { heard = answerTimes(response.headers); },
           signal: controller.signal,
         });
-        return retryAt === undefined || !result.error ? result : { ...result, error: { ...result.error, retryAt } };
+        return !result.error ? result : { ...result, error: { ...result.error, ...heard } };
       } finally {
         clearTimeout(timer);
         callerSignal?.removeEventListener("abort", abort);

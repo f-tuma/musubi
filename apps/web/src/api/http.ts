@@ -164,13 +164,19 @@ export function retryAt(response: Response) {
   return Number.isNaN(at) ? undefined : at;
 }
 
+/** The server's clock when it answered, from `Date`; nothing when it is missing or unreadable. */
+function answeredAt(response: Response) {
+  const at = Date.parse(response.headers.get("date") ?? "");
+  return Number.isNaN(at) ? undefined : at;
+}
+
 function throwApiError(response: Response, payload: unknown): never {
   const task = TaskMutationFailureSchema.safeParse(payload);
   if (task.success) throw new TaskMutationError(task.data, response.status, retryAt(response));
   const mutation = EventMutationFailureSchema.safeParse(payload);
   // Another tab signed in somebody else: this one has to read the session again.
   if (mutation.success && mutation.data.code === SESSION_USER_CHANGED_CODE) notifyAuthExpired();
-  if (mutation.success) throw EventMutationError.from(mutation.data, response.status, retryAt(response));
+  if (mutation.success) throw EventMutationError.from(mutation.data, response.status, retryAt(response), answeredAt(response));
   const correlationId = responseRequestId(response, payload);
   const envelope = ApiErrorEnvelopeSchema.safeParse(payload);
   // Never `response.statusText`: it put "Internal Server Error" into sentences

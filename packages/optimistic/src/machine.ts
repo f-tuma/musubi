@@ -91,8 +91,12 @@ export type Event =
   /** `reason` is kept when there is nothing left to change. */
   | Readonly<{ current: Document; key: string; reason?: string; type: "conflicted" }>
   | Readonly<{ key: string; reason: string; type: "refused" }>
-  /** No answer. `retryAt` is set when the server named a time to come back. */
-  | Readonly<{ key: string; retryAt?: number; type: "lost" }>
+  /**
+   * No answer. `retryAt` is set when the server named a time to come back,
+   * which holds every change. `waitsUntil` holds only this one: a calendar
+   * account behind the server is busy until then.
+   */
+  | Readonly<{ key: string; retryAt?: number; type: "lost"; waitsUntil?: number }>
   /** The person asked: send now, whatever time the server named, and start the pauses anew. */
   | Readonly<{ type: "resume" }>
   /** The session was confirmed: start the pauses anew, but keep to the time the server named. */
@@ -192,7 +196,7 @@ export function reduce(state: State, event: Event, ports: Ports): Step {
   if (typeof next === "string") return { effects: [], rejected: next, state };
   const effects: Effect[] = [];
   if (event.type === "lost" && event.retryAt !== undefined) effects.push({ at: event.retryAt, type: "wake" });
-  if (event.type !== "lost") {
+  if (event.type !== "lost" || event.waitsUntil !== undefined) {
     const times = next.paused ? [] : next.ops.filter(op => op.state === "unanswered" && op.signalled).map(op => op.notBefore);
     if (times.length) effects.push({ at: Math.min(...times), type: "wake" });
   }
@@ -265,7 +269,7 @@ function apply(state: State, event: Event, ports: Ports): State | string {
     case "conflicted":
       return rebase(observe(state, op.entity, event.current), op, ports, event.reason ?? null);
     case "lost":
-      return lose(state, op, event.retryAt, ports);
+      return lose(state, op, event, ports);
     case "dismiss":
       return drop(state, op);
     case "retry": {
@@ -284,14 +288,15 @@ function apply(state: State, event: Event, ports: Ports): State | string {
   }
 }
 
-function lose(state: State, op: Op, retryAt: number | undefined, ports: Ports): State {
+function lose(state: State, op: Op, { retryAt, waitsUntil }: Readonly<{ retryAt?: number; waitsUntil?: number }>, ports: Ports): State {
   const repeatsAtOnce = op.attempts < ATTEMPTS_BEFORE_WAITING;
-  if (repeatsAtOnce && retryAt === undefined) return put(state, { ...op, state: "queued" });
+  if (repeatsAtOnce && retryAt === undefined && waitsUntil === undefined) return put(state, { ...op, state: "queued" });
   const failures = repeatsAtOnce ? op.failures : op.failures + 1;
   const now = ports.now();
   const earliest = repeatsAtOnce ? 0 : now + Math.ceil(retryDelay(failures, ports.random()));
-  const named = retryAt ?? op.retryAt;
-  const next = put(state, { ...op, failures, notBefore: Math.max(earliest, named), restsFrom: now, retryAt: named, signalled: false, state: "unanswered" });
+  const named = retryAt ?? waitsUntil ?? op.retryAt;
+  // A change that waits alone goes out when its wait is over, without another sign.
+  const next = put(state, { ...op, failures, notBefore: Math.max(earliest, named), restsFrom: now, retryAt: named, signalled: retryAt === undefined && waitsUntil !== undefined, state: "unanswered" });
   return retryAt === undefined ? next : { ...next, paused: true };
 }
 

@@ -7,7 +7,7 @@ export type Answer =
   | Readonly<{ document?: Document; rev: number; type: "accepted" }>
   | Readonly<{ current: Document; reason?: string; type: "conflicted" }>
   | Readonly<{ reason: string; type: "refused" }>
-  | Readonly<{ retryAt?: number; type: "lost" }>;
+  | Readonly<{ retryAt?: number; type: "lost"; waitsUntil?: number }>;
 
 export type QueuePorts = Ports & Readonly<{
   /** The state to go on from. */
@@ -66,7 +66,7 @@ export function createQueue(ports: QueuePorts): Queue {
     const by = Math.floor(ahead - seen);
     // A time that the server names is only right on the clock as it is now, and what
     // the machine would move by itself must not be counted here again later.
-    const isExact = events.some(event => event.type === "lost" && event.retryAt !== undefined)
+    const isExact = events.some(event => event.type === "lost" && (event.retryAt !== undefined || event.waitsUntil !== undefined))
       || from.ops.some(op => op.restsFrom > ports.now());
     const isSetBack = by >= (isExact ? 1 : DRIFT_MS);
     const told: Event[] = isSetBack ? [{ by, type: "clock-set-back" }] : [];
