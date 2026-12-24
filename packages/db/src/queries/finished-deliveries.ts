@@ -1,6 +1,6 @@
-import { inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "..";
-import { eventScopeOperations, events, taskMutations, tasks } from "../schema";
+import { eventOutbox, eventScopeOperations, events, outlookMoves, taskMutations, taskOutbox, tasks } from "../schema";
 import type { DbTransaction } from "./calendars";
 import { TASK_OUTBOX_SETTLED_CODES } from "./task-delivery-codes";
 
@@ -155,13 +155,39 @@ async function purgeEventScopeOperations(before: Date) {
     order by o.created_at limit ${ROW_BATCH} for update skip locked)`));
 }
 
-/** Deletes what ended for good before `before` and returns the
- * number of deleted rows. */
+/** Deletes Outlook series moves that ended, and previews that expired, before
+ * `before`. A stopped move stays while one of its writes is unfinished: that
+ * write still records its result in the move. */
+async function purgeOutlookMoves(before: Date) {
+  const ended = db.select({ id: outlookMoves.id }).from(outlookMoves).where(and(
+    or(and(inArray(outlookMoves.status, ["completed", "stopped"]), lt(outlookMoves.updatedAt, before)),
+      and(eq(outlookMoves.status, "preview"), lt(outlookMoves.expiresAt, before))),
+    sql`not exists (select 1 from ${eventOutbox} where ${eventOutbox.status} not in ('completed', 'not-needed') and ${eventOutbox.status} <> 'cancelled'
+      and ${eventOutbox.payload}->'graphOccurrenceContent'->'bulkMove'->>'operationID' = ${outlookMoves.id}::text)`,
+  )).limit(ROW_BATCH).for("update", { skipLocked: true });
+  return purgeRows(() => db.delete(outlookMoves).where(inArray(outlookMoves.id, ended)));
+}
+
+/** Deletes tasks deleted before `before`, once no delivery row of theirs is
+ * left and no calendar copy is still known to exist. */
+async function purgeDeletedTasks(before: Date) {
+  const ended = db.select({ id: tasks.id }).from(tasks).where(and(lt(tasks.deletedAt, before),
+    sql`not exists (select 1 from ${taskOutbox} where ${taskOutbox.taskID} = ${tasks.id})`,
+    sql`not exists (select 1 from external_tasks copy where copy.task_id = ${tasks.id} and (copy.etag is not null or copy.projection_baseline is not null))`,
+  )).limit(ROW_BATCH).for("update", { skipLocked: true });
+  return purgeRows(() => db.delete(tasks).where(inArray(tasks.id, ended)));
+}
+
+/** Deletes what ended for good before `before`: Outlook moves first, because
+ * a move refers to delivery rows, and deleted tasks last, because their
+ * delivery rows have to be gone. Returns the number of deleted rows. */
 export async function purgeFinishedRecords(before: Date) {
   return {
+    outlookMoves: await purgeOutlookMoves(before),
     eventDeliveries: await purgeFinishedEventDeliveries(before),
     eventScopeOperations: await purgeEventScopeOperations(before),
     taskDeliveries: await purgeFinishedTaskDeliveries(before),
     taskMutations: await purgeTaskMutations(before),
+    tasks: await purgeDeletedTasks(before),
   };
 }

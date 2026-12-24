@@ -111,7 +111,7 @@ preserves richer canonical fields through lossy serialization. Home changes fan
 out to secondary providers; a secondary deletion never globally deletes the task.
 Retained delete addresses prevent late source reads from importing deleted copies
 as new logical tasks. The hourly cleanup deletes a task's delivery rows 30 days
-after they finished. A task keeps
+after they finished, and the deleted task itself once none is left. A task keeps
 all its rows while one is unfinished, while its home still shows a change that
 ended without being written, or while a cancelled delete left its copy in a
 connected calendar.

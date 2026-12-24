@@ -20,7 +20,7 @@ async function main() {
     await admin.query(`CREATE DATABASE "${databaseName}"`); created = true;
     process.env.DATABASE_URL = databaseUrl.href;
     const { db, user, calendarEvents, events, tasks, externalCalendars, externalEvents, externalTasks, eventOutbox, taskOutbox,
-      taskMutations, eventScopeOperations, createCalendar, createTask, updateTask, forkTask, removeTask, getTaskForkReplay,
+      taskMutations, eventScopeOperations, outlookMoves, createCalendar, createTask, updateTask, forkTask, removeTask, getTaskForkReplay,
       getTaskMutationReceipt, applyLocalEventScope, purgeFinishedRecords, DuplicateTaskMutationError } = await import("..");
     closeDb = () => db.$client.end();
     const { migrateDatabase } = await import("../migrate");
@@ -148,6 +148,39 @@ async function main() {
       await expectLeft("a written delete ends them", [base, removal, written], []);
     }
 
+    // The text of a deleted task goes with its last delivery row.
+    {
+      const [plain, fresh, waiting, copied, alive] = await Promise.all([task({ deletedAt: old }), task({ deletedAt: young }), task({ deletedAt: old }), task({ deletedAt: old }), task()]);
+      await taskRow(plain.id, { action: "delete" });
+      await taskRow(waiting.id, { action: "delete", status: "retry" });
+      await db.insert(externalTasks).values({ provider: "google", taskID: copied.id, calendarID: home.id, externalCalendarID: "fixture-home", externalTaskID: "still-there", etag: '"1"' });
+      await purgeFinishedRecords(limit);
+      const ids = [plain, fresh, waiting, copied, alive].map(row => row.id);
+      assert.deepEqual((await db.select({ id: tasks.id }).from(tasks).where(inArray(tasks.id, ids))).map(row => row.id).sort(), ids.slice(1).sort());
+    }
+
+    // Outlook moves: their journal holds event content.
+    {
+      const child = await event(), childRow = await eventRow(child.id);
+      const move = async (status: "preview" | "running" | "completed" | "stopped", at: Date, items: unknown[] = []) => {
+        const id = randomUUID();
+        await db.insert(outlookMoves).values({ id, actorID: owner, calendarID: home.id, linkID: link!.id, eventID: child.id, masterID: id, status,
+          journal: { items } as never, expiresAt: status === "preview" ? at : limit, updatedAt: at });
+        return id;
+      };
+      const running = await move("running", old, [{ operationID: childRow }]), stopped = await move("stopped", old), recent = await move("completed", young), openPreview = await move("preview", young);
+      await move("completed", old); await move("preview", old);
+      const writer = await event();
+      const writing = await eventRow(writer.id, { status: "retry", payload: { event: { id: writer.id } as Event, graphOccurrenceContent: { bulkMove: { operationID: stopped } } } as unknown as EventOutboxRow["payload"] });
+      const moves = async () => (await db.select({ id: outlookMoves.id }).from(outlookMoves)).map(row => row.id).sort();
+      await expectLeft("a running move keeps its rows", [childRow, writing], [childRow, writing]);
+      assert.deepEqual(await moves(), [running, stopped, recent, openPreview].sort());
+      await db.update(eventOutbox).set({ status: "completed", updatedAt: old }).where(eq(eventOutbox.id, writing));
+      await db.update(outlookMoves).set({ status: "completed", updatedAt: old }).where(eq(outlookMoves.id, running));
+      await expectLeft("an ended move keeps nothing", [childRow, writing], []);
+      assert.deepEqual(await moves(), [recent, openPreview].sort());
+    }
+
     // A repeated request, right before and right after its key goes.
     {
       const native = await createCalendar({ creatorID: owner, name: "Native", color: "#112233" });
@@ -229,7 +262,7 @@ async function main() {
     await closeDb?.();
     try { if (created) await dropIdleDatabase((text, values) => admin.query(text, values), databaseName); } finally { await admin.end(); }
   }
-  console.log("Finished records: statuses, age limit, dependent rows, order, repeated requests, busy and concurrent cleanups: OK");
+  console.log("Finished records: statuses, age limit, dependent rows, order, repeated requests, running moves, busy and concurrent cleanups: OK");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
