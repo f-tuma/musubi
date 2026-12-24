@@ -5,6 +5,7 @@ import { calendars, calendarMembers, externalCalendars, taskOutbox, tasks } from
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
 import { assertTaskOutboxSourceInTransaction } from "./task-outbox";
 import { discardsWithoutRead } from "./task-discard";
+import { createAwaitsChoice } from "./task-create-unconfirmed";
 import { taskReadableMembership } from "./tasks";
 
 const unresolved = () => sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`;
@@ -90,11 +91,13 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
         // A change that reading the calendar again cannot end: discarded
         // without a read, at the home and at a linked calendar alike.
         const withoutRead = discardsWithoutRead({ ...display, errorCode, uncertain });
+        const createChoice = createAwaitsChoice({ ...display, uncertain });
         const discardDrops = (refused || conflict) && !secondary && display.action !== "create"
           ? known ? [...new Set(keys.flatMap(key => deliveryField[key]!))] : null : undefined;
         return { ...display, issue: deliveryIssue(display.status, errorCode, uncertain),
           reason: refused ? secondary ? "linked-recurrence-unsupported" as const : "recurrence-unsupported" as const : null,
-          ...(discardDrops !== undefined ? { discardDrops } : {}), ...(withoutRead ? { discardUnconfirmed: true as const } : {}) };
+          ...(discardDrops !== undefined ? { discardDrops } : {}), ...(withoutRead ? { discardUnconfirmed: true as const } : {}),
+          ...(createChoice ? { createUnconfirmed: secondary ? "linked" as const : "home" as const } : {}) };
       }).sort((a, b) => a.calendarId.localeCompare(b.calendarId)) };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }

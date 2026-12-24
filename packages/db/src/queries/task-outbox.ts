@@ -11,6 +11,7 @@ import { db } from "..";
 import { externalCalendars, externalTasks, taskOutbox, tasks } from "../schema";
 import type { DbTransaction } from "./calendars";
 import { ownerIsConverted } from "./federation";
+import { endCreatesAwaitingChoiceInTransaction } from "./task-create-unconfirmed";
 
 export type TaskOutboxRow = typeof taskOutbox.$inferSelect;
 export type TaskOutboxIntent = Omit<typeof taskOutbox.$inferInsert,
@@ -108,6 +109,9 @@ export async function prepareTaskOutboxInTransaction(
     // CREATE replaces it instead of waiting behind it.
     await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
       .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" || !home));
+    // A delete never waits on a CREATE that may have written but that only
+    // the person can end: it removes the task from Musubi instead.
+    if (action === "delete") await endCreatesAwaitingChoiceInTransaction(tx, task.id, source.id);
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,

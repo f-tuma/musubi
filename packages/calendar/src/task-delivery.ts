@@ -33,3 +33,10 @@ export function taskDeliveryDiscardDetail(target: TaskDeliveryTarget) {
   const fields = target.discardDrops;
   return fields?.length ? `Discard drops your ${fields.map(field => fieldName[field]).join(", ")} changes` : "Discard drops the changes waiting for this calendar";
 }
+/** A CREATE that may already have put the task in the calendar, but Musubi
+ * cannot confirm it there: the person removes the task from Musubi (a copy
+ * that landed comes back at the next sync) or sends it again. */
+export function taskDeliveryCreateDetail(target: TaskDeliveryTarget) {
+  return target.createUnconfirmed ? "This task may already be in the calendar. Remove it from Musubi and the next sync brings back a copy that arrived, or send it again" : null;
+}
+export const taskDeliveryResendWarning = "If the first copy arrived, the calendar will have this task twice.";

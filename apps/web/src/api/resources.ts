@@ -1,5 +1,5 @@
 import type { TaskForkAttempt } from "@musubi/calendar";
-import { TaskSchema, TaskCreateSchema, TaskUpdateSchema, TaskPatchRequestSchema, TaskMutationResponseSchema, TaskDeleteResponseSchema, TaskDeliverySchema, TaskDeliveryInboxSchema, requireTaskRevision, type Task, type TaskPatchRequest } from "@musubi/types";
+import { TaskSchema, TaskCreateSchema, TaskUpdateSchema, TaskPatchRequestSchema, TaskMutationResponseSchema, TaskDeleteResponseSchema, TaskDeliverySchema, TaskDeliveryInboxSchema, requireTaskRevision, type Task, type TaskDeliveryTarget, type TaskPatchRequest } from "@musubi/types";
 import { ProviderOrganizerCalendarSchema, ProviderRsvpReceiptSchema, type ProviderRsvpEdit, type ProviderOrganizerRequest } from "@musubi/types";
 import { ProviderEventStateResponseSchema, ProviderReminderReceiptSchema, type AnyProviderReminderEdit } from "@musubi/types";
 import {
@@ -156,6 +156,16 @@ export function retryTaskDelivery(taskId: string, operationId: string) {
 export async function discardTaskRecurrence(taskId: string, operationId: string, expectedRevision: number) {
   const result = await apiRequest(`/api/v1/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/discard-recurrence`, { body: { expectedRevision }, method: "POST", responseSchema: TaskMutationResponseSchema });
   return result;
+}
+
+/** A CREATE that may already be in the calendar but awaits the person's
+ * choice. Remove deletes the task at its home calendar and unlinks a linked
+ * one; Send again queues it as a new CREATE. Both expect the revision shown. */
+export function removeUnconfirmedTaskCreate(taskId: string, target: TaskDeliveryTarget, expectedRevision: number) {
+  return apiRequest(`/api/v1/task-mutations/${encodeURIComponent(taskId)}`, { body: { expectedRevision, ...(target.createUnconfirmed === "linked" ? { unlinkCalendarID: target.calendarId } : {}) }, method: "DELETE", responseSchema: TaskDeleteResponseSchema });
+}
+export function resendUnconfirmedTaskCreate(taskId: string, operationId: string, expectedRevision: number) {
+  return apiRequest(`/api/v1/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/resend-create`, { body: { expectedRevision }, method: "POST", responseSchema: TaskMutationResponseSchema });
 }
 
 export function getPages(signal?: AbortSignal) {
