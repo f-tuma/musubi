@@ -111,8 +111,10 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
       return;
     }
     if (outcome.kind === "not-needed") {
-      await finishTaskOutbox(row.id, token, "not-needed", null, { uncertain: false,
-        ...("current" in outcome ? { resultRef: outcome.current?.ref ?? row.resultRef, remoteSnapshot: outcome.current?.projection ?? null } : {}) });
+      // The version read here was not written by this change, so it is not
+      // its result: the change behind follows this change's own base and
+      // conflicts when the calendar holds a version nobody saw.
+      await finishTaskOutbox(row.id, token, "not-needed", null, { uncertain: false, resultRef: row.resultRef, remoteSnapshot: null });
       return;
     }
     const providerError = outcome.error, facts = outcome.facts;
@@ -124,7 +126,10 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     // Preserve the historical complete-writer-return boundary independently of
     // dispatch. A void DELETE may have returned after observing native absence.
     const definiteRejection = !facts.writerFulfilled && providerError?.outcome === "not-written" && providerError.providerStatus != null && providerError.providerStatus < 500;
-    const uncertain = row.reconciling || providerError?.outcome === "unconfirmed" || facts.possibleDispatch && !definiteRejection;
+    // A read after a lost response found a version that holds none of this
+    // change, before writing again: a conflict the person can discard.
+    const readConflict = row.reconciling && code === "task-provider-conflict" && providerError?.outcome === "not-written" && !facts.possibleDispatch && !facts.writerFulfilled;
+    const uncertain = !readConflict && (row.reconciling || providerError?.outcome === "unconfirmed" || facts.possibleDispatch && !definiteRejection);
     const status = uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry";
     await finishTaskOutbox(row.id, token, status, code, { uncertain, resultRef: facts.resultRef ?? row.resultRef,
       ...(code === "task-unseen-dates" && datesSeen !== null ? { unseenDates: datesSeen } : {}),

@@ -413,6 +413,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
           queryClient,
         });
       }}
+      onSplitSeries={eventMutations.splitSeries}
       onUpdateEvent={eventMutations.updateEvent}
       onApplyEventScope={eventMutations.applyEventScope}
     />

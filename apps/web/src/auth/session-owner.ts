@@ -1,4 +1,5 @@
 import { authClient, notifyAuthExpired } from "./auth-client";
+import { sessionUnknown } from "./session-signal";
 
 /**
  * Whose session a request from this tab would carry. The cookie belongs to the
@@ -34,9 +35,13 @@ export async function checkSessionOwner(userId: string): Promise<boolean> {
   let owner: string | undefined;
   try {
     const { data, error } = await authClient.getSession();
-    if (error && error.status !== 401) return false;
+    if (error && error.status !== 401) {
+      sessionUnknown();
+      return false;
+    }
     owner = data?.user.id;
   } catch {
+    sessionUnknown();
     return false;
   }
   if (turn !== turns) return false;

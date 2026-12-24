@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { mock } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 import express from "express";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, TaskSchema, type TaskDelivery } from "@musubi/types";
@@ -19,13 +21,15 @@ import { toGoogleTask, toNormalizedGoogleTask } from "./adapters/google";
 import { toGraphTask, toNormalizedMicrosoftTask } from "./adapters/microsoft";
 import { canonicalTaskProjection } from "./task_write";
 import { encryptSecret } from "./crypto";
-import { deliverTaskOutbox } from "./engine";
+import { deliverTaskOutbox, getAdapter } from "./engine";
+import { deliverTaskOutbox as attemptTaskOutbox } from "./task_delivery";
 
 // Every order of the steps that decide what a task change is written
 // against, for a CalDAV, a Google Tasks and a Microsoft To Do home, over HTTP
 // through the task API: an edit or a delete in Musubi while the calendar is
 // out of reach, a change in the calendar, a pull of it, a repair of the
-// calendar access, and delivery. A small model of the rule (a change is sent
+// calendar access, delivery, and a delivery whose write lands but whose
+// response is lost. A small model of the rule (a change is sent
 // against the version the person last saw in Musubi) says how each order must
 // end; docs/testing/task-base-cases.md is that table, and the run compares it
 // with what the model and every provider give.
@@ -34,7 +38,7 @@ async function main() {
   const owner = `task-base-after-pull-${randomUUID()}`;
   // Native items by path. Every write checks If-Match and mints a new version.
   const items = new Map<string, { body: string; etag: string }>();
-  let versions = 0, online = true;
+  let versions = 0, online = true, loseResponse = false;
   const xmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const next = (quoted: boolean) => quoted ? `"v${++versions}"` : `W/"v${++versions}"`;
   const server = createServer(async (req, res) => {
@@ -62,15 +66,20 @@ async function main() {
       }
       if (!item && method !== "PUT") { res.writeHead(404); return res.end(); }
       if ((req.headers["if-match"] ?? null) !== (item?.etag ?? null)) { res.writeHead(412); return res.end(); }
-      if (method === "DELETE") { items.delete(url.pathname); res.writeHead(204); return res.end(); }
+      // The write lands; with loseResponse the connection drops before the answer.
+      const lost = () => { loseResponse = false; req.socket.destroy(); };
+      if (method === "DELETE") { items.delete(url.pathname); if (loseResponse) return lost(); res.writeHead(204); return res.end(); }
       if (dav) {
         assert.equal(method, "PUT"); const etag = next(true); items.set(url.pathname, { body, etag });
+        if (loseResponse) return lost();
         res.writeHead(204, { etag }); return res.end();
       }
       assert.equal(method, "PATCH");
       const google = url.pathname.startsWith("/tasks/v1/"), etag = next(google);
       const merged = { ...JSON.parse(item!.body), ...JSON.parse(body), ...(google ? { etag } : { "@odata.etag": etag }) };
-      items.set(url.pathname, { body: JSON.stringify(merged), etag }); return json(200, merged);
+      items.set(url.pathname, { body: JSON.stringify(merged), etag });
+      if (loseResponse) return lost();
+      return json(200, merged);
     } catch (error) { res.writeHead(500); res.end(String(error)); }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -233,7 +242,7 @@ async function main() {
     const deliver = async (taskID: string) => {
       online = true;
       for (let pass = 0; pass < 8; pass++) {
-        const open = (await rows(taskID)).filter(row => row.status === "pending" || row.status === "retry");
+        const open = (await rows(taskID)).filter(row => row.status === "pending" || row.status === "retry" || row.status === "unconfirmed");
         if (!open.length) break;
         await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(inArray(taskOutbox.id, open.map(row => row.id)));
         let ran = false;
@@ -241,6 +250,15 @@ async function main() {
         if (!ran) break;
       }
       online = false;
+    };
+    // Delivery of the first waiting change, whose write lands while its
+    // response is lost.
+    const deliverLosingResponse = async (taskID: string) => {
+      const first = (await rows(taskID)).find(row => row.status === "pending" || row.status === "retry");
+      if (!first) return;
+      online = true; loseResponse = true;
+      await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(eq(taskOutbox.id, first.id));
+      try { if (await deliverTaskOutbox(first.id)) await delivered(); } finally { online = false; loseResponse = false; }
     };
 
     // The rule as the person sees it. Each change is sent against the version
@@ -251,9 +269,12 @@ async function main() {
     // waits. A delete makes the changes before it unnecessary. A refused
     // change, and one found in conflict, stop the changes behind them until
     // the person discards them; a delete replaces them instead, against the
-    // version the first of them was made against.
-    type Step = "E" | "R" | "D" | "C" | "P" | "A" | "S";
-    type ModelRow = { kind: "E" | "R" | "D"; title: string; base: number | "follow"; status: "open" | "completed" | "not-needed" | "conflict" | "refused" | "cancelled"; result?: number };
+    // version the first of them was made against. A change whose response was
+    // lost is read again: it completes when the calendar still holds what it
+    // wrote; else it never wrote anything the person saw, so the change behind
+    // it follows its base, and with no change behind it, it is a conflict.
+    type Step = "E" | "R" | "D" | "C" | "P" | "A" | "S" | "L";
+    type ModelRow = { kind: "E" | "R" | "D"; title: string; base: number | "follow"; status: "open" | "completed" | "not-needed" | "conflict" | "refused" | "cancelled"; result?: number; wrote?: number | null };
     // A CalDAV read takes the whole item; a Google or To Do read only the
     // fields changed since the version the task showed, so a local change a
     // repair no longer holds back stays until the calendar changes it.
@@ -283,13 +304,22 @@ async function main() {
         } else if (step === "C") { if (cal) cal = { version: ++version, title: `Calendar ${n}` }; }
         else if (step === "P") { if (!waiting() && cal) { if (wholeRead || cal.version !== seen) task.title = cal.title; seen = cal.version; } }
         else if (step === "A") repaired = changes.length;
-        else if (step === "S") {
+        else if (step === "S" || step === "L") {
           for (let index = 0; index < changes.length; index++) {
             const row = changes[index]!;
             if (row.status === "conflict" || row.status === "refused") break;
             if (row.status !== "open") continue;
-            if (row.kind === "E" && task.deleted) { row.status = "not-needed"; continue; }
+            if (row.wrote !== undefined) {
+              if (row.kind === "D" || cal?.version === row.wrote) { row.status = "completed"; if (row.kind === "E") row.result = seen = row.wrote!; continue; }
+              if (task.deleted) { row.status = "not-needed"; continue; }
+              row.status = "conflict"; break;
+            }
+            if (row.kind === "E" && task.deleted) { row.status = "not-needed"; if (step === "L") break; continue; }
             if (!cal || baseOf(index) !== cal.version) { row.status = "conflict"; break; }
+            if (step === "L") {
+              if (row.kind === "D") { cal = null; row.wrote = null; } else { cal = { version: ++version, title: row.title }; row.wrote = version; }
+              break;
+            }
             row.status = "completed";
             if (row.kind === "D") cal = null;
             else { cal = { version: ++version, title: row.title }; row.result = seen = version; }
@@ -300,21 +330,23 @@ async function main() {
     };
     // Every order of up to four steps that can matter: a pull only after a
     // change in the calendar or a repair, a repair only when nothing waits,
-    // delivery only when something waits, one delete and nothing after it in
-    // Musubi. Each runs on a task never delivered from Musubi and on one
+    // delivery only when something waits, one lost response, one delete and
+    // nothing after it in Musubi. Each runs on a task never delivered from Musubi and on one
     // whose first edit was delivered, and ends with delivery.
     const orders: Step[][] = [];
     const extend = (steps: Step[], depth: number) => {
       const order = [...steps, ...(steps[steps.length - 1] === "S" ? [] : ["S" as const])];
       if (steps.slice(steps.length - depth).some(step => step === "E" || step === "R" || step === "D") && !orders.some(known => known.join(" ") === order.join(" "))) orders.push(order);
       if (depth === 4) return;
-      let deleted = false, changed = false, open = false, repaired = false, refused = false;
+      let deleted = false, changed = false, open = false, repaired = false, refused = false, lost = false;
       for (const step of steps) {
         if (step === "D") deleted = open = true; else if (step === "E" || step === "R") { open = true; refused ||= step === "R"; } else if (step === "S") open = false;
+        else if (step === "L") lost = true;
         else if (step === "P") changed = false; else { changed = true; repaired ||= step === "A"; }
       }
-      for (const step of ["E", "R", "D", "C", "P", "A", "S"] as const) {
-        if ((step === "E" || step === "R" || step === "D") && deleted || step === "R" && refused || step === "P" && !changed || step === "A" && (open || repaired) || step === "S" && !open) continue;
+      for (const step of ["E", "R", "D", "C", "P", "A", "S", "L"] as const) {
+        if ((step === "E" || step === "R" || step === "D") && deleted || step === "R" && (refused || lost) || step === "P" && !changed || step === "A" && (open || repaired) ||
+          (step === "S" || step === "L") && !open || step === "L" && (lost || refused)) continue;
         extend([...steps, step], depth + 1);
       }
     };
@@ -347,6 +379,7 @@ async function main() {
           else if (step === "C") { if (items.has(seeded.path)) changeRemotely(seeded, `Calendar ${n}`); }
           else if (step === "P") await pull(seeded);
           else if (step === "A") await repair(seeded);
+          else if (step === "L") await deliverLosingResponse(seeded.taskID);
           else await deliver(seeded.taskID);
         }
         const changes = await rows(seeded.taskID);
@@ -377,6 +410,192 @@ async function main() {
         assert.deepEqual([after!.title, after!.deletedAt !== null], [gone ? after!.title : expected.cal!.title, gone], "the task after one more pull");
         assert.equal(mapping?.etag ?? null, items.get(seeded.path)?.etag ?? null, "the stored version after one more pull");
         assert.equal((await rows(seeded.taskID)).filter(row => !settled.includes(row.status)).length, 0, "nothing waits after one more pull");
+      } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
+      finally { online = true; }
+    }
+    // A linked CalDAV calendar beside each home. It only copies the home and
+    // the task never shows its pulls, so a change in the linked copy that
+    // Musubi has read is written over, and one it has not read stops the
+    // change there until a pull reads it; the change is then sent again
+    // against that read. Its own deletes and creates count as the home's do.
+    const link = async (home: Seeded): Promise<Seeded> => {
+      const p = providers.caldav, calendarID = randomUUID(), externalCalendarID = p.collection(calendarID);
+      const externalTaskID = p.externalTaskID(calendarID, home.taskID), path = p.path(calendarID, home.taskID), etag = next(true);
+      store("caldav", path, p.render(home.taskID, { title: "Water", completed: false }), etag);
+      await db.insert(calendars).values({ id: calendarID, creatorID: owner, name: "linked", color: "#112233" });
+      await db.insert(calendarMembers).values({ calendarID, userID: owner, role: "owner" });
+      const [source] = await db.insert(externalCalendars).values({ calendarID, provider: "caldav", userID: owner, accountID: p.accountID, externalCalendarID, supportsEvents: false, supportsTasks: true }).returning();
+      await db.insert(calendarTasks).values({ taskID: home.taskID, calendarID });
+      await db.insert(externalTasks).values({ taskID: home.taskID, calendarID, provider: "caldav", externalCalendarID, externalTaskID, etag, icalUid: home.taskID, accountID: p.accountID,
+        externalCalendarLinkID: source!.id, providerAccessRevision: source!.providerAccessRevision, projectionBaseline: p.read(externalTaskID, items.get(path)!.body, etag).projection, acceptedRevision: 1 });
+      return { provider: "caldav", taskID: home.taskID, calendarID, externalTaskID, path, source: source! };
+    };
+    const edit = async (taskID: string, title: string) => local(taskID, "PATCH", `/api/v1/task-mutations/${taskID}`, { patch: { title }, expectedRevision: await revision(taskID) });
+    const linkedEnd = async (seeded: Seeded, linked: Seeded) => {
+      const all = await rows(seeded.taskID);
+      return [seeded, linked].map(target => all.filter(row => row.calendarID === target.calendarID).map(row => `${row.action} ${row.status}`).join(", "));
+    };
+    const linkedCases: [string, (home: Seeded, linked: Seeded) => Promise<void>][] = [
+      // F1: the home conflicts on a delete, the linked copy is deleted, and a
+      // discard brings both back; a later change in the linked copy is read.
+      ["discarded delete, then a change in the linked copy", async (home, linked) => {
+        changeRemotely(home, "Calendar");
+        await local(home.taskID, "DELETE", `/api/v1/task-mutations/${home.taskID}`, { expectedRevision: await revision(home.taskID) });
+        await deliver(home.taskID);
+        assert.deepEqual(await linkedEnd(home, linked), ["delete conflict", "delete completed"]);
+        assert.equal(native(linked), null, "the linked copy is deleted");
+        const status = await (await fetch(`${apiOrigin}/api/v1/tasks/${home.taskID}/delivery`, { headers })).json() as TaskDelivery;
+        const target = status.targets.find(candidate => candidate.calendarId === home.calendarID)!;
+        online = true;
+        const before = (await rows(home.taskID)).length;
+        const discarded = await fetch(`${apiOrigin}/discard/${home.taskID}/${target.operationId}`, { method: "POST", headers, body: JSON.stringify({ expectedRevision: status.localRevision }) });
+        assert.equal(discarded.status, 200, `discard: ${await discarded.clone().text()}`);
+        // The discard delivers what it queued for the linked calendar.
+        for (let n = (await rows(home.taskID)).length - before; n > 0; n--) await delivered();
+        assert.deepEqual(native(linked), { title: "Calendar", completed: false }, "the linked copy comes back as the home has it");
+        changeRemotely(linked, "Linked");
+        await pull(linked);
+        await edit(home.taskID, "Edit");
+        await deliver(home.taskID);
+      }],
+      // F2: a change in the linked copy that Musubi has not read stops the
+      // edit there; the next edit replaces it, and a pull sends it again.
+      ["unread change in the linked copy, two edits, then a pull", async (home, linked) => {
+        changeRemotely(linked, "Linked");
+        await edit(home.taskID, "First");
+        await deliver(home.taskID);
+        assert.deepEqual(await linkedEnd(home, linked), ["update completed", "update conflict"]);
+        await edit(home.taskID, "Edit");
+        await deliver(home.taskID);
+        assert.deepEqual(await linkedEnd(home, linked), ["update completed, update completed", "update cancelled, update conflict"]);
+        await pull(linked);
+        await deliver(home.taskID);
+      }],
+      ["unread change in the linked copy, then a delete and a pull", async (home, linked) => {
+        changeRemotely(linked, "Linked");
+        await edit(home.taskID, "Edit");
+        await deliver(home.taskID);
+        await local(home.taskID, "DELETE", `/api/v1/task-mutations/${home.taskID}`, { expectedRevision: await revision(home.taskID) });
+        await deliver(home.taskID);
+        assert.deepEqual(await linkedEnd(home, linked), ["update completed, delete completed", "update cancelled, delete conflict"]);
+        await pull(linked);
+        await deliver(home.taskID);
+        assert.equal(native(linked), null, "the linked copy is deleted");
+      }],
+    ];
+    for (const provider of Object.keys(providers) as Provider[]) for (const [name, run] of linkedCases) {
+      const label = `linked ${provider}: ${name}`;
+      if (only && !only.some(filter => label.includes(filter))) continue;
+      try {
+        const home = await seed(provider), linked = await link(home);
+        await run(home, linked);
+        const [task] = await db.select().from(tasks).where(eq(tasks.id, home.taskID));
+        assert.equal((await rows(home.taskID)).filter(row => !settled.includes(row.status)).length, 0, "nothing waits");
+        if (!task!.deletedAt) assert.deepEqual([native(home)?.title, native(linked)?.title], [task!.title, task!.title], "both calendars hold the task");
+        await pull(linked);
+        assert.equal((await db.select().from(externalTasks).where(eq(externalTasks.calendarID, linked.calendarID)))[0]?.etag ?? null, items.get(linked.path)?.etag ?? null, "the linked copy is read");
+      } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
+      finally { online = true; }
+    }
+    // A change written and answered whose acknowledgement is never stored:
+    // the acknowledgement waits on the stored version, which another session holds,
+    // and the attempt's deadline ends it. The change keeps the reference of
+    // its write and is read again on its next attempt.
+    const deadlineMs = 123_457;
+    const deliverCuttingAck = async (target: Seeded) => {
+      const first = (await rows(target.taskID)).find(row => row.calendarID === target.calendarID && (row.status === "pending" || row.status === "retry"));
+      assert.ok(first, "a change waits to be written");
+      await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(eq(taskOutbox.id, first.id));
+      let expire: (() => void) | undefined;
+      const originalTimer = globalThis.setTimeout;
+      const timer = mock.method(globalThis, "setTimeout", (callback: (...args: any[]) => void, delay?: number, ...args: any[]) => {
+        if (delay === deadlineMs) { expire = () => callback(...args); return originalTimer(callback, 60_000, ...args); }
+        return originalTimer(callback, delay, ...args);
+      });
+      const lock = await db.$client.connect();
+      let attempt: ReturnType<typeof attemptTaskOutbox> | undefined;
+      online = true;
+      try {
+        await lock.query("BEGIN"); await lock.query("SELECT id FROM external_tasks WHERE task_id=$1 AND calendar_id=$2 FOR UPDATE", [target.taskID, target.calendarID]);
+        attempt = attemptTaskOutbox(first.id, getAdapter, { timeoutMs: deadlineMs });
+        let waiting = false;
+        for (let i = 0; i < 1000 && !waiting; i++) {
+          waiting = !!(await db.execute(sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query ilike '%"external_tasks"%'`)).rows.length;
+          if (!waiting) await pause(10);
+        }
+        assert.ok(waiting && expire, "the acknowledgement waits on the stored version");
+        expire!(); await lock.query("COMMIT");
+        const ended = await attempt;
+        assert.deepEqual([ended?.status, !!ended?.resultRef], ["unconfirmed", true], "the write landed without its acknowledgement");
+      } finally { await lock.query("ROLLBACK").catch(() => undefined); lock.release(); timer.mock.restore(); await attempt?.catch(() => undefined); online = false; }
+    };
+    const discard = async (seeded: Seeded) => {
+      const status = await (await fetch(`${apiOrigin}/api/v1/tasks/${seeded.taskID}/delivery`, { headers })).json() as TaskDelivery;
+      const target = status.targets.find(candidate => candidate.calendarId === seeded.calendarID);
+      assert.ok(target && taskDeliveryCanDiscard(target), "the conflict can be discarded");
+      online = true;
+      const discarded = await fetch(`${apiOrigin}/discard/${seeded.taskID}/${target.operationId}`, { method: "POST", headers, body: JSON.stringify({ expectedRevision: status.localRevision }) });
+      assert.equal(discarded.status, 200, `discard: ${await discarded.clone().text()}`);
+    };
+    const remove = async (taskID: string) => local(taskID, "DELETE", `/api/v1/task-mutations/${taskID}`, { expectedRevision: await revision(taskID) });
+    // No conflict keeps the reference of a write: the calendar holds nothing
+    // of it any more, and the discard, the next change and a linked resend
+    // all wait on such a reference.
+    const noWrittenConflict = async (taskID: string) => assert.deepEqual((await rows(taskID)).filter(row => row.status === "conflict" && !row.uncertain && (row.resultRef || row.remoteSnapshot)).map(row => row.action), [],
+      "a conflict keeps no written result");
+    const ackCases: [string, (home: Seeded) => Promise<void>][] = [
+      // The reviewer's order: written, overwritten in the calendar and
+      // pulled before the acknowledgement, then edited again.
+      ["edit written without its acknowledgement, calendar change, pull, edit", async home => {
+        await edit(home.taskID, "First"); await deliverCuttingAck(home);
+        changeRemotely(home, "Calendar"); await pull(home);
+        await edit(home.taskID, "Second"); await deliver(home.taskID); await noWrittenConflict(home.taskID);
+        assert.deepEqual((await rows(home.taskID)).map(row => `${row.action} ${row.status}`), ["update conflict", "update pending"]);
+        await discard(home);
+        assert.equal((await db.select().from(tasks).where(eq(tasks.id, home.taskID)))[0]!.title, "Calendar", "the discard takes the calendar's version");
+        await edit(home.taskID, "Third"); await deliver(home.taskID);
+        assert.deepEqual(native(home), { title: "Third", completed: false });
+      }],
+      ["edit written without its acknowledgement, calendar change, pull, delete", async home => {
+        await edit(home.taskID, "First"); await deliverCuttingAck(home);
+        changeRemotely(home, "Calendar"); await pull(home);
+        await remove(home.taskID); await deliver(home.taskID); await noWrittenConflict(home.taskID);
+        if ((await rows(home.taskID)).some(row => row.status === "conflict")) { await discard(home); await remove(home.taskID); await deliver(home.taskID); }
+        assert.equal(native(home), null, "the delete reaches the calendar");
+      }],
+      // A delete written without its acknowledgement, while the calendar
+      // creates the item again: the read finds a version nobody saw.
+      ["delete written without its acknowledgement, calendar recreates it, pull", async home => {
+        await remove(home.taskID); await deliverCuttingAck(home);
+        changeRemotely(home, "Calendar"); await pull(home);
+        await deliver(home.taskID); await noWrittenConflict(home.taskID);
+        assert.deepEqual((await rows(home.taskID)).map(row => `${row.action} ${row.status}`), ["delete conflict"]);
+        await discard(home);
+        const [task] = await db.select().from(tasks).where(eq(tasks.id, home.taskID));
+        assert.deepEqual([task!.title, task!.deletedAt], ["Calendar", null], "the discard brings the task back as the calendar holds it");
+      }],
+    ];
+    // The same at a linked calendar: its conflict is sent again after the
+    // next pull of the linked copy.
+    ackCases.push(["linked edit written without its acknowledgement, linked change, pull", async home => {
+      const linked = await link(home);
+      await edit(home.taskID, "First"); await deliverCuttingAck(linked);
+      changeRemotely(linked, "Linked"); await pull(linked);
+      await deliver(home.taskID); await noWrittenConflict(home.taskID);
+      assert.deepEqual(await linkedEnd(home, linked), ["update completed", "update conflict"]);
+      await pull(linked); await deliver(home.taskID);
+      assert.deepEqual([native(home)?.title, native(linked)?.title], ["First", "First"], "both calendars hold the task");
+    }]);
+    for (const provider of Object.keys(providers) as Provider[]) for (const [name, run] of ackCases) {
+      const label = `ack ${provider}: ${name}`;
+      if (only && !only.some(filter => label.includes(filter))) continue;
+      try {
+        const home = await seed(provider);
+        await run(home);
+        await deliver(home.taskID);
+        const [task] = await db.select().from(tasks).where(eq(tasks.id, home.taskID));
+        assert.equal((await rows(home.taskID)).filter(row => !settled.includes(row.status)).length, 0, "nothing waits");
+        if (!task!.deletedAt) assert.equal(native(home)?.title, task!.title, "the calendar holds the task");
       } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
       finally { online = true; }
     }

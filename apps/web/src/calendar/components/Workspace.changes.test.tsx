@@ -1,4 +1,4 @@
-import { EventMutationError, TaskSchema, editedEvent, eventUpdateOperation, type Event, type Task } from "@musubi/types";
+import { EventMutationError, TaskSchema, editedEvent, eventUpdateOperation, type Event, type EventWriteRequest, type Task } from "@musubi/types";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,6 +14,7 @@ import { getEventStore } from "../event-store";
 import { fixtureCalendars, fixtureEvents } from "../fixtures";
 import { useTaskMutations } from "../task-mutations";
 import { useEventStore, useTaskStore } from "../use-change-store";
+import { expandForView, getWorkspaceRange } from "../workspace-queries";
 import { Workspace } from "./Workspace";
 
 vi.mock("~/api/resources", async (original) => ({
@@ -21,7 +22,8 @@ vi.mock("~/api/resources", async (original) => ({
   applyEventScope: vi.fn(), createEvent: vi.fn(), createTask: vi.fn(), patchTask: vi.fn(), removeEvent: vi.fn(), removeTask: vi.fn(), updateEvent: vi.fn(),
 }));
 vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: async () => true, isSessionOwner: () => true }));
-vi.mock("../federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: undefined }) }));
+const federated = vi.hoisted((): { data?: { calendars: object[] } } => ({}));
+vi.mock("../federated-workspace", () => ({ useFederatedWorkspace: () => federated }));
 
 const USER = "alex";
 const listKey = ["events", getServerOrigin(), USER, "range"];
@@ -50,12 +52,14 @@ function App({ view = "month" }: { view?: "day" | "month" | "tasks" }) {
   const { snapshot, store } = useEventStore(USER);
   const { data: savedTasks = [] } = useQuery<{ tasks: Task[] }, Error, Task[]>({ enabled: false, queryKey: tasksKey, select: (answer) => answer.tasks });
   const { snapshot: taskChanges, store: taskStore } = useTaskStore(USER);
+  const date = "2026-07-06";
+  const baseEvents = store ? store.overlay(data, snapshot) : data;
   const mutations = useEventMutations(USER);
   const taskMutations = useTaskMutations(USER);
   const props = {
-    activeView: view, calendars: fixtureCalendars, date: "2026-07-06", events: store ? store.overlay(data, snapshot) : data, isRefreshing: false,
+    activeView: view, calendars: fixtureCalendars, date, baseEvents, events: expandForView(baseEvents, getWorkspaceRange(date, view), view), isRefreshing: false,
     onApplyEventScope: mutations.applyEventScope, onCreateEvent: mutations.createEvent, onCreatePage: vi.fn(), onDateChange: vi.fn(),
-    onPageChange: vi.fn(), onRemoveEvent: mutations.removeEvent, onSavePage: vi.fn(), onSignOut, onUpdateEvent: mutations.updateEvent,
+    onPageChange: vi.fn(), onRemoveEvent: mutations.removeEvent, onSavePage: vi.fn(), onSignOut, onSplitSeries: mutations.splitSeries, onUpdateEvent: mutations.updateEvent,
     onCreateTask: taskMutations.createTask, onRemoveTask: taskMutations.removeTask, onUpdateTask: taskMutations.updateTask,
     onViewChange: vi.fn(), tasks: taskStore ? taskStore.overlay(savedTasks, taskChanges) : savedTasks, pageId: page.id, pages: [page],
     settings: { dateFormat: "dmy", defaultCalendarView: "month", notificationsOnByDefault: true, theme: "system", timeFormat: "24h", weekStartsOn: "monday" },
@@ -81,7 +85,11 @@ beforeEach(() => {
   onSignOut.mockReset();
   for (const write of [applyEventScope, createEvent, createTask, patchTask, removeEvent, removeTask, updateEvent]) vi.mocked(write).mockReset().mockReturnValue(new Promise<never>(() => {}));
 });
-afterEach(() => stopChangeStores(client));
+afterEach(() => {
+  vi.useRealTimers();
+  delete federated.data;
+  stopChangeStores(client);
+});
 
 describe("a change that was not saved", () => {
   it("is explained once, keeps what was entered and can be sent again", async () => {
@@ -192,9 +200,9 @@ describe("moving an event with a civil time", () => {
   });
 
   it("moves one occurrence through its series and waits for the server", async () => {
-    const series: Event = { ...zoned, recurrence: "RRULE:FREQ=DAILY;COUNT=1" };
+    const series: Event = { ...zoned, id: "00000000-0000-4000-8000-000000000712", recurrence: "RRULE:FREQ=DAILY;COUNT=1" };
     open(series, "day");
-    await nudge(series.id);
+    await nudge(`${series.id}_${series.start.getTime()}`);
     await userEvent.setup().click(await screen.findByRole("button", { name: "This event" }));
     expect(vi.mocked(applyEventScope).mock.calls[0]![1]).toMatchObject({
       action: "update", expectedRevision: 1, scope: "occurrence", time: { startLocal: "2026-07-06T09:15:00.000", timeZone: "Europe/London" },
@@ -312,6 +320,100 @@ describe("moving an event of a connected calendar", () => {
     await act(async () => server.reject(new ApiError("Only the organizer can move this event.", 400)));
     expect(top()).toBe(before);
     expect(region().textContent).toMatch(/was not saved/);
+  });
+});
+
+describe("moving one occurrence out of a series", () => {
+  const whole = "RRULE:FREQ=DAILY;COUNT=2";
+  const series: Event = { ...saved, id: "00000000-0000-4000-8000-000000000711", end: zoned.end, recurrence: whole, start: zoned.start, timeModel: null };
+  const done = "Project sync now 10:15–11:15.";
+  const blocks = () => document.querySelectorAll("[data-time-event]").length;
+  /** The server holds the series; an answer to a new event is given by the test. */
+  const move = async () => {
+    const held = { event: series };
+    vi.mocked(updateEvent).mockImplementation(async (event) => {
+      held.event = { ...held.event, ...(event as EventWriteRequest).contentPatch, revision: held.event.revision! + 1 };
+      return held.event;
+    });
+    let answer!: { reject: (cause: unknown) => void; resolve: (event: Event) => void };
+    vi.mocked(createEvent).mockImplementation(() => new Promise((resolve, reject) => { answer = { reject, resolve }; }));
+    open(series, "day");
+    expect(blocks()).toBe(1);
+    const block = document.querySelector<HTMLElement>("[data-time-event]")!;
+    await act(async () => void fireEvent.keyDown(block, { altKey: true, key: "ArrowDown" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "This event" }));
+    await waitFor(() => expect(createEvent).toHaveBeenCalledOnce());
+    return { held, reject: (cause: unknown) => act(async () => answer.reject(cause)), resolve: (event: Event) => act(async () => answer.resolve(event)) };
+  };
+  const sent = (index: number) => vi.mocked(createEvent).mock.calls[index]![0] as Event;
+
+  it("says it is done only when the server has both, and can be taken back", async () => {
+    const { held, resolve } = await move();
+    expect(held.event.recurrence).toContain("EXDATE");
+    expect(blocks()).toBe(1);
+    expect(screen.queryByText(done)).toBeNull();
+    await resolve({ ...sent(0), revision: 1 });
+    expect(await screen.findByText(done)).toBeTruthy();
+    expect(blocks()).toBe(1);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(removeEvent).toHaveBeenCalledOnce());
+    expect(held.event.recurrence).toBe(whole);
+  });
+
+  it("writes and says nothing when the question is closed", async () => {
+    open(series, "day");
+    await act(async () => void fireEvent.keyDown(document.querySelector("[data-time-event]")!, { altKey: true, key: "ArrowDown" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Close change recurring event dialog" }));
+    expect(updateEvent).not.toHaveBeenCalled();
+    expect(screen.queryByText(/ now /)).toBeNull();
+  });
+
+  it("goes back into the series when it is refused, and can be sent again", async () => {
+    const { held, reject, resolve } = await move();
+    await reject(refused);
+    await waitFor(() => expect(region().textContent).toMatch(/was not saved/));
+    expect(region().textContent).toContain("The series is as it was.");
+    expect(screen.queryByText(done)).toBeNull();
+    expect(held.event).toMatchObject({ recurrence: whole, revision: 3 });
+    expect(blocks()).toBe(1);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await user.click(screen.getByRole("button", { name: "Try again: Project sync" }));
+    await waitFor(() => expect(createEvent).toHaveBeenCalledTimes(2));
+    expect(held.event.recurrence).toContain("EXDATE");
+    expect(sent(1)).toEqual(sent(0));
+    await resolve({ ...sent(1), revision: 1 });
+    expect(region().textContent).toBe("");
+    expect(blocks()).toBe(1);
+  });
+
+  it("stays on screen and waits when the answer is lost", async () => {
+    const { held, reject, resolve } = await move();
+    await reject(new TypeError("Failed to fetch"));
+    // The first repeat goes out by itself.
+    await waitFor(() => expect(createEvent).toHaveBeenCalledTimes(2));
+    await reject(new TypeError("Failed to fetch"));
+    expect(region().textContent).toBe("Waiting for the server. 1 change not saved yet.");
+    expect(screen.queryByText(done)).toBeNull();
+    expect(blocks()).toBe(1);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try now" }));
+    await waitFor(() => expect(createEvent).toHaveBeenCalledTimes(3));
+    for (const call of vi.mocked(createEvent).mock.calls) expect(call).toEqual(vi.mocked(createEvent).mock.calls[0]);
+    expect(held.event.revision).toBe(2);
+    await resolve({ ...sent(2), revision: 1 });
+    expect(await screen.findByText(done)).toBeTruthy();
+  });
+
+  it("keeps the offer to try again until it is taken, on a server that is not this one", async () => {
+    federated.data = { calendars: series.calendars.map((id) => ({ accountId: "connection", id, provider: "musubi" })) };
+    const { reject } = await move();
+    vi.useFakeTimers();
+    await reject(new TypeError("Failed to fetch"));
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(60_000));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(createEvent).toHaveBeenCalledTimes(2);
   });
 });
 

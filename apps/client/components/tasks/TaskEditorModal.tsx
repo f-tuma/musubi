@@ -4,7 +4,7 @@ import { Platform, ScrollView, Switch, Text, TextInput, View } from "react-nativ
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { TaskUpdateSchema, providerFlavor, retypeRecurrenceDates, zoneDateTurn, type Calendar, type Task, type TaskUpdate } from "@musubi/types";
+import { TASK_DATES_UNTURNED_MESSAGE, TaskUpdateSchema, providerFlavor, retypeRecurrenceDates, taskDatesLeftUnturned, zoneDateTurn, type Calendar, type Task, type TaskUpdate } from "@musubi/types";
 import { ModalPortal } from "@/components/ui/ModalPortal";
 import { BottomSheetFrame } from "@/components/ui/BottomSheetFrame";
 import { ProviderIcon } from "@/components/calendar/ProviderIcon";
@@ -56,9 +56,12 @@ export function TaskEditorModal({ task, calendarID, calendars, onSave, onClose }
   const pickerValue = value && draft.isAllDay ? new Date(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()) : value ?? new Date();
   async function save() {
     if (pending.current || !editable || !draft.title.trim()) return;
+    const update = TaskUpdateSchema.parse({ ...withTaskAllDay(draft, dateOnly), title: draft.title.trim() });
+    // The server stores the dates as sent; dates this zone could not turn stay here.
+    if (task && taskDatesLeftUnturned(task, update, Intl.DateTimeFormat().resolvedOptions().timeZone)) { setError(TASK_DATES_UNTURNED_MESSAGE); return; }
     pending.current = true; setBusy(true); setError("");
     try {
-      await onSave(TaskUpdateSchema.parse({ ...withTaskAllDay(draft, dateOnly), title: draft.title.trim() }));
+      await onSave(update);
       void motion.handleClose();
     } catch (error) { setError(userFacingError(error, "Could not save task.")); pending.current = false; setBusy(false); }
   }

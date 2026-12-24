@@ -102,3 +102,13 @@ export function anyZoneDateTurn(before: Date, beforeAllDay: boolean, after: Date
 export function zoneDateTurn(zone: string, allDay: boolean): (value: Date) => Date | null {
   return allDay ? value => new Date(`${wallIn(value, zone).day}T00:00:00Z`) : value => instantIn(value.toISOString().slice(0, 10), 0, zone);
 }
+
+/** Whether a client edit switched the task between all-day and timed but kept
+ * extra dates that its zone could not turn. The server stores what a current
+ * client sends, so the client refuses such an edit itself. Dates that come
+ * back as they were are fine when the turn leaves them as they were. */
+export const TASK_DATES_UNTURNED_MESSAGE = "Musubi could not move this task's extra dates in your time zone. Switch it back to save your other changes.";
+export function taskDatesLeftUnturned(before: { isAllDay: boolean; recurrence?: string | null }, after: { isAllDay: boolean; recurrence?: string | null }, zone: string): boolean {
+  if (before.isAllDay === after.isAllDay || !hasRecurrenceDates(before.recurrence) || (after.recurrence ?? null) !== (before.recurrence ?? null)) return false;
+  return retypeRecurrenceDates(before.recurrence!, zoneDateTurn(zone, after.isAllDay)) !== before.recurrence;
+}

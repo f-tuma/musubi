@@ -27,13 +27,26 @@ import {
   upsertEvent,
   type ReceiptGuard,
 } from "./event-cache";
+import { isUnanswered } from "./change-store";
 import { getEventStore } from "./event-store";
+import { getEventMutationError } from "./event-permissions";
+import { createSeriesSplit, refusedPart, type SavedSplit, type SplitRequest } from "./series-split";
 import { useFederatedWorkspace } from "./federated-workspace";
 import {
   connectionForCalendar,
   connectionForEvent,
   federatedConnectionMap,
 } from "./federation-routing";
+
+/** `saved` tells of both writes; it rejects only when `again` can finish them. */
+export type SplitOutcome = Readonly<{ saved: Promise<SavedSplit | undefined> }>;
+
+/** The part of a series on another server is not confirmed yet. */
+export class SplitUnconfirmedError extends Error {
+  constructor(title: string, readonly again: () => Promise<SavedSplit>) {
+    super(`“${title}” is not saved yet. The server did not answer.`);
+  }
+}
 
 /** The same write, made on the revision the server holds after earlier changes. */
 function atRevision(event: EventWriteRequest, revision: number): EventWriteRequest {
@@ -254,6 +267,60 @@ export function useEventMutations(userId: string) {
     },
     onError: (error, { event }) => reconcileMutationFailure(error, rejectReceipt, connectionForEvent(connections, event)),
   });
+
+  /**
+   * Resolves when the series is cut or the answer to that is still awaited, and
+   * rejects when it was refused: nothing has changed then.
+   */
+  async function splitSeries(request: SplitRequest): Promise<SplitOutcome> {
+    const { part } = request;
+    const connectionId = connectionForEvent(connections, request.master);
+    const master = { ...request.master, revision: await settled(request.master, connectionId) };
+    const split = createSeriesSplit({ ...request, master }, async (event, key) => {
+      const guard = captureReceiptGuard();
+      try {
+        const saved = await updateEvent(event, connectionId, { key, userId });
+        applyWrite(saved, guard, connectionId);
+        return saved;
+      } catch (error) {
+        // A read that works would only restart a write that got no answer.
+        const current = error instanceof EventMutationError && error.current;
+        if (connectionId || current || !isUnanswered(error)) reconcileMutationFailure(error, guard, connectionId);
+        throw error;
+      }
+    });
+    const cut = split.cut();
+    if (!connectionId) {
+      await cut.catch((error: unknown) => {
+        if (!isUnanswered(error)) throw error;
+      });
+      const store = getEventStore(queryClient, userId);
+      store.createPart(part, split);
+      return { saved: store.saved(part.id).then((saved) => saved && { master: split.master, part: saved }) };
+    }
+    const finish = async (first = split.cut()): Promise<SavedSplit> => {
+      try {
+        await first;
+        return { master: split.master, part: await create.mutateAsync(part) };
+      } catch (error) {
+        if (isUnanswered(error)) throw new SplitUnconfirmedError(part.title, () => finish());
+        const { message } = getEventMutationError(error, "create");
+        const reason = await refusedPart(split, message).catch(() => {
+          throw new SplitUnconfirmedError(part.title, () => finish());
+        });
+        // Nothing was changed, so the server's own words are the whole story.
+        throw reason === message ? error : new EventMutationError(reason, false);
+      }
+    };
+    const saved = finish(cut);
+    try {
+      await saved;
+    } catch (error) {
+      if (!(error instanceof SplitUnconfirmedError)) throw error;
+    }
+    return { saved };
+  }
+
   // The person sees a change to an event of this server at once. A change that
   // reaches further, or cannot be compared here, waits for the server.
   const local = (event: Event) => connectionForEvent(connections, event) ? undefined : getEventStore(queryClient, userId);
@@ -266,6 +333,7 @@ export function useEventMutations(userId: string) {
     linkEvent: link.mutateAsync,
     removeEvent: async (event: Event) => local(event)?.remove(event) ?? remove.mutateAsync(event),
     setAttendance: attendance.mutateAsync,
+    splitSeries,
     updateEvent: async (event: Event) => local(event)?.update(event) ?? update.mutateAsync(event),
   };
 }

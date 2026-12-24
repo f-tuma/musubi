@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, finishTaskOutboxInTransaction, assertTaskOutboxSourceInTransaction, taskOutboxLeaseGuard, getTaskOutboxPredecessorEvidenceInTransaction, assertTaskOutboxPredecessorResolutionInTransaction, TaskOutboxPredecessorError, type TaskOutboxRow, type TaskOutboxPredecessorResolution } from "./task-outbox";
 import { assertLegacyEventTimePatch } from "./event-time-write";
+import { resendLinkedTaskConflictInTransaction } from "./task-linked-conflict";
 import { recordEventMutation, reserveKeyedEventMutation, type EventMutation } from "./event-mutations";
 import { appendEventOutbox, reserveEventMutation, type EventOutboxIntent } from "./event-outbox";
 import { retainPendingEventPull, retainUnmappedCreatePull, retainUnsupportedEventPull } from "./event-outbox-pull";
@@ -1546,8 +1547,12 @@ export async function upsertExternalTask(
 
 /** A delete of a task that still holds: every one but a delete the person
  * discarded after a conflict, which brings the task back as the calendar
- * has it. */
-const keptTaskDelete = () => sql`${taskOutbox.errorCode} is distinct from 'conflict-discarded'`;
+ * has it, and one a later create on the same calendar wrote over (a linked
+ * CalDAV copy comes back at its old address). */
+const keptTaskDelete = () => sql`${taskOutbox.errorCode} is distinct from 'conflict-discarded' and not exists (
+  select 1 from task_outbox again where again.task_id = ${taskOutbox.taskID} and again.calendar_id = ${taskOutbox.calendarID}
+    and again.external_calendar_link_id is not distinct from ${taskOutbox.externalCalendarLinkID} and again.action = 'create' and again.status = 'completed'
+    and (again.revision, again.created_at, again.position) > (${taskOutbox.revision}, ${taskOutbox.createdAt}, ${taskOutbox.position}))`;
 
 /** One read native task applied as a pull applies it. `reread`: a discard of
  * a change the calendar refused. The provider's version is taken even when
@@ -1563,6 +1568,7 @@ export async function upsertExternalTaskInTransaction(tx: DbTransaction, read: {
     await lockCalendarLifecycle(tx, [calendarID], "shared");
     await assertExternalCalendarAccess(tx, provider, calendarID, accessContext);
     await assertTaskSyncScope(tx, provider, calendarID, externalCalendarID, scope);
+    if (!read.reread && await resendLinkedTaskConflictInTransaction(tx, read)) return true;
     const [retainedDelete] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.provider, provider), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.externalCalendarID, externalCalendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.accountID, scope.accountID) : undefined, eq(taskOutbox.action, "delete"), keptTaskDelete(), sql`(${taskOutbox.externalTaskID} = ${externalTaskID} or ${taskOutbox.resultRef}->>'externalTaskId' = ${externalTaskID} or exists (
       with recursive previous as (
         select id, predecessor_id, external_task_id, result_ref from task_outbox where id = ${taskOutbox.predecessorID}
@@ -2028,7 +2034,10 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
           // read moves the mapping's. The change was then captured under the
           // new access from the version it was made against, which delivery
           // read and compared under that access; the ACK moves the mapping on.
-          const readBeforeRepair = !!mapping && mapping.providerAccessRevision < row.providerAccessRevision && matchesExpected;
+          // The mapping must still hold one of the versions the check below
+          // accepts: the expected one, this change's own write pulled back,
+          // or the version the chain was made against.
+          const readBeforeRepair = !!mapping && mapping.providerAccessRevision < row.providerAccessRevision;
           if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision && !readBeforeRepair ||
               !matchesExpected && !isObservedEcho && !matchesOriginal)) return conflict();
           if (row.action === "delete") {

@@ -45,7 +45,8 @@ export function staleNotWrittenTaskOutbox(capture: { providerAccessRevision: num
  * operations queued behind it that were never attempted. Each operation
  * carries the whole task, so a newer revision replaces them where nothing
  * the calendar holds must be compared with: a refused CREATE, a linked
- * calendar, which only copies the home, and every refused change at the home
+ * calendar, which only copies the home (a change found in conflict there
+ * too, against the copy as last read), and every refused change at the home
  * when the newer operation is a delete. An edit never replaces a refused
  * UPDATE at the home (`exceptUpdates`): the provider may have changed
  * meanwhile, so only a discard (which reads the provider) ends it.
@@ -107,7 +108,7 @@ export async function prepareTaskOutboxInTransaction(
     // Before the CREATE check below, so an edit or delete after a refused
     // CREATE replaces it instead of waiting behind it.
     await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
-      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" && home));
+      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" || !home));
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
@@ -280,9 +281,15 @@ type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextA
 export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
   errorCode: string | null = null, { unseenDates, ...details }: TaskOutboxFinishDetails = {}) {
+  const uncertain = details.uncertain ?? status === "unconfirmed";
+  // A settled conflict holds nothing of this change at the calendar: it was
+  // never written, or written and then overwritten there. Its result is no
+  // base for anything, and keeping it would hold back the discard, the next
+  // change and the linked resend, which all wait on a written result.
+  const settledConflict = status === "conflict" && !uncertain;
   const rows = await tx.update(taskOutbox).set({
     status, errorCode, updatedAt: new Date(), leaseToken: null, leaseUntil: null,
-    uncertain: status === "unconfirmed", ...details,
+    ...details, uncertain, ...(settledConflict ? { resultRef: null, remoteSnapshot: null } : {}),
     ...(unseenDates !== undefined ? { payload: sql`${taskOutbox.payload} || jsonb_build_object('unseenDates', ${unseenDates}::text)` } : {}),
   }).where(taskOutboxLeaseGuard(id, leaseToken)).returning({ id: taskOutbox.id });
   return rows.length === 1;

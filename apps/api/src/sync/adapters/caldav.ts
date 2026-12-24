@@ -246,8 +246,8 @@ function updatedEventData(data: string, event: Event, uid: string, patch: EventC
   assertExclusionRuleKeepsMeaning(data, next, "vevent", uid);
   return next;
 }
-/** The resource a task edit writes: its pinned v1 plan or the legacy patch. */
-/** The resource after the change. A repetition the resource cannot hold is
+/** The resource a task edit writes: its pinned v1 plan or the legacy patch.
+ * A repetition the resource cannot hold is
  * refused with its reason, also when it shows only at delivery: a change made
  * while the calendar was out of reach had no preflight against the resource. */
 function updatedTaskData(data: string, task: Task, uid: string, patch: TaskProjection | undefined, nativePlan?: NativeWritePlanV1) {
