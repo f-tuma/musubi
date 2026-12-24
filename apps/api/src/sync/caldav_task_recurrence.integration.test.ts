@@ -42,7 +42,10 @@ async function main() {
   const todoItems = new Map<string, Record<string, unknown>>(), todoPatches: string[] = [];
   // Paths the DAV server answers with 503, as a calendar that is down.
   const down = new Set<string>();
+  // Every request the calendars receive.
+  let calendarRequests = 0;
   const server = createServer(async (req, res) => {
+    calendarRequests++;
     try {
       const url = new URL(req.url!, "http://fixture.test"), method = req.method!;
       let body = ""; for await (const chunk of req) body += chunk;
@@ -610,12 +613,18 @@ async function main() {
     assert.equal((await viaApp(removed.taskID, "DELETE", `/api/v1/task-mutations/${removed.taskID}`, { expectedRevision: await revision(removed.taskID) })).status, 200);
     assert.deepEqual((await rows(removed.taskID)).map(row => [row.action, row.status]), [["update", "cancelled"], ["update", "cancelled"], ["delete", "completed"]]);
     assert.equal(resources.has(new URL(removed.href).pathname), false);
-    // A change whose outcome is unknown is never dropped.
+    // A refusal stopped after the change may have written: reading the
+    // calendar cannot tell, so the discard drops it without a request and
+    // the task keeps what it shows; the next pull at
+    // the home takes the calendar's version whole.
     const unknown = await seed(daily);
     await accept(unknown.taskID, { recurrence: unwritable });
     await db.update(taskOutbox).set({ uncertain: true }).where(eq(taskOutbox.taskID, unknown.taskID));
-    assert.equal((await discard(unknown.taskID, (await rows(unknown.taskID))[0]!.id)).status, 409);
-    assert.deepEqual([(await rows(unknown.taskID))[0]!.status, (await rows(unknown.taskID))[0]!.uncertain], ["blocked", true]);
+    const shownBefore = await stored(unknown.taskID), requestsBefore = calendarRequests;
+    assert.equal((await discard(unknown.taskID, (await rows(unknown.taskID))[0]!.id)).status, 200);
+    assert.equal(calendarRequests, requestsBefore, "the discard sends nothing to the calendar");
+    assert.deepEqual([(await rows(unknown.taskID))[0]!.status, (await rows(unknown.taskID))[0]!.errorCode], ["not-needed", "unconfirmed-discarded"]);
+    assert.deepEqual([(await stored(unknown.taskID)).recurrence, (await stored(unknown.taskID)).revision], [shownBefore.recurrence, shownBefore.revision]);
     // Nor is one waiting behind the refusal whose outcome is unknown.
     const behindUnknown = await seed(daily);
     await accept(behindUnknown.taskID, { recurrence: unwritable });
