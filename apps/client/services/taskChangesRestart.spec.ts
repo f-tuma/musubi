@@ -115,15 +115,18 @@ it("names the version that made the change, after an update of the app too", asy
   expect([app.shown(), server.writes, stored()]).toEqual([["Saved: completed"], 1, []]);
 });
 
+const UNTURNED = "Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.";
 it.each([
-  ["Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.", "The server did not accept this change. It was made in another version of Musubi."],
-  ["A task cannot end before it starts.", "A task cannot end before it starts."],
-])("keeps a change of an older version that the server refuses with “%s”, until it is entered again", async (message, reason) => {
+  ["the code for dates of an older version", { code: "task-dates-need-update", error: UNTURNED, localCommitted: false }, "The server did not accept this change. It was made in another version of Musubi."],
+  ["another code", { code: "task-invalid", error: "A task cannot end before it starts.", localCommitted: false }, "A task cannot end before it starts."],
+  // The words alone decide nothing.
+  ["no code", { error: UNTURNED }, UNTURNED],
+])("keeps a change of an older version that the server refuses with %s, until it is entered again", async (_what, answer, reason) => {
   server.next = [never];
   void outcome(app.finish());
   await vi.waitFor(() => expect(sent()).toHaveLength(1));
   h.version = "2.0.0";
-  server.next = [refuse(400, { message })];
+  server.next = [refuse(400, answer)];
   const refused = () => app.taskChanges.failed(app.taskChanges.store.getState().state).map(({ op }) => [op.state, op.reason]);
   const listed = [["refused", reason]];
   app = await start();

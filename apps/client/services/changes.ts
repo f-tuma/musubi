@@ -3,7 +3,7 @@ import {
   contains, createQueue, isActive, isEmpty,
   type Answer, type Document, type Event as Change, type Fields, type Op, type Request, type State,
 } from "@musubi/optimistic";
-import { EventMutationError, PRODUCT_VERSION, SESSION_USER_CHANGED_CODE } from "@musubi/types";
+import { EventMutationError, PRODUCT_VERSION, SESSION_USER_CHANGED_CODE, type TaskDatesNeedUpdateError } from "@musubi/types";
 import { uuidv7 } from "uuidv7";
 import { createStore } from "zustand/vanilla";
 import { isUnanswered, retryAtOf, statusOf, userFacingError } from "@/lib/network";
@@ -81,11 +81,8 @@ export const isReminderOnly = ({ patch }: Op) => patch !== null && isEmpty(patch
 /** The server reads its values as that version meant them, so this one cannot send them as its own. */
 export const isFromAnotherVersion = ({ madeBy }: Op) => madeBy !== PRODUCT_VERSION;
 
-/**
- * How the server says that it cannot read the dates of a task as an older version
- * meant them. It sends no code with it; any other words are shown as they are.
- */
-const DATES_OF_ANOTHER_VERSION = "Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.";
+/** The code of the server for dates of a task that it cannot read as an older version meant them. */
+const DATES_OF_ANOTHER_VERSION: TaskDatesNeedUpdateError["code"] = "task-dates-need-update";
 
 /** What a refusal without words of its own means. */
 function refusalOf(op: Op) {
@@ -543,11 +540,11 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
     const status = statusOf(error);
     // Something new cannot be missing; what it was to be put into is.
     if (status === 404 && !op.creates) return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
-    const reason = userFacingError(error, refusalOf(op));
     // The server asks for an update that this app may already have.
-    if (isFromAnotherVersion(op) && (status === 426 || (status === 400 && reason === DATES_OF_ANOTHER_VERSION)))
+    const asksForUpdate = status === 426 || (error instanceof EventMutationError && error.code === DATES_OF_ANOTHER_VERSION);
+    if (isFromAnotherVersion(op) && asksForUpdate)
       return { reason: `${refusalOf(op)} It was made in another version of Musubi.`, type: "refused" };
-    return { reason, type: "refused" };
+    return { reason: userFacingError(error, refusalOf(op)), type: "refused" };
   }
 
   /** What kept the stored changes out of use may have passed. */
