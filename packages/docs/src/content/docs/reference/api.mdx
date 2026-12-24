@@ -544,10 +544,17 @@ reading has to wait. A later sync of that account names what could not be read.
 
 `POST /api/v1/users/connections/sync` with `{ provider, accountId }` answers
 `200` only when each calendar of that account was read; a calendar that Musubi
-may not read answers `400` with an `error` that names it. A sync asked for this
-way does not wait out the pause after an earlier failed read. When the provider
-asked Musubi to wait, or a read of the account is running, it answers `400`
-with `error` saying when to try again.
+may not read answers `400` with an `error` that names it. For a CalDAV
+account (`provider: "caldav"`, the call behind Try again), that `400`, and the
+`400` of a calendar whose read failed, also carry the same `connectedAccount`
+field as the connect answer, naming each calendar still not read with its
+reason. A calendar with the reason "Musubi is not allowed to read it." can only
+be changed by its sharing at the provider; every other reason is a failed read
+that Try again can repeat. Without such a calendar left, the answer is `200`.
+Servers before 0.2.26 never send the field, and other sync calls never carry
+it. A sync asked for this way does not wait out the pause after an earlier
+failed read. When the provider asked Musubi to wait, or a read of the account
+is running, it answers `400` with `error` saying when to try again.
 
 The exact-account disconnect accepts `google`, `microsoft`, or `caldav`.
 OAuth unlink refusal falls back to clearing calendar credentials only for the
