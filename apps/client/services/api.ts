@@ -12,6 +12,8 @@ import {
   OutlookMoveOptionsSchema, OutlookMoveRequestSchema, OutlookMoveResultSchema, type OutlookMoveRequest,
   AvailabilitySourcesSchema, AvailabilityResponseSchema, AvailabilityRequestSchema, type AvailabilityRequest,
   AnnouncementsResponseSchema,
+  caldavConnectedAccount,
+  type CaldavConnectedAccount,
   CLIENT_VERSION_HEADER,
   PRODUCT_VERSION,
   CalendarInvitePreviewSchema,
@@ -125,6 +127,24 @@ function attemptHeaders(attempt: WriteAttempt | undefined): Record<string, strin
     [CLIENT_VERSION_HEADER]: attempt.clientVersion, "Idempotency-Key": attempt.key,
     ...(attempt.userId ? { [EXPECTED_USER_HEADER]: attempt.userId } : {}),
   };
+}
+
+/** A plain 400 of a connection request carries the server's sentence (wrong
+ * credentials, a calendar Musubi may not read, when to try again); without
+ * one the error stays as it was. */
+function throwConnectionError(error: Parameters<typeof throwOnError>[0]): asserts error is null {
+  const sentence = error?.error;
+  if (error?.status === 400 && typeof sentence === "string" && sentence.trim()) throw new Error(sentence);
+  throwOnError(error);
+}
+
+/** The failed Try again of one CalDAV account whose answer names each
+ * calendar still not read; the message is the server's sentence. */
+export class CaldavUnreadError extends Error {
+  constructor(message: string, readonly connectedAccount: CaldavConnectedAccount) {
+    super(message);
+    this.name = "CaldavUnreadError";
+  }
 }
 
 export class EventDeliveryRequestError extends Error {
@@ -1096,11 +1116,24 @@ export function useApi() {
         },
       );
 
-      throwOnError(error);
+      // Try again of one CalDAV account: a newer server names what is left.
+      const connectedAccount = input.provider === "caldav" && input.accountId ? caldavConnectedAccount(error) : undefined;
+      try {
+        throwConnectionError(error);
+      } catch (failure) {
+        // The same sentence as without the list.
+        throw connectedAccount && failure instanceof Error ? new CaldavUnreadError(failure.message, connectedAccount) : failure;
+      }
     },
 
-    async connectCaldav(serverUrl: string, username: string, password: string) {
-      const { error } = await authClient.$fetch(
+    /** Resolves when the account is connected; `connectedAccount` is set when
+     * the server kept it although some of its calendars could not be read. */
+    async connectCaldav(
+      serverUrl: string,
+      username: string,
+      password: string,
+    ): Promise<{ connectedAccount?: CaldavConnectedAccount; notAllowed?: CaldavConnectedAccount }> {
+      const { error, data } = await authClient.$fetch(
         `${apiUrl}/api/${apiVersion}/users/connections/caldav`,
         {
           method: "POST",
@@ -1109,7 +1142,13 @@ export function useApi() {
         },
       );
 
-      throwOnError(error);
+      // The error carries the fields of the answer next to its status.
+      const connectedAccount = caldavConnectedAccount(error);
+      if (connectedAccount) return { connectedAccount };
+      throwConnectionError(error);
+      // A success can name calendars that Musubi may not read.
+      const notAllowed = caldavConnectedAccount(data);
+      return notAllowed ? { notAllowed } : {};
     },
 
     async getCaldavAccounts() {

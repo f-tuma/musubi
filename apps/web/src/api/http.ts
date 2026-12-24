@@ -60,6 +60,8 @@ export class ApiError extends Error {
     readonly organizerAdmissionRejected?: boolean,
     /** When the server asked to be tried again, in epoch milliseconds. */
     readonly retryAt?: number,
+    /** The parsed answer, for a caller that reads an optional part of it. */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -190,6 +192,7 @@ function throwApiError(response: Response, payload: unknown): never {
     envelope.success ? envelope.data.reason : undefined,
     response.status === 400 && envelope.success ? envelope.data.organizerAdmissionRejected : undefined,
     retryAt(response),
+    payload,
   );
 }
 

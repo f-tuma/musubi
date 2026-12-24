@@ -1,8 +1,8 @@
-import { GOOGLE_AVAILABILITY_SCOPE, parseInviteLink } from "@musubi/types";
+import { GOOGLE_AVAILABILITY_SCOPE, caldavStillUnread, parseInviteLink } from "@musubi/types";
 import AvailabilityModal from "./AvailabilityModal";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useServer } from "@/contexts/ServerContext";
-import { useApi } from "@/services/api";
+import { CaldavUnreadError, useApi } from "@/services/api";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { useEffect, useState } from "react";
 import { Text, Pressable, ScrollView, View, TextInput, Alert, Linking } from "react-native";
@@ -16,6 +16,7 @@ import { typeSizes } from "@musubi/design-system";
 import { Btn } from "@/components/ui/Btn";
 import { GoogleG } from "@/components/auth/SocialAuthButtons";
 import * as haptics from "@/lib/haptics";
+import { alertNotAllowedCalendars, alertUnreadCalendars } from "@/lib/caldavUnread";
 import { fetchWithTimeout, userFacingError } from "@/lib/network";
 import { hasSeenGoogleDisclosure, markGoogleDisclosureSeen } from "@/lib/googleDisclosure";
 import { router } from "expo-router";
@@ -216,10 +217,29 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
     setIsLoading(true);
     setError("");
     try {
-      await api.connectCaldav(url, username, password);
+      const { connectedAccount, notAllowed } = await api.connectCaldav(url, username, password);
       haptics.success();
       onConnected("caldav");
       handleClose();
+      // The account is connected; what could not be read is named after the sheet closes.
+      if (connectedAccount)
+        alertUnreadCalendars(connectedAccount, async () => {
+          try {
+            await api.syncProviderCalendars({ provider: "caldav", accountId: connectedAccount.id });
+          } catch (e) {
+            // A newer server names each calendar still not read.
+            if (!(e instanceof CaldavUnreadError) || e.connectedAccount.id !== connectedAccount.id) throw e;
+            onConnected("caldav");
+            return e.connectedAccount;
+          }
+          onConnected("caldav");
+          // Success for the account means each calendar it has was read; one
+          // it no longer has stays named.
+          const left = caldavStillUnread(connectedAccount, await api.getCalendars());
+          if (!left) haptics.success();
+          return left;
+        });
+      else if (notAllowed) alertNotAllowedCalendars(notAllowed);
     } catch (e: any) {
       haptics.warn();
       // The server distinguishes credential/discovery failures from a failed

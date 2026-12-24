@@ -12,7 +12,15 @@ import {
   syncProviderCalendars,
 } from "~/api/resources";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
-import type { ParsedInvite } from "@musubi/types";
+import {
+  caldavConnectedAccount,
+  caldavHasFailedCalendar,
+  caldavStillUnread,
+  type CaldavConnectedAccount,
+  type Calendar,
+  type ParsedInvite,
+} from "@musubi/types";
+import { ApiError } from "~/api/http";
 
 // Calendar scopes are requested at connect time — distinct from sign-in, which
 // only needs identity. Better Auth links the extra account server-side.
@@ -164,7 +172,8 @@ export function useConnections(userId: string) {
 
   const refresh = useMutation({
     mutationKey: syncKey,
-    mutationFn: () => syncProviderCalendars(),
+    // Every own provider, or one account when it is given.
+    mutationFn: (input?: { provider: string; accountId: string }) => syncProviderCalendars(input),
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: ["availability", origin, userId] });
       queryClient.removeQueries({ queryKey: ["availability", origin, userId, "intervals"] });
@@ -180,6 +189,32 @@ export function useConnections(userId: string) {
       ]);
     },
   });
+
+  // Reads one CalDAV account again and answers what is still not read. A
+  // failed answer that names the account (a newer server) judges each calendar
+  // on its own: `failed` tells whether one of them failed, and `error` is the
+  // answer to show then. Without that, only success tells: each calendar the
+  // account has was read, so only a calendar it no longer has stays, and
+  // `failed` is unknown. Only calendars fetched after that read count: the
+  // refresh refetches them once it is answered, so the list was stored again
+  // since the request, that last fetch succeeded and none is owed. Otherwise
+  // nothing is taken as read.
+  const checkCaldavUnread = async (
+    account: CaldavConnectedAccount,
+  ): Promise<{ left: CaldavConnectedAccount | undefined; failed?: boolean; error?: unknown }> => {
+    const before = queryClient.getQueryState(calendarsKey)?.dataUpdateCount ?? 0;
+    try {
+      await refresh.mutateAsync({ provider: "caldav", accountId: account.id });
+    } catch (error) {
+      const named = error instanceof ApiError ? caldavConnectedAccount(error.body) : undefined;
+      if (named?.id !== account.id) throw error;
+      const failed = caldavHasFailedCalendar(named);
+      return { left: named, failed, error: failed ? error : undefined };
+    }
+    const after = queryClient.getQueryState(calendarsKey);
+    const fresh = !!after && after.dataUpdateCount > before && after.status === "success" && !after.isInvalidated;
+    return { left: caldavStillUnread(account, fresh ? queryClient.getQueryData<Calendar[]>(calendarsKey) ?? [] : []) };
+  };
 
   const disconnect = useMutation({
     mutationFn: (input: { accountId: string; provider: string }) =>
@@ -210,6 +245,7 @@ export function useConnections(userId: string) {
     acceptInvite: acceptInvite.mutateAsync,
     capabilities,
     refreshConnectedCalendars: refresh.mutateAsync,
+    checkCaldavUnread,
     refreshing,
     connectCaldav: connect.mutateAsync,
     disconnectAccount: disconnect.mutateAsync,
