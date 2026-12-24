@@ -9,7 +9,7 @@ import {
 import {
   createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getExternalLinkForCalendar, getTaskDeliveryStatus,
   getTaskMutationOutboxIDs, getTaskMutationReceipt, getTaskSnapshot, getUserTask, getUserTasks, linkTask, rejectTaskFork, removeTask,
-  taskOutboxSnapshot, TaskDiscardError, discardUnconfirmedTaskChange, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
+  taskOutboxSnapshot, TaskDiscardError, discardUnconfirmedTaskChange, resendUnconfirmedTaskCreate, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
 } from "@musubi/db";
 import { taskDeliveryCanDiscard } from "@musubi/calendar";
 import { assertCan } from "../permissions";
@@ -269,6 +269,22 @@ export async function handlerDiscardTaskRecurrence(req: Request, res: Response) 
   void notifyTask(req.user!.id, task, "task_updated").catch(() => logger.warn("tasks.notification.failed", { taskID }));
   void Promise.all(queued.map(id => deliverTaskOutbox(id))).catch(() => logger.warn("tasks.delivery.wakeup_failed", { taskID }));
   res.json(await mutationResponse(req, task));
+}
+/** Sends again a CREATE that may already have put the task in its calendar
+ * but that Musubi cannot confirm there; the person was warned that the task
+ * may then be there twice. Removing the task instead is an ordinary delete. */
+export async function handlerResendTaskCreate(req: Request, res: Response) {
+  const body = TaskDiscardRequestSchema.safeParse(req.body);
+  if (!body.success) throw new BadRequestError("Sending again needs the current expectedRevision and no changes.");
+  const taskID = requireUUID(req.params.taskId, "taskId"), operationID = requireUUID(req.params.operationId, "operationId");
+  if (!(await visibleSnapshot(req, taskID)).visible.canEdit) throw new ForbiddenError("Only the task home permits changing shared content.");
+  const target = (await getTaskDeliveryStatus(req.user!.id, taskID)).targets.find(item => item.operationId === operationID);
+  if (!target?.createUnconfirmed) return res.status(409).json({ error: "This task can no longer be sent again. Refresh its status.", code: "task-create-resend-unavailable", localCommitted: false });
+  let queued: string;
+  try { queued = await resendUnconfirmedTaskCreate(taskID, operationID, body.data.expectedRevision, req.user!.id); }
+  catch (error) { if (error instanceof TaskDiscardError) return changed(req, res, taskID); throw error; }
+  void deliverTaskOutbox(queued).catch(() => logger.warn("tasks.delivery.wakeup_failed", { taskID }));
+  res.json(await mutationResponse(req, { id: taskID }));
 }
 async function shareTask(req: Request, res: Response, fork: boolean) {
   const parsed = TaskLinkRequestSchema.safeParse(req.body);

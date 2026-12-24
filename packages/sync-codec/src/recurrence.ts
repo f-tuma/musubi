@@ -56,12 +56,19 @@ export function recurrenceFrom(component: ICAL.Component): string | null {
 }
 
 /** A task's EXDATE or RDATE values as UTC lines, or null when one of them is
- * not a date or time this reader understands. */
+ * not a date or time this reader understands. A TZID value is converted with
+ * the platform's zone data, as the writer does (`recurrenceDateTime`), and a
+ * floating one is read as UTC: the server's own zone never decides a date. */
 export function taskRecurrenceDates(property: ICAL.Property, name: "exdate" | "rdate"): string[] | null {
   try {
-    const values = property.getValues();
+    const values = property.getValues(), tzid = property.getParameter("tzid");
     if (!values.every(value => value instanceof ICAL.Time)) return null;
-    return (values as ICAL.Time[]).map(time => `${name.toUpperCase()}:${recurrenceDate(time)}`);
+    if (tzid !== undefined && (typeof tzid !== "string" || !knownTimeZone(tzid))) return null;
+    return (values as ICAL.Time[]).map(time => {
+      if (time.isDate || time.zone === ICAL.Timezone.utcTimezone) return `${name.toUpperCase()}:${recurrenceDate(time)}`;
+      const wall = Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute, time.second);
+      return `${name.toUpperCase()}:${recurrenceDate(ICAL.Time.fromJSDate(tzid === undefined ? new Date(wall) : zonedWallToInstant(wall, tzid), true))}`;
+    });
   } catch { return null; }
 }
 const INVALID_DATE = "Unsupported or invalid recurrence date.";

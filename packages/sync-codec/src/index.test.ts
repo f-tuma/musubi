@@ -4,7 +4,7 @@ import { EventSchema, EventWriteError, TaskSchema } from "@musubi/types";
 import {
   encodeEventV1, encodeTaskV1, applyCaldavEventPlanV1, applyCaldavTaskPlanV1,
   parseNativeWritePlanV1, matchesPinnedProjectionV1, restrictCaldavTaskPlanV1, restrictJsonBodyPlanV1,
-  type CaldavPropertyPlanV1, type SyncCodecProvider,
+  caldavRecurrenceFromV1, type CaldavPropertyPlanV1, type SyncCodecProvider,
 } from "./index";
 
 const operationId = "00000000-0000-4000-8000-000000000071";
@@ -156,6 +156,17 @@ assert.equal(parseNativeWritePlanV1({ id: "google-personal-event", version: 2 },
 assert.equal(parseNativeWritePlanV1({ id: "google-task", version: 1 }, "create", "event", google.nativePlan.data), undefined);
 assert.equal(parseNativeWritePlanV1({ id: "microsoft-personal-event", version: 1 }, "update", "event", { planKind: "json-body", body: { start: { dateTime: "2026-10-12T08:00:00Z", timeZone: "UTC" } } }), undefined);
 assert.equal(parseNativeWritePlanV1(davUpdate.serializer, "update", "event", { ...davUpdate.nativePlan.data, replacementComponent: davUpdate.nativePlan.data.replacementComponent.replace("END:VEVENT", "ATTENDEE:mailto:someone@example.test\r\nEND:VEVENT") }), undefined);
+
+// A task's TZID and floating dates are read the same whatever zone the
+// server runs in: TZID with the zone data, floating as UTC.
+const serverZone = process.env.TZ;
+try {
+  for (const zone of ["UTC", "Pacific/Kiritimati", "America/Los_Angeles"]) {
+    process.env.TZ = zone;
+    const dated = ICAL.Component.fromString("BEGIN:VTODO\r\nUID:zoned\r\nDUE:20261012T143000Z\r\nRDATE;TZID=Europe/Prague:20261018T163000\r\nRDATE:20261019T080000\r\nEXDATE;TZID=Europe/Prague:20261020T163000\r\nEND:VTODO");
+    assert.equal(caldavRecurrenceFromV1(dated), "EXDATE:20261020T143000Z\nRDATE:20261018T143000Z\nRDATE:20261019T080000Z", zone);
+  }
+} finally { if (serverZone === undefined) delete process.env.TZ; else process.env.TZ = serverZone; }
 
 console.log("Pinned sync codec v1: pure fixed clock, DATE/task precision, nullable clears, strict plan decoding and preserving DAV merges OK");
 

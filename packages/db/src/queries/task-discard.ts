@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "..";
 import { externalTasks, taskOutbox, tasks } from "../schema";
+import { retryCannotEndTaskBlock } from "./task-delivery-codes";
 import { deleteExternalTaskInTransaction, upsertExternalTaskInTransaction, type TaskSyncScope, type TaskValues } from "./external";
 
 /** Why a discard cannot run. `stale`: the task or its delivery changed since
@@ -62,16 +63,18 @@ export async function discardRefusedTaskChange(taskID: string, operationID: stri
   });
 }
 
-/** A change that stopped where reading the calendar again cannot end it: its
- * write landed but matched no item Musubi holds for its calendar
+/** A change that stopped where reading the calendar again cannot end it:
+ * its write landed but matched no item Musubi holds for its calendar
  * (`acceptTaskOutboxDelivery`: another item, another calendar, another
- * access, or a predecessor it cannot prove), or the calendar access it was
- * captured under changed (`task-source-changed`), whether or not it wrote. A
- * CREATE is never one: once dropped, a pull would import the task it may
- * have written a second time. */
+ * access, or a predecessor it cannot prove); it was stopped after it may
+ * have written, for any reason; or sending it again cannot end it
+ * (`retryCannotEndTaskBlock`: its access or calendar is gone, its stored
+ * operation cannot be read, or the calendar cannot store it). A CREATE is
+ * never one: once dropped, a pull would import the task it may have written
+ * a second time (`createAwaitsChoice` ends it instead). */
 export function discardsWithoutRead(row: { status: string; errorCode: string | null; uncertain: boolean; action: string }) {
   return row.action !== "create" && (row.uncertain && row.status === "conflict" && row.errorCode === "task-provider-conflict"
-    || row.status === "blocked" && row.errorCode === "task-source-changed");
+    || row.status === "blocked" && (row.uncertain || retryCannotEndTaskBlock(row.errorCode)));
 }
 
 /** Drops such a change, with every change still waiting behind it for that

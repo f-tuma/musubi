@@ -360,6 +360,107 @@ async function main() {
         assert.equal(requests.filter(r => r.method === "POST").length, 1); assert.deepEqual(failures, []); passed++; console.log("Google task CREATE PG/HTTP: real committed ACK wins delayed reply cancellation: PASS");
       } finally { release(); query.mock.restore(); await delivery?.catch(() => {}); await f.cleanup(); }
     }
+    {
+      // A CREATE whose answer was lost: nothing is sent by itself, the plain
+      // Discard (which keeps the task) is refused, and the person chooses.
+      const { handlerRemoveTask, handlerResendTaskCreate, handlerDiscardTaskRecurrence } = await import("../handlers/tasks");
+      const { getTaskDeliveryStatus, resendUnconfirmedTaskCreate, discardUnconfirmedTaskChange } = database, { taskDeliveryCanDiscard, taskDeliveryCanRetry, taskDeliveryCreateDetail } = await import("@musubi/calendar");
+      const call = async (handler: (req: never, res: never) => Promise<unknown>, f: Awaited<ReturnType<typeof seed>>, body: unknown) => {
+        const answer = { code: 200, body: undefined as unknown };
+        const res = { status(code: number) { answer.code = code; return res; }, json(value: unknown) { answer.body = value; return res; }, setHeader() { return res; } };
+        await handler({ user: { id: f.owner }, params: { taskId: f.taskID, operationId: f.id }, body, headers: {}, get: () => undefined } as never, res as never);
+        return answer;
+      };
+      const lost = async () => {
+        reset("lost-response"); const f = await seed();
+        assert.equal((await f.run(newAdapter))?.status, "unconfirmed"); remote = null;
+        return f;
+      };
+      {
+        // A CREATE whose access changed before its first attempt was never
+        // sent, and sending it again cannot pass the change: the person
+        // removes the task from that calendar or sends a fresh one.
+        reset("success"); const f = await seed();
+        try {
+          await db.update(externalCalendars).set({ providerAccessRevision: f.source.providerAccessRevision + 1 }).where(eq(externalCalendars.id, f.source.id));
+          const stopped = await f.run(newAdapter);
+          assert.deepEqual([stopped?.status, stopped?.errorCode, stopped?.uncertain], ["blocked", "delivery-source-changed", false]);
+          const target = (await getTaskDeliveryStatus(f.owner, f.taskID)).targets.find(candidate => candidate.operationId === f.id)!;
+          assert.deepEqual([target.createUnconfirmed, taskDeliveryCanRetry(target), taskDeliveryCanDiscard(target)], ["linked", false, false]);
+          const answer = await call(handlerRemoveTask, f, { expectedRevision: (await f.canonical()).revision, unlinkCalendarID: f.secondary });
+          assert.equal(answer.code, 200, JSON.stringify(answer.body));
+          assert.deepEqual((await db.select().from(taskOutbox).where(eq(taskOutbox.taskID, f.taskID))).map(row => `${row.action} ${row.status}/${row.errorCode}`),
+            ["create cancelled/superseded-admission-generation"], "never sent, so the unlink simply cancels it");
+          assert.equal(requests.filter(r => r.method === "POST").length, 0, "the calendar is not written");
+          passed++; console.log("Google task CREATE PG/HTTP: a never-sent CREATE behind changed access is removed: PASS");
+        } finally { await f.cleanup(); }
+      }
+      for (const choice of ["waits", "access changed", "matched no item", "remove", "resend"] as const) {
+        const f = await lost();
+        try {
+          const posts = () => requests.filter(r => r.method !== "GET").length, sent = posts();
+          // Without a guard each of these would take the Discard that keeps
+          // the task, and a pull would then import the CREATE's copy beside it.
+          if (choice === "access changed") await db.update(externalCalendars).set({ providerAccessRevision: f.source.providerAccessRevision + 1 }).where(eq(externalCalendars.id, f.source.id));
+          await f.due(); const retried = await f.run(newAdapter);
+          assert.deepEqual([retried?.status, retried?.uncertain], [choice === "access changed" ? "blocked" : "unconfirmed", true], choice);
+          if (choice === "access changed") assert.equal(retried?.errorCode, "delivery-source-changed");
+          if (choice === "matched no item") await db.update(taskOutbox).set({ status: "conflict", errorCode: "task-provider-conflict" }).where(eq(taskOutbox.id, f.id));
+          assert.equal(posts(), sent, `${choice}: nothing is sent again by itself`);
+          const target = (await getTaskDeliveryStatus(f.owner, f.taskID)).targets.find(candidate => candidate.operationId === f.id)!;
+          assert.equal(target.createUnconfirmed, "linked", `${choice}: the person chooses`);
+          assert.deepEqual([target.discardUnconfirmed, taskDeliveryCanDiscard(target)], [undefined, false], choice);
+          assert.match(taskDeliveryCreateDetail(target) ?? "", /may already be in the calendar/, choice);
+          const revision = (await f.canonical()).revision;
+          if (choice === "access changed" || choice === "matched no item") {
+            const stopped = await getTaskOutbox(f.id);
+            const answer = await call(handlerDiscardTaskRecurrence, f, { expectedRevision: revision });
+            assert.equal(answer.code, 409, `${choice}: ${JSON.stringify(answer.body)}`);
+            await assert.rejects(discardUnconfirmedTaskChange(f.taskID, f.id, revision), (error: Error) => error.message === "stale", choice);
+            assert.deepEqual(await getTaskOutbox(f.id), stopped, `${choice}: the CREATE stays`);
+            const refused = await call(handlerResendTaskCreate, f, { expectedRevision: revision + 1 });
+            assert.equal(refused.code, 409, "a stale revision sends nothing");
+          }
+          if (choice === "remove") {
+            // An ordinary unlink of the linked calendar: it never waits, and sends nothing.
+            const answer = await call(handlerRemoveTask, f, { expectedRevision: revision, unlinkCalendarID: f.secondary });
+            assert.equal(answer.code, 200, JSON.stringify(answer.body));
+            const rows = await db.select().from(taskOutbox).where(eq(taskOutbox.taskID, f.taskID));
+            assert.deepEqual(rows.map(row => `${row.action} ${row.status}/${row.errorCode}`), ["create not-needed/unconfirmed-create-removed"], "nothing waits");
+            assert.deepEqual((await db.select().from(calendarTasks).where(eq(calendarTasks.taskID, f.taskID))).map(link => link.calendarID), [f.home]);
+            assert.equal(posts(), sent, "the calendar is not written");
+            // The copy that did land comes back once, at the next read.
+            const landed = { ...f.target, id: nativeId, etag: '"created"' };
+            for (let pull = 0; pull < 2; pull++) await upsertExternalTask("google", f.owner, f.secondary, f.source.externalCalendarID, nativeId, {
+              title: "Accepted A", description: "Keep notes", status: "in-process", start: null, due: new Date("2026-10-26T00:00:00Z"), isAllDay: true,
+              completedAt: null, percentComplete: 0, priority: 2, recurrence: null, relatedTo: null, sequence: 0, url: null,
+            }, '"created"', null, undefined, { sourceID: f.source.id, accountID: f.accountID, providerAccessRevision: f.source.providerAccessRevision }, landed);
+            const imported = await db.select().from(externalTasks).where(eq(externalTasks.externalCalendarLinkID, f.source.id));
+            assert.equal(imported.length, 1, "imported once"); assert.notEqual(imported[0]!.taskID, f.taskID);
+            await db.delete(tasks).where(eq(tasks.id, imported[0]!.taskID));
+          }
+          if (choice === "resend") {
+            const queued = await resendUnconfirmedTaskCreate(f.taskID, f.id, revision, f.owner);
+            assert.deepEqual([(await getTaskOutbox(f.id))?.status, (await getTaskOutbox(f.id))?.errorCode], ["cancelled", "unconfirmed-create-resent"]);
+            mode = "success"; const result = await deliverTaskOutbox(queued, () => newAdapter);
+            assert.deepEqual([result?.action, result?.status], ["create", "completed"]);
+            assert.equal(requests.filter(r => r.method === "POST").length, 2, "sent again, once");
+            assert.equal((await f.mapped())?.externalTaskID, nativeId);
+            const again = await call(handlerResendTaskCreate, f, { expectedRevision: revision });
+            assert.equal(again.code, 409, "a CREATE is sent again only while it awaits the choice");
+          }
+          if (choice === "waits") {
+            // A CREATE not yet sent, which needs no choice, is never resent.
+            reset("success"); const fresh = await seed();
+            try {
+              await assert.rejects(resendUnconfirmedTaskCreate(fresh.taskID, fresh.id, (await fresh.canonical()).revision, fresh.owner), (error: Error) => error.message === "stale");
+              assert.equal((await getTaskOutbox(fresh.id))?.status, "pending");
+            } finally { await fresh.cleanup(); }
+          }
+          assert.deepEqual(failures, []); passed++; console.log(`Google task CREATE PG/HTTP: unconfirmed CREATE, ${choice}: PASS`);
+        } finally { await f.cleanup(); }
+      }
+    }
     console.log(`Google task CREATE PostgreSQL/native HTTP: ${passed} cases passed`);
   } finally {
     timer.mock.restore(); globalThis.fetch = originalFetch; await new Promise<void>(resolve => server.close(() => resolve()));

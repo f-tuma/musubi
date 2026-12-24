@@ -13,6 +13,7 @@ import { expandRecurringEvents } from "@musubi/calendar";
 import { unreadTaskDates, TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import type { TaskOutboxErrorCode } from "./task-delivery-codes";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, finishTaskOutboxInTransaction, assertTaskOutboxSourceInTransaction, taskOutboxLeaseGuard, getTaskOutboxPredecessorEvidenceInTransaction, assertTaskOutboxPredecessorResolutionInTransaction, TaskOutboxPredecessorError, type TaskOutboxRow, type TaskOutboxPredecessorResolution } from "./task-outbox";
 import { assertLegacyEventTimePatch } from "./event-time-write";
 import { resendLinkedTaskConflictInTransaction } from "./task-linked-conflict";
@@ -1991,7 +1992,7 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
         const [row] = await tx.select().from(taskOutbox).where(taskOutboxLeaseGuard(operationID, leaseToken)).for("update");
         signal?.throwIfAborted();
         if (!row || row.calendarID !== admittedAddress.calendarID || row.taskID !== admittedAddress.taskID) return false;
-        const settle = async (status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">, code: string | null,
+        const settle = async (status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">, code: TaskOutboxErrorCode | null,
           details: Parameters<typeof finishTaskOutboxInTransaction>[5]) => {
           if (!await finishTaskOutboxInTransaction(tx, row.id, leaseToken, status, code, details))
             throw new TaskAcknowledgementLeaseExpired(); // Roll back provisional mapping writes too.
