@@ -38,6 +38,10 @@ WORKDIR /app
 COPY --from=deploy /prod/api /app
 COPY LICENSE /app/LICENSE
 RUN mkdir -p /app/data/media && chown -R node:node /app/data
+# Only .github/workflows/docker-publish.yml passes this. The file it leaves is what
+# allows the anonymous daily report, so an image built anywhere else never sends it.
+ARG MUSUBI_PUBLISHED_IMAGE=
+RUN if [ "$MUSUBI_PUBLISHED_IMAGE" = "true" ]; then echo "frgtndev/musubi" > /app/PUBLISHED_IMAGE; fi
 ENV NODE_ENV=production
 
 ARG API_SERVER_PORT=7531

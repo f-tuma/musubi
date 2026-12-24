@@ -85,6 +85,9 @@ services:
     # build:
     #   context: .
     #   dockerfile: apps/api/Dockerfile
+    # Once a day the API sends the Musubi project a small anonymous report.
+    # MUSUBI_TELEMETRY=off in .env switches it off. What it says:
+    # https://musubi.pro/docs/operations/telemetry/
     env_file:
       - .env
     environment:

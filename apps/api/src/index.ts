@@ -150,6 +150,7 @@ import {
   startMetricsServer,
 } from "./metrics";
 import { startUsage } from "./usage_day";
+import { startTelemetry } from "./telemetry/send";
 import { dispatchDueReminders, pushEnabled } from "./reminder_dispatch";
 import { drainPendingNotifications } from "./notification_dispatch";
 import { monitored, nonOverlapping } from "./scheduling";
@@ -731,6 +732,7 @@ async function start() {
   void runCleanup(); // run once at boot (setInterval's first tick is delayed)
   setInterval(() => void runCleanup(), 60 * 60 * 1000);
   startUsage();
+  void startTelemetry();
 
   if (pushEnabled()) {
     logger.info("reminders.dispatch.enabled");

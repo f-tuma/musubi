@@ -1,7 +1,9 @@
 // Imported first by index.ts: the Sentry SDK instruments http, Express and pg
 // only when it is initialized before they are loaded. Rustrak, or any server
 // that speaks the Sentry protocol, receives errors, traces, logs and cron
-// check-ins. Without SENTRY_DSN nothing here runs and nothing leaves the process.
+// check-ins. Without SENTRY_DSN nothing here runs. It
+// reports to the operator only; telemetry/ holds the anonymous report to the
+// Musubi project.
 import * as Sentry from "@sentry/node";
 import { config, logger, redactLogFields, type LogSink } from "@musubi/config";
 import { PRODUCT_VERSION, scrubBreadcrumb, scrubTelemetry, TELEMETRY_DATA_COLLECTION } from "@musubi/types";
