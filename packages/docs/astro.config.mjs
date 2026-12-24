@@ -109,6 +109,7 @@ export default defineConfig({
 						{ label: "Capabilities & Verification", slug: "operations/capabilities" },
 						{ label: "Releases & Upgrades", slug: "operations/releases" },
 						{ label: "Observability", slug: "operations/observability" },
+						{ label: "Usage Statistics", slug: "operations/usage-statistics" },
 						{ label: "Home Screen Widgets", slug: "guides/widgets" },
 						{
 							label: "Google Play Release",

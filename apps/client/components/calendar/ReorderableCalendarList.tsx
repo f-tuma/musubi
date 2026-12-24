@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { Calendar, providerFlavor } from "@musubi/types";
 import { ProviderIcon } from "./ProviderIcon";
 import { colors, fonts, styles } from "@/constants/theme";
@@ -218,7 +219,7 @@ export function ReorderableCalendarList({ groups, eventCount, onOpen, onDisconne
           >
             <RowItem
               cal={c}
-              meta={`${c.members.length} members · ${eventCount[c.id] ?? 0} events`}
+              meta={`${counted(c.members.length, "member")} · ${counted(eventCount[c.id] ?? 0, "event")}`}
               draggable={!(g.native && c.isDefault) && g.calendars.length > 1}
               onOpen={() => onOpen(c)}
               onDragStart={() => {

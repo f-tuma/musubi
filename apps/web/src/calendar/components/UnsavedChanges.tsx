@@ -12,7 +12,7 @@ const QUIET_ATTEMPTS = 2;
 
 function reasonOf({ op }: UnsavedEntry) {
   if (op.state === "gone") return "No longer available.";
-  if (op.state === "refused") return op.reason ?? "The server did not accept this change.";
+  if (op.state === "refused") return op.reason ?? (op.patch ? "The server did not accept this change." : "The server did not accept the deletion.");
   return op.patch ? "Also changed elsewhere." : "Changed elsewhere before it was deleted.";
 }
 
@@ -20,7 +20,7 @@ function reasonOf({ op }: UnsavedEntry) {
 function summary(entries: readonly UnsavedEntry[], states: readonly State[], problem?: string) {
   if (entries.length === 1) {
     const [entry] = entries;
-    return { message: `“${entry!.title}” was not saved. ${reasonOf(entry!)}`, review: true };
+    return { message: `“${entry!.title}” was not ${entry!.op.patch ? "saved" : "deleted"}. ${reasonOf(entry!)}`, review: true };
   }
   if (entries.length > 1) return { message: `${changeCount(entries.length)} were not saved.`, review: true };
   const waiting = states.flatMap((state) =>
@@ -73,8 +73,8 @@ function ChangeActions({ entry }: { entry: UnsavedEntry }) {
     ? { act: entry.insist, label: op.patch ? "Use mine" : "Delete anyway" }
     : op.state === "gone"
       ? { act: () => void createAgain(), label: "Create it again" }
-      : { act: entry.retry, label: "Try again" };
-  const drop = op.state === "conflict" ? (op.patch ? "Keep theirs" : `Keep ${entry.kind}`) : "Discard";
+      : { act: entry.retry, label: op.patch ? "Try again" : "Delete again" };
+  const drop = !op.patch ? `Keep ${entry.kind}` : op.state === "conflict" ? "Keep theirs" : "Discard";
 
   return (
     <>
@@ -140,7 +140,7 @@ export function UnsavedChanges({ entries, onResume, problem, quiet = false, retu
               {entries.map((entry) => (
                 <li className="grid gap-3 py-4 first:pt-0 last:pb-0" key={entry.key}>
                   <div className="grid gap-0.5">
-                    <h3 className="text-14 font-medium wrap-break-word text-foreground">{entry.title}</h3>
+                    <h3 className="text-14 font-medium wrap-break-word text-foreground">{entry.op.patch ? entry.title : `Delete “${entry.title}”`}</h3>
                     <p className="text-13 text-muted-foreground">{reasonOf(entry)}</p>
                   </div>
                   <ChangeFields entry={entry} />

@@ -1,3 +1,4 @@
+import { ApiError, retryAt } from "~/api/http";
 import { authClient, notifyAuthExpired } from "./auth-client";
 import { sessionUnknown } from "./session-signal";
 
@@ -28,21 +29,24 @@ export function isSessionOwner(userId: string) {
 
 /**
  * Ask the server. False means that nothing may be sent for this person now:
- * the session is over or somebody else's, or the server did not say.
+ * the session is over or somebody else's. Rejects when the server did not say,
+ * with the time it named to come back.
  */
 export async function checkSessionOwner(userId: string): Promise<boolean> {
   const turn = turns;
+  let comeBackAt: number | undefined;
   let owner: string | undefined;
   try {
-    const { data, error } = await authClient.getSession();
+    const { data, error } = await authClient.getSession({
+      fetchOptions: { onError: ({ response }) => { comeBackAt = retryAt(response); } },
+    });
     if (error && error.status !== 401) {
-      sessionUnknown();
-      return false;
+      throw new ApiError("The server did not say whose session this is.", error.status, undefined, undefined, undefined, comeBackAt);
     }
     owner = data?.user.id;
-  } catch {
+  } catch (error) {
     sessionUnknown();
-    return false;
+    throw error;
   }
   if (turn !== turns) return false;
   confirmed = owner;

@@ -1,3 +1,4 @@
+import { EventSchema } from "@musubi/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/services/eventsCache", () => ({
@@ -15,12 +16,19 @@ vi.mock("@/services/notifications", () => ({
 import { useCalendarsStore } from "./useCalendarsStore";
 import { useEventsStore } from "./useEventsStore";
 
-const event = {
+const event = EventSchema.parse({
   revision: 1,
   id: "e1",
   calendars: ["c1"],
   title: "Before",
-} as any;
+  color: "#7A8BA3",
+  creatorID: "owner",
+  organizer: "owner",
+  isAllDay: false,
+  isCanceled: false,
+  start: "2026-09-01T09:00:00Z",
+  end: "2026-09-01T10:00:00Z",
+}) as any;
 const calendar = { id: "c1", name: "Before" } as any;
 
 beforeEach(() => {

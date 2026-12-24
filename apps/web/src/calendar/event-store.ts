@@ -13,7 +13,7 @@ import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, createEvent, getEvents, removeEvent, updateEvent, type WriteAttempt } from "~/api/resources";
 import { createChangeStore, storePerAccount, type Accepted, type Attempt, type ChangeSnapshot, type Failed } from "./change-store";
 import { applyCurrent, applyRemoval, captureReceipt, eventQueryPrefix, upsertEvent } from "./event-cache";
-import { eventDocument, eventSpan, eventWrite, isShownWhenNew, shownPatch, shownScopePatch, timeEditOf, withFields } from "./event-fields";
+import { eventDocument, eventSpan, eventWrite, isShownWhenNew, shownPatch, shownScopePatch, timeEditOf, withFields } from "@musubi/calendar/event-fields";
 import { getEventMutationError } from "./event-permissions";
 import { refusedPart, type SeriesSplit } from "./series-split";
 

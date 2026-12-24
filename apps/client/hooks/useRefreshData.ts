@@ -1,12 +1,16 @@
 import { useApi } from "@/services/api";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { getEventLifecycle, useEventsStore } from "@/store/useEventsStore";
+import { confirmedEvents } from "@/store/unconfirmedEvents";
 import {
   adoptLegacyReminderRules,
+  beforeReadingRules,
   storeReminderRules,
   syncScheduledReminders,
 } from "@/services/notifications";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { noteServerTime } from "@/services/changes";
+import { eventChanges } from "@/services/eventChanges";
 import { syncFederatedAccounts } from "@/services/federation";
 import {
   cacheDeleteEvents,
@@ -90,7 +94,7 @@ export function refreshEventData(
     if (since === undefined) {
       const cachedEvents = await cacheGetAllEvents().catch(error => {
         console.warn("Event cache could not hydrate; rebuilding from server:", error);
-        return useEventsStore.getState().events;
+        return confirmedEvents(useEventsStore.getState().events);
       });
       if (!isCurrent()) return;
       await cacheReplaceAllEvents(
@@ -103,6 +107,8 @@ export function refreshEventData(
     }
     if (!isCurrent()) return;
     await setLastSync(serverTime);
+    if (!isCurrent()) return;
+    noteServerTime(serverTime);
 
     // Pull shared calendars + events from each connected Musubi server through
     // the home gateway (v1: full fetch — no delta). The registry is refreshed
@@ -168,6 +174,7 @@ export function refreshEventData(
 
     if (!isCurrent()) return;
     loadEvents(kept, { reconciled: true });
+    eventChanges.ready(api);
     await cacheSetCalendars(calendars);
     if (isCurrent()) widgetEventsLoaded(Date.now());
 
@@ -175,10 +182,11 @@ export function refreshEventData(
     // ring at all, and a stale document would schedule the previous answer.
     // Best-effort — the cached rules stand in when the request fails.
     try {
+      const readAfter = beforeReadingRules();
       const reminders = await api.getReminders();
       if (!isCurrent()) return;
       if (reminders) {
-        await storeReminderRules(reminders);
+        await storeReminderRules(reminders, readAfter);
       } else {
         // null, not a throw: this server predates reminder rules. Fall back to
         // the one thing it does say, or the phone schedules nothing at all and
