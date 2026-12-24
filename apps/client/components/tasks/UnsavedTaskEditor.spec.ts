@@ -4,7 +4,7 @@ import type { ReactElement } from "react";
 import { changesServer, refuse } from "@/test/changesServer";
 
 const h = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(), useState: (value: unknown) => [value, vi.fn()] }));
+vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(), useEffect: (run: () => void) => { run(); }, useState: (value: unknown) => [value, vi.fn()] }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("zustand", async (original) => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("./TaskEditorModal", () => ({ TaskEditorModal: "TaskEditorModal" }));
@@ -67,12 +67,20 @@ it("keeps the refused change when the editor is closed", () => {
   expect([editor(), failed().length]).toEqual([undefined, 1]);
 });
 
-it("shows nothing of a task that is gone, or after a sign-out", () => {
-  const { tasks } = useTasksStore.getState();
-  useTasksStore.setState({ tasks: [] });
-  expect(editor()).toBeUndefined();
-  useTasksStore.setState({ tasks });
+it.each([
+  ["task", () => useTasksStore.setState({ tasks: [] }), () => useTasksStore.setState({ tasks: [task] })],
+  ["calendar", () => useCalendarsStore.setState({ calendars: [] }), () => { useCalendarsStore.setState({ calendars: [calendar] }); useTasksStore.setState({ tasks: [task] }); }],
+])("closes when the %s is gone, and stays closed when it returns", (_what, leave, comeBack) => {
   expect(editor()).toBeDefined();
+  leave();
+  expect(editor()).toBeUndefined();
+  comeBack();
+  expect([editor(), failed().length]).toEqual([undefined, 1]);
+  useUnsavedTaskStore.getState().open({ fields: [], op: failed()[0].op });
+  expect(editor()).toBeDefined();
+});
+
+it("shows nothing after a sign-out", () => {
   resetEventModalSnapshots();
   expect(editor()).toBeUndefined();
 });
