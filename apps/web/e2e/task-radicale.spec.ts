@@ -105,9 +105,15 @@ test("round-trips a Task Page edit through API, Postgres and Radicale", async ({
     await caldav.getByLabel("Server address").fill(radicaleUrl);
     await caldav.getByLabel("Username").fill(radicaleUsername);
     await caldav.getByLabel("Password").fill(radicalePassword);
+    // Connecting reads the account in some twenty provider requests at two a
+    // second, so the test waits for the server's answer and not for a time.
+    const connected = page.waitForResponse((response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/v1/users/connections/caldav");
     await caldav
       .getByRole("button", { name: "Connect", exact: true })
       .click();
+    expect((await connected).status()).toBe(200);
     await expect(page.getByText("Calendar connected.")).toBeVisible();
     await connections
       .getByRole("button", { name: "Close settings" })
