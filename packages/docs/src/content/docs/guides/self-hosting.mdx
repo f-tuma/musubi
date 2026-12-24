@@ -111,11 +111,14 @@ report: version, architecture, rough sizes, connected provider kinds, features i
 use and error codes. It holds no names, addresses, contents, IDs or host name.
 The first one goes out no earlier than 24 hours after the first start.
 
-To switch it off, put this in `.env` and recreate the API container:
+To switch it off, change or add this line once in `.env`, then run
+`docker compose up -d`:
 
 ```sh
 MUSUBI_TELEMETRY=off
 ```
+
+If `.env` holds the name twice, the last line counts.
 
 [Anonymous telemetry](/docs/operations/telemetry/) lists every field with an example.
 

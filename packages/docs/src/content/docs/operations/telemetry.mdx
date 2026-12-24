@@ -9,11 +9,15 @@ roughly are, what they use and which errors they meet.
 
 ## Switch it off
 
-Put this in `.env` and recreate the API container with `docker compose up -d`:
+Change or add this line once in `.env`, then run `docker compose up -d`:
 
 ```sh
 MUSUBI_TELEMETRY=off
 ```
+
+If `.env` holds the name twice, the last line counts. An `.env` copied from an
+earlier example has `MUSUBI_TELEMETRY=on`: change that line. To see what the API
+gets, run `docker compose config | grep MUSUBI_TELEMETRY`.
 
 - `DO_NOT_TRACK=1` or `DO_NOT_TRACK=true` does the same. `0`, `false` and an empty
   value change nothing.
@@ -69,6 +73,10 @@ against this list before it sends it, and the project's receiver checks it again
 | `errors` | Error codes since the last report, each with a rough count | Codes from [Error codes](#error-codes), counts `1-9`, `10-99`, `100+` |
 
 A server with one person and a server with nine send the same `people`.
+
+`events` counts every event in the server's database, also those that came from a
+connected calendar. Your server counts its own database, a connected Google
+account goes through your own Google project, and only the range leaves the server.
 
 ### Features
 
