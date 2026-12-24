@@ -9,8 +9,9 @@ It is a second program in the API image, `apps/api/src/telemetry/receiver_main.t
 without a database and without the API's configuration. It
 
 - takes only the closed form of `report.ts` (400 for anything else, 4 kB at most),
-- allows 20 requests an hour from one address (one /64 network for IPv6) and
-  50 000 reports a day,
+- stores 4 reports an hour from one address (one /64 network for IPv6), answers 20
+  requests an hour from it, refused and repeated ones included, and stores 50 000
+  reports a day,
 - keeps addresses in memory for at most an hour, never in a file or in its log,
 - keeps the reports of the running day in one file, sends the totals of a finished
   day to Rustrak within the hour, and deletes the file once Rustrak has taken them.
@@ -30,7 +31,7 @@ Measured with Rustrak 0.40.2:
 | What is stored | Every server's report | Totals |
 
 Invented reports that fit the form are still possible: one address can add at most
-20 in an hour, 480 in a day. The rest gets a 429 and is neither stored nor logged,
+4 in an hour, 96 in a day. The rest gets a 429 and is neither stored nor logged,
 and more than 25 versions in a day are counted as `other`.
 
 ## Run it

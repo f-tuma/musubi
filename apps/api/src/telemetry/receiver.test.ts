@@ -42,7 +42,7 @@ async function midnight() {
   let now = evening;
   const samples: [day: string, servers: number][] = [];
   const forward = async (dayStart: number, totals: Total[]) => { samples.push([new Date(dayStart).toISOString().slice(0, 10), servers(totals)]); };
-  await withReceiver({ now: () => now, forward, limits: { ...LIMITS, perAddress: 10_000 } }, async (receiver, send, directory) => {
+  await withReceiver({ now: () => now, forward, limits: { ...LIMITS, perAddress: 10_000, storedPerAddress: 10_000 } }, async (receiver, send, directory) => {
     let accepted = 0;
     // One after the other, as receiver_main.ts calls it.
     let closing = Promise.resolve();
@@ -124,17 +124,43 @@ async function storm() {
     for (let hour = 1; hour <= 3; hour++) {
       for (let batch = 0; batch < 20; batch++) {
         const answers = await Promise.all(Array.from({ length: 50 }, () => send(report())));
-        assert.ok(answers.every(status => status === (batch === 0 ? status : 429)));
+        assert.equal(answers.filter(status => status === 204).length, batch === 0 ? LIMITS.storedPerAddress : 0);
+        assert.ok(answers.every(status => status === 204 || status === 429));
       }
       assert.equal(await send(report(), "203.0.113.2"), 204, "another server still reports");
-      assert.equal(count(), hour * (LIMITS.perAddress + 1));
+      assert.equal(count(), hour * (LIMITS.storedPerAddress + 1));
       receiver.forgetAddresses();
     }
     assert.deepEqual(logged, []);
   });
 }
 
+/** One address: 4 stored reports and 20 requests of any kind, both until the addresses are forgotten. */
+async function addressLimits() {
+  assert.deepEqual([LIMITS.storedPerAddress, LIMITS.perAddress], [4, 20]);
+  const now = Date.parse("2027-01-04T10:00:00Z");
+  await withReceiver({ now: () => now, forward: async () => {} }, async (receiver, send) => {
+    const invalid = { ...report(), people: "7" } as unknown as TelemetryReport;
+    for (let hour = 0; hour < 2; hour++) {
+      const first = report();
+      // Refused and repeated ones take nothing from the four.
+      for (let i = 0; i < 5; i++) assert.equal(await send(invalid), 400);
+      for (let i = 0; i < 5; i++) assert.equal(await send(first), 204);
+      for (let i = 0; i < 3; i++) assert.equal(await send(report()), 204);
+      assert.equal(await send(report()), 429, "the fifth report");
+      assert.equal(await send(first), 204, "a repeated one is still recognised");
+      // 15 requests so far. The rest of the 20 may be anything, and then nothing is read.
+      for (let i = 0; i < 5; i++) assert.equal(await send(invalid), 400);
+      assert.equal(await send(invalid), 429);
+      assert.equal(await send(first), 429);
+      assert.equal(await send(report(), "203.0.113.2"), 204, "another address has its own limits");
+      receiver.forgetAddresses();
+    }
+  });
+}
+
 async function main() {
+  await addressLimits();
   await midnight();
   await slowWrite();
   await storm();

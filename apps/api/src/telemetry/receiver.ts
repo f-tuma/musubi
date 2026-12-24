@@ -14,11 +14,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const LIMITS = {
   /** Requests from one address between two calls of `forgetAddresses`. */
   perAddress: 20,
+  /** Reports stored for one address in the same time. Refused and repeated ones do not count. */
+  storedPerAddress: 4,
   /** Addresses remembered at once. A flood from more of them is refused. */
   addresses: 50_000,
   /** Reports kept for one day. */
   perDay: 50_000,
 };
+
+/** What is remembered for an address until `forgetAddresses`. */
+type Sender = { requests: number; stored: number };
 
 type Options = {
   directory: string;
@@ -67,20 +72,21 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
     return result;
   }
   /** Writes the report into the day that runs at the moment of writing, and returns the answer. */
-  async function store(report: TelemetryReport): Promise<204 | 429> {
+  async function store(report: TelemetryReport, sender: Sender): Promise<204 | 429> {
     const running = dayName(now());
     // Only a clock that was set back still shows a closed day.
     const day = running > closed ? running : dayName(Date.parse(closed) + DAY_MS);
     if (day !== today) [today, seen] = [day, await idsOf(day)];
     // The same report arrived before.
     if (seen.has(report.id)) return 204;
-    if (seen.size >= limits.perDay) return 429;
+    if (sender.stored >= limits.storedPerAddress || seen.size >= limits.perDay) return 429;
     // The first line break ends a line that a crash cut off.
     await appendFile(fileOf(day), `\n${JSON.stringify(report)}\n`);
     seen.add(report.id);
+    sender.stored++;
     return 204;
   }
-  const requests = new Map<string, number>();
+  const senders = new Map<string, Sender>();
 
   const app = express();
   app.disable("x-powered-by");
@@ -88,14 +94,16 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
   app.get("/ok", (_request, response) => { response.json({ ok: true }); });
   app.post("/v1/report", (request, response, next) => {
     const address = addressKey(request.ip);
-    const count = (requests.get(address) ?? 0) + 1;
-    if (count > limits.perAddress || (count === 1 && requests.size >= limits.addresses)) return void response.sendStatus(429);
-    requests.set(address, count);
+    const sender = senders.get(address) ?? { requests: 0, stored: 0 };
+    if (sender.requests >= limits.perAddress || (sender.requests === 0 && senders.size >= limits.addresses)) return void response.sendStatus(429);
+    sender.requests++;
+    senders.set(address, sender);
+    response.locals.sender = sender;
     next();
   }, express.json({ limit: "4kb" }), async (request, response) => {
     const report = parseReport(request.body);
     if (!report) return void response.sendStatus(400);
-    response.sendStatus(await inTurn(() => store(report)));
+    response.sendStatus(await inTurn(() => store(report, response.locals.sender as Sender)));
   });
   app.use((_request, response) => { response.sendStatus(404); });
   // The answer and the log say nothing about the request: its body, address and headers may hold anything.
@@ -109,7 +117,7 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
   return {
     app,
     /** Called every hour. No address is remembered for longer than that. */
-    forgetAddresses: () => requests.clear(),
+    forgetAddresses: () => senders.clear(),
     /** Sends the totals of every finished day, oldest first, and deletes its reports once Rustrak has them. */
     async forwardFinishedDays(): Promise<void> {
       const days = await inTurn(async () => {

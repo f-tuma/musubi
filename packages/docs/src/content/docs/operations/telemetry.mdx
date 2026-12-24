@@ -140,8 +140,8 @@ At most one request a day (UTC) to `https://telemetry.musubi.pro/v1/report`, at 
 random time. It has 10 seconds. If it fails, the server leaves the day out. Nothing
 else waits for it, and a server without internet access works as before.
 
-A wrong clock does not make it send more often. After the server finds a stored time
-that is still to come, it waits 24 hours before the next report.
+After a wrong clock has left a stored time that is still to come, the server waits 24
+hours before the next report.
 
 Your own error tracking is separate: what `SENTRY_DSN` sends goes only to the
 DSN you set. The web and mobile apps send nothing to the project for this report.
