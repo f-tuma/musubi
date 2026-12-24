@@ -1,4 +1,4 @@
-import { caldavUnreadTitle, type CaldavConnectedAccount } from "@musubi/types";
+import { caldavNotAllowedTitle, caldavUnreadTitle, type CaldavConnectedAccount } from "@musubi/types";
 import { Alert } from "react-native";
 import { userFacingError } from "@/lib/network";
 
@@ -30,4 +30,14 @@ export function alertUnreadCalendars(
   const name = (left: CaldavConnectedAccount) =>
     offer(caldavUnreadTitle(left), left.unreadCalendars.map((calendar) => `${calendar.name}: ${calendar.reason}`).join("\n"));
   name(account);
+}
+
+/** After a connect that succeeded but passed over calendars Musubi may not
+ * read: names them. Reading again changes nothing, so there is no Try again. */
+export function alertNotAllowedCalendars(account: CaldavConnectedAccount) {
+  Alert.alert(
+    caldavNotAllowedTitle(account),
+    account.unreadCalendars.map((calendar) => calendar.name).join("\n"),
+    [{ text: "OK" }],
+  );
 }

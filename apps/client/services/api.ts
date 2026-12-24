@@ -1085,8 +1085,8 @@ export function useApi() {
       serverUrl: string,
       username: string,
       password: string,
-    ): Promise<{ connectedAccount?: CaldavConnectedAccount }> {
-      const { error } = await authClient.$fetch(
+    ): Promise<{ connectedAccount?: CaldavConnectedAccount; notAllowed?: CaldavConnectedAccount }> {
+      const { error, data } = await authClient.$fetch(
         `${apiUrl}/api/${apiVersion}/users/connections/caldav`,
         {
           method: "POST",
@@ -1099,7 +1099,9 @@ export function useApi() {
       const connectedAccount = caldavConnectedAccount(error);
       if (connectedAccount) return { connectedAccount };
       throwConnectionError(error);
-      return {};
+      // A success can name calendars that Musubi may not read.
+      const notAllowed = caldavConnectedAccount(data);
+      return notAllowed ? { notAllowed } : {};
     },
 
     async getCaldavAccounts() {

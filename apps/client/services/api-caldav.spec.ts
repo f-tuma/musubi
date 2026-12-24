@@ -39,6 +39,12 @@ it("returns the connected account when some of its calendars were not read", asy
   await expect(connect()).resolves.toEqual({ connectedAccount });
   h.answer = json(null, 200);
   await expect(connect()).resolves.toEqual({});
+  // A success that names calendars Musubi may not read.
+  const notAllowed = { ...connectedAccount, readCalendars: 1, unreadCalendars: [{ name: "Team", reason: "Musubi is not allowed to read it." }] };
+  h.answer = json({ connectedAccount: notAllowed }, 200, "OK");
+  await expect(connect()).resolves.toEqual({ notAllowed });
+  h.answer = () => new Response("OK", { status: 200, headers: { "content-type": "text/plain" } });
+  await expect(connect()).resolves.toEqual({});
 });
 
 it("shows the server's sentence for a plain 400 over HTTP/1.1 and HTTP/2", async () => {

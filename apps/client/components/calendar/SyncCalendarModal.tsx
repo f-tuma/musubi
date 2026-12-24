@@ -16,7 +16,7 @@ import { typeSizes } from "@musubi/design-system";
 import { Btn } from "@/components/ui/Btn";
 import { GoogleG } from "@/components/auth/SocialAuthButtons";
 import * as haptics from "@/lib/haptics";
-import { alertUnreadCalendars } from "@/lib/caldavUnread";
+import { alertNotAllowedCalendars, alertUnreadCalendars } from "@/lib/caldavUnread";
 import { fetchWithTimeout, userFacingError } from "@/lib/network";
 import { hasSeenGoogleDisclosure, markGoogleDisclosureSeen } from "@/lib/googleDisclosure";
 import { router } from "expo-router";
@@ -217,7 +217,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
     setIsLoading(true);
     setError("");
     try {
-      const { connectedAccount } = await api.connectCaldav(url, username, password);
+      const { connectedAccount, notAllowed } = await api.connectCaldav(url, username, password);
       haptics.success();
       onConnected("caldav");
       handleClose();
@@ -232,6 +232,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
           if (!left) haptics.success();
           return left;
         });
+      else if (notAllowed) alertNotAllowedCalendars(notAllowed);
     } catch (e: any) {
       haptics.warn();
       // The server distinguishes credential/discovery failures from a failed

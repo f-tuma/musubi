@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const { alert } = vi.hoisted(() => ({ alert: vi.fn() }));
 vi.mock("react-native", () => ({ Alert: { alert } }));
 vi.mock("@/lib/serverDiagnostics", () => ({ diagnosticFetchFor: vi.fn() }));
-const { alertUnreadCalendars } = await import("./caldavUnread");
+const { alertNotAllowedCalendars, alertUnreadCalendars } = await import("./caldavUnread");
 
 type Button = { text: string; onPress?: () => void };
 const account = {
@@ -49,4 +49,9 @@ it("names each unread calendar and reads the account again until nothing is left
 it("tells apart an account none of whose calendars could be read", () => {
   alertUnreadCalendars({ ...account, readCalendars: 0 }, vi.fn());
   expect(alert.mock.lastCall![0]).toBe("No calendar could be read");
+});
+
+it("names calendars Musubi may not read without offering Try again", () => {
+  alertNotAllowedCalendars({ ...account, unreadCalendars: [account.unreadCalendars[0]!] });
+  expect(alert).toHaveBeenLastCalledWith("Musubi may not read 1 calendar", "Work", [{ text: "OK" }]);
 });
