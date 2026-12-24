@@ -154,14 +154,14 @@ import { drainPendingNotifications } from "./notification_dispatch";
 import { monitored, nonOverlapping } from "./scheduling";
 import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground } from "./sync/background";
 import { acquireApiSingletonLock } from "./singleton";
-import { trustPrivateProxies } from "./middleware/proxy";
+import { nameClientAddress, trustProxies } from "./middleware/proxy";
 import { middlewareResponseHeaders } from "./middleware/response_headers";
 import { registerAccountDeletionWithdrawal } from "./provider_access";
 
 const app = express();
 // Only infrastructure addresses may supply X-Forwarded-For. Direct public
 // clients remain keyed by their socket address for abuse limits.
-trustPrivateProxies(app);
+trustProxies(app, config.api.trustedProxies);
 const port = config.api.port;
 
 const allowedOrigins = [
@@ -195,6 +195,8 @@ registerAccountDeletionWithdrawal();
 // ── Middleware ────────────────────────────────────────────────────────────────
 
 app.use(middlewareResponseHeaders);
+// Before Better Auth and every limit: they all key on this one address.
+app.use(nameClientAddress);
 
 // First so even parser/CORS failures are measured and receive a correlation id.
 app.use(middlewareMetrics);

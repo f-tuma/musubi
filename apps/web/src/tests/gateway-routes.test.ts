@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ROUTES_DIR = path.join(here, "../routes");
 const CADDYFILE = path.join(here, "../../../../ops/gateway/Caddyfile");
 const DEV_COMPOSE = path.join(here, "../../../../docker-compose.dokploy.dev.yml");
+const COMPOSE_FILES = ["docker-compose.yml", "docker-compose.dokploy.yml", "docker-compose.dokploy.dev.yml"]
+  .map((name) => path.join(here, "../../../..", name));
 
 const WEB_MATCHER = /@webclient path ([^\n]+)\n\s*handle @webclient \{\n\s*reverse_proxy \{env\.WEB_UPSTREAM\}/;
 
@@ -126,5 +129,34 @@ describe("gateway routes", () => {
     expect(source).toContain('header_down Cache-Control "no-store, no-cache, must-revalidate"');
     expect(source).toContain('header_down CDN-Cache-Control "no-store"');
     expect(source).toContain('header_down Cloudflare-CDN-Cache-Control "no-store"');
+  });
+
+  it("takes the client from a CDN header only for requests from the CDN's ranges", () => {
+    const source = readFileSync(CADDYFILE, "utf8");
+    // Strict: the client is the first address from the right that is not a
+    // trusted proxy, so an entry a client wrote never becomes it.
+    expect(source).toContain("trusted_proxies static {$GATEWAY_TRUSTED_PROXIES}\n\t\ttrusted_proxies_strict");
+    // Both conditions in one matcher: the ranges and the header.
+    expect(source).toContain(
+      "@cdn {\n\t\tclient_ip {$GATEWAY_CDN_RANGES}\n\t\theader {$GATEWAY_CDN_CLIENT_HEADER:X-Forwarded-For} *\n\t}\n" +
+        "\trequest_header @cdn X-Forwarded-For {header.{$GATEWAY_CDN_CLIENT_HEADER:X-Forwarded-For}}",
+    );
+    expect(source.match(/request_header @cdn/g)).toHaveLength(1);
+  });
+
+  it("starts the gateway from lists separated by commas or spaces", () => {
+    for (const file of COMPOSE_FILES) {
+      const compose = readFileSync(file, "utf8");
+      // An empty header would make Caddy refuse the matcher and the site go down.
+      expect(compose, file).toContain("GATEWAY_CDN_CLIENT_HEADER: ${GATEWAY_CDN_CLIENT_HEADER:-X-Forwarded-For}");
+      const command = /- >-\n\s+(export GATEWAY_TRUSTED_PROXIES=[^\n]+)\n\s+([^\n]+)\n\s+(&& exec caddy run [^\n]+)/.exec(compose);
+      expect(command, file).not.toBeNull();
+      const [, first, second, start] = command!;
+      expect(start).toBe("&& exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile");
+      // Run the same shell words, with Compose's $$ unescaped, and print what Caddy would read.
+      const script = `${first} ${second}`.replaceAll("$$", "$") + ' && printf "%s|%s" "$GATEWAY_TRUSTED_PROXIES" "$GATEWAY_CDN_RANGES"';
+      const env = { PATH: process.env.PATH, GATEWAY_TRUSTED_PROXIES: "10.0.1.7/32,10.0.1.8", GATEWAY_CDN_RANGES: "104.16.0.0/13, 2400:cb00::/32" };
+      expect(execFileSync("sh", ["-c", script], { env, encoding: "utf8" }), file).toBe("10.0.1.7/32 10.0.1.8|104.16.0.0/13  2400:cb00::/32");
+    }
   });
 });
