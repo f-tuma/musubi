@@ -154,7 +154,7 @@ describe("a change that met a session the server could not confirm", () => {
     server.refuses = false;
     const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     window.dispatchEvent(new window.Event("online"));
-    await settle();
+    await vi.advanceTimersByTimeAsync(4_000);
     seen.mockRestore();
     expect(server.savedAs).toEqual(["alex"]);
   });

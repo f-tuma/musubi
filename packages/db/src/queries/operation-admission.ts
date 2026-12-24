@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { config } from "@musubi/config";
-import { SyncOperationCaptureSchema, SyncOperationEnvelopeSchema, SyncJsonObjectSchema, type Event, type Task, type SyncOperationCapture } from "@musubi/types";
+import { isRecurrenceRuleLine, SyncOperationCaptureSchema, SyncOperationEnvelopeSchema, SyncJsonObjectSchema, type Event, type Task, type SyncOperationCapture } from "@musubi/types";
 import { encodeEventV1, encodeTaskV1, parseNativeWritePlanV1, type EncodedSyncWriteV1, type SyncCodecProvider } from "@musubi/sync-codec";
 import { db } from "..";
 import { account, caldavAccounts, externalCalendars, events, tasks } from "../schema";
@@ -99,8 +99,8 @@ function envelope(encoded: EncodedSyncWriteV1, input: { kind: "event" | "task"; 
 function pinnedRecurrenceSyntax(recurrence: string | null | undefined, isAllDay: boolean) {
   if (!recurrence) return true;
   const lines = recurrence.split("\n").filter(Boolean);
-  if (!lines.some(line => /^(?:RRULE:)?FREQ=/.test(line))) return false;
-  return lines.every(line => /^(?:RRULE:)?FREQ=/.test(line) ||
+  if (!lines.some(isRecurrenceRuleLine)) return false;
+  return lines.every(line => isRecurrenceRuleLine(line) ||
     /^(?:EXDATE|RDATE):\d{8}T\d{6}Z?(?:,\d{8}T\d{6}Z?)*$/.test(line) ||
     isAllDay && /^(?:EXDATE|RDATE);VALUE=DATE:\d{8}(?:,\d{8})*$/.test(line));
 }
@@ -125,7 +125,9 @@ function pinnedEventProfile(event: Event, intent: EventOutboxIntent) {
   return true;
 }
 function pinnedTaskProfile(task: Task, intent: TaskOutboxIntent) {
-  return !(intent.provider !== "caldav" && task.recurrence) &&
+  // A change to a native rule beside an EXRULE: only the legacy writer can
+  // clear both, a v1 plan cannot name the EXRULE.
+  return !intent.payload.providerProjection?.legacyRecurrence && !(intent.provider !== "caldav" && task.recurrence) &&
     pinnedRecurrenceSyntax(task.recurrence, task.isAllDay);
 }
 

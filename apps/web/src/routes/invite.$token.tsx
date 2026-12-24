@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { isInviteToken } from "@musubi/types";
@@ -154,7 +155,7 @@ function InviteRoute() {
           <ItemContent>
             <ItemTitle>{calendar.name}</ItemTitle>
             <ItemDescription>
-              {calendar.members.length === 1 ? "1 person" : `${calendar.members.length} people`}
+              {counted(calendar.members.length, "person", "people")}
             </ItemDescription>
           </ItemContent>
         </Item>

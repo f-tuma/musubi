@@ -1,3 +1,4 @@
+import { useWaits, waitingLabel, WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "@/components/tasks/TaskStatusIcon";
 import type { useCalendarTasks } from "@/hooks/useCalendarTasks";
 import { ModeSwitch } from "@/components/cal/ModeSwitch";
@@ -13,7 +14,7 @@ import { Event } from "@musubi/types";
 import { eventDay, isCalendarTask } from "@musubi/calendar";
 import { useApi } from "@/services/api";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
-import { useEventsStore } from "@/store/useEventsStore";
+import { addEvent, updateEvent, useShownEvents } from "@/services/eventChanges";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { presentEventDetail } from "@/store/useEventDetailStore";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
@@ -41,7 +42,8 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
   const api = useApi();
   const openCalendarTask = calendarTasks.open;
   const consumerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const { events, addEvent, updateEvent } = useEventsStore();
+  const events = useShownEvents();
+  const waits = useWaits();
   const {
     calendars,
     activeCals,
@@ -256,9 +258,9 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
               onPress={() => openEventDetail(e)}
               key={e.id}
               accessibilityLabel={
-                e.isAllDay
+                (e.isAllDay
                   ? `All-day event, ${e.title || "Untitled event"}`
-                  : `${e.title || "Untitled event"}, ${formatTime(e.start, timeFormat)} to ${formatTime(e.end, timeFormat)}`
+                  : `${e.title || "Untitled event"}, ${formatTime(e.start, timeFormat)} to ${formatTime(e.end, timeFormat)}`) + waitingLabel(waits(e))
               }
               style={styles.timelineRow}
             >
@@ -291,7 +293,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
                   }}
                 />
                 <View style={{ paddingLeft: 16, justifyContent: "center" }}>
-                  <Text style={styles.timelineTitle}>{isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={14} color={colors.fg} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}</Text>
+                  <Text style={styles.timelineTitle}><WaitingMark item={e} />{isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={14} color={colors.fg} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}</Text>
                   <View
                     style={{
                       flexDirection: "row",
@@ -396,9 +398,9 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
         peekVisible={createOpen}
         anchor={new Date()}
         onClose={() => setCreateOpen(false)}
-        onSave={(e) => addEvent(e, api)}
-        onEdit={async (e) => {
-          await updateEvent(e, api);
+        onSave={(e, options) => addEvent(e, api, options)}
+        onEdit={async (e, options) => {
+          await updateEvent(e, api, options);
           return true;
         }}
         calendars={calendars}

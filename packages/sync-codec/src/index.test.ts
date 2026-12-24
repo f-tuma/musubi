@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import ICAL from "ical.js";
-import { EventSchema, TaskSchema } from "@musubi/types";
+import { EventSchema, EventWriteError, TaskSchema } from "@musubi/types";
 import {
   encodeEventV1, encodeTaskV1, applyCaldavEventPlanV1, applyCaldavTaskPlanV1,
   parseNativeWritePlanV1, matchesPinnedProjectionV1, restrictCaldavTaskPlanV1, restrictJsonBodyPlanV1,
-  type CaldavPropertyPlanV1, type SyncCodecProvider,
+  caldavRecurrenceFromV1, type CaldavPropertyPlanV1, type SyncCodecProvider,
 } from "./index";
 
 const operationId = "00000000-0000-4000-8000-000000000071";
@@ -67,6 +67,12 @@ for (const provider of ["google", "caldav"] as const) {
   assert.equal(matchesPinnedProjectionV1(plan.serializer,"create",{...plan.admittedProjection.data,end:"2028-03-01T00:00:00.000Z"},plan.nativePlan.data),false);
 }
 assert.throws(() => encodeEventV1("microsoft", allDay, undefined, context));
+// A rule in any part order is encoded, never refused or dropped for its order.
+for (const recurrence of ["RRULE:COUNT=4;FREQ=DAILY", "COUNT=4;FREQ=DAILY"]) {
+  const plan = encodeEventV1("caldav", { ...allDay, recurrence }, undefined, context);
+  assert.match(JSON.stringify(plan.nativePlan.data), /RRULE:COUNT=4;FREQ=DAILY|RRULE:FREQ=DAILY;COUNT=4/, recurrence);
+  assert.equal(matchesPinnedProjectionV1(plan.serializer, "create", plan.admittedProjection.data, plan.nativePlan.data), true);
+}
 // DATE and dateTime endpoint mode is part of the saved UPDATE target, even
 // when just one endpoint changes. Content-only plans still validate its shape.
 for (const patch of [{ start: allDay.start }, { end: allDay.end }, { start: allDay.start, end: allDay.end }]) {
@@ -117,6 +123,28 @@ assert.equal(matchesPinnedProjectionV1(todoUpdate.serializer,"update",todoUpdate
 assert.equal(matchesPinnedProjectionV1(todoUpdate.serializer,"update",{...todoUpdate.admittedProjection.data,due:"2026-10-12T14:30:00.789Z"},todoUpdate.nativePlan.data),false);
 const todoPlan = restrictCaldavTaskPlanV1(todoUpdate.nativePlan.data as CaldavPropertyPlanV1, ["title"]);
 assert.equal(applyCaldavTaskPlanV1(todoOriginal, todoPlan), todoOriginal.replace("SUMMARY:Old task", "SUMMARY:Task"));
+// An all-day flip keeps dates the plan leaves alone, in the anchor's new type.
+const datedTodo = todoOriginal.replace("DUE;TZID=UTC:20261012T143000", "DUE:20261012T143000Z\r\nRDATE:20261018T143000Z,20261019T143000Z\r\nEXDATE:20261020T143000Z");
+const allDayTask = { ...task, start: null, completedAt: null, status: "needs-action" as const, percentComplete: 0, isAllDay: true, due: new Date("2026-10-12T00:00:00Z") };
+const flipped = encodeTaskV1("caldav", allDayTask, undefined, { ...context, action: "update", uid: "todo-uid" });
+const allDayResource = applyCaldavTaskPlanV1(datedTodo, restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"]));
+assert.match(allDayResource, /DUE;VALUE=DATE:20261012\r\nRDATE;VALUE=DATE:20261018\r\nRDATE;VALUE=DATE:20261019\r\nEXDATE;VALUE=DATE:20261020\r\n/);
+const timed = encodeTaskV1("caldav", { ...allDayTask, isAllDay: false, due: new Date("2026-10-12T09:15:00Z") }, undefined, { ...context, action: "update", uid: "todo-uid" });
+assert.match(applyCaldavTaskPlanV1(allDayResource, restrictCaldavTaskPlanV1(timed.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+  /DUE:20261012T091500Z\r\nRDATE:20261018T091500Z\r\nRDATE:20261019T091500Z\r\nEXDATE:20261020T091500Z\r\n/);
+// A TZID date turns to its day when every zone the due allows agrees on it,
+// and an EXDATE without a rule turns with it.
+assert.match(applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", "RDATE;TZID=Europe/Prague:20261018T163000"), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+  /DUE;VALUE=DATE:20261012\r\nRDATE;VALUE=DATE:20261018\r\nEXDATE;VALUE=DATE:20261020\r\n/);
+assert.match(applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z\r\n", ""), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+  /DUE;VALUE=DATE:20261012\r\nEXDATE;VALUE=DATE:20261020\r\n/);
+for (const date of ["RDATE;TZID=Europe/Prague:20261019T003000", "RDATE:20261018T233000Z"])
+  assert.throws(() => applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", date), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+    (error: unknown) => error instanceof EventWriteError && error.capability === "recurrence", date);
+// A date that falls on different days in the zones the due allows is refused.
+assert.throws(() => applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", "RDATE:20261018T233000Z"), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])),
+  (error: unknown) => error instanceof EventWriteError && error.capability === "recurrence");
+assert.throws(() => applyCaldavTaskPlanV1(datedTodo.replace("RDATE:20261018T143000Z,20261019T143000Z", "RDATE;VALUE=PERIOD:20261018T143000Z/PT1H"), restrictCaldavTaskPlanV1(flipped.nativePlan.data as CaldavPropertyPlanV1, ["due", "isAllDay"])), (error: unknown) => error instanceof EventWriteError && error.capability === "recurrence");
 if (google.nativePlan.data.planKind === "json-body") assert.deepEqual(restrictJsonBodyPlanV1(google.nativePlan.data, ["summary"]).body, { summary: "Accepted" });
 
 // Strict semantic decoder rejects transport escape hatches and wrong provider/action/family.
@@ -128,6 +156,27 @@ assert.equal(parseNativeWritePlanV1({ id: "google-personal-event", version: 2 },
 assert.equal(parseNativeWritePlanV1({ id: "google-task", version: 1 }, "create", "event", google.nativePlan.data), undefined);
 assert.equal(parseNativeWritePlanV1({ id: "microsoft-personal-event", version: 1 }, "update", "event", { planKind: "json-body", body: { start: { dateTime: "2026-10-12T08:00:00Z", timeZone: "UTC" } } }), undefined);
 assert.equal(parseNativeWritePlanV1(davUpdate.serializer, "update", "event", { ...davUpdate.nativePlan.data, replacementComponent: davUpdate.nativePlan.data.replacementComponent.replace("END:VEVENT", "ATTENDEE:mailto:someone@example.test\r\nEND:VEVENT") }), undefined);
+
+// A task's TZID and floating dates are read the same whatever zone the
+// server runs in: TZID with the zone data, floating as UTC.
+const serverZone = process.env.TZ;
+try {
+  for (const zone of ["UTC", "Pacific/Kiritimati", "America/Los_Angeles"]) {
+    process.env.TZ = zone;
+    const dated = ICAL.Component.fromString("BEGIN:VTODO\r\nUID:zoned\r\nDUE:20261012T143000Z\r\nRDATE;TZID=Europe/Prague:20261018T163000\r\nRDATE:20261019T080000\r\nEXDATE;TZID=Europe/Prague:20261020T163000\r\nEND:VTODO");
+    assert.equal(caldavRecurrenceFromV1(dated), "EXDATE:20261020T143000Z\nRDATE:20261018T143000Z\nRDATE:20261019T080000Z", zone);
+    // A TZID the resource defines itself is read with that definition first,
+    // even a name the platform does not know, or one it knows differently.
+    const definition = (tzid: string, standard: string, daylight: string) => ["BEGIN:VTIMEZONE", `TZID:${tzid}`,
+      "BEGIN:STANDARD", "DTSTART:16011028T030000", `TZOFFSETFROM:${daylight}`, `TZOFFSETTO:${standard}`, "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10", "END:STANDARD",
+      "BEGIN:DAYLIGHT", "DTSTART:16010325T020000", `TZOFFSETFROM:${standard}`, `TZOFFSETTO:${daylight}`, "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3", "END:DAYLIGHT", "END:VTIMEZONE"];
+    const inFile = (tzid: string, zoneLines: string[]) => ICAL.Component.fromString(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Zones//EN", ...zoneLines, "BEGIN:VTODO", "UID:defined",
+      "DUE:20261012T143000Z", `RDATE;TZID=${tzid}:20261018T163000`, `RDATE;TZID=${tzid}:20261201T090000`, "END:VTODO", "END:VCALENDAR"].join("\r\n")).getFirstSubcomponent("vtodo")!;
+    assert.equal(caldavRecurrenceFromV1(inFile("W. Europe Standard Time", definition("W. Europe Standard Time", "+0100", "+0200"))), "RDATE:20261018T143000Z\nRDATE:20261201T080000Z", zone);
+    assert.equal(caldavRecurrenceFromV1(inFile("Europe/Prague", definition("Europe/Prague", "+0300", "+0400"))), "RDATE:20261018T123000Z\nRDATE:20261201T060000Z", zone);
+    assert.equal(caldavRecurrenceFromV1(inFile("Europe/Prague", [])), "RDATE:20261018T143000Z\nRDATE:20261201T080000Z", zone);
+  }
+} finally { if (serverZone === undefined) delete process.env.TZ; else process.env.TZ = serverZone; }
 
 console.log("Pinned sync codec v1: pure fixed clock, DATE/task precision, nullable clears, strict plan decoding and preserving DAV merges OK");
 

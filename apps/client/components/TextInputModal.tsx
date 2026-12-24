@@ -122,9 +122,10 @@ export default function InputModal({ visible, isDelete, title, placeholder, onCo
             gap: 16,
           }}
           >
-            <Btn label="Cancel" variant="secondary" disabled={isWaiting} onPress={handleCancel} />
+            <Btn label="Cancel" style={{ flex: 1 }} variant="secondary" disabled={isWaiting} onPress={handleCancel} />
             <Btn
               label={isDelete ? "Delete" : "Confirm"}
+              style={{ flex: 1 }}
               variant={isDelete ? "destructive" : "primary"}
               loading={isWaiting}
               onPress={() => handleConfirm(inputValue)}

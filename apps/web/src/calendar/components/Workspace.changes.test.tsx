@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "~/api/http";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import type * as resources from "~/api/resources";
-import { applyEventScope, createEvent, createTask, patchTask, removeEvent, removeTask, updateEvent } from "~/api/resources";
+import { applyEventScope, createEvent, createTask, getEvents, patchTask, removeEvent, removeTask, updateEvent } from "~/api/resources";
 import { useEventMutations } from "../event-mutations";
 import { countUnsaved, stopChangeStores } from "../change-stores";
 import { getEventStore } from "../event-store";
@@ -20,7 +20,7 @@ import { Workspace } from "./Workspace";
 
 vi.mock("~/api/resources", async (original) => ({
   ...(await original<typeof resources>()),
-  applyEventScope: vi.fn(), createEvent: vi.fn(), createTask: vi.fn(), patchTask: vi.fn(), removeEvent: vi.fn(), removeTask: vi.fn(), updateEvent: vi.fn(),
+  applyEventScope: vi.fn(), createEvent: vi.fn(), createTask: vi.fn(), getEvents: vi.fn(), patchTask: vi.fn(), removeEvent: vi.fn(), removeTask: vi.fn(), updateEvent: vi.fn(),
 }));
 vi.mock("~/auth/session-owner", () => ({ checkSessionOwner: async () => true, isSessionOwner: () => true }));
 const federated = vi.hoisted((): { data?: { calendars: object[] } } => ({}));
@@ -85,6 +85,7 @@ beforeEach(() => {
   client.setQueryData(queryKeys.calendars(getServerOrigin(), USER), fixtureCalendars);
   onSignOut.mockReset();
   for (const write of [applyEventScope, createEvent, createTask, patchTask, removeEvent, removeTask, updateEvent]) vi.mocked(write).mockReset().mockReturnValue(new Promise<never>(() => {}));
+  vi.mocked(getEvents).mockReset().mockRejectedValue(new TypeError("Failed to fetch"));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -112,6 +113,39 @@ describe("a change that was not saved", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByText("Planning")).toBeTruthy();
     expect(document.activeElement?.tagName).toBe("MAIN");
+    expect(region().textContent).toBe("");
+  });
+
+  it("names a refused deletion as one and deletes only when asked to", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    vi.mocked(removeEvent).mockRejectedValueOnce(refused);
+    await act(async () => void store.remove(saved));
+    expect(screen.getByText("Project sync")).toBeTruthy();
+    expect(region().textContent).toMatch(/^“Project sync” was not deleted\. ./);
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Unsaved changes" }));
+    expect(dialog.getByRole("heading", { name: "Delete “Project sync”" })).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: /^Try again/ })).toBeNull();
+    expect(dialog.getByRole("button", { name: "Keep event: Project sync" })).toBeTruthy();
+    expect(removeEvent).toHaveBeenCalledOnce();
+    await user.click(dialog.getByRole("button", { name: "Delete again: Project sync" }));
+    expect(removeEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for a reload when the server refuses this version, until a change is saved or given up", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    vi.mocked(updateEvent).mockRejectedValue(new ApiError("Update Musubi.", 426));
+    await rename(store, "Planning");
+    expect(region().textContent).toMatch(/^Your changes could not be saved\. Reload the page\./);
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Unsaved changes" }));
+    expect(dialog.getByText(/Reload the page\./)).toBeTruthy();
+    expect(dialog.getByText("Planning")).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Reload" })).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Try again: Project sync" })).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Discard: Project sync" }));
     expect(region().textContent).toBe("");
   });
 
@@ -181,9 +215,36 @@ describe("while something is not saved", () => {
     await user.click(screen.getByRole("button", { name: /Alex/ }));
     await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
     const question = within(await screen.findByRole("dialog", { name: "Sign out without saving?" }));
+    expect(question.getByText("1 change is not confirmed and will be discarded. The server may already have it.")).toBeTruthy();
     expect(onSignOut).not.toHaveBeenCalled();
     await user.click(question.getByRole("button", { name: "Sign out" }));
     expect(onSignOut).toHaveBeenCalledOnce();
+  });
+
+  it("says that the server may have what it refused only for the version of the app", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    const upgrade = new ApiError("Update Musubi.", 426);
+    vi.mocked(updateEvent).mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValue(upgrade);
+    vi.mocked(getEvents).mockRejectedValue(upgrade);
+    await rename(store, "Planning");
+    await act(async () => store.resume());
+    expect(region().textContent).toMatch(/^Your changes may not have been saved\. Reload the page\./);
+    await user.click(screen.getByRole("button", { name: /Alex/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
+    const question = within(await screen.findByRole("dialog", { name: "Sign out without saving?" }));
+    expect(question.getByText("1 change is not confirmed and will be discarded. The server may already have it.")).toBeTruthy();
+  });
+
+  it("does not say that the server may have what it refused", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    vi.mocked(updateEvent).mockRejectedValueOnce(refused);
+    await rename(store, "Planning");
+    await user.click(screen.getByRole("button", { name: /Alex/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
+    const question = within(await screen.findByRole("dialog", { name: "Sign out without saving?" }));
+    expect(question.getByText("1 change is not saved and will be discarded.")).toBeTruthy();
   });
 });
 

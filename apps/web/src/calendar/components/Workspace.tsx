@@ -1,4 +1,6 @@
+import { counted, mayBeSaved } from "@musubi/calendar/text";
 import { taskCalendarIDs, uniqueTasks } from "@musubi/calendar";
+import { MAYBE_SAVED_NEEDS_RELOAD, SAVE_NEEDS_RELOAD, type ReadProblem } from "~/api/failed-read";
 import { DateFormatContext } from "~/components/ui/date-picker";
 import { applyTheme } from "~/design/theme";
 import { pageItemTypes, eventItemType } from "../page-item-filters";
@@ -8,7 +10,7 @@ import { eventDayKeys, getMonthGrid } from "@musubi/calendar/layout";
 import { getTimeGridDays } from "../time-grid-math";
 import { getAgendaGroups } from "../agenda-math";
 import { TaskLayoutSwitch } from "./TaskLayoutSwitch";
-import { movedEvent, timeEditOf } from "../event-fields";
+import { movedEvent, timeEditOf } from "@musubi/calendar/event-fields";
 import { useWaiting } from "../use-change-store";
 import { useUnsavedChanges } from "../use-unsaved-changes";
 import { useReturnMotion } from "../use-return-motion";
@@ -121,7 +123,10 @@ type WorkspaceProps = {
   events: Event[];
   isRefreshing: boolean;
   /** Why the data on screen could not be read again; it is tried again by itself. */
-  refreshProblem?: string;
+  refreshProblem?: ReadProblem;
+  /** The changes that the server does not have, in one sentence. */
+  unsavedNames?: string;
+  /** Reads everything again. Rejects only for a failure that `refreshProblem` does not tell. */
   onRefreshServer?: () => Promise<void>;
   /**
    * The server could not be reached, so what is on screen came from the local
@@ -308,6 +313,7 @@ export function Workspace({
   events,
   isRefreshing,
   refreshProblem,
+  unsavedNames,
   onRefreshServer,
   newerServer,
   offline = false,
@@ -1500,7 +1506,7 @@ export function Workspace({
         ) : null}
         <ConfirmationDialog
           confirmLabel="Sign out"
-          description={unsavedCount === 1 ? "1 change is not saved and will be lost." : `${unsavedCount} changes are not saved and will be lost.`}
+          description={`${counted(unsavedCount, "change is", "changes are")} not ${changes.asked ? "confirmed" : "saved"} and will be discarded.${mayBeSaved(changes.asked, unsavedCount)}`}
           onConfirm={onSignOut}
           onOpenChange={setSignOutOpen}
           open={signOutOpen}
@@ -1513,10 +1519,11 @@ export function Workspace({
             changes.resume();
             if (refreshProblem) void handleRefreshServer();
           }}
-          problem={refreshProblem}
+          problem={!changes.outdated || refreshProblem?.reload ? refreshProblem : changes.maybeSaved ? MAYBE_SAVED_NEEDS_RELOAD : SAVE_NEEDS_RELOAD}
           quiet={notice !== undefined}
           returnFocus={mainRef}
           states={changes.states}
+          unsavedNames={unsavedNames}
         />
       </main>
       {createIntent ? (

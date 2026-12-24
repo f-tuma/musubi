@@ -3,7 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import { createClient } from "@/services/auth-client";
 import { defaultUrl } from "@/constants/url";
 import { normalizeServerUrl } from "@/lib/serverUrl";
-import { resetLocalAccountState } from "@/lib/signOut";
+import { confirmLeaving, resetLocalAccountState } from "@/lib/signOut";
 import { recordServerDiagnostic } from "@/lib/serverDiagnostics";
 import { prepareAuthStorage } from "@/lib/authStorageUpgrade";
 
@@ -39,6 +39,8 @@ export function ServerProvider({ children }: { children: React.ReactNode }) {
 
   const setNewServerUrl = async (url: string) => {
     const normalized = normalizeServerUrl(url);
+    // An expired session left them for the same person on this server.
+    if (normalized !== server?.apiUrl && !await confirmLeaving("Switch server?", "Switch and discard")) return;
     recordServerDiagnostic(`switch ${server?.apiUrl ?? "none"} → ${normalized}`);
     // A server is an account boundary: never display one server's cached data
     // or reuse its Better Auth session on another.

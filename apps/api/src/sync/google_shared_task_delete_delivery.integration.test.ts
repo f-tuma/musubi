@@ -75,7 +75,7 @@ async function main() {
   try {
     const database = await import("@musubi/db");
     const { db, user, account, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-      appendTaskOutbox, getTaskOutbox, unlinkTask, upsertExternalTask } = database;
+      appendTaskOutbox, getTaskOutbox, unlinkTask, upsertExternalTask, taskDeliveryWayInTransaction } = database;
     pools.add(db.$client); observer = new Pool({ connectionString: databaseUrl.href, max: 3 }); pools.add(observer);
     const { migrateDatabase } = await import("../../../../packages/db/src/migrate"); const { config } = await import("@musubi/config");
     const { deliverTaskOutbox } = await import("./task_delivery"); const { googleAdapter, toGoogleTask } = await import("./adapters/google");
@@ -236,9 +236,12 @@ async function main() {
         // Deliberate local mapping race; actual inbound deferral is proved above.
         await db.update(externalTasks).set({ etag: '"v3"', projectionBaseline: { ...f.baseline, title: "New mapping" } }).where(eq(externalTasks.id, f.mapping.id)); };
       try {
-        const result = await f.run(newAdapter); assert.equal(result?.status, "conflict"); assert.equal(result?.uncertain, true);
-        assert.equal((await f.mapped())?.etag, '"v3"'); assert.equal(result?.resultRef?.etag, '"v1"'); assert.equal((await f.canonical()).title, "Home title");
-        assert.deepEqual(failures, []); passed++; console.log("Google task DELETE PG/HTTP: injected mapping CAS race retains newer local mapping: PASS");
+        // The item is gone from the address the mapping holds, so the version
+        // read there is gone too: the delete ends, and the mapping with it.
+        const result = await f.run(newAdapter); assert.equal(result?.status, "completed");
+        assert.equal(await f.mapped(), undefined); assert.equal((await f.canonical()).title, "Home title");
+        assert.equal(requests.filter(r => r.method === "DELETE").length, 1);
+        assert.deepEqual(failures, []); passed++; console.log("Google task DELETE PG/HTTP: a delete whose item is gone ends although a pull read a newer version: PASS");
       } finally { afterRead = undefined; await f.cleanup(); }
     }
     {
@@ -260,6 +263,24 @@ async function main() {
         release(); await pause(20); assert.equal((await getTaskOutbox(f.id))?.status, "completed"); assert.equal(await f.mapped(), undefined);
         assert.deepEqual(failures, []); passed++; console.log("Google task DELETE PG/HTTP: actual committed mapping retirement wins late cancellation: PASS");
       } finally { release(); query.mock.restore(); await delivery?.catch(() => {}); await f.cleanup(); }
+    }
+    {
+      reset("lost-unapplied"); const f = await seed();
+      try {
+        assert.equal((await f.run(newAdapter))?.status, "unconfirmed");
+        remote = { ...remote!, etag: '"v2"', title: "Changed there" }; await f.due();
+        const result = await f.run(newAdapter); assert(result);
+        assert.equal(result.status, "conflict"); assert.equal(result.errorCode, "task-provider-conflict"); assert.equal(result.uncertain, false);
+        // A linked calendar has no version Musubi takes back: the person drops
+        // the delete without a request, and the next read decides.
+        const stopped = (await getTaskOutbox(f.id))!;
+        assert.deepEqual(await db.transaction(tx => taskDeliveryWayInTransaction(tx, stopped, { lock: false })), { end: "person", actions: ["drop"] }); assert.equal(requests.filter(r => r.method === "DELETE").length, 1);
+        assert.equal(remote?.title, "Changed there"); assert.equal((await f.mapped())?.etag, '"v1"');
+        await database.discardUnconfirmedTaskChange(f.taskID, f.id, (await f.canonical()).revision!);
+        assert.deepEqual([(await getTaskOutbox(f.id))?.status, (await getTaskOutbox(f.id))?.errorCode], ["not-needed", "unconfirmed-discarded"]);
+        assert.equal(requests.filter(r => r.method === "DELETE").length, 1, "the drop sends nothing");
+        assert.deepEqual(failures, []); passed++; console.log("Google task DELETE PG/HTTP: a lost DELETE whose read finds another version at a linked calendar is dropped: PASS");
+      } finally { await f.cleanup(); }
     }
     {
       reset("success"); const f = await seed();

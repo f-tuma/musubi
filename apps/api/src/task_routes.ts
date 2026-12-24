@@ -4,7 +4,7 @@ import { requireAuth } from "./middleware/require_auth";
 import { rateLimit } from "./middleware/rate_limit";
 import {
   handlerCreateTask, handlerGetTask, handlerGetTasks, handlerUpdateTask,
-  handlerRemoveTask, handlerLinkTask, handlerForkTask,
+  handlerRemoveTask, handlerLinkTask, handlerForkTask, handlerDiscardTaskRecurrence, handlerResendTaskCreate, handlerRemoveTaskCreate,
 } from "./handlers/tasks";
 import { handlerGetTaskDeliveryInbox, handlerGetTaskDelivery, handlerRetryTaskDelivery } from "./handlers/task_delivery";
 
@@ -48,4 +48,7 @@ export function registerTaskRoutes(app: Express) {
   app.delete("/api/v1/task-mutations/:taskId", requireAuth, wrap(handlerRemoveTask));
   app.post("/api/v1/task-mutations/:taskId/link", requireAuth, wrap(handlerLinkTask));
   app.post("/api/v1/task-mutations/:taskId/fork", requireAuth, wrap(handlerForkTask));
+  app.post("/api/v1/task-mutations/:taskId/delivery/:operationId/discard-recurrence", requireAuth, rateLimit(30, 60_000, { byUser: true }), wrap(handlerDiscardTaskRecurrence));
+  app.post("/api/v1/task-mutations/:taskId/delivery/:operationId/resend-create", requireAuth, rateLimit(30, 60_000, { byUser: true }), wrap(handlerResendTaskCreate));
+  app.post("/api/v1/task-mutations/:taskId/delivery/:operationId/remove-create", requireAuth, rateLimit(30, 60_000, { byUser: true }), wrap(handlerRemoveTaskCreate));
 }

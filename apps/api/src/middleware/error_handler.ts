@@ -5,7 +5,7 @@ import { httpErrorFor } from "./http_error";
 import { ProviderEventWriteError } from "../sync/event_write";
 import { EventWritePending, eventWritePendingRetryAfterSeconds } from "../sync/event_write_pending";
 import { CalendarReadAccessLost, ConnectedWithUnreadCalendars } from "../sync/read_access_lost";
-import { EventWriteError } from "@musubi/types";
+import { EventWriteError, TaskDatesNeedUpdateError } from "@musubi/types";
 
 export function middlewareErrorHandler(
   err: Error,
@@ -58,6 +58,7 @@ export function middlewareErrorHandler(
       ? { code: "event-mutation-duplicate", localCommitted: false } : {}),
     ...(err instanceof DuplicateTaskMutationError ? { code: "task-mutation-duplicate", localCommitted: false } : {}),
     ...(err instanceof TaskSourceChangedError ? { code: "task-source-changed", localCommitted: false } : {}),
+    ...(err instanceof TaskDatesNeedUpdateError ? { code: err.code, localCommitted: false } : {}),
     ...(err instanceof ProviderEventWriteError
       ? { code: err.code, localCommitted: false }
       : {}),

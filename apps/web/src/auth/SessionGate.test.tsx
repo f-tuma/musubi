@@ -90,6 +90,7 @@ describe("SessionGate auth-expired confirmation", () => {
       mocks.getSession.mockResolvedValue({ data: null, error });
       await checkSession();
       expect(mocks.signOutAndReset).toHaveBeenCalledExactlyOnceWith({
+        chosen: false,
         queryClient: mocks.queryClient,
       });
       expect(mocks.refetch).not.toHaveBeenCalled();

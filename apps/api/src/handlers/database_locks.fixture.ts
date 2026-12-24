@@ -29,10 +29,10 @@ export function databaseLocks() {
     }
   }
   /** Makes one statement of this account's fail, as a lost connection would. */
-  async function failing(table: string, condition: string, run: () => Promise<void>) {
+  async function failing(table: string, condition: string, run: () => Promise<void>, statement: "INSERT OR UPDATE" | "DELETE" = "INSERT OR UPDATE") {
     await pool.query(`CREATE FUNCTION injected_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$`);
     try {
-      await pool.query(`CREATE TRIGGER injected_failure BEFORE INSERT OR UPDATE ON "${table}" FOR EACH ROW WHEN (${condition}) EXECUTE FUNCTION injected_failure()`);
+      await pool.query(`CREATE TRIGGER injected_failure BEFORE ${statement} ON "${table}" FOR EACH ROW WHEN (${condition}) EXECUTE FUNCTION injected_failure()`);
       await run();
     } finally {
       await pool.query("DROP FUNCTION injected_failure() CASCADE");
