@@ -143,6 +143,12 @@ export const TaskDeliveryTargetSchema = z.object({
    * may already be in the calendar. A discard stops sending it and changes
    * nothing there; the next read of the calendar decides what the task shows. */
   discardUnconfirmed: z.literal(true).optional(),
+  /** A CREATE that may already have put the task in the calendar but that
+   * Musubi cannot confirm there. Nothing is sent automatically: the person
+   * removes the task from Musubi (a copy that did land is imported once, at
+   * the next read) or sends it again (it may then be there twice). Removing
+   * deletes the task at its `home` calendar, and unlinks a `linked` one. */
+  createUnconfirmed: z.enum(["home", "linked"]).optional(),
   updatedAt: z.coerce.date(),
 });
 export const TaskDeliverySchema = z.object({

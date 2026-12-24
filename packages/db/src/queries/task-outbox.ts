@@ -1,16 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { TaskOutboxErrorCode } from "./task-delivery-codes";
 import { isDeepStrictEqual } from "node:util";
 import { admitTaskOperationInTransaction } from "./operation-admission";
 import { assertPinnedOutboxSourceInTransaction } from "./operation-admission";
 import { decodeTaskOutboxOperation } from "./outbox-operation";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
 import { retireKnownUnwrittenOutboxInTransaction } from "./outbox-causal-retirement";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { TaskSchema, ForbiddenError, SyncOperationCaptureSchema, type Task } from "@musubi/types";
 import { db } from "..";
 import { externalCalendars, externalTasks, taskOutbox, tasks } from "../schema";
 import type { DbTransaction } from "./calendars";
 import { ownerIsConverted } from "./federation";
+import { endCreatesAwaitingChoiceInTransaction } from "./task-create-unconfirmed";
 
 export type TaskOutboxRow = typeof taskOutbox.$inferSelect;
 export type TaskOutboxIntent = Omit<typeof taskOutbox.$inferInsert,
@@ -109,6 +111,9 @@ export async function prepareTaskOutboxInTransaction(
     // CREATE replaces it instead of waiting behind it.
     await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
       .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" || !home));
+    // A delete never waits on a CREATE that may have written but that only
+    // the person can end: it removes the task from Musubi instead.
+    if (action === "delete") await endCreatesAwaitingChoiceInTransaction(tx, task.id, source.id);
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
@@ -210,8 +215,10 @@ export async function appendTaskOutbox(tx: DbTransaction, task: Task, intents: r
 }
 
 /** Ordering eligibility without timing, also reused for future wake hints. */
+/** The states delivery picks up again by itself. */
+export const SCHEDULABLE_TASK_OUTBOX_STATUSES = ["pending", "retry", "unconfirmed", "attempting"] as const satisfies readonly TaskOutboxRow["status"][];
 export function schedulableTaskOutbox() {
-  return sql`${taskOutbox.status} in ('pending','retry','unconfirmed','attempting')
+  return sql`${inArray(taskOutbox.status, [...SCHEDULABLE_TASK_OUTBOX_STATUSES])}
   and (${taskOutbox.predecessorID} is null or exists (
     select 1 from task_outbox predecessor where predecessor.id = ${taskOutbox.predecessorID}
       and predecessor.status in ('completed', 'not-needed')
@@ -280,7 +287,7 @@ type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextA
   unseenDates?: string };
 export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
-  errorCode: string | null = null, { unseenDates, ...details }: TaskOutboxFinishDetails = {}) {
+  errorCode: TaskOutboxErrorCode | null = null, { unseenDates, ...details }: TaskOutboxFinishDetails = {}) {
   const uncertain = details.uncertain ?? status === "unconfirmed";
   // A settled conflict holds nothing of this change at the calendar: it was
   // never written, or written and then overwritten there. Its result is no
@@ -297,7 +304,7 @@ export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: strin
 
 export async function finishTaskOutbox(id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
-  errorCode: string | null = null, details: TaskOutboxFinishDetails = {}) {
+  errorCode: TaskOutboxErrorCode | null = null, details: TaskOutboxFinishDetails = {}) {
   return db.transaction((tx) => finishTaskOutboxInTransaction(tx, id, leaseToken, status, errorCode, details));
 }
 

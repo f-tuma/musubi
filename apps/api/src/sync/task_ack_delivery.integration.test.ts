@@ -7,7 +7,7 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 import { Client, Pool } from "pg";
 import { dropOwnedTestDatabase } from "./owned_database_fixture_cleanup";
 import { TaskSchema } from "@musubi/types";
-import { taskDeliveryCanDiscard, taskDeliveryDiscardDetail } from "@musubi/calendar";
+import { taskDeliveryCanDiscard, taskDeliveryCanRetry, taskDeliveryDiscardDetail } from "@musubi/calendar";
 import type { CalendarAdapter, TaskReadEvidence } from "./adapter";
 
 async function main() {
@@ -159,6 +159,23 @@ async function main() {
       }
       passed++; console.log(`Task ACK delivery PG: identity fence, ${label}: discarded without a request: PASS`);
     }
+    // A change stopped after it may have written, or for a reason sending it
+    // again cannot end, offers no Retry: Discard drops it without a request.
+    for (const linked of [false, true]) for (const [code, uncertain] of [["delivery-serializer-unavailable", true], ["task-projection-unavailable", true],
+      ["task-conditional-write-unsupported", false], ["operation-envelope-malformed", false]] as const) {
+      const f = await fixture(linked), label = `${code}${uncertain ? " after a possible write" : ""} at the ${linked ? "linked calendar" : "home"}`;
+      await db.update(taskOutbox).set({ status: "blocked", errorCode: code, uncertain }).where(eq(taskOutbox.id, f.id));
+      const target = (await getTaskDeliveryStatus(owner, f.taskID)).targets.find(candidate => candidate.calendarId === f.calendarID)!;
+      assert.deepEqual([taskDeliveryCanRetry(target), taskDeliveryCanDiscard(target), target.discardUnconfirmed], [false, true, true], label);
+      const before = (await db.select().from(tasks).where(eq(tasks.id, f.taskID)))[0]!;
+      const answer = { code: 200, body: undefined as unknown };
+      const res = { status(status: number) { answer.code = status; return res; }, json(body: unknown) { answer.body = body; return res; } };
+      await handlerDiscardTaskRecurrence({ user: { id: owner }, params: { taskId: f.taskID, operationId: f.id }, body: { expectedRevision: before.revision }, headers: {} } as never, res as never);
+      assert.equal(answer.code, 200, `${label}: ${JSON.stringify(answer.body)}`);
+      assert.deepEqual([(await getTaskOutbox(f.id))?.status, (await getTaskOutbox(f.id))?.errorCode], ["not-needed", "unconfirmed-discarded"], label);
+      assert.deepEqual(f.counters(), { reads: 0, writes: 0 }, `${label}: the discard sends nothing`);
+      passed++; console.log(`Task ACK delivery PG: stopped ${label}: discarded without a request: PASS`);
+    }
     {
       const f = await fixture(), inbound = { ...f.target, title: "New inbound content" };
       // A pull reads a newer version of the calendar between the write and
@@ -201,16 +218,24 @@ async function main() {
       });
       assert.equal((await f.run())?.status, "unconfirmed");
       await db.update(taskOutbox).set({ status: "conflict" }).where(eq(taskOutbox.id, f.id));
-      const others = await Promise.all([
+      const others = await Promise.all(([
         { status: "conflict" as const, uncertain: false, errorCode: "task-provider-conflict" },
         { status: "conflict" as const, uncertain: true, errorCode: "task-source-changed" },
         { status: "blocked" as const, uncertain: true, errorCode: "task-provider-conflict" },
         { status: "unconfirmed" as const, uncertain: true, errorCode: "task-write-failed" },
-      ].map(async state => { const other = await fixture(); await db.update(taskOutbox).set(state).where(eq(taskOutbox.id, other.id)); return other.id; }));
-      const states = async () => (await db.select().from(taskOutbox).where(inArray(taskOutbox.id, others)).orderBy(asc(taskOutbox.id)));
+        // Access changed before the retry or before the ACK of a pinned change.
+        { status: "blocked" as const, uncertain: true, errorCode: "delivery-source-changed" },
+        { status: "blocked" as const, uncertain: false, errorCode: "operation-source-changed" },
+      ] as const).map(async state => { const other = await fixture(); await db.update(taskOutbox).set(state).where(eq(taskOutbox.id, other.id)); return other; }));
+      const otherIDs = others.map(other => other.id);
+      const states = async () => (await db.select().from(taskOutbox).where(inArray(taskOutbox.id, otherIDs)).orderBy(asc(taskOutbox.id)));
       const before = await states();
       await db.execute(sql.raw(readFileSync(new URL("../../../../packages/db/drizzle/0091_caldav_task_dates_reread.sql", import.meta.url), "utf8")));
       assert.deepEqual(await states(), before, "no other row changes");
+      for (const other of others.slice(-2)) {
+        const target = (await getTaskDeliveryStatus(owner, other.taskID)).targets.find(candidate => candidate.operationId === other.id)!;
+        assert.deepEqual([target.discardUnconfirmed, taskDeliveryCanDiscard(target)], [true, true], "a changed access is discarded without a read after 0091");
+      }
       const migrated = await getTaskOutbox(f.id);
       assert.deepEqual([migrated?.status, migrated?.uncertain, migrated?.errorCode, migrated?.resultRef], ["unconfirmed", true, "task-provider-conflict", { externalTaskId: f.nativeID, etag: '"v2"' }]);
       f.setRemote({ ref: { externalTaskId: f.nativeID, etag: '"v3"' }, projection: inbound });

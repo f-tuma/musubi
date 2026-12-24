@@ -76,7 +76,9 @@ async function main() {
   try {
     const database = await import("@musubi/db");
     const { db, user, account, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-      appendTaskOutbox, getTaskOutbox, upsertExternalTask } = database;
+      appendTaskOutbox, getTaskOutbox, upsertExternalTask, getTaskDeliveryStatus } = database;
+    const { taskDeliveryCanDiscard, taskDeliveryDiscardDetail } = await import("@musubi/calendar");
+    const { handlerDiscardTaskRecurrence } = await import("../handlers/tasks");
     pools.add(db.$client);
     observer = new Pool({ connectionString: databaseUrl.href, max: 3 }); pools.add(observer);
     const { config } = await import("@musubi/config");
@@ -202,6 +204,42 @@ async function main() {
         assert.equal((await fixture.mapped()).etag, '"v1"'); assert.deepEqual(failures, []);
         passed++; console.log(`Google task UPDATE PG/HTTP: source retirement ${retirement} fences mutation/adoption: PASS`);
       } finally { afterRead = undefined; await fixture.cleanup(); }
+    }
+    // A pinned change that may already be written while the calendar access
+    // it was captured under changes: before its retry reads the calendar
+    // again, or between its write and the acknowledgement. Neither a read
+    // nor a retry can end it under the new access, so Discard drops it
+    // without a request and says it may already be in the calendar.
+    for (const accessChanged of ["before the retry", "before the ACK"] as const) {
+      remote = before(); applied = false; reads = 0; requests = []; failures = [];
+      mode = accessChanged === "before the retry" ? "lost" : "success";
+      const fixture = await seed();
+      const changeAccess = () => db.update(externalCalendars).set({ providerAccessRevision: fixture.source.providerAccessRevision + 1 }).where(eq(externalCalendars.id, fixture.source.id));
+      try {
+        let result;
+        if (accessChanged === "before the retry") {
+          assert.equal((await fixture.run(newAdapter))?.status, "unconfirmed");
+          await changeAccess(); await fixture.due(); mode = "success"; result = await fixture.run(newAdapter);
+        } else {
+          afterApplied = async () => { afterApplied = undefined; await changeAccess(); };
+          result = await fixture.run(newAdapter);
+        }
+        assert.deepEqual([result?.status, result?.errorCode, result?.uncertain],
+          ["blocked", accessChanged === "before the retry" ? "delivery-source-changed" : "operation-source-changed", true], accessChanged);
+        const target = (await getTaskDeliveryStatus(fixture.owner, fixture.taskID)).targets.find(candidate => candidate.operationId === fixture.id)!;
+        assert.equal(taskDeliveryCanDiscard(target), true, `${accessChanged}: Discard is offered`);
+        assert.match(taskDeliveryDiscardDetail(target) ?? "", /may already be in the calendar/, accessChanged);
+        const shown = await fixture.canonical(), sent = requests.length, answer = { code: 200, body: undefined as unknown };
+        const res = { status(code: number) { answer.code = code; return res; }, json(body: unknown) { answer.body = body; return res; } };
+        await handlerDiscardTaskRecurrence({ user: { id: fixture.owner }, params: { taskId: fixture.taskID, operationId: fixture.id }, body: { expectedRevision: shown.revision }, headers: {} } as never, res as never);
+        assert.equal(answer.code, 200, `${accessChanged}: ${JSON.stringify(answer.body)}`);
+        const dropped = await getTaskOutbox(fixture.id);
+        assert.deepEqual([dropped?.status, dropped?.errorCode], ["not-needed", "unconfirmed-discarded"], accessChanged);
+        assert.equal(requests.length, sent, `${accessChanged}: the discard sends nothing`);
+        assert.deepEqual([(await fixture.canonical()).title, (await fixture.canonical()).revision], [shown.title, shown.revision], `${accessChanged}: the task keeps what it shows`);
+        assert.deepEqual(failures, []);
+        passed++; console.log(`Google task UPDATE PG/HTTP: access changed ${accessChanged} of a pinned change, discarded without a request: PASS`);
+      } finally { afterApplied = undefined; await fixture.cleanup(); }
     }
     {
       remote = before(); mode = "success"; applied = false; requests = []; failures = []; factoryCalls = 0;

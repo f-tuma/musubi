@@ -183,3 +183,35 @@ test("retained decoded claim metadata keeps its legacy size and depth floor", as
   });
   assert.equal((await f.run()).status, "acknowledged");
 });
+
+test("an unconfirmed VTODO CREATE found at the address made from its UID completes, also when the calendar changed it since", async () => {
+  const f = fixture("create", true), ref = { externalTaskId: "https://dav.invalid/home/canonical.ics", icalUid: "canonical" };
+  Object.assign(f.prepared, { recovery: { kind: "task-uuid-resource", ref } });
+  f.native.read = async read => { f.calls.push("read"); return { ref: { ...read, etag: '"v2"' }, projection: { ...f.prepared.target, description: "Changed in the calendar" } }; };
+  const result = await f.run();
+  assert.equal(result.status, "acknowledged");
+  assert.deepEqual(f.calls, ["prepare", "read", "ack"]);
+  assert.equal(result.facts.acknowledgementProjection?.description, "Changed in the calendar");
+});
+
+test("an unconfirmed VTODO CREATE absent from the address made from its UID is sent again, once", async () => {
+  const f = fixture("create", true), ref = { externalTaskId: "https://dav.invalid/home/canonical.ics", icalUid: "canonical" };
+  Object.assign(f.prepared, { recovery: { kind: "task-uuid-resource", ref } });
+  f.native.read = async read => { f.calls.push("read"); return f.calls.includes("create") ? { ref: { ...read, etag: '"v1"' }, projection: f.prepared.target } : null; };
+  const result = await f.run();
+  assert.equal(result.status, "acknowledged");
+  assert.deepEqual(f.calls, ["prepare", "read", "save", "preflight", "create", "mark", "read", "ack"]);
+});
+
+test("an unconfirmed CREATE at a returned address completes only on the exact task and is never sent again by itself", async () => {
+  for (const found of ["changed", "absent"] as const) {
+    const f = fixture("create", true);
+    Object.assign(f.prepared, { recovery: { kind: "response-address-only", ref: { externalTaskId: "created" } } });
+    f.native.read = async read => { f.calls.push("read"); return found === "absent" ? null : { ref: { ...read, etag: 'W/"v2"' }, projection: { ...f.prepared.target, description: "Changed" } }; };
+    const result = await f.run();
+    assert.equal(result.status, "finished", found);
+    assert.deepEqual(f.calls, ["prepare", "read"], found);
+    const failed = f.finishes[0];
+    assert.equal(failed?.kind === "failed" && failed.error?.code, "task-create-unconfirmed", found);
+  }
+});
