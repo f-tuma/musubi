@@ -4,7 +4,7 @@ import { TaskSchema } from "@musubi/types";
 import { runClaimedTaskCompatibility } from "./task-compatibility";
 import type { ClaimedTaskCompatibility, ReadyTaskCompatibility, TaskCompatibilityFinish, TaskCompatibilityHostPorts, TaskCompatibilityNativePorts, TaskCompatibilitySavedProjection } from "./task-compatibility-ports";
 
-function fixture(action: ClaimedTaskCompatibility["action"] = "update") {
+function fixture(action: ClaimedTaskCompatibility["action"] = "update", reconciling = false) {
   const task = TaskSchema.parse({ id: "canonical", creatorID: "owner", calendarID: "home", title: "After",
     due: "2026-10-26T14:45:12.123Z", start: "2026-10-25T10:11:12.456Z", recurrence: "RRULE:FREQ=DAILY;COUNT=3", percentComplete: 37 });
   const baseline = { title: "Before", description: "Untouched" }, target = { ...baseline, title: "After" };
@@ -12,7 +12,7 @@ function fixture(action: ClaimedTaskCompatibility["action"] = "update") {
     profile: { kind: "host-only", family: "todo-home", representation: "retained-v0" }, task, authority: "home", dispatchAllowed: true,
     paired: { ref: { externalTaskId: action === "create" ? null : "native", etag: action === "create" ? null : 'W/"v1"', icalUid: null }, projectionBaseline: baseline, hasPredecessor: false },
     projectionBaseline: baseline, target, recovery: { kind: "response-address-only" } };
-  const claim: ClaimedTaskCompatibility = { operationId: "operation", attemptId: "claim", action, reconciling: false };
+  const claim: ClaimedTaskCompatibility = { operationId: "operation", attemptId: "claim", action, reconciling };
   const calls: string[] = [], finishes: TaskCompatibilityFinish[] = [];
   let reads = 0;
   const host: TaskCompatibilityHostPorts = {
@@ -51,7 +51,8 @@ test("a read back with a field the calendar changed since stays unconfirmed, nev
   const f = fixture(), read = f.native.read;
   f.native.read = async (ref, signal) => {
     const observed = await read(ref, signal);
-    return f.calls.filter(call => call === "read").length > 1 ? { ...observed, projection: { ...observed.projection, description: "Changed in the calendar" } } : observed;
+    if (!observed || f.calls.filter(call => call === "read").length < 2) return observed;
+    return { ...observed, projection: { ...observed.projection, description: "Changed in the calendar" } };
   };
   const result = await f.run();
   assert.equal(result.status, "finished");
@@ -61,8 +62,7 @@ test("a read back with a field the calendar changed since stays unconfirmed, nev
 });
 
 test("a recovery read with the write and a field the calendar changed since is a conflict, never acknowledged", async () => {
-  const f = fixture();
-  f.claim.reconciling = true;
+  const f = fixture("update", true);
   f.host.saveProjection = async () => { throw new Error("a recovery reuses its saved mask"); };
   (f.prepared as { saved?: TaskCompatibilitySavedProjection }).saved = { version: 1, projection: { title: "After", description: "Untouched" }, baseline: { title: "Before", description: "Untouched" }, patch: { title: "After" } };
   f.native.read = async ref => { f.calls.push("read"); return { ref: { ...ref, etag: 'W/"v3"' }, projection: { title: "After", description: "Changed in the calendar" } }; };
