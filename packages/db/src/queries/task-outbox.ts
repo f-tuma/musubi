@@ -40,6 +40,30 @@ export function staleNotWrittenTaskOutbox(capture: { providerAccessRevision: num
       or ${taskOutbox.retiredGeneration} <> ${capture.retiredGeneration ?? 0})`;
 }
 
+/** A refused repetition change that never reached its calendar, and the
+ * operations queued behind it that were never attempted. Each operation
+ * carries the whole task, so a newer revision replaces them where nothing
+ * the calendar holds must be compared with: a refused CREATE, a linked
+ * calendar, which only copies the home (a change found in conflict there
+ * too, against the copy as last read), and every refused change at the home
+ * when the newer operation is a delete. An edit never replaces a refused
+ * UPDATE at the home (`exceptUpdates`): the provider may have changed
+ * meanwhile, so only a discard (which reads the provider) ends it.
+ * `conflicts`: a delete at the home also replaces a change found in conflict
+ * before anything was written. Either way the delete is written against the
+ * version the replaced change was made against (`taskDeliveryBase`), so a
+ * calendar change the person has not seen makes it conflict too. */
+export function replaceableRefusedTaskOutbox(taskID: string, externalCalendarLinkID: string, exceptUpdates: boolean, conflicts = false) {
+  const unwritten = (row: string) => sql.raw(`${row}.uncertain = false and ${row}.result_ref is null and ${row}.remote_snapshot is null and ${row}.lease_token is null${exceptUpdates ? ` and ${row}.action = 'create'` : ""}`);
+  const stopped = (row: string) => sql.raw(`(${row}.status = 'blocked' and ${row}.error_code = 'task-recurrence-projection-unsupported'${conflicts ? ` or ${row}.status = 'conflict' and ${row}.error_code = 'task-provider-conflict'` : ""})`);
+  return sql`${taskOutbox.taskID} = ${taskID} and ${taskOutbox.externalCalendarLinkID} = ${externalCalendarLinkID} and ${unwritten("task_outbox")}
+    and (${stopped("task_outbox")}
+      or ${taskOutbox.status} = 'pending' and ${taskOutbox.attempts} = 0 and exists (
+        select 1 from task_outbox refused where refused.task_id = ${taskID} and refused.external_calendar_link_id = ${externalCalendarLinkID}
+          and ${stopped("refused")} and ${unwritten("refused")}
+          and (refused.revision, refused.created_at, refused.position) < (task_outbox.revision, task_outbox.created_at, task_outbox.position)))`;
+}
+
 /** Capture addresses under canonical/source admission locks, before removing a
  * link or mapping. The preflight proof is invalidated by every source change. */
 export async function prepareTaskOutboxInTransaction(
@@ -79,6 +103,11 @@ export async function prepareTaskOutboxInTransaction(
     await retireKnownUnwrittenOutboxInTransaction(tx, { ...source, calendarID, externalCalendarLinkID: source.id }, {
       kind: "task", id: task.id, privacyEpoch: `task:${task.providerReadRetiredGeneration ?? 0}`,
     });
+    const home = calendarID === (task.originCalendarID ?? task.calendarID);
+    // Before the CREATE check below, so an edit or delete after a refused
+    // CREATE replaces it instead of waiting behind it.
+    await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
+      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" || !home));
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
@@ -249,9 +278,15 @@ type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextA
 export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
   errorCode: string | null = null, details: TaskOutboxFinishDetails = {}) {
+  const uncertain = details.uncertain ?? status === "unconfirmed";
+  // A settled conflict holds nothing of this change at the calendar: it was
+  // never written, or written and then overwritten there. Its result is no
+  // base for anything, and keeping it would hold back the discard, the next
+  // change and the linked resend, which all wait on a written result.
+  const settledConflict = status === "conflict" && !uncertain;
   const rows = await tx.update(taskOutbox).set({
     status, errorCode, updatedAt: new Date(), leaseToken: null, leaseUntil: null,
-    uncertain: status === "unconfirmed", ...details,
+    ...details, uncertain, ...(settledConflict ? { resultRef: null, remoteSnapshot: null } : {}),
   }).where(taskOutboxLeaseGuard(id, leaseToken)).returning({ id: taskOutbox.id });
   return rows.length === 1;
 }

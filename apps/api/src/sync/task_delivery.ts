@@ -101,7 +101,10 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     // Preserve the historical complete-writer-return boundary independently of
     // dispatch. A void DELETE may have returned after observing native absence.
     const definiteRejection = !facts.writerFulfilled && providerError?.outcome === "not-written" && providerError.providerStatus != null && providerError.providerStatus < 500;
-    const uncertain = row.reconciling || providerError?.outcome === "unconfirmed" || facts.possibleDispatch && !definiteRejection;
+    // A read after a lost response found a version that holds none of this
+    // change, before writing again: a conflict the person can discard.
+    const readConflict = row.reconciling && code === "task-provider-conflict" && providerError?.outcome === "not-written" && !facts.possibleDispatch && !facts.writerFulfilled;
+    const uncertain = !readConflict && (row.reconciling || providerError?.outcome === "unconfirmed" || facts.possibleDispatch && !definiteRejection);
     const status = uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry";
     await finishTaskOutbox(row.id, token, status, code, { uncertain, resultRef: facts.resultRef ?? row.resultRef,
       ...(facts.acknowledgementProjection === undefined ? {} : { remoteSnapshot: facts.acknowledgementProjection }),
@@ -154,7 +157,7 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     finish,
   }, {
     read: (ref, signal) => native().readTask!(row.userID, row.accountID, row.externalCalendarID, ref, signal),
-    preflight: (request, signal) => native().assertTaskWrite!(row.userID, row.accountID, row.externalCalendarID, { ...request, signal }),
+    preflight: async (request, signal) => { await native().assertTaskWrite!(row.userID, row.accountID, row.externalCalendarID, { ...request, signal, nativePlan }); },
     create: (task, mark, signal) => native().pushTaskCreate!(row.userID, row.accountID, row.externalCalendarID, task, mark, signal, nativePlan),
     update: (task, ref, patch, mark, signal) => native().pushTaskUpdate!(row.userID, row.accountID, row.externalCalendarID,
       ref.externalTaskId, task, { ...ref, beforeMutation: mark }, patch, signal, nativePlan),

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { hasKnownEventTime, EventTimeModelSchema, OccurrenceStartSchema, type ProviderRsvpInstance, type Event, type GoogleReminderWrite, type ProviderEventState } from "@musubi/types";
+import { hasKnownEventTime, withoutUndefinedParts, EventTimeModelSchema, OccurrenceStartSchema, type ProviderRsvpInstance, type Event, type GoogleReminderWrite, type ProviderEventState } from "@musubi/types";
 
 type EventProjection = Pick<
   Event,
@@ -31,7 +31,8 @@ export function matchesEventProviderProjection(
     (provider === "microsoft" ? value?.trim() : value) || null;
   const recurrence = (value: string | null | undefined) =>
     value
-      ? [...new Set(value.split("\n").filter(Boolean))].sort().join("\n")
+      // Rows imported with ical.js's `=undefined` read as the empty part they were.
+      ? [...new Set(withoutUndefinedParts(value).split("\n").filter(Boolean))].sort().join("\n")
       : null;
   return (
     intended.title === observed.title &&

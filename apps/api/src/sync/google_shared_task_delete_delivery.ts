@@ -64,7 +64,12 @@ export async function deliverSharedGoogleTaskDelete(row: TaskOutboxRow & { recon
     const resourceAuthFailure = info.providerStatus === 401 && !outcome.facts.possibleDispatch;
     const definite = !retryableStatus && !resourceAuthFailure && (info.providerStatus != null && info.providerStatus < 500 || blocked || code === "task-provider-conflict");
     const definiteRejection = !deleteReturned && info.outcome === "not-written" && info.providerStatus != null && info.providerStatus < 500;
-    const uncertain = row.reconciling || deleteReturned || outcome.facts.possibleDispatch && !definiteRejection;
+    // A read after a lost response that finds the task still there in another
+    // version proves the delete never landed (Google never reuses a task id),
+    // so it is a conflict the person can discard, as for an update.
+    const readConflict = row.reconciling && !deleteReturned && code === "task-provider-conflict" && info.outcome === "not-written"
+      && outcome.facts.remote.kind === "conflict";
+    const uncertain = !readConflict && (row.reconciling || deleteReturned || outcome.facts.possibleDispatch && !definiteRejection);
     await finishTaskOutbox(row.id, token, uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry", code,
       { uncertain, resultRef: resultRef ?? row.resultRef, nextAttemptAt: deliveryNextAttemptAt(row.attempts, info.retryAfterMs) });
   };

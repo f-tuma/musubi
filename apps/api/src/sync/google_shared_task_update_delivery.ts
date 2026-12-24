@@ -86,7 +86,13 @@ export async function deliverSharedGoogleTaskUpdate(row: TaskOutboxRow & { recon
     const definite = !retryableStatus && !resourceAuthFailure && (info.providerStatus != null && info.providerStatus < 500 || blocked || code === "task-provider-conflict");
     const accepted = outcome.facts.provider.kind === "accepted";
     const definiteRejection = !accepted && info.outcome === "not-written" && info.providerStatus != null && info.providerStatus < 500;
-    const uncertain = row.reconciling || outcome.facts.possibleDispatch && !definiteRejection;
+    // As in task_delivery: a read after a lost response that found a version
+    // holding none of this change, with nothing written in this attempt, is a
+    // conflict the person can discard. A recovery carries the earlier
+    // attempt's possible dispatch, so the read itself is the sign.
+    const readConflict = row.reconciling && code === "task-provider-conflict" && info.outcome === "not-written"
+      && outcome.facts.remote.kind === "conflict" && outcome.facts.provider.kind !== "accepted";
+    const uncertain = !readConflict && (row.reconciling || outcome.facts.possibleDispatch && !definiteRejection);
     const status = uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry";
     await finishTaskOutbox(row.id, token, status, code, { uncertain, resultRef: resultRef ?? row.resultRef,
       ...(remoteSnapshot === undefined ? {} : { remoteSnapshot }), nextAttemptAt: deliveryNextAttemptAt(row.attempts, info.retryAfterMs) });

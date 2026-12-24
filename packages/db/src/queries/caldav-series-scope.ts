@@ -1,6 +1,6 @@
 import { caldavRdateEdit, assertCaldavSeriesUTCConversion, caldavExdateRestoration, planEventScope, resolveEventTimeEdit } from "@musubi/calendar";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { isOneOffContentScope, EventSchema, EventWriteError, can, type Event, type EventScopeRequest, type EventTimeEdit, type OccurrenceStart } from "@musubi/types";
+import { isOneOffContentScope, isRecurrenceRuleLine, EventSchema, EventWriteError, can, type Event, type EventScopeRequest, type EventTimeEdit, type OccurrenceStart } from "@musubi/types";
 import { db } from "..";
 import { calendarMembers, calendarEvents, events, externalCalendars, externalEvents, externalEventTombstones, eventOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
@@ -93,7 +93,7 @@ export async function appendCaldavSeries(tx: DbTransaction, actorID: string, ope
 /** Compare single RRULE syntax without losing duplicate/unknown clauses. */
 export function sameCaldavRecurrence(left: unknown, right: unknown): boolean {
   const clauses = (value: unknown) => {
-    if (typeof value !== "string" || !/^(?:RRULE:)?FREQ=[^\r\n]+$/i.test(value)) return null;
+    if (typeof value !== "string" || !isRecurrenceRuleLine(value)) return null;
     const parts = value.replace(/^RRULE:/i, "").toUpperCase().split(";");
     if (new Set(parts.map(part => part.split("=")[0])).size !== parts.length) return null;
     // ICAL omits these RFC defaults. Preserve every other clause verbatim.
@@ -141,7 +141,7 @@ export function caldavSeriesDesired(write: Pick<CaldavSeriesWriteIntent, "baseli
   }
   const removesRecurrence = write.patch.recurrence === null;
   if (removesRecurrence && (targetEventID || write.time || write.newDefinition || write.cancelTarget || baseline.children.length)) throw unsupported();
-  if (write.patch.recurrence !== undefined && (targetEventID || (!removesRecurrence && (!write.patch.recurrence || !/^(?:RRULE:)?FREQ=[^\r\n]+$/i.test(write.patch.recurrence))) || !/^(?:RRULE:)?FREQ=[^\r\n]+$/i.test(baseline.master.recurrence ?? ""))) throw unsupported();
+  if (write.patch.recurrence !== undefined && (targetEventID || (!removesRecurrence && (!write.patch.recurrence || !isRecurrenceRuleLine(write.patch.recurrence))) || !isRecurrenceRuleLine(baseline.master.recurrence ?? ""))) throw unsupported();
   if (write.time !== undefined && write.cancelTarget) throw unsupported();
   const time = write.time === undefined ? undefined : resolveEventTimeEdit(write.time);
   const currentModel = write.newDefinition || !targetEventID ? baseline.master.timeModel : baseline.children.find(child => child.id === targetEventID)?.timeModel;

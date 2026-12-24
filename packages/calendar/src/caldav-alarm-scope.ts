@@ -1,4 +1,4 @@
-import { EventSchema, EventWriteError, type Event, type ProviderEventStateResponse } from "@musubi/types";
+import { EventSchema, EventWriteError, isRecurrenceRuleLine, type Event, type ProviderEventStateResponse } from "@musubi/types";
 import { finiteSeriesFootprint, FINITE_SERIES_MAX_DAYS, FINITE_SERIES_MAX_OCCURRENCES } from "./finite-series";
 import { expandRecurringEvents } from "./recurrence";
 import { resolveEventTimeEdit } from "./time-edit";
@@ -40,7 +40,7 @@ export function caldavAlarmScope(input: Event): "series" | undefined {
   const event = EventSchema.parse(input);
   if (event.seriesID || event.originalStart || event.isCanceled || !["zoned", "all-day"].includes(event.timeModel?.kind ?? "")) throw new EventWriteError("event-write", "unsupported");
   if (!event.recurrence) return undefined;
-  if (!/^(?:RRULE:)?FREQ=[^\r\n]+$/.test(event.recurrence) || !/(?:^|;)COUNT=[1-9]\d*(?:;|$)/.test(event.recurrence)) throw new EventWriteError("event-write", "unsupported");
+  if (!isRecurrenceRuleLine(event.recurrence) || !/(?:^|[;:])COUNT=[1-9]\d*(?:;|$)/.test(event.recurrence)) throw new EventWriteError("event-write", "unsupported");
   assertFiniteAlarmSeries(event);
   return "series";
 }

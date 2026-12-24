@@ -1,6 +1,6 @@
 import { assertGraphSeriesDeleteContext, appendGraphSeriesDeletion, type GraphSeriesDeletionPrepared } from "./graph-series-delete";
 import { graphFamilyContextInTransaction, type GraphFamilyContext } from "./graph-family";
-import { isOneOffContentScope } from "@musubi/types";
+import { isOneOffContentScope, isRecurrenceRuleLine } from "@musubi/types";
 import { isCaldavOneOffContentWrite } from "./caldav-series-scope";
 import { appendCaldavSplit, caldavSplitPlan, caldavSplitCreationAddresses, type CaldavSplitPrepared } from "./caldav-split";
 import { appendCaldavSeriesDeletion, type CaldavSeriesDeletionPrepared, sameCaldavRecurrence, normalizeCaldavScopeRequest, caldavSeriesContext, caldavSeriesDesired, appendCaldavSeries, sameCaldavScopeContext, type CaldavSeriesContext, type CaldavSeriesPrepared } from "./caldav-series-scope";
@@ -102,7 +102,7 @@ export async function applyLocalEventScope(eventID: string, actorID: string, inp
           caldavRdateEdit(EventSchema.parse(master), request.patch.recurrence!);
         }
         if (removesRecurrence && (request.scope !== "series" || request.time || childRows.length)) throw new EventWriteError("event-write", "unsupported");
-        if (!restoresExdates && !editsRdate && request.action === "update" && request.patch.recurrence !== undefined && ((!removesRecurrence && (!request.patch.recurrence || !/^(?:RRULE:)?FREQ=[^\r\n]+$/i.test(request.patch.recurrence))) || !/^(?:RRULE:)?FREQ=[^\r\n]+$/i.test(master.recurrence ?? ""))) throw new EventWriteError("event-write", "unsupported");
+        if (!restoresExdates && !editsRdate && request.action === "update" && request.patch.recurrence !== undefined && ((!removesRecurrence && (!request.patch.recurrence || !isRecurrenceRuleLine(request.patch.recurrence))) || !isRecurrenceRuleLine(master.recurrence ?? ""))) throw new EventWriteError("event-write", "unsupported");
         caldavContext = await caldavSeriesContext(tx, actorID, EventSchema.parse(master), childRows.filter(child => !child.deletedAt).map(child => EventSchema.parse(snapshot(child))), undefined, false, false, isOneOffContentScope(EventSchema.parse(master), request));
         if (request.action === "update" && request.time?.kind === "zoned" && master.timeModel?.kind === "zoned" && request.time.timeZone !== master.timeModel.timeZone && caldavContext.retiredDefinitions?.length) throw new EventWriteError("event-write", "unsupported");
         if (request.action === "update" && request.patch.recurrence !== undefined && (/(?:^|\n)EXDATE/.test(master.recurrence ?? "") || editsRdate) && caldavContext.retiredDefinitions?.length) throw new EventWriteError("event-write", "unsupported");

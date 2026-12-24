@@ -1112,7 +1112,12 @@ export const taskOutbox = pgTable("task_outbox", {
     operationEnvelope?: unknown;
     operationCapture?: unknown;
     projectionBaseline?: Record<string, unknown> | null;
-    providerProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string };
+    providerProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string;
+      /** Preflight found native recurrence lines outside the v1 profile that this change edits. */
+      legacyRecurrence?: true;
+      /** The projection keys the person changed, against the task version
+       * the edit was made from (a pull between edits is not theirs). */
+      edited?: string[] };
     dispatchProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string };
     /** Host-only immutable causal resolution; never rewrites the v1 locator. */
     dispatchResolution?: unknown;
