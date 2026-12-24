@@ -115,6 +115,22 @@ describe("a change that was not saved", () => {
     expect(region().textContent).toBe("");
   });
 
+  it("asks for a reload when the server refuses this version, until a change is saved or given up", async () => {
+    const user = userEvent.setup();
+    const store = open(saved);
+    vi.mocked(updateEvent).mockRejectedValue(new ApiError("Update Musubi.", 426));
+    await rename(store, "Planning");
+    expect(region().textContent).toMatch(/^Your changes could not be saved\. Reload the page\./);
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Unsaved changes" }));
+    expect(dialog.getByText(/Reload the page\./)).toBeTruthy();
+    expect(dialog.getByText("Planning")).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Reload" })).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Try again: Project sync" })).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Discard: Project sync" }));
+    expect(region().textContent).toBe("");
+  });
+
   it("shares one notice with the others", async () => {
     const store = open(saved);
     const other: Event = { ...fixtureEvents.find((event) => event.id === "client-call")!, revision: 1 };

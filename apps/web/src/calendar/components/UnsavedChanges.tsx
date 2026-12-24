@@ -2,7 +2,7 @@ import { unsaved, type State } from "@musubi/optimistic";
 import { useState, type RefObject } from "react";
 import type { ReadProblem } from "~/api/failed-read";
 import { Button } from "~/components/ui/button";
-import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { InlineError } from "~/components/ui/inline-error";
 import { Toast } from "~/components/ui/toast";
 import { changeCount } from "../unsaved-news";
@@ -108,7 +108,7 @@ function ChangeActions({ entry }: { entry: UnsavedEntry }) {
 type UnsavedChangesProps = {
   entries: readonly UnsavedEntry[];
   onResume: () => void;
-  /** Why the calendar on screen could not be read again. */
+  /** Why the calendar on screen could not be read again, or why only a reload can save. */
   problem?: ReadProblem;
   /** Another notice has the one place on screen. */
   quiet?: boolean;
@@ -149,6 +149,7 @@ export function UnsavedChanges({ entries, onResume, problem, quiet = false, retu
         <DialogContent returnFocus={returnFocus} size="form">
           <DialogHeader>
             <DialogTitle>Unsaved changes</DialogTitle>
+            {problem?.reload ? <DialogDescription>{notice?.message}</DialogDescription> : null}
           </DialogHeader>
           <DialogBody>
             <ul className="grid divide-y divide-border-subtle">
@@ -164,6 +165,11 @@ export function UnsavedChanges({ entries, onResume, problem, quiet = false, retu
               ))}
             </ul>
           </DialogBody>
+          {problem?.reload ? (
+            <DialogFooter>
+              <Button onClick={act.Reload}>Reload</Button>
+            </DialogFooter>
+          ) : null}
         </DialogContent>
       </Dialog>
     </>

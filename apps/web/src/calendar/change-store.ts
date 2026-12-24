@@ -12,6 +12,7 @@ import {
 } from "@musubi/optimistic";
 import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
 import type { QueryClient } from "@tanstack/react-query";
+import { needsReload } from "~/api/failed-read";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { getServerOrigin } from "~/api/query-keys";
 import type { WriteAttempt } from "~/api/resources";
@@ -37,10 +38,12 @@ export type ChangeSnapshot = Readonly<{
   news: Readonly<{ message: string }> | undefined;
   /** Shown even where a cached answer does not list them yet. */
   held: ReadonlySet<string>;
+  /** The last decision of the server was about this version of the app. */
+  outdated: boolean;
   state: State;
 }>;
 
-export const idleSnapshot: ChangeSnapshot = { news: undefined, held: new Set(), state: { documents: {}, ops: [], paused: false } };
+export const idleSnapshot: ChangeSnapshot = { news: undefined, held: new Set(), outdated: false, state: { documents: {}, ops: [], paused: false } };
 
 /** What can be changed here: an event or a task. */
 export type Item = Readonly<{ id: string; revision?: number; title: string }>;
@@ -210,9 +213,12 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     try {
       const answer = await attempt.save();
       if (answer.rev > request.baseRev) written.set(`${request.entity}@${request.baseRev}`, answer.rev);
+      tellOutdated(false);
       kind.refresh();
       return answer;
     } catch (error) {
+      if (needsReload(error)) tellOutdated(true);
+      else if (!isUnanswered(error)) tellOutdated(false);
       const duplicate = error instanceof EventMutationError && error.code === kind.duplicate;
       let answer = await failure(error, op, attempt);
       if (answer.type === "refused" && (op.attempts > 1 || duplicate)) answer = await readAgain(item, request, answer);
@@ -242,6 +248,10 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     if (revisionOf(current) <= request.baseRev) return refused;
     items.set(current.id, current);
     return { current: kind.document(current, revisionOf(current)), type: "conflicted" };
+  }
+
+  function tellOutdated(outdated: boolean) {
+    if (snapshot.outdated !== outdated) publish({ outdated });
   }
 
   /** It was gone before the person's own delete and last edits. */

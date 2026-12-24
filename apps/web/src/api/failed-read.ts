@@ -35,6 +35,9 @@ const PROBLEMS = {
   dates: problem("These dates could not be loaded."),
 };
 
+/** The server did not take a change of this version of the app. */
+export const SAVE_NEEDS_RELOAD: ReadProblem = problem("Your changes could not be saved.").reload;
+
 /** What to tell the person about a failed read. The same problem is the same object. */
 export function readProblem(what: keyof typeof PROBLEMS, error: unknown): ReadProblem {
   return PROBLEMS[what][needsReload(error) ? "reload" : "again"];

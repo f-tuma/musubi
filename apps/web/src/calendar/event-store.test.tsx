@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import { EventMutationError, SESSION_USER_CHANGED_CODE, editedEvent, type Calendar, type Event, type EventWriteRequest } from "@musubi/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "~/api/http";
+import { ApiError, ApiResponseError } from "~/api/http";
 import type * as keys from "~/api/query-keys";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
@@ -681,6 +681,49 @@ describe("a series after a change of all of it", () => {
     store.remove(daily);
     expect(applyEventScope).toHaveBeenCalledTimes(1);
     expect(removeEvent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a server that refuses this version of the app", () => {
+  const outdated = () => store.getSnapshot().outdated;
+  const upgrade = new ApiError("Update Musubi.", 426);
+
+  it.each([
+    ["saves the change", (call: Call) => call.resolve({ ...rename("Planning"), revision: 2 })],
+    ["refuses the person", (call: Call) => call.reject(notAllowed)],
+  ])("is remembered until the server %s", async (_name, decide) => {
+    store.update(rename("Planning"));
+    calls[0]!.reject(upgrade);
+    await settle();
+    expect(outdated()).toBe(true);
+    expect(failed()[0]!.op).toMatchObject({ patch: { title: "Planning" }, state: "refused" });
+    store.retry(failed()[0]!);
+    expect(outdated()).toBe(true);
+    decide(calls[1]!);
+    await settle();
+    expect(outdated()).toBe(false);
+  });
+
+  it("is not forgotten when the connection fails", async () => {
+    store.update(rename("Planning"));
+    calls[0]!.reject(upgrade);
+    await settle();
+    store.retry(failed()[0]!);
+    calls[1]!.reject(lost);
+    await settle();
+    expect(outdated()).toBe(true);
+  });
+
+  it("is also one whose answer the app cannot read, and not one that was not reached", async () => {
+    store.update(rename("Planning"));
+    calls[0]!.reject(lost);
+    await settle();
+    expect(outdated()).toBe(false);
+    comeBack();
+    calls[1]!.reject(new ApiResponseError());
+    await settle();
+    expect(outdated()).toBe(true);
+    expect(failed()).toEqual([]);
   });
 });
 

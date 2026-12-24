@@ -1,5 +1,5 @@
 import { taskCalendarIDs, uniqueTasks } from "@musubi/calendar";
-import type { ReadProblem } from "~/api/failed-read";
+import { SAVE_NEEDS_RELOAD, type ReadProblem } from "~/api/failed-read";
 import { DateFormatContext } from "~/components/ui/date-picker";
 import { applyTheme } from "~/design/theme";
 import { pageItemTypes, eventItemType } from "../page-item-filters";
@@ -1517,7 +1517,7 @@ export function Workspace({
             changes.resume();
             if (refreshProblem) void handleRefreshServer();
           }}
-          problem={refreshProblem}
+          problem={changes.outdated && !refreshProblem?.reload ? SAVE_NEEDS_RELOAD : refreshProblem}
           quiet={notice !== undefined}
           returnFocus={mainRef}
           states={changes.states}

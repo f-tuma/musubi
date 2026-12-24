@@ -78,12 +78,15 @@ export function useUnsavedChanges({ onCreateEvent, onCreateTask, settings, userI
 
   const { news: eventNews } = events.snapshot;
   const { news: taskNews } = tasks.snapshot;
+  const count = unsaved(events.snapshot.state).length + unsaved(tasks.snapshot.state).length + entries.length;
   return {
-    count: unsaved(events.snapshot.state).length + unsaved(tasks.snapshot.state).length + entries.length,
+    count,
     entries,
     events,
     /** One at a time; the other waits for its turn. */
     news: eventNews ?? taskNews,
+    /** Something waits that only a newer version of the app can save. */
+    outdated: count > 0 && (events.snapshot.outdated || tasks.snapshot.outdated),
     resume() {
       events.store?.resume();
       tasks.store?.resume();

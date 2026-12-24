@@ -5,6 +5,8 @@ import { expect, test } from "./external-brand";
 
 type Answer = (route: Route) => Promise<void>;
 const status = (code: number, headers = {}): Answer => (route) => route.fulfill({ headers, json: { error: "Unavailable" }, status: code });
+/** What a public network says to every request before the person signs in to it. */
+const networkPage: Answer = (route) => route.fulfill({ body: "<!doctype html><title>Sign in to the network</title>", contentType: "text/html" });
 const events = /\/api\/v1\/events(?:\?.*)?$/;
 const api = /^https?:\/\/[^/]+\/api\//;
 
@@ -72,6 +74,14 @@ async function addTask(page: Page, title: string) {
   await expect(editor).toHaveCount(0);
 }
 
+/** Judges what is on screen once it stands still: a layer that is still opening is see-through. */
+async function expectAccessible(page: Page) {
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter(({ effect }) => effect?.getComputedTiming().endTime !== Infinity)
+    .map((animation) => animation.finished)));
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+}
+
 /** Tries to reload and stays. */
 async function expectReloadAsks(page: Page) {
   const asked = page.waitForEvent("dialog");
@@ -93,7 +103,7 @@ test("a refresh that fails keeps the calendar and what waits, and each change is
   await expect(page.getByRole("button", { exact: true, name: "Try again" })).toBeVisible();
   await expect(block(page)).toContainText("Planning");
   await expect(errorScreen(page)).toHaveCount(0);
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page);
   await expectReloadAsks(page);
   await expect(block(page)).toContainText("Planning");
   expect(server.saves).toEqual({ event: 0, task: 0 });
@@ -129,6 +139,7 @@ for (const code of [500, 503, 504]) test(`the calendar stays when a refresh ends
 const silences: [string, Answer][] = [
   ["no connection", (route) => route.abort("connectionrefused")],
   ["no answer in time", () => new Promise<void>(() => {})],
+  ["the page of a public network", networkPage],
 ];
 for (const [name, answer] of silences) test(`the calendar stays when a refresh ends with ${name}, and it is read again by itself`, async ({ page }) => {
   // The app's own limit of ten seconds, shorter.
@@ -168,7 +179,7 @@ for (const code of [401, 403, 404]) test(`a ${code} replaces the calendar, names
   await page.getByRole("button", { name: "Refresh from server" }).click();
   await expect(errorScreen(page)).toBeVisible();
   await expect(page.getByText("Not saved yet: “Planning”.")).toBeVisible();
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page);
   await expectReloadAsks(page);
 
   server.reads = server.writes = undefined;
@@ -193,7 +204,7 @@ for (const [name, answer] of outdated) test(`a refresh that ends with ${name} as
   await expect(news(page)).toHaveText("The calendar could not be refreshed. Reload the page. Not saved yet: “Planning”.");
   await expect(block(page)).toContainText("Planning");
   await expect(errorScreen(page)).toHaveCount(0);
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page);
 
   const asked = page.waitForEvent("dialog");
   const click = page.getByRole("button", { exact: true, name: "Reload" }).click();
@@ -207,6 +218,54 @@ for (const [name, answer] of outdated) test(`a refresh that ends with ${name} as
   server.reads = server.writes = undefined;
   await page.getByRole("button", { name: "Refresh from server" }).click();
   await expect(news(page)).toHaveText("", { timeout: 40_000 });
+  await expect(block(page)).toContainText("Planning");
+  expect(server.saves).toEqual({ event: 1, task: 0 });
+});
+
+test("the page of a public network saves nothing, ends no session and loses no change", async ({ page }) => {
+  // The pauses between the attempts to save grow up to half a minute.
+  test.slow();
+  const server = await open(page);
+  server.reads = server.writes = networkPage;
+  await rename(page, "Planning");
+  await expect(news(page)).toHaveText(/1 change not saved yet\.$/);
+  const session = page.waitForResponse("**/api/auth/get-session");
+  await page.evaluate(() => window.dispatchEvent(new Event("musubi:auth-expired")));
+  await (await session).finished();
+  await page.getByRole("button", { name: "Refresh from server" }).click();
+  await expect(news(page)).toHaveText("The calendar could not be refreshed. 1 change not saved yet.");
+  await expect(block(page)).toContainText("Planning");
+  expect(server.saves).toEqual({ event: 0, task: 0 });
+
+  server.reads = server.writes = undefined;
+  await expect(news(page)).toHaveText("", { timeout: 40_000 });
+  await expect(block(page)).toContainText("Planning");
+  expect(server.saves).toEqual({ event: 1, task: 0 });
+});
+
+test("a change refused with 426 can be read, offers a reload and asks before it is lost", async ({ page }) => {
+  const server = await open(page);
+  server.writes = status(426);
+  await rename(page, "Planning");
+  const message = "Your changes could not be saved. Reload the page. Not saved yet: “Design review”.";
+  await expect(news(page)).toHaveText(message);
+  await page.getByRole("button", { exact: true, name: "Review" }).click();
+  const review = page.getByRole("dialog", { name: "Unsaved changes" });
+  await expect(review.getByText(message)).toBeVisible();
+  await expect(review.getByText("Planning")).toBeVisible();
+  await expectAccessible(page);
+
+  const asked = page.waitForEvent("dialog");
+  const click = review.getByRole("button", { exact: true, name: "Reload" }).click();
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  await click;
+  await expect(review.getByText("Planning")).toBeVisible();
+
+  server.writes = undefined;
+  await review.getByRole("button", { name: /^Try again/ }).click();
+  await expect(news(page)).toHaveText("");
   await expect(block(page)).toContainText("Planning");
   expect(server.saves).toEqual({ event: 1, task: 0 });
 });

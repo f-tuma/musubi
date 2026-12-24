@@ -2,7 +2,7 @@ import type { Op } from "@musubi/optimistic";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useRef, type ComponentProps } from "react";
 import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
-import { readProblem } from "~/api/failed-read";
+import { readProblem, SAVE_NEEDS_RELOAD } from "~/api/failed-read";
 import { ApiResponseError } from "~/api/http";
 import type { UnsavedEntry } from "../use-unsaved-changes";
 import { unsavedTitles } from "../unsaved-news";
@@ -80,6 +80,17 @@ export const ReloadNeededWithRefused: Story = {
     await waitFor(() => expect(notice.getByText(/Not saved yet: “Product review” and “Release checklist”\.$/)).toBeVisible());
     await userEvent.click(notice.getByRole("button", { name: "Review" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Unsaved changes" })).toBeVisible());
+  },
+};
+
+export const SaveNeedsReload: Story = {
+  args: { entries: [change("1", "refused", review, "Update Musubi to save changes.")], problem: SAVE_NEEDS_RELOAD, unsavedNames: unsavedTitles(["Product review"]) },
+  play: async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Unsaved changes" }));
+    await waitFor(() => expect(dialog.getByText("Your changes could not be saved. Reload the page. Not saved yet: “Product review”.")).toBeVisible());
+    await expect(dialog.getByRole("button", { name: "Reload" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /^Try again/ })).toBeVisible();
   },
 };
 
