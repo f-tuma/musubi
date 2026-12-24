@@ -1,10 +1,12 @@
+import { counted } from "@musubi/calendar/text";
+import { WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "@/components/tasks/TaskStatusIcon";
 import { isCalendarTask } from "@musubi/calendar";
 import { Event } from "@musubi/types";
 import { colors, fonts } from "@/constants/theme";
 import { Tap } from "@/components/ui/Tap";
 import { memo, useCallback, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 import InfinitePager from "react-native-infinite-pager";
 import {
   addMonths,
@@ -20,9 +22,19 @@ import {
 import { useCurrentDay } from "@/hooks/useCurrentDay";
 
 const MONTH_LANES = 2;     // at most this many spanning all-day lanes per week row
-const BAR_H = 16;          // lane height of a spanning bar
-const DAYNUM_H = 27;       // day-number area at the top of a cell
-const OVERFLOW_H = 12;     // the "+N" line at the bottom of a cell
+
+/** Heights that hold their text at the phone's text size. */
+function textHeights(fontScale: number) {
+  const scale = Math.max(1, fontScale);
+  const circle = Math.round(10 + 12 * scale);
+  return {
+    bar: Math.round(16 * scale),        // lane height of a spanning bar
+    circle,                             // around the day number
+    dayNum: circle + 5,                 // day-number area at the top of a cell
+    dow: Math.max(DOW_H, Math.round(14 * scale)),
+    overflow: Math.round(12 * scale),   // the "+N" line at the bottom of a cell
+  };
+}
 
 type Props = {
   base: Date;                       // month shown at page index 0
@@ -37,6 +49,8 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
   const [size, setSize] = useState({ w: 0, h: 0 });
   const byDay = useMemo(() => bucketByDay(events), [events]);
   const today = useCurrentDay();
+  const { fontScale } = useWindowDimensions();
+  const heights = useMemo(() => textHeights(fontScale), [fontScale]);
 
   const dowLabels = useMemo(() => {
     const names = ["S", "M", "T", "W", "T", "F", "S"];
@@ -44,19 +58,20 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
   }, [weekStartsOn]);
 
   const cellW = size.w / 7;
-  const cellH = (size.h - DOW_H) / 6;
+  const cellH = (size.h - heights.dow) / 6;
   // Event rows per cell FIT to the real cell height (device-dependent) instead
   // of a fixed count — tall screens show 4-5 rows, small ones fall back to fewer.
-  const rowsPerCell = Math.max(0, Math.floor((cellH - DAYNUM_H - OVERFLOW_H) / BAR_H));
+  const rowsPerCell = Math.max(0, Math.floor((cellH - heights.dayNum - heights.overflow) / heights.bar));
   const visibleLanes = Math.min(MONTH_LANES, rowsPerCell);
-  const compact = rowsPerCell === 0;
+  // No room for the "+N" line: it goes beside the day number.
+  const compact = cellH < heights.dayNum + heights.overflow;
 
   const renderPage = useCallback(({ index }: { index: number }) => {
     const month = addMonths(base, index);
     const grid = monthGrid(month, weekStartsOn);
     return (
       <View style={{ flex: 1 }}>
-        <View style={{ height: DOW_H, flexDirection: "row", alignItems: "center" }}>
+        <View style={{ height: heights.dow, flexDirection: "row", alignItems: "center" }}>
           {dowLabels.map((l, i) => (
             <Text key={i} style={{ flex: 1, textAlign: "center", fontFamily: fonts.sans, fontSize: 10, color: colors.fg4, letterSpacing: 1 }}>
               {l}
@@ -93,8 +108,8 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                   <Tap
                     key={c}
                     scaleTo={0.96}
-                    onPress={() => onDayPress(day, { x: c * cellW, y: DOW_H + r * cellH, w: cellW, h: cellH })}
-                    accessibilityLabel={`${dateLabel}, ${dayEvents.length} ${dayEvents.length === 1 ? "event" : "events"}`}
+                    onPress={() => onDayPress(day, { x: c * cellW, y: heights.dow + r * cellH, w: cellW, h: cellH })}
+                    accessibilityLabel={`${dateLabel}, ${counted(dayEvents.length, "event")}`}
                     accessibilityHint="Opens the day view"
                     style={{
                       flex: 1, paddingTop: 3, paddingHorizontal: 2,
@@ -105,13 +120,12 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
                       <View style={{
-                        alignSelf: "center", width: 22, height: 22, borderRadius: 11,
+                        alignSelf: "center", width: heights.circle, height: heights.circle,
                         alignItems: "center", justifyContent: "center", marginBottom: 2,
-                        overflow: "hidden",
                       }}>
                         {isToday ? (
                           <View pointerEvents="none" style={{
-                            position: "absolute", inset: 0, borderRadius: 11,
+                            position: "absolute", inset: 0, borderRadius: heights.circle / 2,
                             backgroundColor: colors.accent,
                           }} />
                         ) : null}
@@ -126,13 +140,14 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                         <Text style={{ fontFamily: fonts.sans, fontSize: 8.5, color: colors.fg3, paddingLeft: 3 }}>+{overflow}</Text>
                       )}
                     </View>
-                    {dayLanes > 0 && <View style={{ height: dayLanes * BAR_H }} />}
+                    {dayLanes > 0 && <View style={{ height: dayLanes * heights.bar }} />}
                     {timed.slice(0, Math.max(chipRows, 0)).map((e, i) => (
                       <View key={e.id + i} style={{
                         backgroundColor: eventColorOf(e), borderRadius: 3,
-                        paddingHorizontal: 3, height: 14, justifyContent: "center", marginBottom: 2,
+                        paddingHorizontal: 3, height: heights.bar - 2, justifyContent: "center", marginBottom: 2,
                       }}>
                         <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 8.5, color: INK }}>
+                          <WaitingMark color={INK} item={e} size={9} />
                           {isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}
                         </Text>
                       </View>
@@ -154,12 +169,13 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                     // so a single-day bar is exactly as wide as a chip below it
                     left: sp.startCol * cellW + 2,
                     width: (sp.endCol - sp.startCol + 1) * cellW - 4,
-                    top: DAYNUM_H + sp.lane * BAR_H,
-                    height: BAR_H - 2,
+                    top: heights.dayNum + sp.lane * heights.bar,
+                    height: heights.bar - 2,
                     backgroundColor: eventColorOf(sp.event),
                     borderRadius: 3, paddingHorizontal: 3, justifyContent: "center",
                   }}>
                     <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 8.5, color: INK }}>
+                      <WaitingMark color={INK} item={sp.event} size={9} />
                       {isCalendarTask(sp.event) ? <><TaskStatusIcon status={sp.event.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: sp.event.calendarTask.status === "completed" ? "line-through" : "none" }}>{sp.event.title}</Text></> : sp.event.title}
                     </Text>
                   </View>
@@ -170,7 +186,7 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
         })}
       </View>
     );
-  }, [base, events, byDay, weekStartsOn, dowLabels, cellW, cellH, rowsPerCell, visibleLanes, compact, eventColorOf, onDayPress, today]);
+  }, [base, events, byDay, weekStartsOn, dowLabels, cellW, cellH, heights, rowsPerCell, visibleLanes, compact, eventColorOf, onDayPress, today]);
 
   return (
     <View style={{ flex: 1 }} onLayout={e => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>

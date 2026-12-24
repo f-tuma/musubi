@@ -2,6 +2,7 @@ import { isValidElement, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { CalendarSchema, TaskSchema } from "@musubi/types";
 import TasksTab from "../../app/(tabs)/tasks";
+import { setChangeOwner } from "@/services/changes";
 import { resetTaskCollection } from "@/services/taskCollection";
 
 const h = vi.hoisted(() => ({
@@ -12,6 +13,7 @@ const h = vi.hoisted(() => ({
   api: { getTasks: vi.fn(), syncProviderCalendars: vi.fn(), createTask: vi.fn() },
 }));
 vi.mock("@/services/widgetTaskActions", () => ({ completeWidgetTask: h.complete }));
+vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -31,6 +33,7 @@ vi.mock("react", async original => ({
     h.effects[index] = { deps, cleanup: effect() || undefined };
   },
   useCallback: (callback: unknown) => callback,
+  useMemo: (factory: () => unknown) => factory(),
 }));
 vi.mock("react-native", () => ({ ActivityIndicator: "ActivityIndicator", RefreshControl: "RefreshControl", ScrollView: "ScrollView", Text: "Text", View: "View" }));
 vi.mock("expo-router", () => ({
@@ -46,6 +49,7 @@ vi.mock("@/components/calendar/CalendarFilterBar", () => ({ CalendarFilterBar: "
 vi.mock("@/components/calendar/CalendarWidgetSettingsModal", () => ({ default: "CalendarWidgetSettingsModal" }));
 vi.mock("@/components/ui/Tap", () => ({ Tap: "Tap" }));
 vi.mock("@/components/ui/OptionPicker", () => ({ OptionPicker: "OptionPicker" }));
+vi.mock("@/components/WaitingMark", () => ({ useWaits: () => () => false, waitingLabel: () => "", WaitingMark: "WaitingMark" }));
 vi.mock("@/components/ui/Empty", () => ({ Empty: "Empty" }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
 vi.mock("@/constants/theme", () => ({ colors: {}, fonts: {}, styles: {} }));
@@ -74,6 +78,8 @@ function nodes(node: ReactNode): { type: unknown; props: Props }[] {
   if (!isValidElement<Props>(node)) return [];
   return [{ type: node.type, props: node.props }, ...nodes(node.props.children), ...nodes(node.props.refreshControl)];
 }
+/** The title stands after the mark of a change that waits. */
+const showsTask = ({ props: { children } }: { props: Props }) => Array.isArray(children) && children.at(-1) === task.title;
 function render() {
   const screen = TasksTab();
   if (screen.key !== h.key) {
@@ -81,7 +87,7 @@ function render() {
     h.key = screen.key ?? undefined; h.slots = [];
   }
   h.index = 0; h.effectIndex = 0;
-  return (screen.type as () => ReactNode)();
+  return (screen.type as (props: object) => ReactNode)(screen.props as object);
 }
 function refresh(kind: "button" | "gesture" = "button") {
   const tree = nodes(render());
@@ -92,7 +98,7 @@ function deferred() { let resolve!: () => void; const promise = new Promise<void
 async function settle() { for (let i = 0; i < 16; i++) await Promise.resolve(); }
 beforeEach(() => {
   h.effects.forEach(effect => effect.cleanup?.()); h.effects = []; h.effectIndex = 0;
-  resetTaskCollection(); h.params = {};
+  resetTaskCollection(); h.params = {}; setChangeOwner({ email: "owner@example.test", id: "owner@home", userId: "owner" });
   h.actor = "owner"; h.key = undefined; h.slots = []; h.index = 0; h.focus = undefined;
   vi.resetAllMocks();
   h.complete.mockResolvedValue(true);
@@ -117,7 +123,7 @@ it.each(["button", "gesture"] as const)("waits for provider changes before readi
   expect(nodes(render()).find(node => node.type === "RefreshControl")!.props.refreshing).toBe(true);
   sync.resolve(); await settle();
   expect(h.api.getTasks).toHaveBeenCalledOnce();
-  expect(nodes(render()).some(node => node.props.children === task.title)).toBe(true);
+  expect(nodes(render()).some(showsTask)).toBe(true);
   expect(nodes(render()).find(node => node.type === "RefreshControl")!.props.refreshing).toBe(false);
 });
 
@@ -129,7 +135,7 @@ it("keeps existing tasks and shows the error when provider refresh fails", async
   refresh(); await settle();
   expect(h.api.getTasks).not.toHaveBeenCalled();
   const tree = nodes(render());
-  expect(tree.some(node => node.props.children === task.title)).toBe(true);
+  expect(tree.some(showsTask)).toBe(true);
   expect(tree.find(node => node.props.accessibilityRole === "alert")!.props.children).toBe("Connection unavailable");
   expect(tree.find(node => node.type === "RefreshControl")!.props.refreshing).toBe(false);
 });
@@ -147,7 +153,7 @@ it("ignores an older provider refresh after a newer refresh has completed", asyn
   h.api.getTasks.mockResolvedValue([task]);
   refresh(); refresh(); await settle(); old.resolve(); await settle();
   expect(h.api.getTasks).toHaveBeenCalledOnce();
-  expect(nodes(render()).some(node => node.props.children === task.title)).toBe(true);
+  expect(nodes(render()).some(showsTask)).toBe(true);
 });
 
 
@@ -156,7 +162,7 @@ it("renders a canonical mirror once and keeps completion read-only without home 
   h.api.getTasks.mockResolvedValue([mirror, mirror]);
   render(); h.focus!(); await settle();
   const tree = nodes(render());
-  expect(tree.filter(node => node.props.children === task.title)).toHaveLength(1);
+  expect(tree.filter(showsTask)).toHaveLength(1);
   expect(tree.find(node => node.props.accessibilityLabel?.startsWith("Change status of"))!.props.disabled).toBe(true);
   expect(tree.some(node => Array.isArray(node.props.children) && node.props.children.includes(calendar.name))).toBe(true);
 });
@@ -164,25 +170,25 @@ it("renders a canonical mirror once and keeps completion read-only without home 
 it("drops the old actor's snapshot immediately and ignores an old in-flight read", async () => {
   h.api.getTasks.mockResolvedValue([task]);
   render(); h.focus!(); await settle();
-  expect(nodes(render()).some(node => node.props.children === task.title)).toBe(true);
+  expect(nodes(render()).some(showsTask)).toBe(true);
   let resolve!: (tasks: typeof task[]) => void;
   h.api.getTasks.mockReturnValueOnce(new Promise<typeof task[]>(done => { resolve = done; }));
   refresh("gesture"); await settle();
   h.actor = "new-actor";
   h.api.getTasks.mockResolvedValue([]);
-  expect(nodes(render()).some(node => node.props.children === task.title)).toBe(false);
+  expect(nodes(render()).some(showsTask)).toBe(false);
   resolve([task]); await settle();
-  expect(nodes(render()).some(node => node.props.children === task.title)).toBe(false);
+  expect(nodes(render()).some(showsTask)).toBe(false);
 });
 
 
 it("clears previously readable private task text when the authorized read is rejected", async () => {
   h.api.getTasks.mockResolvedValue([task]);
   render(); h.focus!(); await settle();
-  expect(nodes(render()).some(node => node.props.children === task.title)).toBe(true);
+  expect(nodes(render()).some(showsTask)).toBe(true);
   h.api.getTasks.mockRejectedValue(new Error("403: Membership removed"));
   refresh("gesture"); await settle();
-  expect(nodes(render()).some(node => node.props.children === task.title)).toBe(false);
+  expect(nodes(render()).some(showsTask)).toBe(false);
   expect(nodes(render()).find(node => node.props.accessibilityRole === "alert")!.props.children).toBe("403: Membership removed");
 });
 
@@ -201,9 +207,9 @@ it("keeps a create receipt while the shared collection refreshes its remaining t
   await editor.props.onSave!({ ...created, calendarID: calendar.id });
   const tree = nodes(render());
   await settle();
-  expect(tree.some(node => node.props.children === task.title)).toBe(true);
+  expect(tree.some(showsTask)).toBe(true);
   resolve([]); await settle();
-  expect(nodes(render()).some(node => node.props.children === task.title)).toBe(true);
+  expect(nodes(render()).some(showsTask)).toBe(true);
 });
 
 it("opens a canonical widget task after data loads and consumes it on close", async () => {
@@ -215,7 +221,7 @@ it("opens a canonical widget task after data loads and consumes it on close", as
   expect(h.params.taskId).toBe(task.id);
   expect(h.setParams).toHaveBeenCalledWith({ widgetRefresh: "" });
   expect(h.api.syncProviderCalendars).toHaveBeenCalledOnce();
-  expect(tree.some(node => node.props.children === task.title)).toBe(true);
+  expect(tree.some(showsTask)).toBe(true);
   detail.props.onClose!();
   expect(h.setParams).toHaveBeenCalledWith({ taskId: "" });
   expect(nodes(render()).some(node => node.type === "TaskDetailModal")).toBe(false);

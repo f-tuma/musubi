@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AppState, FlatList, Keyboard, Text, TextInput, View } from "react-native";
 import { Feather } from "@expo/vector-icons";
@@ -44,8 +45,8 @@ export function OutlookMoveSheet({ eventID, revision, onClose }: { eventID: stri
     <BottomSheetFrame motion={motion} onClose={close} dismissible={!busy} header={<View style={styles.modalTitleRow}><Text accessibilityRole="header" style={styles.modalTitle}>Move occurrences</Text></View>}>
       {state.phase === "loading" || state.phase === "error" ? <View style={{ padding: spacing[4], gap: spacing[3] }}>
         <Text accessibilityLiveRegion="polite" style={{ fontFamily: fonts.sans, color: colors.fg2 }}>{state.error ?? "Loading series…"}</Text>
-        {state.error ? <Btn label="Refresh status" variant="secondary" style={{ flex: 0 }} onPress={() => void session.refresh()} /> : null}
-        <Btn label="Close" variant="secondary" style={{ flex: 0 }} disabled={busy} onPress={close} />
+        {state.error ? <Btn label="Refresh status" variant="secondary" onPress={() => void session.refresh()} /> : null}
+        <Btn label="Close" variant="secondary" disabled={busy} onPress={close} />
       </View> : <MoveContent key={state.result ? state.result.operationID : state.options?.version} state={state} session={session} close={close} bottomInset={insets.bottom} />}
     </BottomSheetFrame>
   </ModalPortal>;
@@ -68,31 +69,30 @@ export function MoveContent({ state, session, close, bottomInset }: { state: Out
   const unconfirmed = result?.items.some(item => item.status === "unconfirmed");
   const copy = { fontFamily: fonts.sans, fontSize: typeSizes[13], color: colors.fg2 };
   const note = { ...copy, color: colors.fg3 };
-  const buttonSize = { flex: 0, maxHeight: undefined }; // Allow large text to wrap; retain the shared touch minimum.
   const header = <View style={{ gap: spacing[3], paddingBottom: spacing[3] }}>
     <Text style={[copy, { color: colors.fg, fontSize: typeSizes[16] }]}>{result?.title ?? options?.title}</Text>
     {!result ? <>
       <View style={{ flexDirection: "row", alignItems: "flex-end", gap: spacing[3] }}>
-        <View style={{ flex: 1, gap: spacing[1] }}><Text style={styles.fieldLabel}>Direction</Text><Btn label={direction === "later" ? "Later" : "Earlier"} variant="secondary" style={buttonSize} disabled={locked} onPress={() => { Keyboard.dismiss(); setPicker(true); }} /></View>
+        <View style={{ flex: 1, gap: spacing[1] }}><Text style={styles.fieldLabel}>Direction</Text><Btn label={direction === "later" ? "Later" : "Earlier"} variant="secondary" disabled={locked} onPress={() => { Keyboard.dismiss(); setPicker(true); }} /></View>
         <View style={{ flex: 1, gap: spacing[1] }}><Text style={styles.fieldLabel}>Minutes</Text><TextInput accessibilityLabel="Minutes" style={[styles.textInput, { minHeight: controlHeights.touch.control, fontSize: typeSizes[14] }]} keyboardType="number-pad" value={minutes} editable={!locked} onChangeText={setMinutes} maxLength={3} selectTextOnFocus /></View>
       </View>
       {invalidMinutes ? <Text accessibilityRole="alert" style={note}>Choose 1–720 minutes.</Text> : null}
       <Text style={note}>Times in {timeZone.replaceAll("_", " ")}. Edited and cancelled dates stay unchanged.</Text>
       <View style={{ gap: spacing[2] }}>
         <Text accessibilityLiveRegion="polite" style={copy}>{selected.length} of {OUTLOOK_MOVE_LIMIT} selected</Text>
-        <Btn label={selected.length ? "Clear selection" : `Select next ${OUTLOOK_MOVE_LIMIT}`} variant="secondary" style={buttonSize} disabled={locked || !options?.occurrences.length} onPress={() => setSelected(selected.length ? [] : options!.occurrences.filter(item => Date.parse(item.start) >= Date.now()).slice(0, OUTLOOK_MOVE_LIMIT).map(item => item.eventID))} />
+        <Btn label={selected.length ? "Clear selection" : `Select next ${OUTLOOK_MOVE_LIMIT}`} variant="secondary" disabled={locked || !options?.occurrences.length} onPress={() => setSelected(selected.length ? [] : options!.occurrences.filter(item => Date.parse(item.start) >= Date.now()).slice(0, OUTLOOK_MOVE_LIMIT).map(item => item.eventID))} />
       </View>
       {!options?.occurrences.length ? <Text style={note}>No unchanged, synchronized occurrences are available to move.</Text> : null}
-      {options?.preserved.unavailable ? <Text style={note}>{options.preserved.unavailable} other occurrences need to sync first.</Text> : null}
+      {options?.preserved.unavailable ? <Text style={note}>{counted(options.preserved.unavailable, "other occurrence needs", "other occurrences need")} to sync first.</Text> : null}
     </> : <>
-      <Text style={note}>{Math.abs(result.offsetMinutes)} minutes {result.offsetMinutes > 0 ? "later" : "earlier"} · {timeZone.replaceAll("_", " ")}</Text>
+      <Text style={note}>{counted(Math.abs(result.offsetMinutes), "minute")} {result.offsetMinutes > 0 ? "later" : "earlier"} · {timeZone.replaceAll("_", " ")}</Text>
       {previewing ? <>
         <Text style={note}>The series rule, edited occurrences and cancelled dates stay unchanged.</Text>
         {result.meeting ? <Text style={copy}>Outlook will notify guests for these occurrences. They may need to respond again.</Text> : null}
         <Text style={note}>If a change cannot be confirmed, the rest stop. Earlier changes may already be saved.</Text>
-      </> : <Text accessibilityLiveRegion="polite" style={copy}>{result.status === "completed" ? `${count} ${count === 1 ? "occurrence" : "occurrences"} moved.` : result.status === "running" ? `${result.items.filter(item => item.status === "completed").length} of ${count} moved. You can close this panel; changes will continue.` : "Move stopped. Earlier changes have not been rolled back."}</Text>}
+      </> : <Text accessibilityLiveRegion="polite" style={copy}>{result.status === "completed" ? `${counted(count, "occurrence")} moved.` : result.status === "running" ? `${result.items.filter(item => item.status === "completed").length} of ${count} moved. You can close this panel; changes will continue.` : "Move stopped. Earlier changes have not been rolled back."}</Text>}
     </>}
-    {state.error ? <><Text accessibilityRole="alert" style={copy}>{state.error}</Text><Btn label="Refresh status" variant="secondary" style={buttonSize} disabled={busy} onPress={() => void session.refresh()} /></> : null}
+    {state.error ? <><Text accessibilityRole="alert" style={copy}>{state.error}</Text><Btn label="Refresh status" variant="secondary" disabled={busy} onPress={() => void session.refresh()} /></> : null}
   </View>;
   return <>
     <FlatList<MoveItem>
@@ -115,14 +115,14 @@ export function MoveContent({ state, session, close, bottomInset }: { state: Out
       }}
       ListFooterComponent={<View style={{ gap: spacing[3], paddingTop: spacing[3] }}>
         {unconfirmed ? <Text style={copy}>An unconfirmed occurrence may already have moved. Check its Delivery details before making another change.</Text> : null}
-        {((result && result.status !== "running" && !unconfirmed) || (!result && request)) ? <Btn label={previewing ? "Change selection" : result ? "New preview" : "Change selection"} variant="secondary" style={buttonSize} disabled={busy} onPress={() => void session.changeSelection()} /> : null}
-        {result && !previewing ? <Btn label="Refresh result" variant="secondary" style={buttonSize} disabled={busy} onPress={() => void session.refresh()} /> : null}
+        {((result && result.status !== "running" && !unconfirmed) || (!result && request)) ? <Btn label={previewing ? "Change selection" : result ? "New preview" : "Change selection"} variant="secondary" disabled={busy} onPress={() => void session.changeSelection()} /> : null}
+        {result && !previewing ? <Btn label="Refresh result" variant="secondary" disabled={busy} onPress={() => void session.refresh()} /> : null}
       </View>}
     />
     <View style={{ padding: spacing[4], paddingBottom: spacing[4] + bottomInset, borderTopWidth: 1, borderTopColor: colors.line, gap: spacing[2] }}>
-      {!result && options ? <Btn label={`Preview ${count || "selected"} ${count === 1 ? "occurrence" : "occurrences"}`} style={buttonSize} disabled={!request && (invalidMinutes || !count)} loading={busy} onPress={() => { Keyboard.dismiss(); void session.preview(selected, Number(minutes) * (direction === "earlier" ? -1 : 1)); }} /> : null}
-      {previewing ? <Btn label={`Move ${count} ${count === 1 ? "occurrence" : "occurrences"}${result.meeting ? " & notify guests" : ""}`} style={buttonSize} loading={busy} onPress={() => void session.confirm()} /> : null}
-      <Btn label={result && !previewing ? "Close" : "Cancel"} variant="secondary" style={buttonSize} disabled={busy} onPress={close} />
+      {!result && options ? <Btn label={`Preview ${count ? counted(count, "occurrence") : "selected occurrences"}`} disabled={!request && (invalidMinutes || !count)} loading={busy} onPress={() => { Keyboard.dismiss(); void session.preview(selected, Number(minutes) * (direction === "earlier" ? -1 : 1)); }} /> : null}
+      {previewing ? <Btn label={`Move ${counted(count, "occurrence")}${result.meeting ? " & notify guests" : ""}`} loading={busy} onPress={() => void session.confirm()} /> : null}
+      <Btn label={result && !previewing ? "Close" : "Cancel"} variant="secondary" disabled={busy} onPress={close} />
     </View>
     <OptionPicker visible={picker} title="Direction" value={direction} options={[{ label: "Later", value: "later" }, { label: "Earlier", value: "earlier" }]} onSelect={setDirection} onClose={() => setPicker(false)} />
   </>;

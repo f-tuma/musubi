@@ -1,10 +1,15 @@
+import { counted } from "@musubi/calendar/text";
 import { useServer } from "@/contexts/ServerContext";
 import { taskCapabilities, taskCalendarIDs, taskDisplayCalendar, uniqueTasks } from "@musubi/calendar";
-import { acceptTaskMutation, runTaskMutation } from "@/services/taskCollection";
+import { showUnlisted } from "@/lib/changeErrors";
+import { addTask, changeTask, type QuickTaskChange } from "@/services/taskChanges";
+import { acceptTaskMutation } from "@/services/taskCollection";
+import { useTasksStore } from "@/store/useTasksStore";
 import { completeWidgetTask } from "@/services/widgetTaskActions";
 import { getEventLifecycle } from "@/store/useEventsStore";
 import { useTaskCollection } from "@/hooks/useTaskCollection";
 import CalendarWidgetSettingsModal from "@/components/calendar/CalendarWidgetSettingsModal";
+import { useWaits, waitingLabel, WaitingMark } from "@/components/WaitingMark";
 import { TaskEditorModal } from "@/components/tasks/TaskEditorModal";
 import { spacing, typeSizes } from "@musubi/design-system";
 import { uuidv7 } from "uuidv7";
@@ -35,11 +40,12 @@ const phases: { value: TaskStatus; label: string; icon: "circle" | "clock" | "ch
 
 export default function TasksTab() {
   const { apiUrl, authClient } = useServer();
-  const scope = JSON.stringify([apiUrl, authClient.useSession().data?.user.id]);
-  return <TasksTabScreen key={scope} />;
+  const userId = authClient.useSession().data?.user.id;
+  const scope = JSON.stringify([apiUrl, userId]);
+  return <TasksTabScreen key={scope} userId={userId ?? ""} />;
 }
 
-function TasksTabScreen() {
+function TasksTabScreen({ userId }: { userId: string }) {
   const { tasks, ready, status, refreshing, error, scope, apiRef, refresh } = useTaskCollection();
   const params = useLocalSearchParams<{ taskId?: string | string[]; widgetRefresh?: string | string[]; tasksWidgetId?: string | string[]; widgetComplete?: string | string[]; widgetAdd?: string | string[] }>();
   const taskId = Array.isArray(params.taskId) ? params.taskId[0] : params.taskId;
@@ -52,6 +58,7 @@ function TasksTabScreen() {
   const dateFormat = useSettingsStore(s => s.dateFormat);
   const timeFormat = useSettingsStore(s => s.timeFormat);
   const { calendars, activeCals, soloCalId, toggleCal, soloCalendar } = useCalendarsStore();
+  const waits = useWaits();
   const [phaseFilter, setPhaseFilter] = useState<TaskStatus>("needs-action");
   const [creating, setCreating] = useState<string>();
   const newId = useRef(uuidv7());
@@ -94,7 +101,8 @@ function TasksTabScreen() {
   }, [widgetRefresh, scope, refresh]);
   useEffect(() => {
     if (!taskId || !scope) return;
-    const task = tasks.find(item => item.id === taskId);
+    // One that is being deleted here is closed by whoever deletes it.
+    const task = tasks.find(item => item.id === taskId) ?? useTasksStore.getState().tasks.find(item => item.id === taskId);
     if (!task && (status === "ready" || status === "unauthorized")) {
       router.setParams({ taskId: "" });
       if (status === "ready") showToast({ message: "This task is no longer available." });
@@ -112,17 +120,9 @@ function TasksTabScreen() {
     if (taskId) router.setParams({ taskId: "" });
   };
 
-  const changeTask = async (task: Task | undefined, change: { status: TaskStatus } | { priority: number }) => {
-    if (!task || saving || !taskCapabilities(task, calendars).edit) return;
-    setSaving(task.id);
-    const api = apiRef.current;
-    try {
-      const saved = await runTaskMutation(scope, api, task.id, () => "status" in change
-        ? api.setTaskStatus(task, change.status) : api.setTaskPriority(task, change.priority));
-      if (!saved) closeDetail();
-    } catch (e) {
-      showToast({ message: userFacingError(e, "Could not update task.") });
-    } finally { setSaving(undefined); }
+  const change = (task: Task | undefined, wanted: QuickTaskChange) => {
+    if (!task || !taskCapabilities(task, calendars).edit) return;
+    void changeTask(task, wanted, { api: apiRef.current, scope }).catch(showUnlisted("Could not update task."));
   };
 
   const detail = tasks.find(task => task.id === (taskId && ready ? taskId : detailId));
@@ -140,9 +140,9 @@ function TasksTabScreen() {
       </Tap>
     </View>
     <CalendarFilterBar calendars={taskCalendars} activeCals={activeCals} soloCalId={soloCalId} onToggle={toggleCal} onSolo={soloCalendar} />
-    <View accessibilityRole="tablist" style={{ flexDirection: "row", paddingHorizontal: spacing[2], backgroundColor: colors.bg1, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-      {phases.map(phase => <Tap key={phase.value} accessibilityRole="tab" accessibilityLabel={`${phase.label}, ${filtered.filter(task => task.status === phase.value).length} tasks`} accessibilityState={{ selected: phaseFilter === phase.value }}
-        onPress={() => setPhaseFilter(phase.value)} scaleTo={1} style={{ flex: 1, minHeight: 52, paddingVertical: spacing[2], alignItems: "center", justifyContent: "center", gap: spacing[1], borderBottomWidth: 2, borderBottomColor: phaseFilter === phase.value ? colors.fg3 : "transparent" }}>
+    <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", paddingHorizontal: spacing[2], backgroundColor: colors.bg1, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+      {phases.map(phase => <Tap key={phase.value} accessibilityRole="tab" accessibilityLabel={`${phase.label}, ${counted(filtered.filter(task => task.status === phase.value).length, "task")}`} accessibilityState={{ selected: phaseFilter === phase.value }}
+        onPress={() => setPhaseFilter(phase.value)} scaleTo={1} style={{ flexGrow: 1, minWidth: "22%", minHeight: 52, padding: spacing[2], alignItems: "center", justifyContent: "center", gap: spacing[1], borderBottomWidth: 2, borderBottomColor: phaseFilter === phase.value ? colors.fg3 : "transparent" }}>
         <Feather name={phase.icon} size={16} color={phaseFilter === phase.value ? colors.fg : colors.fg3} />
         <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[11], color: phaseFilter === phase.value ? colors.fg : colors.fg3 }}>{phase.label}</Text>
       </Tap>)}
@@ -161,8 +161,8 @@ function TasksTabScreen() {
               <Tap disabled={!editable || !!saving} accessibilityLabel={`Change status of ${task.title}, ${phase.label}`} onPress={() => setSelected(task)} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                 {saving === task.id ? <ActivityIndicator color={colors.fg3} /> : <Feather name={phase.icon} size={21} color={colors.fg3} />}
               </Tap>
-              <Tap onPress={() => openDetail(task.id)} accessibilityLabel={`Open task: ${task.title}`} scaleTo={1} style={{ flex: 1, gap: spacing[1], minHeight: 44, justifyContent: "center" }}>
-                <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[15], color: task.status === "completed" || task.status === "cancelled" ? colors.fg3 : colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}>{task.title}</Text>
+              <Tap onPress={() => openDetail(task.id)} accessibilityLabel={`Open task: ${task.title}${waitingLabel(waits(task))}`} scaleTo={1} style={{ flex: 1, gap: spacing[1], minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[15], color: task.status === "completed" || task.status === "cancelled" ? colors.fg3 : colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}><WaitingMark item={task} />{task.title}</Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <ProviderIcon provider={calendar ? providerFlavor(calendar) : undefined} color={calendar?.color ?? colors.fg3} />
                   <Text style={{ flexShrink: 1, fontFamily: fonts.sans, fontSize: 12, color: colors.fg3 }}>{calendar?.name ?? "Calendar"}{task.due ? ` · ${formatTaskDate(task.due, task.isAllDay, dateFormat, timeFormat)}` : ""}</Text>
@@ -186,14 +186,12 @@ function TasksTabScreen() {
       if (target) { newId.current = uuidv7(); setCreating(target.id); }
     }}><Text style={{ color: colors.onFill, fontSize: 28, lineHeight: 30 }}>+</Text></Tap> : null}
     {creationCalendar ? <TaskEditorModal calendarID={creationCalendar} calendars={editableCalendars} onClose={() => { setCreating(undefined); if (widgetAdd) router.setParams({ widgetAdd: "" }); }} onSave={async draft => {
-      const api = apiRef.current;
-      const saved = await runTaskMutation(scope, api, newId.current, () => api.createTask({ ...draft, id: newId.current }));
-      if (!saved) return;
+      const saved = await addTask({ ...draft, id: newId.current }, userId, { api: apiRef.current, scope });
       setPhaseFilter(saved.status);
       if (!activeCals.has(saved.calendarID)) toggleCal(saved.calendarID);
     }} /> : null}
-    {detail ? <TaskDetailModal key={detail.id} task={detail} relatedTask={tasks.find(item => item.id === detail.relatedTo)} onOpenRelated={openDetail} calendar={detailCalendar} calendars={calendars} editable={detailEditable} busy={!!saving} onSaved={saved => { if (acceptTaskMutation(scope, detail.id, saved) && !saved) closeDetail(); }} onClose={closeDetail} onStatus={status => void changeTask(detail, { status })} onPriority={priority => void changeTask(detail, { priority })} /> : null}
-    <OptionPicker visible={!!selected} title="Task status" options={phases} value={selected?.status} onSelect={value => void changeTask(selected, { status: value as TaskStatus })} onClose={() => setSelected(undefined)} />
+    {detail ? <TaskDetailModal key={detail.id} task={detail} relatedTask={tasks.find(item => item.id === detail.relatedTo)} onOpenRelated={openDetail} calendar={detailCalendar} calendars={calendars} editable={detailEditable} scope={scope} busy={!!saving} onSaved={saved => { if (acceptTaskMutation(scope, detail.id, saved) && !saved) closeDetail(); }} onClose={closeDetail} onStatus={status => change(detail, { status })} onPriority={priority => change(detail, { priority })} /> : null}
+    <OptionPicker visible={!!selected} title="Task status" options={phases} value={selected?.status} onSelect={value => change(selected, { status: value as TaskStatus })} onClose={() => setSelected(undefined)} />
     <CalendarWidgetSettingsModal kind="tasks" widgetId={widgetSettingsId} onClose={() => router.setParams({ tasksWidgetId: "" })} />
   </View>;
 }

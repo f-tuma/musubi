@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { isWaiting } from "../use-change-store";
 import { bucketEventsByDay, getDaySegments } from "@musubi/calendar/layout";
 import type { Calendar, Event, Settings } from "@musubi/types";
@@ -282,9 +283,7 @@ function WeekBlock({
                 <Popover>
                   <PopoverTrigger asChild>
                     <button
-                      aria-label={`${hiddenLaneSpans.length} more all-day ${
-                        hiddenLaneSpans.length === 1 ? "item" : "items"
-                      } on ${day.toLocaleDateString("en", {
+                      aria-label={`${counted(hiddenLaneSpans.length, "more all-day item")} on ${day.toLocaleDateString("en", {
                         day: "numeric",
                         month: "long",
                       })}`}

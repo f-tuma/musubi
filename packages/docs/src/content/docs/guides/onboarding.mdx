@@ -143,7 +143,7 @@ Handlers never touch tables — all DB access goes through query modules re-expo
 
 ### 2.7 The echo (SSE)
 
-`notifyCalendarMembers` writes an `event_created` frame to every connected member of every linked calendar. Their apps (`hooks/useEventsStream.ts`) route it to `localAddEvent` — and the loop closes: your event appears on their screens without a refresh.
+`notifyMembersOf` writes an `event_created` frame to every connected member of every linked calendar. Their apps (`hooks/useEventsStream.ts`) route it to `localAddEvent` — and the loop closes: your event appears on their screens without a refresh.
 
 **Exercise:** run two clients (or one + `curl -N -H "Authorization: Bearer <token>" http://localhost:7531/api/stream`), create an event on one, watch the frame arrive on the other. Then read `handlerUpdateEvent` and `handlerRemoveEvent` and find the same five beats.
 

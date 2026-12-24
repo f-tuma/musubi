@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { createPortal } from "react-dom";
 import { TimeZonePicker } from "./TimeZonePicker";
 import { chooseEventTimeKind } from "@musubi/calendar";
@@ -267,9 +268,7 @@ export function EventEditorForm({
 		});
 		setPlacementMessage(
 			switchedServer && change.removedCalendarCount > 0
-				? `${calendar.name} is now home. ${change.removedCalendarCount} ${
-						change.removedCalendarCount === 1 ? "calendar was" : "calendars were"
-					} removed because an event cannot span Musubi servers.`
+				? `${calendar.name} is now home. ${counted(change.removedCalendarCount, "calendar was", "calendars were")} removed because an event cannot span Musubi servers.`
 				: `${calendar.name} is now the home calendar.`,
 		);
 	}
@@ -556,9 +555,7 @@ export function EventEditorForm({
 								aria-expanded={calendarPickerOpen}
 								aria-label={`Choose calendars. ${
 									selectedCalendar?.name ?? "No calendar"
-								} is home. Event appears in ${calendarCount} ${
-									calendarCount === 1 ? "calendar" : "calendars"
-								}.`}
+								} is home. Event appears in ${counted(calendarCount, "calendar")}.`}
 								detail={calendarCount > 1 ? `Home · in ${calendarCount} calendars` : "This calendar only"}
 								disabled={saving}
 								icon={<AccountMark size="compact" flavor={selectedCalendar ? providerFlavor(selectedCalendar) : null} color={selectedCalendar?.color ?? DEFAULT_CALENDAR_COLOR} />}

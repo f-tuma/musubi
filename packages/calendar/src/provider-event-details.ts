@@ -1,3 +1,4 @@
+import { counted } from "./text";
 import type { ProviderEventState } from "@musubi/types";
 
 /** Read-only labels. Unknown provider values stay visible rather than acquiring
@@ -22,9 +23,9 @@ export function providerEventDetails(state: ProviderEventState) {
 
 export function providerReminderDescription(reminder: ProviderEventState["reminders"]): string {
   if (reminder.provider === "google") {
-    return reminder.useDefault === true ? "Calendar defaults" : reminder.useDefault === null ? "Not reported" : reminder.overrides.length ? reminder.overrides.map(item => `${item.method ?? "Unknown method"} · ${item.minutes === null ? "time not reported" : `${item.minutes} minutes before start`}`).join("\n") : "Off";
+    return reminder.useDefault === true ? "Calendar defaults" : reminder.useDefault === null ? "Not reported" : reminder.overrides.length ? reminder.overrides.map(item => `${item.method ?? "Unknown method"} · ${item.minutes === null ? "time not reported" : `${counted(item.minutes, "minute")} before start`}`).join("\n") : "Off";
   } else if (reminder.provider === "microsoft") {
-    return reminder.isOn === false ? "Off" : reminder.isOn === null ? "Not reported" : reminder.minutesBeforeStart === null ? "On · time not reported" : `${reminder.minutesBeforeStart} minutes before start`;
+    return reminder.isOn === false ? "Off" : reminder.isOn === null ? "Not reported" : reminder.minutesBeforeStart === null ? "On · time not reported" : `${counted(reminder.minutesBeforeStart, "minute")} before start`;
   } else {
     return reminder.alarms.length ? reminder.alarms.map(alarm => [alarm.action ?? "Unknown action", alarm.trigger ?? "trigger not reported", alarm.related, alarm.repeat ? `repeat ${alarm.repeat}` : null, alarm.duration].filter(Boolean).join(" · ")).join("\n") : "None in this event";
   }
