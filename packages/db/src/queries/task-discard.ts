@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "..";
 import { externalTasks, taskOutbox, tasks } from "../schema";
-import { retryCannotEndTaskBlock } from "./task-delivery-codes";
+import { taskDeliveryOffers, taskDeliveryWayInTransaction } from "./task-delivery-actions";
 import { deleteExternalTaskInTransaction, upsertExternalTaskInTransaction, type TaskSyncScope, type TaskValues } from "./external";
 
 /** Why a discard cannot run. `stale`: the task or its delivery changed since
@@ -9,13 +9,6 @@ import { deleteExternalTaskInTransaction, upsertExternalTaskInTransaction, type 
  * task to go back to. `unavailable`: the calendar could not be read. */
 export class TaskDiscardError extends Error {
   constructor(readonly code: "stale" | "no-calendar-version" | "unavailable") { super(code); }
-}
-
-/** A change the person may discard: refused by the home calendar, or in
- * conflict with it before anything was written. */
-export function discardableTaskChange(row: { status: string; errorCode: string | null; uncertain: boolean }) {
-  return !row.uncertain && (row.status === "blocked" && row.errorCode === "task-recurrence-projection-unsupported"
-    || row.status === "conflict" && row.errorCode === "task-provider-conflict");
 }
 
 /** The task's home calendar as it was just read, in the shape a pull applies. */
@@ -40,13 +33,14 @@ export async function discardRefusedTaskChange(taskID: string, operationID: stri
       .from(tasks).where(eq(tasks.id, taskID)).for("update");
     if (!task || task.revision !== expected.revision || task.home !== read.calendarID) throw new TaskDiscardError("stale");
     const [refused] = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.id, operationID), eq(taskOutbox.taskID, taskID))).for("update");
-    if (!refused || refused.calendarID !== read.calendarID || refused.externalCalendarLinkID !== read.scope.sourceID || !discardableTaskChange(refused)) throw new TaskDiscardError("stale");
-    if (refused.action === "create") throw new TaskDiscardError("no-calendar-version");
+    if (!refused || refused.calendarID !== read.calendarID || refused.externalCalendarLinkID !== read.scope.sourceID
+      || !taskDeliveryOffers(await taskDeliveryWayInTransaction(tx, refused, { lock: true }), "discard")) throw new TaskDiscardError("stale");
     const open = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.taskID, taskID), eq(taskOutbox.externalCalendarLinkID, refused.externalCalendarLinkID),
       sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).for("update");
     // A change that may have reached the calendar, or is being sent, is not
     // ours to drop: its outcome decides first.
-    if (open.some(row => row.uncertain || row.leaseToken || row.resultRef || row.remoteSnapshot || row.status === "attempting" || row.status === "unconfirmed")) throw new TaskDiscardError("stale");
+    // The refused change's own snapshot is only the version a read saw.
+    if (open.some(row => row.uncertain || row.leaseToken || row.resultRef || row.id !== refused.id && row.remoteSnapshot || row.status === "attempting" || row.status === "unconfirmed")) throw new TaskDiscardError("stale");
     await tx.update(taskOutbox).set({ status: "not-needed", errorCode: refused.status === "conflict" ? "conflict-discarded" : "recurrence-discarded", updatedAt: new Date() })
       .where(and(eq(taskOutbox.taskID, taskID), eq(taskOutbox.externalCalendarLinkID, refused.externalCalendarLinkID),
         sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`));
@@ -63,24 +57,10 @@ export async function discardRefusedTaskChange(taskID: string, operationID: stri
   });
 }
 
-/** A change that stopped where reading the calendar again cannot end it:
- * its write landed but matched no item Musubi holds for its calendar
- * (`acceptTaskOutboxDelivery`: another item, another calendar, another
- * access, or a predecessor it cannot prove); it was stopped after it may
- * have written, for any reason; or sending it again cannot end it
- * (`retryCannotEndTaskBlock`: its access or calendar is gone, its stored
- * operation cannot be read, or the calendar cannot store it). A CREATE is
- * never one: once dropped, a pull would import the task it may have written
- * a second time (`createAwaitsChoice` ends it instead). */
-export function discardsWithoutRead(row: { status: string; errorCode: string | null; uncertain: boolean; action: string }) {
-  return row.action !== "create" && (row.uncertain && row.status === "conflict" && row.errorCode === "task-provider-conflict"
-    || row.status === "blocked" && (row.uncertain || retryCannotEndTaskBlock(row.errorCode)));
-}
-
-/** Drops such a change, with every change still waiting behind it for that
- * calendar, at the home or at a linked calendar. Nothing is read from or
- * written to the calendar and the task keeps what it shows: the change may
- * already be there. The dropped change is marked `unconfirmed-discarded`, so
+/** Drops a change its way out offers to drop (`taskDeliveryWay`), with
+ * every change still waiting behind it for that calendar, at the home or at
+ * a linked calendar. Nothing is read from or written to the calendar and the
+ * task keeps what it shows: the change may already be there. The dropped change is marked `unconfirmed-discarded`, so
  * the next pull at the home takes the calendar's version whole (a dropped
  * delete no longer holds the task deleted), and a later change is written
  * against the version the dropped one was made against (`taskDeliveryBase`). */
@@ -89,7 +69,7 @@ export async function discardUnconfirmedTaskChange(taskID: string, operationID: 
     const [task] = await tx.select({ revision: tasks.revision }).from(tasks).where(eq(tasks.id, taskID)).for("update");
     if (!task || task.revision !== expectedRevision) throw new TaskDiscardError("stale");
     const [stopped] = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.id, operationID), eq(taskOutbox.taskID, taskID))).for("update");
-    if (!stopped || stopped.leaseToken || !discardsWithoutRead(stopped)) throw new TaskDiscardError("stale");
+    if (!stopped || stopped.leaseToken || !taskDeliveryOffers(await taskDeliveryWayInTransaction(tx, stopped, { lock: true }), "drop")) throw new TaskDiscardError("stale");
     const waiting = and(eq(taskOutbox.taskID, taskID), eq(taskOutbox.externalCalendarLinkID, stopped.externalCalendarLinkID),
       sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`);
     const open = await tx.select().from(taskOutbox).where(waiting).for("update");

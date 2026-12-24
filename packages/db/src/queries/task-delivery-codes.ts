@@ -36,3 +36,37 @@ export type TaskOutboxErrorCode = (typeof TASK_OUTBOX_ERROR_CODES)[number];
  * calendar cannot store it in any version. */
 const UNRETRYABLE_BLOCK_CODES: readonly string[] = [...TASK_DELIVERY_STOP_CODES, "task-source-changed", "task-conditional-write-unsupported", "task-projection-unavailable"];
 export function retryCannotEndTaskBlock(code: string | null) { return UNRETRYABLE_BLOCK_CODES.includes(code ?? ""); }
+
+type TaskOutboxStatus = "pending" | "attempting" | "completed" | "not-needed" | "conflict" | "not-written" | "unconfirmed" | "retry" | "blocked" | "cancelled";
+/** A state a task delivery row is stored in. */
+export type TaskDeliveryRecordedState = { status: TaskOutboxStatus; errorCode: TaskOutboxErrorCode | null; uncertain: boolean };
+/** Every state a writer stores, built from the writers' own rules: a new
+ * code, or a writer rule that gives a code another state, changes it. */
+export const TASK_DELIVERY_RECORDED_STATES: readonly TaskDeliveryRecordedState[] = (() => {
+  const states: TaskDeliveryRecordedState[] = [];
+  const add = (status: TaskOutboxStatus, errorCode: TaskOutboxErrorCode | null, uncertain: boolean) => {
+    if (!states.some(state => state.status === status && state.errorCode === errorCode && state.uncertain === uncertain)) states.push({ status, errorCode, uncertain });
+  };
+  add("pending", null, false); add("attempting", null, false); add("attempting", null, true); add("completed", null, false); add("not-needed", null, false);
+  for (const code of TASK_WRITE_FAILURE_CODES) {
+    // task_delivery and the shared Google deliveries.
+    for (const uncertain of [false, true]) for (const definite of [false, true]) add(taskWriteFailureStatus(code, uncertain, definite), code, uncertain);
+    // A stop decided before the write or at its acknowledgement keeps the
+    // attempt's uncertainty (`uncertain: row.reconciling`, `settle`).
+    if (blocksTaskWrite(code)) add("blocked", code, true);
+    if (code === "task-provider-conflict") add("conflict", code, true);
+  }
+  // A disconnect keeps the uncertainty of a change being sent (`removeCalendarTasksInTransaction`).
+  for (const code of TASK_DELIVERY_STOP_CODES) for (const uncertain of [false, true]) add("blocked", code, uncertain);
+  add("retry", TASK_DELIVERY_DEFERRED_CODE, false); add("unconfirmed", TASK_DELIVERY_DEFERRED_CODE, true);
+  for (const code of TASK_OUTBOX_SETTLED_CODES) { add("not-needed", code, false); add("cancelled", code, false); }
+  // The person's Retry queues a certain stop again and keeps its code
+  // (`requestTaskDeliveryRetry`); claiming a queued row keeps its code and
+  // marks the attempt uncertain (`claimTaskOutbox`, over SCHEDULABLE_TASK_OUTBOX_STATUSES).
+  for (const state of [...states]) if (!state.uncertain && (state.status === "not-written" || state.status === "blocked")) add("retry", state.errorCode, false);
+  for (const state of [...states]) if (["pending", "retry", "unconfirmed", "attempting"].includes(state.status)) add("attempting", state.errorCode, true);
+  return states;
+})();
+export function taskDeliveryStateRecorded(state: TaskDeliveryRecordedState) {
+  return TASK_DELIVERY_RECORDED_STATES.some(known => known.status === state.status && known.errorCode === state.errorCode && known.uncertain === state.uncertain);
+}

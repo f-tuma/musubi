@@ -1,4 +1,4 @@
-import { taskDeliveryLabel, taskDeliveryCanDiscard, taskDeliveryCanRetry, taskDeliveryCreateDetail, taskDeliveryDiscardDetail, taskDeliveryReason, taskDeliveryResendWarning } from "@musubi/calendar";
+import { taskDeliveryLabel, taskDeliveryCanDiscard, taskDeliveryCanRemove, taskDeliveryCanResend, taskDeliveryCanRetry, taskDeliveryCreateDetail, taskDeliveryDiscardDetail, taskDeliveryReason, taskDeliveryResendWarning } from "@musubi/calendar";
 import type { TaskDeliveryTarget } from "@musubi/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -13,7 +13,7 @@ import { InlineError } from "~/components/ui/inline-error";
 import { ItemGroup } from "~/components/ui/item";
 import { Row } from "~/components/ui/row";
 
-export { taskDeliveryLabel, taskDeliveryCanDiscard, taskDeliveryCanRetry } from "@musubi/calendar";
+export { taskDeliveryLabel, taskDeliveryCanDiscard, taskDeliveryCanRemove, taskDeliveryCanResend, taskDeliveryCanRetry } from "@musubi/calendar";
 
 export function TaskDeliveryDialog({ taskId, userId, returnFocus, onClose, onOpenConnections }: {
   taskId: string; userId: string; returnFocus?: HTMLElement | null; onClose: () => void; onOpenConnections?: () => void;
@@ -45,10 +45,10 @@ export function TaskDeliveryDialog({ taskId, userId, returnFocus, onClose, onOpe
   const [resending, setResending] = useState<TaskDeliveryTarget>();
   async function settleCreate(target: TaskDeliveryTarget, choice: "remove" | "resend") {
     const shownRevision = delivery.data?.localRevision;
-    if (pending || !target.createUnconfirmed || !shownRevision) return;
+    if (pending || !(choice === "remove" ? taskDeliveryCanRemove(target) : taskDeliveryCanResend(target)) || !shownRevision) return;
     setPending(target.operationId); setError(undefined);
     try {
-      const result = choice === "remove" ? await removeUnconfirmedTaskCreate(taskId, target, shownRevision) : await resendUnconfirmedTaskCreate(taskId, target.operationId, shownRevision);
+      const result = choice === "remove" ? await removeUnconfirmedTaskCreate(taskId, target.operationId, shownRevision) : await resendUnconfirmedTaskCreate(taskId, target.operationId, shownRevision);
       if (result.delivery) client.setQueryData(key, result.delivery);
       await Promise.all([client.invalidateQueries({ queryKey: queryKeys.delivery(getServerOrigin(), userId) }), client.invalidateQueries({ queryKey: queryKeys.tasks(getServerOrigin(), userId) })]);
     }
@@ -57,9 +57,9 @@ export function TaskDeliveryDialog({ taskId, userId, returnFocus, onClose, onOpe
   }
   const actions = (target: TaskDeliveryTarget) => {
     if (target.issue === "reconnect-required" && target.owned && onOpenConnections) return <Button size="compact" variant="secondary" disabled={!!pending} onClick={onOpenConnections}>Reconnect</Button>;
-    if (target.createUnconfirmed) return <div className="flex gap-2">
-      <Button size="compact" variant="ghost" disabled={!!pending} onClick={() => setResending(target)}>Send again</Button>
-      <Button size="compact" variant="secondary" loading={pending === target.operationId && !resending} disabled={!!pending} onClick={() => void settleCreate(target, "remove")}>Remove from Musubi</Button>
+    if (taskDeliveryCanRemove(target)) return <div className="flex gap-2">
+      {taskDeliveryCanResend(target) ? <Button size="compact" variant="ghost" disabled={!!pending} onClick={() => setResending(target)}>Send again</Button> : null}
+      <Button size="compact" variant="secondary" loading={pending === target.operationId && !resending} disabled={!!pending} onClick={() => void settleCreate(target, "remove")}>Remove</Button>
     </div>;
     if (taskDeliveryCanDiscard(target)) return <Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void discard(target)}>Discard change</Button>;
     if (taskDeliveryCanRetry(target)) return <Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void retry(target)}>Retry</Button>;

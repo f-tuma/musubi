@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { Client, Pool } from "pg";
 import { dropOwnedTestDatabase } from "./owned_database_fixture_cleanup";
 import { TaskSchema } from "@musubi/types";
-import { taskDeliveryCanDiscard, taskDeliveryCanRetry, taskDeliveryDiscardDetail } from "@musubi/calendar";
+import { taskDeliveryCanDiscard, taskDeliveryDiscardDetail } from "@musubi/calendar";
 import type { CalendarAdapter, TaskReadEvidence } from "./adapter";
 
 async function main() {
@@ -25,7 +25,7 @@ async function main() {
   });
   try {
   const { db, user, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-    getTaskOutbox, upsertExternalTask, discardableTaskChange, getTaskDeliveryStatus } = await import("@musubi/db");
+    getTaskOutbox, upsertExternalTask, taskDeliveryWayInTransaction, getTaskDeliveryStatus } = await import("@musubi/db");
   const { migrateDatabase } = await import("../../../../packages/db/src/migrate");
   const { deliverTaskOutbox } = await import("./task_delivery");
   const { handlerDiscardTaskRecurrence } = await import("../handlers/tasks");
@@ -134,7 +134,7 @@ async function main() {
       if (fence !== "changed access") assert.equal(result?.uncertain, true, label);
       const target = (await getTaskDeliveryStatus(owner, f.taskID)).targets.find(candidate => candidate.calendarId === f.calendarID)!;
       assert.equal(taskDeliveryCanDiscard(target), true, `${label}: Discard is offered`);
-      assert.match(taskDeliveryDiscardDetail(target) ?? "", /may already be in the calendar/, label);
+      assert.match(taskDeliveryDiscardDetail(target) ?? "", /Discard stops sending this change/, label);
       const before = (await db.select().from(tasks).where(eq(tasks.id, f.taskID)))[0]!, calls = f.counters();
       const answer = { code: 200, body: undefined as unknown };
       const res = { status(code: number) { answer.code = code; return res; }, json(body: unknown) { answer.body = body; return res; } };
@@ -165,7 +165,7 @@ async function main() {
       const f = await fixture(linked), label = `${code}${uncertain ? " after a possible write" : ""} at the ${linked ? "linked calendar" : "home"}`;
       await db.update(taskOutbox).set({ status: "blocked", errorCode: code, uncertain }).where(eq(taskOutbox.id, f.id));
       const target = (await getTaskDeliveryStatus(owner, f.taskID)).targets.find(candidate => candidate.calendarId === f.calendarID)!;
-      assert.deepEqual([taskDeliveryCanRetry(target), taskDeliveryCanDiscard(target), target.discardUnconfirmed], [false, true, true], label);
+      assert.deepEqual(target.actions, ["drop"], label);
       const before = (await db.select().from(tasks).where(eq(tasks.id, f.taskID)))[0]!;
       const answer = { code: 200, body: undefined as unknown };
       const res = { status(status: number) { answer.code = status; return res; }, json(body: unknown) { answer.body = body; return res; } };
@@ -197,7 +197,7 @@ async function main() {
       f.setRemote({ ref: { externalTaskId: f.nativeID, etag: '"v3"' }, projection: inbound });
       await db.update(taskOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(taskOutbox.id, f.id));
       const next = await f.run(); assert.deepEqual([next?.status, next?.uncertain, next?.resultRef, next?.remoteSnapshot], ["conflict", false, null, null]);
-      assert.equal(discardableTaskChange(next!), true); assert.equal(f.counters().writes, 1, "The re-read writes nothing");
+      assert.deepEqual(await db.transaction(tx => taskDeliveryWayInTransaction(tx, next!, { lock: false })), { end: "person", actions: ["discard"] }); assert.equal(f.counters().writes, 1, "The re-read writes nothing");
       passed++; console.log("Task ACK delivery PG: actual-inbound-mapping-wins-and-the-write-stays-unconfirmed: PASS");
     }
     {

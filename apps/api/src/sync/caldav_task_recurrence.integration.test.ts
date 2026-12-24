@@ -507,15 +507,21 @@ async function main() {
         assert.match(data(s.href), /SUMMARY:Plain/); assert.equal(writesTo(m), 0);
       },
       "CalDAV mirror | no | discard": async () => {
-        // Only the home's refusal can be discarded, and that always works.
+        // The home's refusal takes back the home's version; the linked
+        // calendar's refusal is dropped without a request, its copy unchanged.
         const s = await seed(daily), m = await mirror(s);
         await accept(s.taskID, { recurrence: unwritable });
         assert.deepEqual([await state(s.taskID, s.calendarID), await state(s.taskID, m)], [blocked, blocked]);
         assert.deepEqual([(await shown(s.taskID, s.calendarID)).reason, (await shown(s.taskID, m)).reason], ["recurrence-unsupported", "linked-recurrence-unsupported"]);
-        assert.equal((await discard(s.taskID, (await at(s.taskID, m)).id)).status, 409);
+        assert.deepEqual([(await shown(s.taskID, s.calendarID)).actions, (await shown(s.taskID, m)).actions], [["discard"], ["drop"]]);
+        const linked = (await at(s.taskID, m)).id;
+        assert.equal((await discard(s.taskID, linked)).status, 200);
         assert.equal((await discard(s.taskID, (await at(s.taskID, s.calendarID)).id)).status, 200);
         assert.equal((await stored(s.taskID)).recurrence, daily);
-        assert.deepEqual([await state(s.taskID, s.calendarID), await state(s.taskID, m)], [["not-needed", "recurrence-discarded"], blocked]); assert.equal(writesTo(m), 0);
+        // The home's version, repeating again, goes on to the linked calendar, which refuses it.
+        const dropped = (await db.select().from(taskOutbox).where(eq(taskOutbox.id, linked)))[0]!;
+        assert.deepEqual([await state(s.taskID, s.calendarID), [dropped.status, dropped.errorCode], await state(s.taskID, m)],
+          [["not-needed", "recurrence-discarded"], ["not-needed", "unconfirmed-discarded"], blocked]); assert.equal(writesTo(m), 0);
       },
       "Google home | no repetition | rule": async () => {
         // Google keeps the task without its repetition: nothing to send.
@@ -634,8 +640,9 @@ async function main() {
     assert.deepEqual((await rows(behindUnknown.taskID)).map(row => row.status), ["blocked", "pending"]);
 
     // A refused CREATE: the calendar never received the task, so there is
-    // nothing to discard. The next edit replaces it (a delete as well), and
-    // one that the calendar can store is created there.
+    // no version to take back. Discard drops it without a request; the next
+    // edit replaces it (a delete as well), and one that the calendar can
+    // store is created there.
     const refusedCreate = async () => {
       const { calendarID } = await seed(""), id = randomUUID();
       const next = TaskSchema.parse({ id, creatorID: owner, calendarID, originCalendarID: calendarID, calendarIDs: [calendarID], revision: 1, title: "New", status: "needs-action", due: new Date("2026-10-19T16:00:00Z"), isAllDay: false, recurrence: unwritable, sequence: 0, percentComplete: 0, priority: 0 });
@@ -648,8 +655,11 @@ async function main() {
     const created = await refusedCreate();
     const shownCreate = await shown(created.id, created.calendarID);
     assert.deepEqual([shownCreate.reason, shownCreate.discardDrops], ["recurrence-unsupported", undefined]);
-    const noVersion = await discard(created.id, created.row.id);
-    assert.deepEqual([noVersion.status, noVersion.body.code], [409, "task-recurrence-discard-unavailable"]); assert.match(noVersion.body.error, /never received this task/);
+    assert.deepEqual(shownCreate.actions, ["drop"]);
+    const dropped = await refusedCreate();
+    assert.equal((await discard(dropped.id, dropped.row.id)).status, 200);
+    assert.deepEqual(await state(dropped.id, dropped.calendarID), ["not-needed", "unconfirmed-discarded"]); assert.equal(writesTo(dropped.calendarID), 0);
+    assert.equal((await stored(dropped.id)).recurrence, unwritable);
     assert.equal((await patchApp(created.id, { recurrence: null, title: "Plain new" })).status, 200);
     assert.deepEqual((await rows(created.id)).map(row => [row.action, row.status, row.errorCode]), [["create", "cancelled", "superseded-by-revision"], ["create", "completed", null]]);
     assert.equal(writesTo(created.calendarID), 1); assert.match(puts[puts.length - 1]!, /SUMMARY:Plain new/); assert.doesNotMatch(puts[puts.length - 1]!, /RRULE/);

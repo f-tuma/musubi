@@ -31,6 +31,7 @@ export * from './queries/task-delivery-status';
 export * from './queries/task-discard';
 export * from './queries/task-delivery-codes';
 export * from './queries/task-create-unconfirmed';
+export * from './queries/task-delivery-actions';
 export * from './schema';
 export * as schema from './schema';
 
