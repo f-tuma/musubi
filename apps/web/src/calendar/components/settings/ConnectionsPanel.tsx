@@ -175,16 +175,19 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
   async function retryUnread({ account, failed }: CaldavUnread) {
     setErrorArea("accounts");
     setRetryingUnread(account.id);
-    const checked = await run(
-      async () => ({ left: await connections.checkCaldavUnread(account) }),
-      "Its calendars could not be read.",
-    );
+    const checked = await run(async () => {
+      const result = await connections.checkCaldavUnread(account);
+      // Each calendar is judged on its own: a repaired one leaves the list,
+      // one Musubi may not read stays as information.
+      setCaldavUnread(userId, account.id, result.left && { account: result.left, failed: result.failed ?? failed });
+      if (result.error) throw result.error;
+      return result;
+    }, "Its calendars could not be read.");
     setRetryingUnread(undefined);
     if (!checked) return;
-    setCaldavUnread(userId, account.id, checked.left && { account: checked.left, failed });
-    if (checked.left) return;
-    onNotice("All calendars read.");
-    // The list and its button are gone; focus stays with the accounts.
+    if (checked.left && (checked.failed ?? failed)) return;
+    if (!checked.left) onNotice("All calendars read.");
+    // Try again is gone; focus stays with the accounts.
     requestAnimationFrame(() => refreshButtonRef.current?.focus());
   }
 
@@ -197,8 +200,8 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
       await connections.refreshConnectedCalendars();
     } finally {
       for (const { account, failed } of unread) {
-        const left = await connections.checkCaldavUnread(account).then((value) => ({ value }), () => undefined);
-        if (left) setCaldavUnread(userId, account.id, left.value && { account: left.value, failed });
+        const result = await connections.checkCaldavUnread(account).catch(() => undefined);
+        if (result) setCaldavUnread(userId, account.id, result.left && { account: result.left, failed: result.failed ?? failed });
       }
     }
   }

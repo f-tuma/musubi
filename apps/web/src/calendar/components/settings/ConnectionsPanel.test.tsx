@@ -13,7 +13,7 @@ vi.mock("~/calendar/connections", async (original) => ({
   useConnections: () => ({ checkCaldavUnread, connectCaldav, disconnectAccount, refreshConnectedCalendars, refreshing: false, capabilities: { data: { syncProviders: ["google", "microsoft", "caldav"] } } }),
 }));
 vi.mock("~/calendar/federated-workspace", () => ({ useFederatedWorkspace: () => ({ data: { servers: [] } }) }));
-beforeEach(() => { linkSocial.mockReset().mockResolvedValue({}); refreshConnectedCalendars.mockReset().mockResolvedValue(undefined); checkCaldavUnread.mockReset().mockResolvedValue(undefined); window.sessionStorage.clear(); });
+beforeEach(() => { linkSocial.mockReset().mockResolvedValue({}); refreshConnectedCalendars.mockReset().mockResolvedValue(undefined); checkCaldavUnread.mockReset().mockResolvedValue({ left: undefined }); window.sessionStorage.clear(); });
 
 function mount(element: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -113,7 +113,7 @@ it("a connected CalDAV account names the calendars it could not read, and reads 
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" })));
 
   // A read that leaves a calendar unread keeps it listed and claims nothing.
-  checkCaldavUnread.mockImplementationOnce(async (account) => account);
+  checkCaldavUnread.mockImplementationOnce(async (account) => ({ left: account }));
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(checkCaldavUnread).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" })));
@@ -161,7 +161,7 @@ it("each CalDAV account keeps its own list until a read of it, a disconnect or a
   expect(group("one@example.test")).toBeTruthy();
 
   // A refresh of every account reads each listed one again on its own.
-  checkCaldavUnread.mockImplementation(async (account) => account.id === "account-1" ? undefined : account);
+  checkCaldavUnread.mockImplementation(async (account) => ({ left: account.id === "account-1" ? undefined : account }));
   fireEvent.click(screen.getByRole("button", { name: "Refresh connected calendars" }));
   await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Connected calendars refreshed."));
   expect(refreshConnectedCalendars).toHaveBeenCalledWith();
@@ -197,9 +197,49 @@ it("calendars Musubi may not read are named after a successful connect, without 
 
   // A refresh that fails still reads the listed account again; what it finds counts.
   refreshConnectedCalendars.mockRejectedValueOnce(new Error("Provider unavailable"));
-  checkCaldavUnread.mockResolvedValueOnce(undefined);
+  checkCaldavUnread.mockResolvedValueOnce({ left: undefined });
   fireEvent.click(screen.getByRole("button", { name: "Refresh connected calendars" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Provider unavailable");
   expect(checkCaldavUnread).toHaveBeenCalledWith({ id: "account-9", readCalendars: 1, unreadCalendars: [{ name: "Team", reason: "Musubi is not allowed to read it." }] });
   expect(screen.queryByRole("group", { name: "Calendars of busy@example.test not read" })).toBeNull();
+});
+
+it.each(["failed first", "not allowed first"])("Try again judges each calendar on its own: %s", async (order) => {
+  const onNotice = vi.fn();
+  const calendar = { id: "home", name: "Home", color: "#7A8BA3", creatorID: "owner", role: "owner", members: [], accountId: "account-5", accountLabel: "mixed@example.test", provider: "caldav" };
+  mount(<ConnectionsPanel calendars={[calendar] as never} onNotice={onNotice} userId={`mixed-${order}`} />);
+  const failedOne = { name: "Work", reason: "Musubi could not read it." };
+  const notAllowedOne = { name: "Team", reason: "Musubi is not allowed to read it." };
+  const answer = (unreadCalendars: { name: string; reason: string }[]) => ({ id: "account-5", readCalendars: 1, unreadCalendars });
+  connectCaldav.mockReset().mockResolvedValue({ connectedAccount: answer([notAllowedOne, failedOne]) });
+  fireEvent.click(screen.getByRole("button", { name: "CalDAV" }));
+  fireEvent.change(await screen.findByPlaceholderText("https://caldav.example.com"), { target: { value: "https://dav.example.test" } });
+  fireEvent.change(screen.getByPlaceholderText("Username"), { target: { value: "someone" } });
+  fireEvent.change(screen.getByPlaceholderText("Password"), { target: { value: "password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  const group = () => screen.queryByRole("group", { name: "Calendars of mixed@example.test not read" });
+  await waitFor(() => expect(group()?.textContent).toContain("2 calendars could not be read"));
+
+  if (order === "failed first") {
+    // The failed one was repaired: the other stays, only as information.
+    checkCaldavUnread.mockResolvedValueOnce({ left: answer([notAllowedOne]), failed: false });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(group()?.textContent).toContain("Musubi may not read 1 calendar"));
+    expect(group()!.textContent).not.toContain("Work");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onNotice).not.toHaveBeenCalledWith("All calendars read.");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refresh connected calendars" })));
+  } else {
+    // Read access came back first: the failed one stays, with Try again and the answer.
+    checkCaldavUnread.mockResolvedValueOnce({ left: answer([failedOne]), failed: true, error: new Error("Connected, but the calendar sync failed. Please retry.") });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("calendar sync failed");
+    await waitFor(() => expect(group()?.textContent).toContain("1 calendar could not be read"));
+    expect(group()!.textContent).not.toContain("Team");
+    checkCaldavUnread.mockResolvedValueOnce({ left: undefined });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("All calendars read."));
+    expect(group()).toBeNull();
+  }
 });

@@ -104,6 +104,28 @@ it.each([
     expect.objectContaining({ method: "POST", body: JSON.stringify({ provider: "caldav", accountId: "account-1" }) }),
   ]]);
   expect(calendars).toHaveBeenCalled();
-  expect(answer).toEqual(left && { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }] });
+  expect(answer).toEqual({ left: left && { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }] } });
+  client.clear();
+});
+
+it.each([
+  ["a failed calendar is left", [{ name: "Work", reason: "Musubi could not read it." }], true],
+  ["only a calendar Musubi may not read is left", [{ name: "Team", reason: "Musubi is not allowed to read it." }], false],
+] as const)("Try again of a CalDAV account answered with its calendars: %s", async (_case, unreadCalendars, failed) => {
+  const connectedAccount = { id: "account-1", readCalendars: 1, unreadCalendars };
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Not read.", connectedAccount }), { status: 400, headers: { "content-type": "application/json" } })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["server-capabilities", window.location.origin], { syncProviders: ["caldav"] });
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { result } = renderHook(() => useConnections("owner"), { wrapper });
+  const asked = { id: "account-1", readCalendars: 0, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }, { name: "Team", reason: "Musubi is not allowed to read it." }] };
+  let answer: { left?: unknown; failed?: boolean; error?: unknown } = {};
+  await act(async () => { answer = await result.current.checkCaldavUnread(asked); });
+  expect(answer.left).toEqual(connectedAccount);
+  expect(answer.failed).toBe(failed);
+  expect(answer.error instanceof Error).toBe(failed);
+  // Another account's list, or none, is no answer for this one.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Not read.", connectedAccount: { ...connectedAccount, id: "account-2" } }), { status: 400, headers: { "content-type": "application/json" } })));
+  await act(async () => { await expect(result.current.checkCaldavUnread(asked)).rejects.toThrow("Not read."); });
   client.clear();
 });
