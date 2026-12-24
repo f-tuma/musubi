@@ -1117,6 +1117,9 @@ export const taskOutbox = pgTable("task_outbox", {
     /** Host-only immutable causal resolution; never rewrites the v1 locator. */
     dispatchResolution?: unknown;
     dispatchProjectionWitness?: string;
+    /** The row's address, ETag and projectionBaseline are the version the
+     * task showed when the change was made, and its delivery base. */
+    shownBase?: true;
   }>().notNull(),
   status: text("status").$type<"pending" | "attempting" | "completed" | "not-needed" | "conflict" | "not-written" | "unconfirmed" | "retry" | "blocked" | "cancelled">().notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),

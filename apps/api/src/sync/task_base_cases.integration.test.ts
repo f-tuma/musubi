@@ -1,0 +1,384 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import express from "express";
+import { asc, eq, inArray, sql } from "drizzle-orm";
+import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, TaskSchema } from "@musubi/types";
+import { db, user, account as authAccount, CALENDAR_SCOPE, TASK_SCOPE, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
+  saveCaldavAccount, replaceMemberToken, upsertExternalTask, reconcileCaldavReadAccess } from "@musubi/db";
+import { issueMemberToken } from "../federation_tokens";
+import { registerTaskRoutes } from "../task_routes";
+import { requireAuth } from "../middleware/require_auth";
+import { middlewareErrorHandler } from "../middleware/error_handler";
+import { handlerStream } from "../handlers/stream";
+import { icalToNormalizedTask } from "./adapters/caldav";
+import { toGoogleTask, toNormalizedGoogleTask } from "./adapters/google";
+import { toGraphTask, toNormalizedMicrosoftTask } from "./adapters/microsoft";
+import { canonicalTaskProjection } from "./task_write";
+import { encryptSecret } from "./crypto";
+import { deliverTaskOutbox } from "./engine";
+
+// Every order of the steps that decide what a task change is written
+// against, for a CalDAV, a Google Tasks and a Microsoft To Do home, over HTTP
+// through the task API: an edit or a delete in Musubi while the calendar is
+// out of reach, a change in the calendar, a pull of it, a repair of the
+// calendar access, delivery, and a delivery whose write lands but whose
+// response is lost. A small model of the rule (a change is sent
+// against the version the person last saw in Musubi) says how each order must
+// end; docs/testing/task-base-cases.md is that table, and the run compares it
+// with what the model and every provider give.
+async function main() {
+  assert.equal(process.env.ENVIRONMENT, "test", "Use a disposable test database");
+  const owner = `task-base-after-pull-${randomUUID()}`;
+  // Native items by path. Every write checks If-Match and mints a new version.
+  const items = new Map<string, { body: string; etag: string }>();
+  let versions = 0, online = true, loseResponse = false;
+  const xmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const next = (quoted: boolean) => quoted ? `"v${++versions}"` : `W/"v${++versions}"`;
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url!, "http://fixture.test"), method = req.method!;
+      let body = ""; for await (const chunk of req) body += chunk;
+      if (!online) { res.writeHead(503); return res.end(); }
+      const json = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
+      const xml = (href: string, props: string) => { res.writeHead(207, { "content-type": "application/xml" }); res.end(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>${xmlEscape(href)}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`); };
+      if (method === "PROPFIND") return xml(url.pathname, body.includes("current-user-principal") ? "<d:current-user-principal><d:href>/dav/principal/</d:href></d:current-user-principal>"
+        : body.includes("calendar-home-set") ? "<c:calendar-home-set><d:href>/dav/home/</d:href></c:calendar-home-set>"
+        : body.includes("current-user-privilege-set") ? "<d:current-user-privilege-set><d:privilege><d:all/></d:privilege></d:current-user-privilege-set>"
+        : "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>");
+      if (method === "REPORT") {
+        const href = new URL(/<(?:\w+:)?href[^>]*>([^<]+)<\/(?:\w+:)?href>/.exec(body)![1]!, "http://fixture.test").pathname, item = items.get(href)!;
+        return xml(href, `<d:getetag>${xmlEscape(item.etag)}</d:getetag><c:calendar-data>${xmlEscape(item.body)}</c:calendar-data>`);
+      }
+      const list = /^\/(?:tasks\/v1\/users\/@me\/lists|graph\/me\/todo\/lists)\/([^/]+)$/.exec(url.pathname);
+      if (list && method === "GET") return json(200, { id: decodeURIComponent(list[1]!), isOwner: true });
+      const dav = url.pathname.startsWith("/dav/"), item = items.get(url.pathname);
+      if (method === "GET") {
+        if (!item) { res.writeHead(404); return res.end(); }
+        if (dav) { res.writeHead(200, { "content-type": "text/calendar", etag: item.etag }); return res.end(item.body); }
+        return json(200, JSON.parse(item.body));
+      }
+      if (!item && method !== "PUT") { res.writeHead(404); return res.end(); }
+      if ((req.headers["if-match"] ?? null) !== (item?.etag ?? null)) { res.writeHead(412); return res.end(); }
+      // The write lands; with loseResponse the connection drops before the answer.
+      const lost = () => { loseResponse = false; req.socket.destroy(); };
+      if (method === "DELETE") { items.delete(url.pathname); if (loseResponse) return lost(); res.writeHead(204); return res.end(); }
+      if (dav) {
+        assert.equal(method, "PUT"); const etag = next(true); items.set(url.pathname, { body, etag });
+        if (loseResponse) return lost();
+        res.writeHead(204, { etag }); return res.end();
+      }
+      assert.equal(method, "PATCH");
+      const google = url.pathname.startsWith("/tasks/v1/"), etag = next(google);
+      const merged = { ...JSON.parse(item!.body), ...JSON.parse(body), ...(google ? { etag } : { "@odata.etag": etag }) };
+      items.set(url.pathname, { body: JSON.stringify(merged), etag });
+      if (loseResponse) return lost();
+      return json(200, merged);
+    } catch (error) { res.writeHead(500); res.end(String(error)); }
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const app = express(); app.use(express.json()); registerTaskRoutes(app);
+  app.get("/stream", requireAuth, handlerStream); app.use(middlewareErrorHandler);
+  const api = app.listen(0, "127.0.0.1"); await new Promise<void>(resolve => api.once("listening", resolve));
+  const apiOrigin = `http://127.0.0.1:${(api.address() as { port: number }).port}`;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.origin === "https://tasks.googleapis.com") return originalFetch(`${origin}${url.pathname}${url.search}`, init);
+    if (url.origin === "https://graph.microsoft.com") return originalFetch(`${origin}/graph${url.pathname.replace(/^\/v1\.0/, "")}${url.search}`, init);
+    assert.ok(url.origin === origin || url.origin === apiOrigin, "no live provider");
+    return originalFetch(input, init);
+  };
+  const token = issueMemberToken();
+  await db.insert(user).values({ id: owner, name: "Task base after pull", email: `${owner}@federated.invalid`, isExternal: true });
+  await replaceMemberToken(owner, token.tokenHash);
+  const headers = { authorization: `Bearer ${token.raw}`, [CLIENT_VERSION_HEADER]: PRODUCT_VERSION, "content-type": "application/json" };
+  const stream = await fetch(`${apiOrigin}/stream`, { headers });
+  const reader = stream.body!.getReader(), decoder = new TextDecoder();
+  let buffered = "";
+  // The handler's delivery ends with an external_sync event to the owner.
+  const delivered = async () => {
+    for (;;) {
+      const end = buffered.indexOf("\n\n");
+      if (end >= 0) {
+        const data = /^data: (.*)$/m.exec(buffered.slice(0, end))?.[1]; buffered = buffered.slice(end + 2);
+        if (data && JSON.parse(data).type === "external_sync") return;
+        continue;
+      }
+      const { value, done } = await reader.read();
+      if (done) throw new Error("The event stream closed.");
+      buffered += decoder.decode(value, { stream: true });
+    }
+  };
+  try {
+    const dav = await saveCaldavAccount(owner, `${origin}/dav/`, "fixture", encryptSecret("fixture"));
+    const googleAccount = randomUUID(), microsoftAccount = randomUUID();
+    await db.insert(authAccount).values([
+      { id: randomUUID(), userId: owner, providerId: "google", accountId: googleAccount, scope: TASK_SCOPE.google, accessToken: "fixture.access", refreshToken: "fixture.refresh", accessTokenExpiresAt: new Date(Date.now() + 3_600_000) },
+      { id: randomUUID(), userId: owner, providerId: "microsoft", accountId: microsoftAccount, scope: `${CALENDAR_SCOPE.microsoft},${TASK_SCOPE.microsoft}`, accessToken: "fixture.access", refreshToken: "fixture.refresh", accessTokenExpiresAt: new Date(Date.now() + 3_600_000) },
+    ]);
+    const due = new Date("2026-10-19T16:00:00Z");
+    type Native = { title: string; completed: boolean };
+    // Each provider: where its native item lives, how to render one, and how
+    // a pull reads it back (canonical values plus the projection baseline).
+    const providers = {
+      caldav: {
+        accountID: dav.id, collection: (id: string) => `${origin}/dav/home/${id}/`,
+        path: (id: string, taskID: string) => `/dav/home/${id}/${taskID}.ics`, externalTaskID: (id: string, taskID: string) => `${origin}/dav/home/${id}/${taskID}.ics`,
+        render: (taskID: string, { title, completed }: Native) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Owned fixture//EN", "BEGIN:VTODO", `UID:${taskID}`, "DTSTAMP:20260901T000000Z",
+          `SUMMARY:${title}`, "DUE:20261019T160000Z", `STATUS:${completed ? "COMPLETED" : "NEEDS-ACTION"}`, "END:VTODO", "END:VCALENDAR", ""].join("\r\n"),
+        read: (externalTaskID: string, body: string, etag: string) => {
+          const task = icalToNormalizedTask({ url: externalTaskID, etag, data: body })!;
+          return { task, icalUid: task.icalUid ?? null, projection: canonicalTaskProjection(task) };
+        },
+        quoted: true,
+      },
+      google: {
+        accountID: googleAccount, collection: (id: string) => `musubi-google-task-list:${id}`,
+        path: (id: string, taskID: string) => `/tasks/v1/lists/${id}/tasks/${taskID}`, externalTaskID: (_id: string, taskID: string) => taskID,
+        render: (taskID: string, { title, completed }: Native) => JSON.stringify({ kind: "tasks#task", id: taskID, title, notes: null, due: "2026-10-19T00:00:00.000Z", status: completed ? "completed" : "needsAction" }),
+        read: (_externalTaskID: string, body: string, etag: string) => {
+          const task = toNormalizedGoogleTask({ ...JSON.parse(body), etag });
+          return { task, icalUid: null, projection: toGoogleTask(TaskSchema.parse({ ...task, id: randomUUID(), creatorID: owner, calendarID: randomUUID() })) };
+        },
+        quoted: true,
+      },
+      microsoft: {
+        accountID: microsoftAccount, collection: (id: string) => `musubi-microsoft-task-list:${id}`,
+        path: (id: string, taskID: string) => `/graph/me/todo/lists/${id}/tasks/${taskID}`, externalTaskID: (_id: string, taskID: string) => taskID,
+        render: (taskID: string, { title, completed }: Native) => JSON.stringify({ id: taskID, title, body: { content: "", contentType: "text" }, importance: "normal",
+          dueDateTime: { dateTime: "2026-10-19T16:00:00.0000000", timeZone: "UTC" }, startDateTime: null, status: completed ? "completed" : "notStarted" }),
+        read: (_externalTaskID: string, body: string, etag: string) => {
+          const task = toNormalizedMicrosoftTask({ ...JSON.parse(body), "@odata.etag": etag });
+          return { task, icalUid: null, projection: toGraphTask(TaskSchema.parse({ ...task, id: randomUUID(), creatorID: owner, calendarID: randomUUID() })) };
+        },
+        quoted: false,
+      },
+    } as const;
+    type Provider = keyof typeof providers;
+    // A JSON item carries its version in the body, as Google and Graph send it.
+    const store = (provider: Provider, path: string, body: string, etag: string) => items.set(path, { etag,
+      body: provider === "caldav" ? body : JSON.stringify({ ...JSON.parse(body), ...(provider === "google" ? { etag } : { "@odata.etag": etag }) }) });
+    const revision = async (taskID: string) => (await db.select({ revision: tasks.revision }).from(tasks).where(eq(tasks.id, taskID)))[0]!.revision;
+    const rows = (taskID: string) => db.select().from(taskOutbox).where(eq(taskOutbox.taskID, taskID)).orderBy(asc(taskOutbox.createdAt), asc(taskOutbox.position));
+    // An imported task as a pull leaves it.
+    const seed = async (provider: Provider) => {
+      const p = providers[provider], calendarID = randomUUID(), taskID = randomUUID(), externalCalendarID = p.collection(calendarID);
+      const externalTaskID = p.externalTaskID(calendarID, taskID), path = p.path(calendarID, taskID), etag = next(p.quoted);
+      store(provider, path, p.render(taskID, { title: "Water", completed: false }), etag);
+      await db.insert(calendars).values({ id: calendarID, creatorID: owner, name: provider, color: "#112233" });
+      await db.insert(calendarMembers).values({ calendarID, userID: owner, role: "owner" });
+      const [source] = await db.insert(externalCalendars).values({ calendarID, provider, userID: owner, accountID: p.accountID, externalCalendarID, supportsEvents: false, supportsTasks: true }).returning();
+      const read = p.read(externalTaskID, items.get(path)!.body, etag);
+      await db.insert(tasks).values({ id: taskID, creatorID: owner, calendarID, originCalendarID: calendarID, revision: 1, title: read.task.title, status: read.task.status,
+        due: read.task.due ?? due, isAllDay: read.task.isAllDay });
+      await db.insert(calendarTasks).values({ taskID, calendarID });
+      await db.insert(externalTasks).values({ taskID, calendarID, provider, externalCalendarID, externalTaskID, etag, icalUid: read.icalUid, accountID: p.accountID,
+        externalCalendarLinkID: source!.id, providerAccessRevision: source!.providerAccessRevision, projectionBaseline: read.projection, acceptedRevision: 1 });
+      return { provider, taskID, calendarID, externalTaskID, path, source: source! };
+    };
+    type Seeded = Awaited<ReturnType<typeof seed>>;
+    // A change made in the calendar, outside Musubi.
+    const changeRemotely = (seeded: Seeded, title: string) => {
+      const p = providers[seeded.provider];
+      store(seeded.provider, seeded.path, p.render(seeded.taskID, { title, completed: false }), next(p.quoted));
+    };
+    const native = (seeded: Seeded) => {
+      const item = items.get(seeded.path);
+      if (!item) return null;
+      if (seeded.provider !== "caldav") { const value = JSON.parse(item.body); return { title: value.title as string, completed: value.status === "completed" }; }
+      return { title: /^SUMMARY:(.*)$/m.exec(item.body)![1]!, completed: /^STATUS:COMPLETED$/m.test(item.body) };
+    };
+    const scopeOf = async (seeded: Seeded) => {
+      const [source] = await db.select().from(externalCalendars).where(eq(externalCalendars.id, seeded.source.id));
+      return { sourceID: source!.id, accountID: source!.accountID, providerAccessRevision: source!.providerAccessRevision };
+    };
+    // A pull of the item as the sync engine applies it.
+    const pull = async (seeded: Seeded) => {
+      const p = providers[seeded.provider], item = items.get(seeded.path), scope = await scopeOf(seeded);
+      if (!item) return;
+      const { task, icalUid, projection } = p.read(seeded.externalTaskID, item.body, item.etag);
+      const values = { title: task.title, description: task.description, status: task.status, start: task.start, due: task.due, isAllDay: task.isAllDay, completedAt: task.completedAt,
+        percentComplete: task.percentComplete, priority: task.priority, recurrence: task.recurrence, relatedTo: task.relatedTo, sequence: task.sequence, url: task.url };
+      await upsertExternalTask(seeded.provider, owner, seeded.calendarID, seeded.source.externalCalendarID, seeded.externalTaskID, values, item.etag, icalUid, undefined, scope, projection);
+    };
+    // A repair of the calendar access: discovery records a new access role.
+    // Google Tasks and To Do lists have no discovery of their own, so their
+    // revision moves as the event discovery of the same account moves it.
+    let repairs = 0;
+    const repair = async (seeded: Seeded) => {
+      if (seeded.provider === "caldav") {
+        assert.notEqual(await reconcileCaldavReadAccess(owner, seeded.source.accountID, seeded.calendarID, { read: true, readFreeBusy: ++repairs % 2 === 0 }, false), false);
+        return;
+      }
+      await db.update(externalCalendars).set({ providerAccessRevision: sql`${externalCalendars.providerAccessRevision} + 1`, sourceGeneration: sql`${externalCalendars.sourceGeneration} + 1`,
+        checkpointRevision: sql`${externalCalendars.checkpointRevision} + 1`, cursor: null, readCoverage: null }).where(eq(externalCalendars.id, seeded.source.id));
+    };
+    const settled = ["completed", "not-needed", "cancelled"];
+    // A change made in Musubi while the calendar is out of reach. Its own
+    // delivery runs once when nothing waits before it, and is not written.
+    const local = async (taskID: string, method: string, path: string, body: unknown) => {
+      online = false;
+      const before = new Set((await rows(taskID)).map(row => row.id));
+      const response = await fetch(apiOrigin + path, { method, headers, body: JSON.stringify(body) });
+      assert.ok(response.status < 300, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
+      const after = await rows(taskID);
+      for (const row of after.filter(row => !before.has(row.id))) {
+        const predecessor = after.find(previous => previous.id === row.predecessorID);
+        if (!predecessor || ["completed", "not-needed"].includes(predecessor.status)) await delivered();
+      }
+    };
+    // Delivery with the calendar in reach, until no waiting change can run.
+    const deliver = async (taskID: string) => {
+      online = true;
+      for (let pass = 0; pass < 8; pass++) {
+        const open = (await rows(taskID)).filter(row => row.status === "pending" || row.status === "retry" || row.status === "unconfirmed");
+        if (!open.length) break;
+        await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(inArray(taskOutbox.id, open.map(row => row.id)));
+        let ran = false;
+        for (const row of open) if (await deliverTaskOutbox(row.id)) { ran = true; await delivered(); }
+        if (!ran) break;
+      }
+      online = false;
+    };
+    // Delivery of the first waiting change, whose write lands while its
+    // response is lost.
+    const deliverLosingResponse = async (taskID: string) => {
+      const first = (await rows(taskID)).find(row => row.status === "pending" || row.status === "retry");
+      if (!first) return;
+      online = true; loseResponse = true;
+      await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(eq(taskOutbox.id, first.id));
+      try { if (await deliverTaskOutbox(first.id)) await delivered(); } finally { online = false; loseResponse = false; }
+    };
+
+    // The rule as the person sees it. Each change is sent against the version
+    // of the calendar's item the task showed when it was made: the version of
+    // the last pull the task took or of Musubi's own last write, or, behind a
+    // change still waiting, that change's result (or its own base when it
+    // ends without writing). A pull is held back from the task while a change
+    // waits. A delete makes the changes before it unnecessary. A change whose
+    // response was lost is read again: it completes when the calendar still
+    // holds what it wrote; else it never wrote anything the person saw, so
+    // the change behind it follows its base.
+    type Step = "E" | "D" | "C" | "P" | "A" | "S" | "L";
+    type ModelRow = { kind: "E" | "D"; title: string; base: number | "follow"; status: "open" | "completed" | "not-needed" | "conflict"; result?: number; wrote?: number | null };
+    const model = (steps: readonly Step[]) => {
+      let version = 1, cal: { version: number; title: string } | null = { version, title: "Water" }, seen = version;
+      const task = { title: "Water", deleted: false }, changes: ModelRow[] = [];
+      const waiting = () => changes.some(row => row.status === "open" || row.status === "conflict");
+      const baseOf = (index: number): number | undefined => {
+        const row = changes[index]!;
+        if (row.base !== "follow") return row.base;
+        const previous = changes[index - 1]!;
+        return previous.status === "completed" ? previous.result : baseOf(index - 1);
+      };
+      steps.forEach((step, n) => {
+        if (step === "E" || step === "D") {
+          const title = `Edit ${n}`;
+          if (step === "E") task.title = title; else task.deleted = true;
+          changes.push({ kind: step, title, base: waiting() ? "follow" : seen, status: "open" });
+        } else if (step === "C") { if (cal) cal = { version: ++version, title: `Calendar ${n}` }; }
+        else if (step === "P") { if (!waiting() && cal) { seen = cal.version; task.title = cal.title; } }
+        else if (step === "S" || step === "L") {
+          for (let index = 0; index < changes.length; index++) {
+            const row = changes[index]!;
+            if (row.status === "conflict") break;
+            if (row.status !== "open") continue;
+            if (row.wrote !== undefined) {
+              if (row.kind === "D" || cal?.version === row.wrote) { row.status = "completed"; if (row.kind === "E") row.result = seen = row.wrote!; continue; }
+              if (task.deleted) { row.status = "not-needed"; continue; }
+              break;
+            }
+            if (row.kind === "E" && task.deleted) { row.status = "not-needed"; if (step === "L") break; continue; }
+            if (!cal || baseOf(index) !== cal.version) { row.status = "conflict"; break; }
+            if (step === "L") {
+              if (row.kind === "D") { cal = null; row.wrote = null; } else { cal = { version: ++version, title: row.title }; row.wrote = version; }
+              break;
+            }
+            row.status = "completed";
+            if (row.kind === "D") cal = null;
+            else { cal = { version: ++version, title: row.title }; row.result = seen = version; }
+          }
+        }
+      });
+      return { cal, task, changes };
+    };
+    // Every order of up to four steps that can matter: a pull only after a
+    // change in the calendar or a repair, a repair only when nothing waits,
+    // delivery only when something waits, one lost response, one delete and
+    // nothing after it in Musubi. Each runs on a task never delivered from Musubi and on one
+    // whose first edit was delivered, and ends with delivery.
+    const orders: Step[][] = [];
+    const extend = (steps: Step[], depth: number) => {
+      const order = [...steps, ...(steps[steps.length - 1] === "S" ? [] : ["S" as const])];
+      if (steps.slice(steps.length - depth).some(step => step === "E" || step === "D") && !orders.some(known => known.join(" ") === order.join(" "))) orders.push(order);
+      if (depth === 4) return;
+      let deleted = false, changed = false, open = false, repaired = false, lost = false;
+      for (const step of steps) {
+        if (step === "D") deleted = open = true; else if (step === "E") open = true; else if (step === "S") open = false;
+        else if (step === "L") lost = true;
+        else if (step === "P") changed = false; else { changed = true; repaired ||= step === "A"; }
+      }
+      for (const step of ["E", "D", "C", "P", "A", "S", "L"] as const) {
+        if ((step === "E" || step === "D") && deleted || step === "P" && !changed || step === "A" && (open || repaired) || (step === "S" || step === "L") && !open ||
+          step === "L" && lost) continue;
+        extend([...steps, step], depth + 1);
+      }
+    };
+    for (const prefix of [[], ["E", "S"]] as Step[][]) extend(prefix, 0);
+    const describe = (result: ReturnType<typeof model>) =>
+      result.changes.map(row => `${row.kind === "E" ? "edit" : "delete"} ${row.status === "open" ? "waits" : row.status}`).join(", ");
+    const table = orders.map(steps => `| ${steps.join(" ")} | ${describe(model(steps))} |`);
+    const docPath = new URL("../../../../docs/testing/task-base-cases.md", import.meta.url);
+    const current = readFileSync(docPath, "utf8"), head = current.slice(0, current.indexOf("| Order |"));
+    const written = `${head}| Order | End |\n| --- | --- |\n${table.join("\n")}\n`;
+    if (process.env.MUSUBI_WRITE_CASES === "1") writeFileSync(docPath, written);
+    const doc = readFileSync(docPath, "utf8");
+    assert.equal(doc, written, "docs/testing/task-base-cases.md is the table this run checks; regenerate it with MUSUBI_WRITE_CASES=1");
+
+    const failures: string[] = [];
+    const only = process.env.MUSUBI_CASES?.split(",");
+    for (const provider of Object.keys(providers) as Provider[]) for (const steps of orders) {
+      const label = `${provider}: ${steps.join(" ")}`;
+      if (only && !only.some(filter => label.includes(filter))) continue;
+      try {
+        const seeded = await seed(provider), expected = model(steps);
+        for (const [n, step] of steps.entries()) {
+          if (step === "E") await local(seeded.taskID, "PATCH", `/api/v1/task-mutations/${seeded.taskID}`, { patch: { title: `Edit ${n}` }, expectedRevision: await revision(seeded.taskID) });
+          else if (step === "D") await local(seeded.taskID, "DELETE", `/api/v1/task-mutations/${seeded.taskID}`, { expectedRevision: await revision(seeded.taskID) });
+          else if (step === "C") { if (items.has(seeded.path)) changeRemotely(seeded, `Calendar ${n}`); }
+          else if (step === "P") await pull(seeded);
+          else if (step === "A") await repair(seeded);
+          else if (step === "L") await deliverLosingResponse(seeded.taskID);
+          else await deliver(seeded.taskID);
+        }
+        const changes = await rows(seeded.taskID);
+        assert.equal(changes.map(row => `${row.action === "delete" ? "delete" : "edit"} ${settled.includes(row.status) || row.status === "conflict" ? row.status : "waits"}`).join(", "),
+          describe(expected), "how each change ended");
+        assert.deepEqual(native(seeded), expected.cal && { title: expected.cal.title, completed: false }, "the calendar");
+        const [task] = await db.select().from(tasks).where(eq(tasks.id, seeded.taskID));
+        assert.deepEqual([task!.title, task!.deletedAt !== null], [expected.task.deleted ? task!.title : expected.task.title, expected.task.deleted], "the task");
+        if (expected.changes.some(row => row.status === "open" || row.status === "conflict")) continue;
+        // Nothing waits: Musubi holds what the calendar holds, also after one more pull.
+        await pull(seeded);
+        const [after] = await db.select().from(tasks).where(eq(tasks.id, seeded.taskID));
+        const [mapping] = await db.select().from(externalTasks).where(eq(externalTasks.taskID, seeded.taskID));
+        assert.deepEqual([after!.title, after!.deletedAt !== null], [expected.task.deleted ? after!.title : expected.cal!.title, expected.task.deleted], "the task after one more pull");
+        assert.equal(mapping?.etag ?? null, items.get(seeded.path)?.etag ?? null, "the stored version after one more pull");
+        assert.equal((await rows(seeded.taskID)).filter(row => !settled.includes(row.status)).length, 0, "nothing waits after one more pull");
+      } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
+      finally { online = true; }
+    }
+    assert.deepEqual(failures.slice(0, 40), [], `${failures.length} order(s) failed`);
+    console.log("task base cases integration test: OK");
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    globalThis.fetch = originalFetch;
+    api.closeAllConnections(); server.closeAllConnections();
+    await new Promise(resolve => api.close(resolve)); await new Promise(resolve => server.close(resolve));
+  }
+}
+
+main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

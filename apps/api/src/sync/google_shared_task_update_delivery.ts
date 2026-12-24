@@ -70,9 +70,8 @@ export async function deliverSharedGoogleTaskUpdate(row: TaskOutboxRow & { recon
       return;
     }
     if (info.code === "task-not-needed") {
-      const observed = outcome.facts.remote.kind === "unobserved" ? null : native().normalizeObservation(outcome.facts.remote.read);
-      await finishTaskOutbox(row.id, token, "not-needed", null, { uncertain: false,
-        ...(observed ? { resultRef: observed.ref, remoteSnapshot: observed.projection } : {}) });
+      // As in task_delivery: a version read here is not this change's result.
+      await finishTaskOutbox(row.id, token, "not-needed", null, { uncertain: false, resultRef: row.resultRef, remoteSnapshot: null });
       return;
     }
     const code = info.code === "runtime-ack-authority-changed" || info.code === "runtime-attempt-aborted" ? "task-write-failed" :
