@@ -21,6 +21,8 @@ import {
   commitEventDeliveryResolution,
   getEventDeliveryResolutionReplay,
   EventDeliveryResolutionError,
+  markOAuthAccountActive,
+  updateOAuthTokens,
 } from "@musubi/db";
 import { normalizeGoogleTime } from "./adapters/google_time";
 import { googleEventState } from "./adapters/provider_event_state";
@@ -57,7 +59,9 @@ async function main(
     | "master-proof-missing"
     | "master-before-write"
     | "master-baseline-recovery"
-    | "master-validator-missing",
+    | "master-validator-missing"
+    | "sign-in"
+    | "sign-in-changed",
 ) {
   assert.equal(process.env.ENVIRONMENT, "test");
   const seriesEvidence = scenario.startsWith("series-evidence");
@@ -192,6 +196,8 @@ async function main(
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     const url = new URL(String(input));
+    if (scenario.startsWith("sign-in") && url.hostname === "oauth2.googleapis.com")
+      return Promise.resolve(new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }));
     assert.equal(url.hostname, "www.googleapis.com");
     return realFetch(`${fixtureOrigin}${url.pathname}${url.search}`, init);
   };
@@ -634,6 +640,20 @@ async function main(
       .from(eventOutbox)
       .where(eq(eventOutbox.id, operation.id));
     assert.equal(afterBaseline.status, "pending");
+    if (scenario.startsWith("sign-in")) {
+      const tokens = { accessToken: "fixture-access", refreshToken: "fixture-refresh" };
+      await updateOAuthTokens(owner, "google", "fixture", { ...tokens, accessTokenExpiresAt: new Date(0) });
+      const stopped = await deliverEventOutbox(operation.id, () => googleAdapter);
+      assert.deepEqual([stopped?.status, stopped?.errorCode], ["blocked", "provider-reconnect-required"]);
+      if (scenario === "sign-in-changed") instance = { ...instance, etag: '"theirs"', summary: "Theirs" };
+      await updateOAuthTokens(owner, "google", "fixture", { ...tokens, accessTokenExpiresAt: new Date(Date.now() + 3600000) });
+      await markOAuthAccountActive(owner, "google", "fixture");
+      const resumed = await deliverEventOutbox(operation.id, () => googleAdapter);
+      assert.equal(resumed?.status, scenario === "sign-in" ? "completed" : "conflict");
+      assert.equal(patches, scenario === "sign-in" ? 1 : 0);
+      assert.equal(instance.summary, scenario === "sign-in" ? "Changed occurrence" : "Theirs");
+      return;
+    }
     if (scenario === "master-proof-missing") {
       const payload = structuredClone(operation.payload);
       delete payload.googleOccurrence!.masterProof;
@@ -874,4 +894,6 @@ Promise.resolve()
   .then(() => main("master-before-write"))
   .then(() => main("master-baseline-recovery"))
   .then(() => main("master-validator-missing"))
+  .then(() => main("sign-in"))
+  .then(() => main("sign-in-changed"))
   .finally(() => db.$client.end());

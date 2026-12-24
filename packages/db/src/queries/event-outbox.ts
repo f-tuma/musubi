@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { admitEventOperationInTransaction } from "./operation-admission";
-import { retireKnownUnwrittenOutboxInTransaction } from "./outbox-causal-retirement";
+import { retireKnownUnwrittenOutboxInTransaction, type RetiredOutboxRow } from "./outbox-causal-retirement";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { Event } from "@musubi/types";
 import { db } from "..";
 import { eventOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
+import { lockCalendarLifecycle } from "./calendar-lifecycle";
 import { ownerIsConverted } from "./federation";
+import { EVENT_SIGN_IN_STOP_CODES, payloadUnderPresentSignIn, queuedAfterSignInMeanwhile } from "./outbox-sign-in";
 import { outboxDueAt } from "./provider-wait";
 
 export type EventOutboxIntent = Pick<
@@ -104,6 +106,16 @@ export function stoppedGraphOccurrenceContent() {
     (coalesce(${eventOutbox.errorCode} = 'organizer-not-dispatched', false) and ${eventOutbox.payload}->'graphOccurrenceContent'->'dispatch' is null) or
     (coalesce(${eventOutbox.errorCode} = 'outlook-update-rejected', false) and ${eventOutbox.payload}->'graphOccurrenceContent'->'dispatch'->>'startedAt' is not null and ${eventOutbox.payload}->'graphOccurrenceContent'->'dispatch'->>'acceptedAt' is null)))`;
 }
+/** The update that replaces retired ones also writes the fields they had not
+ * sent, as the event holds them now, so no change of the person is lost. */
+function withUnsentFields(event: Event, intent: EventOutboxIntent, retired: readonly RetiredOutboxRow[]): EventOutboxIntent {
+  const { patch } = intent.payload;
+  const unsent = retired.flatMap(({ unsent }) => unsent === undefined ? [] : [unsent]);
+  if (intent.action !== "update" || !patch || !unsent.length) return intent;
+  if (unsent.includes(null)) return { ...intent, payload: { ...intent.payload, patch: undefined } };
+  const fields = unsent.flatMap(keys => keys ?? []).map(key => [key, event[key as keyof Event] ?? null]);
+  return { ...intent, payload: { ...intent.payload, patch: { ...Object.fromEntries(fields), ...patch } } };
+}
 /** Must be called inside the event's local transaction, after its CAS and before
  * COMMIT. No FK to events/maps: delete delivery must survive their removal. */
 export async function appendEventOutbox(
@@ -141,7 +153,7 @@ export async function appendEventOutbox(
       .limit(1);
     const admittedIntent = intent.action === "update" && !intent.externalEventID && !predecessor &&
       retired.some(row => row.action === "create") ? { ...intent, action: "create" as const } : intent;
-    const payload = await admitEventOperationInTransaction(tx, event, admittedIntent, predecessor?.id ?? null);
+    const payload = await admitEventOperationInTransaction(tx, event, withUnsentFields(event, admittedIntent, retired), predecessor?.id ?? null);
     let inserted: { id: string } | undefined;
     try {
       [inserted] = await tx
@@ -222,7 +234,8 @@ export async function getEventOutboxBacklog() {
     .groupBy(eventOutbox.provider, eventOutbox.status);
 }
 
-/** Short claim transaction; no network and no event/map locks. Every completion
+/** Short claim transaction; no network and no event/map locks. A row captured
+ * under an earlier sign-in is claimed under the present one. Every completion
  * is fenced by this claim's token. Expired attempts require reconciliation. */
 export async function claimEventOutbox(id: string) {
   return db.transaction(async (tx) => {
@@ -232,6 +245,7 @@ export async function claimEventOutbox(id: string) {
       .where(and(eq(eventOutbox.id, id), eligibleEventOutbox()))
       .for("update", { skipLocked: true });
     if (!previous) return undefined;
+    const payload = await payloadUnderPresentSignIn(tx, previous);
     const [row] = await tx
       .update(eventOutbox)
       .set({
@@ -244,6 +258,7 @@ export async function claimEventOutbox(id: string) {
         uncertain: true,
         leaseToken: randomUUID(),
         leaseUntil: sql`clock_timestamp() + interval '120 seconds'`,
+        ...(payload ? { payload } : {}),
       })
       .where(eq(eventOutbox.id, id))
       .returning();
@@ -295,35 +310,52 @@ export async function setEventOutboxProjection(
   return rows.length === 1;
 }
 
+type EventOutboxFinish = Pick<
+  Partial<EventOutboxRow>,
+  "uncertain" | "nextAttemptAt" | "resultRef" | "remoteSnapshot"
+>;
+function eventOutboxLeaseGuard(id: string, leaseToken: string) {
+  return and(
+    eq(eventOutbox.id, id),
+    eq(eventOutbox.status, "attempting"),
+    eq(eventOutbox.leaseToken, leaseToken),
+    sql`${eventOutbox.leaseUntil} > clock_timestamp()`,
+  );
+}
+async function storeEventOutboxFinish(
+  tx: Pick<DbTransaction, "update">,
+  id: string,
+  leaseToken: string,
+  values: Partial<typeof eventOutbox.$inferInsert> | Record<string, unknown>,
+) {
+  const rows = await tx
+    .update(eventOutbox)
+    .set({ ...values, updatedAt: new Date(), leaseToken: null, leaseUntil: null })
+    .where(eventOutboxLeaseGuard(id, leaseToken))
+    .returning({ id: eventOutbox.id });
+  return rows.length === 1;
+}
+
+/** Ends an attempt. A stop for want of a sign-in is stored under the calendar
+ * lifecycle lock, so it either is there for the next sign-in to resume, or is
+ * queued again because that sign-in came while the attempt ran. */
 export async function finishEventOutbox(
   id: string,
   leaseToken: string,
   status: Exclude<EventOutboxRow["status"], "pending" | "attempting">,
   errorCode: string | null = null,
-  details: Pick<
-    Partial<EventOutboxRow>,
-    "uncertain" | "nextAttemptAt" | "resultRef" | "remoteSnapshot"
-  > = {},
+  details: EventOutboxFinish = {},
 ) {
-  const rows = await db
-    .update(eventOutbox)
-    .set({
-      status,
-      errorCode,
-      updatedAt: new Date(),
-      leaseToken: null,
-      leaseUntil: null,
-      uncertain: status === "unconfirmed",
-      ...details,
-    })
-    .where(
-      and(
-        eq(eventOutbox.id, id),
-        eq(eventOutbox.status, "attempting"),
-        eq(eventOutbox.leaseToken, leaseToken),
-        sql`${eventOutbox.leaseUntil} > clock_timestamp()`,
-      ),
-    )
-    .returning({ id: eventOutbox.id });
-  return rows.length === 1;
+  const values = { status, errorCode, uncertain: status === "unconfirmed", ...details };
+  if (status !== "blocked" || !(EVENT_SIGN_IN_STOP_CODES as readonly (string | null)[]).includes(errorCode))
+    return storeEventOutboxFinish(db, id, leaseToken, values);
+  return db.transaction(async (tx) => {
+    const [address] = await tx.select({ calendarID: eventOutbox.calendarID }).from(eventOutbox).where(eq(eventOutbox.id, id));
+    if (!address) return false;
+    await lockCalendarLifecycle(tx, [address.calendarID], "shared");
+    const [row] = await tx.select().from(eventOutbox).where(eventOutboxLeaseGuard(id, leaseToken)).for("update");
+    if (!row) return false;
+    const queued = await queuedAfterSignInMeanwhile(tx, { ...row, remoteSnapshot: details.remoteSnapshot ?? row.remoteSnapshot }, errorCode, values.uncertain);
+    return storeEventOutboxFinish(tx, id, leaseToken, { ...values, ...queued });
+  });
 }

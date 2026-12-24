@@ -22,6 +22,7 @@ import {
 } from "../schema";
 import { lockUserLifecycle, lockCalendarLifecycle } from "./calendar-lifecycle";
 import type { EventOutboxRow } from "./event-outbox";
+import { queuedAfterSignInMeanwhile } from "./outbox-sign-in";
 import type { DbTransaction } from "./calendars";
 import { lockExternalEventIdentity } from "./event-outbox-deletions";
 
@@ -231,7 +232,9 @@ async function completeEventOutboxInternal(
       const decoded = decodeEventOutboxOperation(row);
       if (decoded.kind === "blocked") return undefined;
       if (decoded.kind === "pinned-v1" && !await assertPinnedOutboxSourceInTransaction(tx, row, true)) {
+        const stopped = { ...row, ...(observation ? { remoteSnapshot: observation } : {}) };
         await tx.update(eventOutbox).set({ status: "blocked", errorCode: "operation-source-changed", uncertain: true,
+          ...await queuedAfterSignInMeanwhile(tx, stopped, "operation-source-changed", true),
           resultRef: resultRef ?? row.resultRef, ...(observation ? { remoteSnapshot: observation } : {}),
           leaseToken: null, leaseUntil: null, updatedAt: new Date() }).where(eq(eventOutbox.id, row.id));
         return undefined;

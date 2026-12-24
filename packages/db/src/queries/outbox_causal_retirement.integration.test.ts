@@ -55,6 +55,10 @@ async function main() {
       await db.update(account).set({ syncStatus: "disabled" }).where(eq(account.id, oauthID));
       await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, oauthID));
     };
+    const changeSource = async () => {
+      const [current] = await db.select().from(externalCalendars).where(eq(externalCalendars.id, source.id));
+      await db.update(externalCalendars).set({ providerAccessRevision: current.providerAccessRevision + 1 }).where(eq(externalCalendars.id, source.id));
+    };
     const appendFresh = async (kind: "event" | "task", original: Awaited<ReturnType<typeof enqueue>>, retired = 0, sourceImport = false) => {
       if (kind === "event") {
         const intent = eventIntent(original.event!, "update");
@@ -92,9 +96,9 @@ async function main() {
         const original = await enqueue(kind);
         await updateReceipt(kind, original.receipt.id, { status, uncertain: false, attempts: status === "pending" ? 0 : 1 });
         const before = await row(kind, original.receipt.id), bytes = hash(before.payload);
-        await changeConnection();
-        const fresh = await appendFresh(kind, original), old = await row(kind, original.receipt.id);
-        assert.equal(old.status, "cancelled", `${kind}/${status}: known unwritten stale incarnation retires`);
+        await changeSource();
+        const fresh = await appendFresh(kind, original, 0, true), old = await row(kind, original.receipt.id);
+        assert.equal(old.status, "cancelled", `${kind}/${status}: known unwritten row under changed access retires`);
         assert.equal(old.errorCode, "superseded-admission-generation"); assert.equal(hash(old.payload), bytes);
         assert.equal(old.resultRef, null); assert.equal(old.remoteSnapshot, null);
         assert.equal(fresh.action, "create", "retired addressless CREATE requires a fresh CREATE, never UPDATE");
@@ -103,13 +107,31 @@ async function main() {
         assert.ok(await claim(kind, fresh.id), "new incarnation operation is actually claimable");
         cases++;
       }
+      // A new sign-in of the same account is no other source: the row keeps its
+      // place before the newer one, and what stopped for the sign-in is due again.
+      for (const status of ["blocked", "pending", "retry", "not-written"] as const) {
+        const original = await enqueue(kind);
+        await updateReceipt(kind, original.receipt.id, { status, uncertain: false, attempts: status === "pending" ? 0 : 1,
+          errorCode: status === "blocked" ? "delivery-source-changed" : null });
+        const bytes = hash((await row(kind, original.receipt.id)).payload);
+        await changeConnection();
+        const fresh = await appendFresh(kind, original), old = await row(kind, original.receipt.id);
+        assert.equal(old.status, status === "blocked" ? "retry" : status, `${kind}/${status}: kept across a new sign-in`);
+        assert.equal(hash(old.payload), bytes); assert.equal(fresh.action, "update"); assert.equal(fresh.predecessorID, old.id);
+        assert.equal(await claim(kind, fresh.id), undefined, "the newer change waits for the older one");
+        if (status !== "not-written") {
+          const claimed = await claim(kind, old.id); assert.ok(claimed, `${kind}/${status}: due under the new sign-in`);
+          const before = SyncOperationCaptureSchema.parse(old.payload.operationCapture), after = SyncOperationCaptureSchema.parse(claimed.payload.operationCapture);
+          assert.equal(after.connectionGeneration, before.connectionGeneration + 2);
+          assert.deepEqual({ ...after, connectionGeneration: 0 }, { ...before, connectionGeneration: 0 }, "nothing else is admitted anew");
+        }
+        cases++;
+      }
       for (const epoch of ["source", "privacy"] as const) {
         const original = await enqueue(kind);
         await updateReceipt(kind, original.receipt.id, { status: "blocked", uncertain: false });
-        if (epoch === "source") {
-          const [current] = await db.select().from(externalCalendars).where(eq(externalCalendars.id, source.id));
-          await db.update(externalCalendars).set({ providerAccessRevision: current.providerAccessRevision + 1 }).where(eq(externalCalendars.id, source.id));
-        } else if (kind === "event") await db.update(events).set({ providerReadRetiredRevision: 1 }).where(eq(events.id, original.id));
+        if (epoch === "source") await changeSource();
+        else if (kind === "event") await db.update(events).set({ providerReadRetiredRevision: 1 }).where(eq(events.id, original.id));
         else await db.update(tasks).set({ providerReadRetiredGeneration: 1 }).where(eq(tasks.id, original.id));
         const fresh = await appendFresh(kind, original, epoch === "privacy" ? 1 : 0, true);
         assert.equal((await row(kind, original.receipt.id)).status, "cancelled");
@@ -131,12 +153,10 @@ async function main() {
         }
         await updateReceipt(kind, original.receipt.id, patch);
         const before = await row(kind, original.receipt.id), bytes = hash(before.payload), evidence = hash([before.resultRef, before.remoteSnapshot]);
-        if (barrier !== "current") await changeConnection();
-        if (barrier === "unknown-version") {
-          const [current] = await db.select().from(externalCalendars).where(eq(externalCalendars.id, source.id));
-          await db.update(externalCalendars).set({ providerAccessRevision: current.providerAccessRevision + 1 }).where(eq(externalCalendars.id, source.id));
-        }
-        const fresh = await appendFresh(kind, original, 0, barrier === "unknown-version"), after = await row(kind, original.receipt.id);
+        // A legacy task has its own rule for changed access, so its sign-in changes.
+        const access = barrier !== "current" && barrier !== "legacy";
+        if (access) await changeSource(); else if (barrier === "legacy") await changeConnection();
+        const fresh = await appendFresh(kind, original, 0, access), after = await row(kind, original.receipt.id);
         assert.equal(after.status, before.status, `${kind}/${barrier}: retain causal barrier`);
         assert.equal(hash(after.payload), bytes); assert.equal(hash([after.resultRef, after.remoteSnapshot]), evidence);
         assert.equal(fresh.predecessorID, before.id); assert.equal(await claim(kind, fresh.id), undefined);
@@ -148,13 +168,13 @@ async function main() {
     const dispatched = await enqueue("task"), target = SyncOperationEnvelopeSchema.parse(dispatched.receipt.payload.operationEnvelope).admittedProjection.data;
     await updateReceipt("task", dispatched.receipt.id, { status: "retry", uncertain: false, attempts: 1,
       payload: { ...dispatched.receipt.payload, dispatchProjection: { version: 1, projection: target, patch: target, baseline: null } } });
-    await changeConnection();
-    const successor = await appendFresh("task", dispatched);
+    await changeSource();
+    const successor = await appendFresh("task", dispatched, 0, true);
     assert.equal((await row("task", dispatched.receipt.id)).status, "retry");
     assert.equal(successor.predecessorID, dispatched.receipt.id); assert.equal(await claim("task", successor.id), undefined);
     cases++;
-    // The same timestamp fence is used for DAV connection revisions. This
-    // fixture proves changed revisions; it does not assert monotonic DAV ABA.
+    // A CalDAV sign-in is told apart by the account's timestamp. This fixture
+    // proves changed revisions; it does not assert monotonic DAV ABA.
     const [dav] = await db.insert(caldavAccounts).values({ userID: owner, serverUrl: "https://fixture.test/dav",
       username: "fixture", encryptedPassword: "fixture.not-used", updatedAt: new Date("2026-01-01T00:00:00Z") }).returning();
     const davCalendar = await createCalendar({ creatorID: owner, name: "DAV recovery", color: "#112233" });
@@ -177,7 +197,7 @@ async function main() {
           title: "DAV A" }, { actorID: owner, mutationID: randomUUID() }); objectID = task.id;
         oldID = (await db.select().from(taskOutbox).where(eq(taskOutbox.taskID, task.id)))[0]!.id;
       }
-      await updateReceipt(kind, oldID, { status: "blocked", uncertain: false });
+      await updateReceipt(kind, oldID, { status: "blocked", uncertain: false, errorCode: "delivery-source-changed" });
       const before = await row(kind, oldID), bytes = hash(before.payload);
       const [oldConnection] = await db.select().from(caldavAccounts).where(eq(caldavAccounts.id, dav.id));
       await db.update(caldavAccounts).set({ updatedAt: new Date(oldConnection.updatedAt.getTime() + 1000) }).where(eq(caldavAccounts.id, dav.id));
@@ -189,9 +209,9 @@ async function main() {
         assert.ok(await updateTask(objectID, { title: "DAV A2" }, { actorID: owner, expectedRevision: 1, mutationID: randomUUID() }));
         fresh = (await db.select().from(taskOutbox).where(and(eq(taskOutbox.taskID, objectID), eq(taskOutbox.revision, 2))))[0]!;
       }
-      assert.equal((await row(kind, oldID)).status, "cancelled"); assert.equal(hash((await row(kind, oldID)).payload), bytes);
-      assert.equal(fresh.action, "create"); assert.equal(fresh.predecessorID, null);
-      assert.ok(await claim(kind, fresh.id)); cases++;
+      assert.equal((await row(kind, oldID)).status, "retry"); assert.equal(hash((await row(kind, oldID)).payload), bytes);
+      assert.equal(fresh.action, "update"); assert.equal(fresh.predecessorID, oldID);
+      assert.ok(await claim(kind, oldID)); cases++;
     }
 
     // A stale sibling source belongs to a separate causal chain. Retiring one
@@ -209,7 +229,7 @@ async function main() {
     await createEvent(scopedEvent, scopedEvent.calendars, [firstIntent, siblingIntent]);
     await updateReceipt("event", firstIntent.id!, { status: "blocked", uncertain: false });
     await updateReceipt("event", siblingIntent.id!, { status: "blocked", uncertain: false });
-    await changeConnection();
+    await changeSource();
     const newIntent = eventIntent(scopedEvent, "update");
     assert.ok(await patchEventAndCalendarLinks(scopedEvent.id, 1, { title: "Fresh A2" }, false, [newIntent]));
     assert.equal((await row("event", firstIntent.id!)).status, "cancelled");

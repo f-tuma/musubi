@@ -333,7 +333,7 @@ async function main() {
     for (const adapter of [oldAdapter, newAdapter]) await fixture(`owned account timestamp changes during ACL refuses PUT ${adapter === oldAdapter ? "original" : "shared"}`, async f => {
       onCalendar = async () => { await db.update(caldavAccounts).set({ updatedAt: new Date(Date.now() + 5000) }).where(eq(caldavAccounts.id, f.accountID)); };
       const result = await deliverEventOutbox(f.operationID, () => adapter);
-      assert.equal(result?.status, "blocked"); assert.equal(result?.uncertain, false); assert.equal(result?.errorCode, "delivery-source-changed");
+      assert.equal(result?.status, "retry"); assert.equal(result?.uncertain, false); assert.equal(result?.errorCode, "delivery-source-changed");
       assert.equal(requests.length, 1); assert.equal(requests.filter(value => value.method === "PUT").length, 0); assert.equal(await f.mapped(), undefined);
     });
     await fixture("privacy retirement before credentials refuses native requests", async f => {

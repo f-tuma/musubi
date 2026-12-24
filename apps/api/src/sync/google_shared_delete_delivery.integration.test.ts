@@ -207,7 +207,7 @@ async function main() {
         await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, f.grantID));
       };
       const result = await deliverEventOutbox(f.operationID, () => newAdapter);
-      assert.equal(result?.status, "blocked"); assert.equal(requests.filter(r => r.method === "DELETE").length, 0); assert(await f.mapped());
+      assert.equal(result?.status, "retry"); assert.equal(requests.filter(r => r.method === "DELETE").length, 0); assert(await f.mapped());
     });
     await fixture("unknown envelope precedes all adapter and credential factories", async f => {
       const saved = await f.row(); let adapters = 0;
