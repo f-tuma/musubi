@@ -184,12 +184,15 @@ export function useConnections(userId: string) {
 
   // Reads one CalDAV account again and answers what is still not read. Success
   // for one account means each calendar it has was read, so only a calendar it
-  // no longer has stays; without calendars fetched after that read nothing is
-  // taken as read.
+  // no longer has stays. Only calendars fetched after that read count: the
+  // refresh refetches them once it is answered, so the list was stored again
+  // since the request, that last fetch succeeded and none is owed. Otherwise
+  // nothing is taken as read.
   const checkCaldavUnread = async (account: CaldavConnectedAccount) => {
-    const askedAt = Date.now();
+    const before = queryClient.getQueryState(calendarsKey)?.dataUpdateCount ?? 0;
     await refresh.mutateAsync({ provider: "caldav", accountId: account.id });
-    const fresh = (queryClient.getQueryState(calendarsKey)?.dataUpdatedAt ?? 0) >= askedAt;
+    const after = queryClient.getQueryState(calendarsKey);
+    const fresh = !!after && after.dataUpdateCount > before && after.status === "success" && !after.isInvalidated;
     return caldavStillUnread(account, fresh ? queryClient.getQueryData<Calendar[]>(calendarsKey) ?? [] : []);
   };
 

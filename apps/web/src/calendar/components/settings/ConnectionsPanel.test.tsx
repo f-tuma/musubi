@@ -175,3 +175,31 @@ it("each CalDAV account keeps its own list until a read of it, a disconnect or a
   await waitFor(() => expect(onNotice).toHaveBeenCalledWith("two@example.test disconnected."));
   expect(group("two@example.test")).toBeNull();
 });
+
+it("calendars Musubi may not read are named after a successful connect, without Try again", async () => {
+  const onNotice = vi.fn();
+  const calendar = { id: "home", name: "Home", color: "#7A8BA3", creatorID: "owner", role: "owner", members: [], accountId: "account-9", accountLabel: "busy@example.test", provider: "caldav" };
+  mount(<ConnectionsPanel calendars={[calendar] as never} onNotice={onNotice} userId="not-allowed-owner" />);
+  connectCaldav.mockReset().mockResolvedValue({
+    notAllowed: { id: "account-9", readCalendars: 1, unreadCalendars: [{ name: "Team", reason: "Musubi is not allowed to read it." }] },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "CalDAV" }));
+  fireEvent.change(await screen.findByPlaceholderText("https://caldav.example.com"), { target: { value: "https://dav.example.test" } });
+  fireEvent.change(screen.getByPlaceholderText("Username"), { target: { value: "someone" } });
+  fireEvent.change(screen.getByPlaceholderText("Password"), { target: { value: "password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Calendar connected."));
+  const group = screen.getByRole("group", { name: "Calendars of busy@example.test not read" });
+  expect(group.textContent).toContain("Musubi may not read 1 calendar");
+  expect(group.textContent).toContain("Team");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // A refresh that fails still reads the listed account again; what it finds counts.
+  refreshConnectedCalendars.mockRejectedValueOnce(new Error("Provider unavailable"));
+  checkCaldavUnread.mockResolvedValueOnce(undefined);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh connected calendars" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Provider unavailable");
+  expect(checkCaldavUnread).toHaveBeenCalledWith({ id: "account-9", readCalendars: 1, unreadCalendars: [{ name: "Team", reason: "Musubi is not allowed to read it." }] });
+  expect(screen.queryByRole("group", { name: "Calendars of busy@example.test not read" })).toBeNull();
+});

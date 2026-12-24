@@ -1,11 +1,13 @@
-import { caldavUnreadTitle, type CaldavConnectedAccount } from "@musubi/types";
+import { caldavNotAllowedTitle, caldavUnreadTitle, type CaldavConnectedAccount } from "@musubi/types";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Button } from "~/components/ui/button";
 import { ItemGroup } from "~/components/ui/item";
 import { Row } from "~/components/ui/row";
 
-/** The calendars of a just-connected account that could not be read, and the way to read them again. */
+/** The calendars of a just-connected account that were not read. With
+ * `onRetry` a read failed and can be repeated; without it Musubi may not read
+ * them, which is information rather than a failure. */
 export function UnreadCalendars({
   account,
   busy,
@@ -17,7 +19,7 @@ export function UnreadCalendars({
   busy: boolean;
   /** The account's name, as its row shows it. */
   label: string;
-  onRetry: () => void;
+  onRetry?: () => void;
   retrying: boolean;
 }) {
   // The button is disabled while it reads, which drops focus. When the list is
@@ -32,14 +34,16 @@ export function UnreadCalendars({
     <ItemGroup aria-label={`Calendars of ${label} not read`} role="group">
       <Row
         detail={label}
-        label={caldavUnreadTitle(account)}
+        label={onRetry ? caldavUnreadTitle(account) : caldavNotAllowedTitle(account)}
         layout="responsive-actions"
         role="status"
         trailing={
-          <Button disabled={busy} loading={retrying} ref={retryRef} size="compact" variant="secondary" onClick={onRetry}>
-            <RefreshCw aria-hidden="true" />
-            Try again
-          </Button>
+          onRetry ? (
+            <Button disabled={busy} loading={retrying} ref={retryRef} size="compact" variant="secondary" onClick={onRetry}>
+              <RefreshCw aria-hidden="true" />
+              Try again
+            </Button>
+          ) : undefined
         }
       />
       {account.unreadCalendars.map((calendar, index) => (

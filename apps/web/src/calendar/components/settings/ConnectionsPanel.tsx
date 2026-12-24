@@ -3,7 +3,6 @@ import {
   providerAccessLeft,
   providerDisplayName,
   providerFlavor,
-  type CaldavConnectedAccount,
   type Calendar,
   type ParsedInvite,
   type ProviderAccessLeft,
@@ -13,7 +12,7 @@ import { type FormEvent, useRef, useState } from "react";
 import type { InvitePreview as InvitePreviewData } from "~/api/contracts";
 import { getFederatedInvitePreview, getInvitePreview } from "~/api/resources";
 import { authClient } from "~/auth/auth-client";
-import { setCaldavUnread, useCaldavUnread } from "~/calendar/caldav-unread";
+import { setCaldavUnread, useCaldavUnread, type CaldavUnread } from "~/calendar/caldav-unread";
 import { providerConnectionScopes, rememberProviderLink, useConnections } from "~/calendar/connections";
 import { useFederatedWorkspace } from "~/calendar/federated-workspace";
 import { ProviderGlyph } from "~/components/provider-glyph";
@@ -173,7 +172,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
     }, "That invite could not be opened — it may have expired. Nothing was joined; ask for a fresh link.");
   }
 
-  async function retryUnread(account: CaldavConnectedAccount) {
+  async function retryUnread({ account, failed }: CaldavUnread) {
     setErrorArea("accounts");
     setRetryingUnread(account.id);
     const checked = await run(
@@ -182,7 +181,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
     );
     setRetryingUnread(undefined);
     if (!checked) return;
-    setCaldavUnread(userId, account.id, checked.left);
+    setCaldavUnread(userId, account.id, checked.left && { account: checked.left, failed });
     if (checked.left) return;
     onNotice("All calendars read.");
     // The list and its button are gone; focus stays with the accounts.
@@ -191,12 +190,16 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
 
   // A refresh of every account answers success even while a calendar may not
   // be read, so each listed account is read again on its own to learn what is
-  // left. One that cannot be read now keeps its list.
+  // left, also when the refresh of every account failed. One that cannot be
+  // read now keeps its list.
   async function refreshAll() {
-    await connections.refreshConnectedCalendars();
-    for (const account of unread) {
-      const left = await connections.checkCaldavUnread(account).then((value) => ({ value }), () => undefined);
-      if (left) setCaldavUnread(userId, account.id, left.value);
+    try {
+      await connections.refreshConnectedCalendars();
+    } finally {
+      for (const { account, failed } of unread) {
+        const left = await connections.checkCaldavUnread(account).then((value) => ({ value }), () => undefined);
+        if (left) setCaldavUnread(userId, account.id, left.value && { account: left.value, failed });
+      }
     }
   }
 
@@ -325,14 +328,16 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
             />
           </ItemGroup>
         ) : null}
-        {unread.map((account) => (
+        {unread.map((entry) => (
           <UnreadCalendars
-            account={account}
+            account={entry.account}
             busy={busy}
-            key={account.id}
-            label={unreadLabel(account.id)}
-            retrying={retryingUnread === account.id}
-            onRetry={() => void retryUnread(account)}
+            key={entry.account.id}
+            label={unreadLabel(entry.account.id)}
+            retrying={retryingUnread === entry.account.id}
+            // Only a failed read is worth repeating; what Musubi may not read
+            // changes at the provider.
+            onRetry={entry.failed ? () => void retryUnread(entry) : undefined}
           />
         ))}
         {importFailed && accounts.length === 0 ? (
@@ -511,12 +516,15 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           initial={caldav.draft}
           returnFocus={caldav.trigger}
           onConnect={async (input) => {
-            const { connectedAccount } = await connections.connectCaldav(input);
+            const { connectedAccount, notAllowed } = await connections.connectCaldav(input);
             setAccessLeft(undefined);
             // Only an answer that names the account says what was read; a
             // list of another account, or one kept while reading waits, stays.
-            if (connectedAccount) setCaldavUnread(userId, connectedAccount.id, connectedAccount);
-            else onNotice("Calendar connected.");
+            if (connectedAccount) setCaldavUnread(userId, connectedAccount.id, { account: connectedAccount, failed: true });
+            else {
+              if (notAllowed) setCaldavUnread(userId, notAllowed.id, { account: notAllowed, failed: false });
+              onNotice("Calendar connected.");
+            }
             return true;
           }}
           onOpenChange={(next) => {

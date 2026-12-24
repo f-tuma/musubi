@@ -507,16 +507,18 @@ export async function connectCaldav(input: {
   password: string;
   serverUrl: string;
   username: string;
-}): Promise<{ connectedAccount?: CaldavConnectedAccount }> {
+}): Promise<{ connectedAccount?: CaldavConnectedAccount; notAllowed?: CaldavConnectedAccount }> {
   try {
-    await apiRequest("/api/v1/users/connections/caldav", {
+    const answer = await apiRequest("/api/v1/users/connections/caldav", {
       body: input,
       method: "POST",
       responseSchema: z.unknown(),
       // Connection includes provider discovery and the initial calendar import.
       timeoutMs: 60_000,
     });
-    return {};
+    // A success can name calendars that Musubi may not read.
+    const notAllowed = caldavConnectedAccount(answer);
+    return notAllowed ? { notAllowed } : {};
   } catch (error) {
     const connectedAccount = error instanceof ApiError ? caldavConnectedAccount(error.body) : undefined;
     if (connectedAccount) return { connectedAccount };
