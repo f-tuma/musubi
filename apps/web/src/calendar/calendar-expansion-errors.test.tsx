@@ -162,6 +162,29 @@ it("reports home expansion failures and recovers with fresh definitions", async 
   }
 });
 
+it("keeps the events of this account while another range cannot be read", async () => {
+  const { wrapper } = environment();
+  const hook = renderHook(
+    ({ date, userId }) => useWorkspaceQueries(date, userId, "week"),
+    { initialProps: { date: "2026-01-02", userId: "owner" }, wrapper },
+  );
+  try {
+    await waitFor(() => expect(hook.result.current.events.data?.events).toHaveLength(1));
+    fixture.getEvents.mockRejectedValue(new Error("Server unavailable"));
+    hook.rerender({ date: "2026-02-02", userId: "owner" });
+    await waitFor(() => expect(hook.result.current.events.isError).toBe(true));
+    expect(hook.result.current.events.data).toBeUndefined();
+    expect(hook.result.current.mergedEvents?.baseEvents).toHaveLength(1);
+
+    hook.rerender({ date: "2026-02-02", userId: "someone-else" });
+    await waitFor(() => expect(hook.result.current.events.isError).toBe(true));
+    expect(hook.result.current.loadedEvents).toBeUndefined();
+    expect(hook.result.current.mergedEvents).toBeUndefined();
+  } finally {
+    hook.unmount();
+  }
+});
+
 it("returns a federated expansion failure instead of throwing during render or returning a partial calendar", async () => {
   fixture.remote = { calendars: [], events: [invalid], servers: [] };
   const { wrapper } = environment();

@@ -14,10 +14,12 @@
     "dev": {
       "cache": false,
       "persistent": true,
+      "passThroughEnv": ["DEV_ALLOWED_HOSTS"]
     },
     "storybook": {
       "cache": false,
       "persistent": true,
+      "passThroughEnv": ["DEV_ALLOWED_HOSTS"]
     }
   }
 }

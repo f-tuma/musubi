@@ -144,3 +144,4 @@ function createTaskStore(queryClient: QueryClient, userId: string, left: number)
 const stores = storePerAccount(createTaskStore);
 export const getTaskStore = stores.get;
 export const stopTaskStore = stores.stop;
+export const countUnsavedTasks = stores.count;

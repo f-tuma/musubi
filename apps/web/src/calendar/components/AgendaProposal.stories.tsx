@@ -1,9 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useState, type CSSProperties } from "react";
 import { MapPin, Repeat2, Clock3, CircleCheck } from "lucide-react";
-import { expect, screen, userEvent, waitFor } from "storybook/test";
+import { expect, screen, userEvent } from "storybook/test";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { AccountMark } from "./ProviderIcon";
+import { settled } from "~/tests/settled";
 
 // Visual proposal only: no account data or writes, and no production route changes.
 const days = [
@@ -113,7 +114,7 @@ export default meta;
 export const Overview: StoryObj<typeof meta> = {};
 export const Interaction: StoryObj<typeof meta> = { play: async () => {
   await userEvent.click(screen.getByRole("button", { name: /09:00.*Týdenní plánování/ }));
-  await waitFor(() => expect(screen.getByRole("dialog", { name: "Týdenní plánování" })).toBeVisible());
+  expect(await settled(await screen.findByRole("dialog", { name: "Týdenní plánování" }))).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Close preview detail" }));
 } };
 export const Narrow: StoryObj<typeof meta> = { globals: { viewport: { value: "mobile1", isRotated: false } } };

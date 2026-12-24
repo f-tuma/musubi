@@ -28,6 +28,9 @@ export function isUnanswered(error: unknown) {
   return error.status >= 500 || [401, 408, 425, 429].includes(error.status);
 }
 
+/** Every change that the server does not have, refused ones too. */
+const unsavedOps = ({ ops }: State) => ops.filter((op) => op.state !== "accepted");
+
 /** Not known to be saved; the server may have named a time to come back. */
 function lost(error: unknown): Answer {
   return { retryAt: error instanceof ApiError || error instanceof EventMutationError ? error.retryAt : undefined, type: "lost" };
@@ -403,8 +406,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
    * store may be asked for in the middle of a render.
    */
   function stop() {
-    const { ops } = queue.getState();
-    const count = untold + ops.filter((op) => op.state !== "accepted").length;
+    const count = untold + unsavedOps(queue.getState()).length;
     stopped = true;
     queue.stop();
     unsubscribeQueue();
@@ -462,6 +464,13 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       saved,
       settled,
       stop,
+      /** The titles of what has unsaved changes, as the person sees them. */
+      unsavedTitles: ({ state }: ChangeSnapshot): string[] =>
+        [...new Set(unsavedOps(state).map((op) => op.entity))].map((id) => {
+          const item = items.get(id)!;
+          return (overlayOne(item, state) ?? item).title;
+        }),
+      unsavedCount: () => unsavedOps(queue.getState()).length,
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => {
@@ -482,9 +491,11 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
  * another account ends the one before: its changes cannot be sent under the new
  * session, so the new store says how many were not saved, and not what they were.
  */
-export function storePerAccount<S extends { stop: () => number }>(create: (queryClient: QueryClient, userId: string, left: number) => S) {
+export function storePerAccount<S extends { stop: () => number; unsavedCount: () => number }>(create: (queryClient: QueryClient, userId: string, left: number) => S) {
   const stores = new WeakMap<QueryClient, { name: string; store: S }>();
   return {
+    /** Never makes a store, so it may be asked while nobody is known to be signed in. */
+    count: (queryClient: QueryClient): number => stores.get(queryClient)?.store.unsavedCount() ?? 0,
     get(queryClient: QueryClient, userId: string): S {
       const name = JSON.stringify([getServerOrigin(), userId]);
       const current = stores.get(queryClient);

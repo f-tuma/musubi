@@ -1,13 +1,14 @@
 import type { Calendar, PageDocument } from "@musubi/types";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useState } from "react";
-import { expect, screen, userEvent, waitFor, within } from "storybook/test";
+import { expect, screen, userEvent, within } from "storybook/test";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../../.storybook/modes";
 import { Button } from "~/components/ui/button";
 import {
   PageSettingsDialog,
   type PageSettingsDialogProps,
 } from "./PageSettingsDialog";
+import { settled } from "~/tests/settled";
 
 const WORK_PAGE: PageDocument = {
   id: "d54f2172-f46b-4718-a21b-27c09e710e55",
@@ -118,7 +119,7 @@ type Story = StoryObj<typeof meta>;
 
 const expectPageSettings: NonNullable<Story["play"]> = async () => {
   const dialog = await screen.findByRole("dialog", { name: "Page settings" });
-  await waitFor(() => expect(dialog).toBeVisible());
+  expect(await settled(dialog)).toBeVisible();
   const pageName = within(dialog).getByLabelText("Page name");
   const firstIcon = within(dialog)
     .getByRole("radio", { name: "House" })
@@ -186,11 +187,9 @@ export const SetAsDefault: Story = {
     await userEvent.click(
       pageDialog.getByRole("button", { name: "Set as default" }),
     );
-    await waitFor(() =>
-      expect(
-        pageDialog.getByText("Default", { selector: "span" }),
-      ).toBeVisible(),
-    );
+    expect(
+      await settled(await pageDialog.findByText("Default", { selector: "span" })),
+    ).toBeVisible();
   },
   render: (args) => <PageSettingsExample {...args} />,
 };
@@ -208,7 +207,7 @@ export const DiscardConfirmation: Story = {
     const confirmation = await screen.findByRole("dialog", {
       name: "Discard page changes?",
     });
-    await waitFor(() => expect(confirmation).toBeVisible());
+    expect(await settled(confirmation)).toBeVisible();
   },
   render: (args) => <PageSettingsExample {...args} />,
 };
@@ -222,7 +221,7 @@ export const DeleteConfirmation: Story = {
     const confirmation = await screen.findByRole("dialog", {
       name: "Delete “Work”?",
     });
-    await waitFor(() => expect(confirmation).toBeVisible());
+    expect(await settled(confirmation)).toBeVisible();
   },
   render: (args) => <PageSettingsExample {...args} />,
 };
