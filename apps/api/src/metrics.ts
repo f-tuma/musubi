@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { config } from "@musubi/config";
 import { logger } from "@musubi/config";
-import { account, awaitsConversion, caldavAccounts, events, session, user, calendars, tasks, externalCalendars, eventOutbox, taskOutbox, eligibleEventOutbox, eligibleTaskOutbox } from "@musubi/db";
+import { account, awaitsConversion, caldavAccounts, events, session, user, calendars, tasks, externalCalendars, eventOutbox, taskOutbox, eligibleEventOutbox, eligibleTaskOutbox, outboxDueAt } from "@musubi/db";
 import { count, countDistinct, eq, gt, isNull, sql } from "drizzle-orm";
 import { clientFamily, clientFamilySql, providerFamily, syncStatusFamily, taskStatusFamily, priorityFamily, snapshotCache } from "./product_metrics";
 import { sseStats } from "./handlers/stream";
@@ -154,7 +154,7 @@ export async function loadOutboxSnapshot() {
       count: sql<number>`count(*)::int`,
       ageSeconds: sql<number>`greatest(0, extract(epoch from clock_timestamp() - min(${eventOutbox.createdAt})))::float`,
       dueCount: sql<number>`(count(*) filter (where ${eventDue}))::int`,
-      dueLagSeconds: sql<number>`coalesce(greatest(0, extract(epoch from clock_timestamp() - min(${eventOutbox.nextAttemptAt}) filter (where ${eventDue}))), 0)::float`,
+      dueLagSeconds: sql<number>`coalesce(greatest(0, extract(epoch from clock_timestamp() - min(${outboxDueAt("event_outbox")}) filter (where ${eventDue}))), 0)::float`,
     }).from(eventOutbox)
       .where(sql`${eventOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)
       .groupBy(eventOutbox.provider, eventOutbox.status);
@@ -164,7 +164,7 @@ export async function loadOutboxSnapshot() {
       count: sql<number>`count(*)::int`,
       ageSeconds: sql<number>`greatest(0, extract(epoch from clock_timestamp() - min(${taskOutbox.createdAt})))::float`,
       dueCount: sql<number>`(count(*) filter (where ${taskDue}))::int`,
-      dueLagSeconds: sql<number>`coalesce(greatest(0, extract(epoch from clock_timestamp() - min(${taskOutbox.nextAttemptAt}) filter (where ${taskDue}))), 0)::float`,
+      dueLagSeconds: sql<number>`coalesce(greatest(0, extract(epoch from clock_timestamp() - min(${outboxDueAt("task_outbox")}) filter (where ${taskDue}))), 0)::float`,
     }).from(taskOutbox)
       .where(sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)
       .groupBy(taskOutbox.provider, taskOutbox.status);

@@ -7,6 +7,7 @@ import { db } from "..";
 import { eventOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
 import { ownerIsConverted } from "./federation";
+import { outboxDueAt } from "./provider-wait";
 
 export type EventOutboxIntent = Pick<
   typeof eventOutbox.$inferInsert,
@@ -187,7 +188,7 @@ export function schedulableEventOutbox() {
 }
 /** Shared by claims and monitoring: waiting predecessors/active leases are not due. */
 export function eligibleEventOutbox() {
-  return sql`${schedulableEventOutbox()} and ${eventOutbox.nextAttemptAt} <= clock_timestamp()
+  return sql`${schedulableEventOutbox()} and ${outboxDueAt("event_outbox")} <= clock_timestamp()
     and (${eventOutbox.status} <> 'attempting' or ${eventOutbox.leaseUntil} is null or ${eventOutbox.leaseUntil} <= clock_timestamp())`;
 }
 
@@ -197,7 +198,7 @@ export async function getDueEventOutboxIDs(limit = 50) {
     .from(eventOutbox)
     .where(eligibleEventOutbox())
     .orderBy(
-      asc(eventOutbox.nextAttemptAt),
+      asc(outboxDueAt("event_outbox")),
       asc(eventOutbox.createdAt),
       asc(eventOutbox.id),
     )
@@ -234,6 +235,8 @@ export async function claimEventOutbox(id: string) {
       .set({
         status: "attempting",
         attempts: sql`${eventOutbox.attempts} + 1`,
+        // A claim spends the wait, so one held to the limit does not outlast this attempt.
+        nextAttemptAt: outboxDueAt("event_outbox"),
         attemptedAt: new Date(),
         updatedAt: new Date(),
         uncertain: true,

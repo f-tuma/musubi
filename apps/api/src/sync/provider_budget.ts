@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
-import { config, logger } from "@musubi/config";
+import { config, logger, PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
 import * as database from "@musubi/db";
 import { createProviderBudget, ProviderDispatchDeferred, providerDeferral, parseProviderRetryAfter, requireBudgetContinuationWindow, type BudgetLeaf, type BudgetScope, type HttpDispatchPort,
   type HttpDispatchRequest, type MutationReservation, type SendRawOnce } from "@musubi/sync-runtime";
@@ -37,7 +37,7 @@ export async function bootstrapProviderBudget(options: { onRecovered?: () => voi
       const policy = scopePolicies.get(scope.key); return policy ? config.api.providerBudgetLimits[policy.provider][policy.dimension] : undefined;
     }, cooldowns: { loadActive: async () => (await database.loadActiveProviderCooldowns()).rows,
       extend: async observations => (await database.extendProviderCooldowns(observations)).rows },
-    retryPersistenceMs: 1000, reservationLifetimeMs: 45_000,
+    retryPersistenceMs: 1000, reservationLifetimeMs: 45_000, waitLimitMs: PROVIDER_WAIT_LIMIT_MS,
     onPersistenceFailure: () => logger.warn("sync.budget.persistence_unavailable", { code: "provider-budget-persistence-pending" }),
     onPersistenceRecovered: options.onRecovered,
   });
@@ -175,10 +175,9 @@ function cooldown(scope: Scope, leaf: BudgetLeaf, response: Response) {
   if (parsed.kind === "missing" || parsed.kind === "invalid") return;
   if (parsed.kind === "unsupported") {
     logger.warn("sync.budget.retry_after_unsupported", { code: "provider-retry-after-unsupported", provider: scope.identity.provider });
-    // A syntactically valid but unrepresentable hint makes this physical account
-    // unavailable over the supported time domain. This is a scoped hold, not a
-    // claim that an earlier certified provider retry was calculated.
-    return scope.identity.kind === "physical" ? { scopes: leaf.scopes.filter(s => s.dimension === "account"), notBeforeEpochMs: 253_402_300_799_999 } : undefined;
+    // A syntactically valid but unrepresentable hint holds this physical
+    // account for the budget's wait limit, which bounds every cooldown.
+    return scope.identity.kind === "physical" ? { scopes: leaf.scopes.filter(s => s.dimension === "account"), notBeforeEpochMs: Date.now() + PROVIDER_WAIT_LIMIT_MS } : undefined;
   }
   if (parsed.kind !== "supported") return;
   // The existing providers do not supply verified app/tenant throttle evidence.
