@@ -86,6 +86,9 @@ compatibility breaks need their own coordinated rollout, as recorded below:
 3. **Phone last**, and it may sit in review for a week. By the time it lands,
    everything it needs has been live for days.
 
+The [telemetry receiver](telemetry-receiver.md) comes before the release that adds
+a value to the anonymous report: it refuses values it does not know.
+
 Going the other way — a client that needs an endpoint the server has not
 deployed — needs a feature flag or a capability check, not a careful eye on the
 deploy order.

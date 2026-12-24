@@ -1,0 +1,138 @@
+---
+title: Anonymous telemetry
+description: The small daily report a self-hosted Musubi server sends to the Musubi project, every field in it, and how to switch it off.
+---
+
+Once a day the published API image sends the Musubi project one small anonymous
+report. It tells the project how many servers run which version, how large they
+roughly are, what they use and which errors they meet.
+
+## Switch it off
+
+Put this in `.env` and recreate the API container with `docker compose up -d`:
+
+```sh
+MUSUBI_TELEMETRY=off
+```
+
+- `DO_NOT_TRACK=1` does the same.
+- Off means no request, no timer and nothing stored.
+- Any value other than `on` and `off` also means off. The log then has a
+  `telemetry.invalid_setting` warning.
+- The first report goes out no earlier than 24 hours after the first start with
+  telemetry, so there is time to switch it off first.
+
+Only the images the project publishes (`frgtndev/musubi`) send it. The publishing
+workflow leaves a mark in them. Development, tests, CI and images you build
+yourself have no mark and never send.
+
+## Example
+
+This is a whole report:
+
+```json
+{
+  "format": 1,
+  "id": "3f9c1e7ab2d04856913be07fd5a2c864",
+  "version": "0.2.26",
+  "arch": "x64",
+  "people": "0-9",
+  "calendars": "0-49",
+  "events": "1000-9999",
+  "providers": ["google", "caldav"],
+  "features": ["shared_calendars", "tasks", "email"],
+  "errors": { "sync.push.failed": "1-9" }
+}
+```
+
+Your server writes each report it sent to its own log as `telemetry.sent`, unless
+`LOG_LEVEL` is above `info`.
+
+## Every field
+
+A value that is not on this page cannot be sent: the server checks the report
+against this list before it sends it, and the project's receiver checks it again.
+
+| Field | What it says | Values |
+|---|---|---|
+| `format` | Version of this form | `1` |
+| `id` | Random, new for every report and never stored. It only lets the receiver recognise a second try of the same report. Reports of two days cannot be linked | 32 hexadecimal digits |
+| `version` | Musubi version | For example `0.2.26` |
+| `arch` | Kind of processor | `x64`, `arm64`, `other` |
+| `people` | Accounts on this server | `0-9`, `10-49`, `50-199`, `200-999`, `1000+` |
+| `calendars` | Calendars | `0-49`, `50-199`, `200-999`, `1000+` |
+| `events` | Events | `0-999`, `1000-9999`, `10000-99999`, `100000+` |
+| `providers` | Kinds of calendar accounts at least one person has connected | `google`, `microsoft`, `caldav` |
+| `features` | Features in use, from the list below. One that is not used is left out | See [Features](#features) |
+| `errors` | Error codes since the last report, each with a rough count | Codes from [Error codes](#error-codes), counts `1-9`, `10-99`, `100+` |
+
+A server with one person and a server with nine send the same `people`.
+
+### Features
+
+| Value | In use when there is |
+|---|---|
+| `shared_calendars` | A calendar with a member who did not create it |
+| `tasks` | A task |
+| `answers` | An event with a participant who did not create it |
+| `event_reminders` | A reminder on an event |
+| `browser_notifications` | A browser that gets notifications |
+| `email` | Outgoing email that works |
+| `pages` | A page beside the default one |
+| `other_servers` | A connection to another Musubi server |
+
+### Error codes
+
+These are names of the API's own error log records. The message, the stack trace
+and every detail of the record stay on your server. A record that is not listed
+counts as `other`.
+
+- Accounts and email: `auth.member_conversion.failed`,
+  `auth.member_conversion.unavailable`, `auth.signup.default_page_failed`,
+  `auth.signup.personal_calendar_failed`, `auth.signup.settings_failed`,
+  `auth.user.release_contact_failed`, `email.send_failed`
+- Server: `cleanup.failed`, `http.request.failed`, `media.avatar_delete_failed`,
+  `metrics.scrape.failed`, `metrics.server.failed`, `server.singleton_lock_lost`,
+  `usage.failed`, `other`
+- Notifications: `notifications.drain_failed`, `notifications.drop_failed`,
+  `notifications.email_failed`, `notifications.queue_failed`,
+  `reminders.dispatch.failed`, `reminders.dispatch.user_failed`
+- Sync: `sync.account.failed`, `sync.event_outbox.persistence_failed`,
+  `sync.event_outbox.scheduler_failed`, `sync.provider.failed`,
+  `sync.push.failed`, `sync.scheduler.failed`,
+  `sync.task_outbox.persistence_failed`, `sync.task.push.failed`
+- Background sync work is sent as `sync.work.failed/` and one of these reasons:
+  `deferred`, `read-work-changed`, `read-source-changed`, `read-lease-lost`,
+  `read-idle`, `read-cancelled`, `read-finished`, `work-permit-inactive`,
+  `work-permit-expired`, `work-coordinator-closed`, `work-execution-finished`,
+  `budget-connection-changed`, `budget-connection-unavailable`,
+  `budget-context-closed`, `budget-context-missing`, `provider-authentication`,
+  `provider-http`, `database-error`, `network-error`, `aborted`, `deadline`,
+  `unknown`
+
+## What is never in it
+
+Names, email addresses, titles and other contents, IDs of accounts or calendars,
+the server's domain, host name or IP address, error messages, stack traces, and
+the time anybody did anything.
+
+Like every request on the internet, the report arrives from an IP address. The
+receiver keeps that address in memory for at most an hour, only to limit how many
+requests one address can make. It does not store the address, write it to its log
+or pass it on.
+
+## What happens to the reports
+
+The receiver keeps the reports of one day until the day is over. It then adds
+them up, sends only the totals ("12 servers run 0.2.26") to the project's own
+[Rustrak](https://github.com/rustrak/rustrak), and deletes the reports.
+
+## When it is sent
+
+One request a day to `https://telemetry.musubi.pro/v1/report`, at a random time.
+It has 10 seconds. If it fails, the server tries once more an hour later on the
+same day and then leaves the day out. Nothing else waits for it, and a server
+without internet access works as before.
+
+Your own error tracking is separate: what `SENTRY_DSN` sends goes only to the
+DSN you set. The web and mobile apps send nothing to the project for this report.
