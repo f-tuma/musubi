@@ -9,6 +9,7 @@ import { Input } from "~/components/ui/input";
 import { Inspector, InspectorClose, InspectorContent, InspectorHeaderActions, InspectorTrigger } from "~/components/ui/inspector";
 import type { InspectorPresentation } from "~/components/ui/inspector-preferences";
 import { Textarea } from "~/components/ui/textarea";
+import { settled } from "~/tests/settled";
 
 function Example({ initialPresentation = "panel", expanded = false }: { initialPresentation?: InspectorPresentation; expanded?: boolean }) {
   const [open, setOpen] = useState(true);
@@ -79,7 +80,7 @@ export const Narrow: Story = {
   parameters: { chromatic: { modes: MOBILE_MODES } },
   play: async () => {
     const dialog = await screen.findByRole("dialog", { name: "Edit event" });
-    await Promise.all(dialog.getAnimations().map(animation => animation.finished));
+    await settled(dialog);
     const bounds = dialog.getBoundingClientRect();
     expect(bounds.x).toBe(0);
     expect(bounds.y).toBe(0);
@@ -87,6 +88,7 @@ export const Narrow: Story = {
     expect(bounds.height).toBe(window.innerHeight);
     await expect(within(dialog).getByRole("button", { name: "Save" })).toBeVisible();
     await userEvent.click(within(dialog).getByRole("button", { name: "Close event editor" }));
+    await settled(dialog);
     await waitFor(() => expect(screen.getByRole("button", { name: "Design review" })).toHaveFocus());
   },
 };
@@ -104,6 +106,7 @@ export const PreserveDraft: Story = {
     await expect(dialog).toHaveAttribute("data-presentation", "panel");
     await expect(field).toHaveValue("Studio retro");
     await userEvent.click(within(dialog).getByRole("button", { name: "Close event editor" }));
+    await settled(dialog);
     await waitFor(() => expect(screen.getByRole("button", { name: "Design review" })).toHaveFocus());
   },
 };

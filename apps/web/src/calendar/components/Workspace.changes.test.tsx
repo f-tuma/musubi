@@ -1,6 +1,6 @@
 import { EventMutationError, TaskSchema, editedEvent, eventUpdateOperation, type Event, type EventWriteRequest, type Task } from "@musubi/types";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,11 +9,12 @@ import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import type * as resources from "~/api/resources";
 import { applyEventScope, createEvent, createTask, patchTask, removeEvent, removeTask, updateEvent } from "~/api/resources";
 import { useEventMutations } from "../event-mutations";
-import { stopChangeStores } from "../change-stores";
+import { countUnsaved, stopChangeStores } from "../change-stores";
 import { getEventStore } from "../event-store";
 import { fixtureCalendars, fixtureEvents } from "../fixtures";
 import { useTaskMutations } from "../task-mutations";
 import { useEventStore, useTaskStore } from "../use-change-store";
+import { useLeaveWarning } from "../use-leave-warning";
 import { expandForView, getWorkspaceRange } from "../workspace-queries";
 import { Workspace } from "./Workspace";
 
@@ -160,8 +161,10 @@ describe("while something is not saved", () => {
     return event.defaultPrevented;
   };
 
-  it("asks before the tab closes, and only then", async () => {
+  it("asks before the tab closes, and only then, whatever is on screen", async () => {
     const store = open(saved);
+    cleanup();
+    renderHook(() => useLeaveWarning(() => countUnsaved(client) > 0));
     expect(leave()).toBe(false);
     let answer!: (event: Event) => void;
     vi.mocked(updateEvent).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));

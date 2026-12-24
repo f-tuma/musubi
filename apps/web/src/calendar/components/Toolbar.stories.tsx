@@ -1,10 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import type { CSSProperties } from "react";
 import { calendarCoverageNotice } from "@musubi/calendar";
-import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
+import { expect, fn, screen, userEvent, within } from "storybook/test";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../../.storybook/modes";
 import { Toolbar } from "./Toolbar";
 import { NotificationCenter } from "~/notifications/NotificationCenter";
+import { settled } from "~/tests/settled";
 
 const meta = {
   title: "Calendar/Toolbar",
@@ -39,7 +40,7 @@ type Story = StoryObj<typeof meta>;
 const openCoverage: NonNullable<Story["play"]> = async ({ canvasElement }) => {
   await userEvent.click(within(canvasElement).getByRole("button", { name: "Calendar sync coverage" }));
   const dialog = await screen.findByRole("dialog", { name: "Calendar sync coverage" });
-  await waitFor(() => expect(dialog).toBeVisible());
+  expect(await settled(dialog)).toBeVisible();
 };
 
 export const CoverageAction: Story = {};
@@ -58,7 +59,7 @@ const checkConstrainedControls: NonNullable<Story["play"]> = async ({ canvasElem
   const toolbar = canvas.getByRole("banner");
   const compact = toolbar.clientWidth < 440;
   const viewControl = compact ? canvas.getByRole("combobox", { name: "Calendar view" }) : canvas.getByRole("radio", { name: "Month" });
-  await waitFor(() => expect(viewControl).toBeVisible());
+  expect(await settled(viewControl)).toBeVisible();
   const bounds = toolbar.getBoundingClientRect();
   for (const control of [
     canvas.getByRole("button", { name: "Notifications" }),

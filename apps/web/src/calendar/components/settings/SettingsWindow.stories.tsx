@@ -6,6 +6,7 @@ import { expect, screen, userEvent, waitFor, within } from "storybook/test";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../../../.storybook/modes";
 import { SettingsWindow, type SettingsSectionId, type SettingsWindowProps } from "./SettingsWindow";
+import { settled } from "~/tests/settled";
 
 const INITIAL_SETTINGS: SettingsDocument = {
   revision: 1,
@@ -114,8 +115,7 @@ type Story = StoryObj<typeof meta>;
 
 async function settingsWindow() {
   const dialog = await screen.findByRole("dialog", { name: "Settings" });
-  await waitFor(() => expect(dialog).toBeVisible());
-  await Promise.all(dialog.getAnimations({ subtree: true }).map(animation => animation.finished));
+  expect(await settled(dialog)).toBeVisible();
   return within(dialog);
 }
 
@@ -156,7 +156,7 @@ export const CalendarSettings: Story = {
     const dialog = await settingsWindow();
     await userEvent.click(dialog.getByRole("button", { name: "Settings for Studio" }));
     const edit = await screen.findByRole("dialog", { name: "Calendar settings" });
-    await waitFor(() => expect(edit).toBeVisible());
+    expect(await settled(edit)).toBeVisible();
     expect(within(edit).getByRole("button", { name: "Stop syncing" })).toBeVisible();
   },
 };
@@ -167,10 +167,9 @@ export const NewCalendar: Story = {
     const dialog = await settingsWindow();
     await userEvent.click(dialog.getByRole("button", { name: "New calendar" }));
     const create = await screen.findByRole("dialog", { name: "New calendar" });
-    await waitFor(() => expect(create).toBeVisible());
-    await Promise.all(create.getAnimations({ subtree: true }).map(animation => animation.finished));
+    expect(await settled(create)).toBeVisible();
     await userEvent.click(within(create).getByRole("combobox", { name: "Account" }));
-    await waitFor(() => expect(screen.getByRole("option", { name: /work@example\.com/ })).toBeVisible());
+    expect(await settled(await screen.findByRole("option", { name: /work@example\.com/ }))).toBeVisible();
     await userEvent.click(screen.getByRole("option", { name: /work@example\.com/ }));
     await waitFor(() => expect(within(create).getByRole("combobox", { name: "Account" })).toHaveFocus());
     expect(within(create).getByRole("combobox", { name: "Account" })).toHaveTextContent("work@example.com");

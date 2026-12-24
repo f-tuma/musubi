@@ -9,7 +9,7 @@ import {
   EventDetailsPopover,
   type EventActionHandlers,
 } from "./EventDetailsPopover";
-import { EventMarks } from "./EventMarks";
+import { EventMarks, EventSavingMark, savingLabel } from "./EventMarks";
 import { cn } from "~/lib/utils";
 
 type ChipShape = { allDay: boolean; continuesAfter?: boolean; continuesBefore?: boolean; labelVisible?: boolean };
@@ -26,7 +26,7 @@ type ChipShape = { allDay: boolean; continuesAfter?: boolean; continuesBefore?: 
 export function eventChipClassName({ allDay, continuesAfter = false, continuesBefore = false, labelVisible = false }: ChipShape) {
   return cn(
     "group/chip relative z-1 flex min-h-(--month-chip-height) w-full min-w-0 cursor-pointer items-center gap-1 overflow-hidden rounded-sm border-0 bg-pigment shadow-raised px-1.5 py-0.5 text-left text-(--event-foreground) transition-transform duration-fast hover:-translate-y-px focus-visible:-translate-y-px focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--event-foreground) data-[state=open]:translate-y-0 motion-reduce:transition-none",
-    "data-[draggable]:cursor-grab data-[pending]:animate-pulse data-[pending]:cursor-progress motion-reduce:data-[pending]:animate-none motion-reduce:data-[pending]:opacity-70",
+    "data-[draggable]:cursor-grab data-[pending]:cursor-progress",
     "data-[ghost]:pointer-events-none data-[ghost]:border data-[ghost]:border-dashed data-[ghost]:border-pigment/60 data-[ghost]:bg-pigment/20 data-[ghost]:shadow-none",
     // Narrow cells trim the inset; a phone cell holds the title alone.
     "max-md:px-1 max-sm:min-h-5 max-sm:gap-0",
@@ -95,7 +95,7 @@ export function EventPopover({
         type="button"
         aria-label={`${isCalendarTask(event) ? "Task, " : ""}${event.title}, ${getEventDateLabel(
           event,
-        )}, ${getEventRangeLabel(event, timeFormat)}, ${calendar?.name ?? "calendar"}`}
+        )}, ${getEventRangeLabel(event, timeFormat)}, ${calendar?.name ?? "calendar"}${savingLabel(pending)}`}
         aria-busy={pending || undefined}
         data-ghost={ghost ? "" : undefined}
         data-draggable={onBeginDrag ? "" : undefined}
@@ -121,6 +121,7 @@ export function EventPopover({
           </span>
         ) : null}
         <span className={cn("min-w-0 flex-1 truncate text-10 group-data-[task-completed]/chip:line-through in-data-[event-list=overflow]:text-13", showLabel && continuesAfter && "overflow-visible text-clip whitespace-nowrap")} aria-hidden="true" data-event-title="">
+          {pending && showLabel ? <EventSavingMark /> : null}
           {showLabel ? event.title : ""}
         </span>
         {showLabel && (isCalendarTask(event) || event.recurrence || event.hasAttendees) ? (

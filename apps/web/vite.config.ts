@@ -6,6 +6,8 @@ import { nitro } from "nitro/vite";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
+import { devAllowedHosts } from "./dev-allowed-hosts";
+
 export default defineConfig({
 	build: {
 		// Maps without a sourceMappingURL comment, which the web image uploads
@@ -76,7 +78,7 @@ export default defineConfig({
 		noExternal: ["rrule"],
 	},
 	server: {
-		allowedHosts: ["3000.f-tuma.dev"],
+		allowedHosts: devAllowedHosts,
 		port: 3000,
 		proxy: {
 			"/api": {

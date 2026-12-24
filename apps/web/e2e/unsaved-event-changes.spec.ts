@@ -1,16 +1,7 @@
 import type { Page, Route } from "@playwright/test";
+import { pageID, saved, signedInAnswers, stamp, user, type Saved } from "./changes-calendar";
 import { expect, test } from "./external-brand";
 
-const pageID = "11111111-1111-4111-8111-111111111111";
-const calendarID = "00000000-0000-4000-8000-000000000601";
-const stamp = "2026-07-06T06:00:00.000Z";
-const user = "changes-user";
-const saved = {
-  id: "review", title: "Design review", start: "2026-07-08T09:00:00.000Z", end: "2026-07-08T10:00:00.000Z", revision: 1, calendars: [calendarID],
-  originCalendarID: calendarID, creatorID: user, color: "#b3492f", isAllDay: false, isCanceled: false, hasAttendees: false,
-  organizer: "changes@example.invalid", recurrence: null,
-};
-type Saved = Omit<typeof saved, "recurrence"> & { recurrence: string | null };
 /** `part` is an event of its own that was taken out of the series `event`. */
 type Held = { event: Saved; part?: Saved };
 
@@ -21,21 +12,8 @@ async function open(page: Page, write: (route: Route, held: Held) => Promise<voi
     headers: checksUser ? { "x-musubi-user-checked": route.request().headers()["x-request-id"] ?? "" } : {}, json,
   });
   const held: Held = { event: first };
-  const settings = { dateFormat: "dmy", defaultCalendarView: "week", notificationsOnByDefault: false, onboarded: true, theme: "light", timeFormat: "24h", weekStartsOn: "monday" };
-  const fixed: [string, unknown][] = [
-    ["**/api/auth/get-session", { session: { id: "changes-session", userId: user, createdAt: stamp, updatedAt: stamp, expiresAt: "2030-01-01T00:00:00Z", token: "fixture" }, user: { id: user, name: "Changes", email: "changes@example.invalid", emailVerified: true, createdAt: stamp, updatedAt: stamp, image: null } }],
-    ["**/api/v1/calendars", [{ id: calendarID, name: "Personal", color: "#b3492f", creatorID: user, members: [], role: "owner", isDefault: true }]],
-    ["**/api/v1/pages", [{ id: pageID, name: "My calendar", position: 0, revision: 1, isDefault: true, createdAt: stamp, updatedAt: stamp, config: { schemaVersion: 1, calendarVisibility: { hiddenCalendarIds: [], mode: "all" }, filters: [], view: { configVersion: 1, id: "week" } } }]],
-    ["**/api/v1/users/settings", settings],
-    ["**/api/v1/users/settings/document", { revision: 1, updatedAt: stamp, value: settings }],
-    ["**/api/v1/tasks", { tasks: [] }],
-    ["**/api/v1/event-deliveries", { items: [], nextCursor: null }],
-    ["**/api/v1/announcements", { announcements: [], isAdmin: false }],
-    ["**/api/v1/server", { email: true, pushPublicKey: null, socials: [], socialsWeb: [], syncProviders: [] }],
-    ["**/api/v1/reminders", { calendars: {}, default: { allDay: null, minutesBefore: null }, events: {} }],
-  ];
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => answer(route, []));
-  for (const [url, json] of fixed) await page.route(url, (route) => answer(route, json));
+  for (const [url, json] of signedInAnswers) await page.route(url, (route) => answer(route, json));
   await page.route("**/api/stream?*", () => new Promise<void>(() => {}));
   await page.route(/\/api\/v1\/events(?:\?.*)?$/, (route) => route.request().method() === "GET"
     ? answer(route, { events: [held.event, ...(held.part ? [held.part] : [])], deletedIds: [], serverTime: stamp })
