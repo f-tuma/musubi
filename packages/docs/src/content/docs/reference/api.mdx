@@ -507,6 +507,72 @@ can apply them.
 | `POST /api/v1/users/connections/disconnect` | Disconnect one `{ provider, accountId }`. Answers `{ providers: [{ provider, outcome }] }`: whether Musubi's access at the provider ended |
 | `POST /api/v1/users/connections/calendars/disconnect` | Disable one mirrored `{ calendarId }` without touching provider; returns `{ id }` |
 
+A CalDAV connect whose credentials were accepted but whose initial sync could
+not read every calendar keeps the account and answers `400` with the usual
+`error` text plus `connectedAccount`:
+
+```json
+{
+  "error": "Credentials were accepted, but the initial calendar sync failed. …",
+  "connectedAccount": {
+    "id": "account id",
+    "readCalendars": 3,
+    "unreadCalendars": [{ "name": "Work", "code": "failed", "reason": "Musubi could not read it." }]
+  },
+  "requestId": "…"
+}
+```
+
+`readCalendars` is `0` when no calendar could be read. Each calendar has its
+own display name as `name`, unchanged (one without a name is "Calendar"), a
+stable `code` and a `reason`, the sentence to show for it; the reason never
+carries the provider's answer, a URL or an address. Clients decide by `code`,
+never by the sentence:
+
+| `code` | Meaning |
+| --- | --- |
+| `not_allowed` | Musubi has no right to read it (such as one shared as free/busy only); only its sharing at the provider changes that |
+| `credentials` | Its server answered `401` |
+| `timeout` | Its server answered `408`, or the request timed out |
+| `busy` | Its server answered `429`, or asked Musubi to wait |
+| `unavailable` | Its server answered `5xx`, or the connection failed |
+| `changed` | It changed while it was being read |
+| `failed` | Any other failed read |
+
+A calendar that answers `429` with `Retry-After` is not asked again before that
+time, by Try again or any other sync; until then the sync answers `400` "Try
+again in …" with that time.
+
+Every code but `not_allowed` is a failed read that Try again can repeat. A code
+a client does not know counts as a failed read, and a list with only
+`not_allowed` offers no Try again. Wrong credentials answer `400` without `connectedAccount`. Clients
+that do not know the field show `error`, as before; servers before 0.2.26 never
+send it. Connecting the same account again updates it rather than adding a
+second one.
+
+When nothing failed but discovery passed over calendars that Musubi may not
+read (no `read` privilege, such as one shared as free/busy only), the connect
+succeeds as before with `200`, and its body names them in the same
+`connectedAccount` field, each with the code `not_allowed`. Clients that do not read the body see a success. When a calendar also
+failed, the answer is the `400` above and lists both.
+
+Two answers keep the account without naming calendars: a `400` without
+`connectedAccount` when the calendar list itself could not be read after the
+credentials were accepted, and `202` `{ "status": "pending", "retryAt" }` when
+reading has to wait. A later sync of that account names what could not be read.
+
+`POST /api/v1/users/connections/sync` with `{ provider, accountId }` answers
+`200` only when each calendar of that account was read; a calendar that Musubi
+may not read answers `400` with an `error` that names it. For a CalDAV
+account (`provider: "caldav"`, the call behind Try again), that `400`, and the
+`400` of a calendar whose read failed, also carry the same `connectedAccount`
+field as the connect answer, naming each calendar still not read with its
+code and reason. Without such a calendar left, the answer is `200`.
+Servers before 0.2.26 never send the field, and other sync calls never carry
+it. A sync asked for this way does not wait out the pause after an earlier
+failed read. When the provider asked Musubi to wait, or a read of the account
+is running, it answers `400` with `error` saying when to try again.
+
 The exact-account disconnect accepts `google`, `microsoft`, or `caldav`.
 OAuth unlink refusal falls back to clearing calendar credentials only for the
 matching `(user, provider, accountId)` row, so sibling accounts remain

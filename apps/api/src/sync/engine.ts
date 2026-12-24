@@ -69,7 +69,7 @@ import { recordExternalSyncFailure, recordSyncRun, recordSyncObjects, recordSync
 import { recordUsageSyncRun } from "../usage_sync";
 import { SyncWorkDeferred, observeSyncRun, observeSyncFailure } from "./sync_outcome";
 import { awaitCollectionReads } from "./collection_reads";
-import { CalendarReadAccessLost, type CalendarReadReport } from "./read_access_lost";
+import { CalendarReadAccessLost, emptyCalendarReadReport, type CalendarReadReport } from "./read_access_lost";
 export { SyncWorkDeferred } from "./sync_outcome";
 import { ProviderEventWriteError, requireEventPatch } from "./event_write";
 import { withDeliveryDeadline, type DeliveryAttemptOptions } from "./delivery_policy";
@@ -83,7 +83,7 @@ import type { WorkExecutionResult } from "@musubi/sync-runtime";
 import {
   ackSyncDiscoveryWork, requestSyncReadWork, claimSyncReadWork, renewSyncReadWork,
   deferSyncReadWork, getSyncReadWorkStatus, prepareGraphReadConfiguration,
-  postponeSyncReadWork, SyncReadWorkChanged,
+  postponeSyncReadWork, SyncReadWorkChanged, endSyncReadFailurePauses,
   type SyncReadWorkAddress, type SyncWorkReference, type SyncWorkFamily,
 } from "@musubi/db";
 import { providerDeferral } from "@musubi/sync-runtime";
@@ -848,7 +848,12 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
       }),
     }));
   } catch (error) {
-    const deferral = providerDeferral(error), retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
+    // A calendar answering 429 with Retry-After asked for that wait: it is kept
+    // like a budget wait, which no press passes, and told as such.
+    const asked = error instanceof ProviderEventWriteError && error.providerStatus === 429 &&
+      error.retryAfterMs !== undefined && Number.isSafeInteger(error.retryAfterMs) && error.retryAfterMs > 0
+      ? { retryAtMs: Math.min(253_402_300_799_999, Date.now() + error.retryAfterMs) } : undefined;
+    const deferral = providerDeferral(error) ?? asked, retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
     // Before the row says "failure", so whoever reads that finds the error.
     if (!deferral) saveBounded(readFailures, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken, error });
     await deferSyncReadWork(capture, retryAtMs, { reason: deferral ? "budget" : "failure" });
@@ -879,23 +884,63 @@ export async function awaitReadGeneration(request: { workID: string; requestedGe
   if (result.kind === "deferred") throw new SyncWorkDeferred(result.retryAtMs);
   throw new SyncWorkDeferred(Math.max(Date.now() + 1000, status?.notBeforeEpochMs ?? 0, status?.leaseUntilEpochMs ?? 0));
 }
-async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string }, report?: CalendarReadReport) {
+/** The coordinator holds a read back for this long after it failed. */
+const FAILED_READ_HOLD_MS = 1_000;
+/** A read a person asked for waits out the coordinator's short hold after a
+ * failed read, then answers with the result of the read that follows, instead
+ * of "try again in a second" while the calendar is still broken. A read that
+ * failed while this request waited for it (it asked for a later generation)
+ * left the pause after a failure again: that pause ends once more, as at the
+ * start of the request. A provider's wait or a running read is answered as
+ * before. Beyond the request's own, at most two more reads are asked for: one
+ * after the pause ends, one after the hold. */
+async function awaitAskedRead(request: { workID: string; requestedGeneration: string }): Promise<ReadReceipt> {
+  let pauseEnded = false;
+  for (;;) {
+    try { return await awaitReadGeneration(request); }
+    catch (error) {
+      if (!(error instanceof SyncWorkDeferred)) throw error;
+      const wait = error.retryAtMs - Date.now();
+      const status = await getSyncReadWorkStatus(request.workID);
+      if (!status || (status.leaseUntilEpochMs ?? 0) > Date.now()) throw error;
+      if (status.lastDeferralKind === "failure" && wait > FAILED_READ_HOLD_MS && !pauseEnded) {
+        pauseEnded = true;
+        await endSyncReadFailurePauses(status.binding);
+        continue;
+      }
+      // A reconnect binds the row again, which clears its deferral kind while
+      // the hold stays; a budget wait is never waited out.
+      if (wait > FAILED_READ_HOLD_MS || (status.lastDeferralKind !== "failure" && status.lastDeferralKind !== null)) throw error;
+      // The hold ends at a known time; the read after it is the answer.
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, wait)));
+      return awaitReadGeneration(request);
+    }
+  }
+}
+async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string },
+  report?: CalendarReadReport, asked = false) {
   const provider = adapter.provider as SyncReadWorkAddress["provider"];
-  const receipt = await awaitReadGeneration(await requestSyncReadWork({ userID, provider, accountID: account.id,
+  // A person who asks reads now, not after the pause that follows a failure.
+  if (asked) await endSyncReadFailurePauses({ userID, provider, accountID: account.id });
+  const read = asked ? awaitAskedRead : awaitReadGeneration;
+  const receipt = await read(await requestSyncReadWork({ userID, provider, accountID: account.id,
     stream: "discovery", configurationFingerprint: readConfiguration(provider, "discovery"), policyFingerprint: readPolicy() }));
   if (!receipt.discovery || !receipt.collections) throw new Error("Sync discovery receipt is unavailable.");
+  for (const link of receipt.discovery.links)
+    if (provider === "caldav" && caldavHasRead(link.providerAccessRole) === false) report?.passedOver.push(link.name);
   const changed = [...receipt.changedCalendarIDs];
   changed.push(...await awaitCollectionReads(receipt.collections, async collection => {
     try {
-      const result = await awaitReadGeneration(collection);
+      const result = await read(collection);
       if (report) report.read++;
       return result;
     } catch (error) {
       // Discovery passes over a calendar that it cannot read. One that became
       // unreadable or was removed since then is passed over as well.
-      if (!(error instanceof SyncReadWorkChanged)) throw error;
+      const failed = () => { report?.failed.push({ name: collection.name, error }); return error; };
+      if (!(error instanceof SyncReadWorkChanged)) throw failed();
       const link = (await getUserExternalCalendars(provider, userID, account.id)).find(value => value.sourceID === collection.sourceID);
-      if (link && caldavHasRead(link.providerAccessRole) !== false) throw error;
+      if (link && caldavHasRead(link.providerAccessRole) !== false) throw failed();
       logger.info("sync.calendar.access_lost", { provider, userId: userID, accountId: account.id, sourceId: collection.sourceID });
       report?.lost.push(collection.name);
       return { changedCalendarIDs: [] };
@@ -924,13 +969,22 @@ async function syncProviderImpl(
   userID: string,
   account: { id: string; label: string },
   report?: CalendarReadReport,
+  /** Asked by a person, who is not kept waiting by an earlier failure. */
+  asked = false,
 ) {
   const startedAt = performance.now();
-  if (syncWorkCoordinatorEnabled()) return syncProviderQueued(adapter, userID, account, report);
+  if (syncWorkCoordinatorEnabled()) return syncProviderQueued(adapter, userID, account, report, asked);
   const discovery = await discoverProviderAccount(adapter, userID, account);
   const changedCalendarIDs = [...discovery.changedCalendarIDs];
   for (const link of discovery.links) {
-    const result = await syncProviderCollection(adapter, userID, account, link);
+    let result;
+    try { result = await syncProviderCollection(adapter, userID, account, link); }
+    catch (error) {
+      report?.failed.push({ name: link.name, error });
+      throw error;
+    }
+    if (result.kind === "read-unavailable") report?.passedOver.push(link.name);
+    else if (report) report.read++;
     changedCalendarIDs.push(...result.changedCalendarIDs);
   }
   // Tasks can commit independently, including their direct SSE invalidations,
@@ -962,15 +1016,18 @@ export async function syncProvider(...args: Parameters<typeof syncProviderImpl>)
 // It names no calendar: a member of one may not see the others that changed.
 export async function syncUser(
   userID: string,
-  options: ProviderSyncOptions = {},
+  options: ProviderSyncOptions & {
+    /** Filled in for a caller that tells the person what was read. */
+    report?: CalendarReadReport;
+  } = {},
 ) {
-  const report: CalendarReadReport = { read: 0, lost: [] };
+  const report = options.report ?? emptyCalendarReadReport();
   const changedCalendarIDs = await runProviderSyncs(
     Object.values(adapters),
     userID,
     options,
     {
-      syncAccount: (adapter, owner, account) => syncProvider(adapter, owner, account, report),
+      syncAccount: (adapter, owner, account) => syncProvider(adapter, owner, account, report, options.throwOnError === true),
       metadataOnly: syncWorkCoordinatorEnabled(),
       concurrent: syncWorkCoordinatorEnabled(),
       onFailure: failure => observeSyncFailure(failure, userID, {

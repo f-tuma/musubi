@@ -243,6 +243,19 @@ export async function releaseSyncReadWork(capture: SyncReadWorkCapture, retryAtM
   });
 }
 
+/** A read the person asked for does not sit out the pause after an earlier
+ * failure: every read of this account that waits only for that pause is due
+ * now. A "budget" pause (the provider's budget or Retry-After) and an
+ * "optional-unavailable" one stay, and so does a read that is running (its
+ * lease), so the claim still admits one read at a time. */
+export async function endSyncReadFailurePauses(address: Pick<SyncReadWorkAddress, "userID" | "provider" | "accountID">) {
+  await db.update(syncReadWork).set({ notBefore: sql`clock_timestamp()`, updatedAt: sql`clock_timestamp()` })
+    .where(and(eq(syncReadWork.userID, address.userID), eq(syncReadWork.provider, address.provider),
+      eq(syncReadWork.accountID, address.accountID), eq(syncReadWork.lastDeferralKind, "failure"),
+      sql`${syncReadWork.retiredAt} is null`, sql`${syncReadWork.notBefore} > clock_timestamp()`,
+      sql`(${syncReadWork.leaseUntil} is null or ${syncReadWork.leaseUntil} <= clock_timestamp())`));
+}
+
 /** Persist a native continuation's wake while preserving its exact live claim.
  * No source writes follow this final guard/work-row lock in this transaction. */
 export async function postponeSyncReadWork(capture: SyncReadWorkCapture, retryAtMs: number) {
