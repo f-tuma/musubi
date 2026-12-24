@@ -1,0 +1,1 @@
+ALTER TABLE "account" ADD COLUMN "refresh_token_issued_to" text;

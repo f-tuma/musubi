@@ -14,6 +14,8 @@ export type RemovedProviderAccount = {
   providerId: string;
   accountId: string;
   refreshToken?: string | null;
+  /** The note of which client issued the refresh token, where the row holds one. */
+  refreshTokenIssuedTo?: string | null;
   accessToken?: string | null;
 };
 export type AccountDeletionObserver = {

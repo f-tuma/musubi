@@ -136,7 +136,7 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
         <li>Shared calendar access for everyone you invited</li>
         <li>Connected external calendar credentials</li>
       </ul>
-      <p style="margin:12px 0 0;color:var(--muted)">Musubi also withdraws its access at Google, and at Apple if you signed in with Apple on the web. If another Musubi server is connected to the same Google account through the same Google app, it loses that access too and has to be connected again.</p>
+      <p style="margin:12px 0 0;color:var(--muted)">Musubi also withdraws its access at Google and Apple. Where Musubi holds no Apple token, as after Sign in with Apple from an older version of the iOS app, that is not possible; the next page then says where to remove it. If another Musubi server is connected to the same Google account through the same Google app, it loses that access too and has to be connected again.</p>
     </div>
     <p class="err hidden" id="err" role="alert"></p>
     <button class="danger" id="go" type="button">Delete my account permanently</button>

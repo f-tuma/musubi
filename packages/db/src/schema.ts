@@ -110,6 +110,13 @@ export const account = pgTable(
     accessTokenExpiresAt: timestamp("access_token_expires_at"),
     refreshTokenExpiresAt: timestamp("refresh_token_expires_at"),
     scope: text("scope"),
+    // Which of the provider's clients issued `refreshToken`, for providers with
+    // more than one (Apple: the Services ID in the browser, the bundle id in the
+    // app). Written as "<client id>:<sha256 of the token>" by the code that
+    // stores a token it obtained itself. Better Auth replaces the token without
+    // touching this column, so the digest is what says whether the note still
+    // describes the token beside it.
+    refreshTokenIssuedTo: text("refresh_token_issued_to"),
     // Provider sync can be disabled independently from account linking/login.
     // A revoked Google refresh token should keep the account and its mirrored
     // calendars, but must stop background retries until OAuth is linked again.

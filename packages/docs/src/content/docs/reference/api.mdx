@@ -424,6 +424,7 @@ new membership.
 | `PATCH /api/v1/users/me/settings` | `{ baseRevision, patch }`; `409` with `current` on revision drift |
 | `DELETE /api/v1/users` | Starts email-confirmed Better Auth deletion |
 | `POST /api/v1/users/delete/confirm` | `{ token }`; public completion. Answers `{ providers: [{ provider, outcome }] }`: what happened to Musubi's access at each connected provider |
+| `POST /api/v1/users/apple/authorization` | `{ code }` from the native Sign in with Apple; answers `{ stored }`. Exchanged for a refresh token so account deletion can revoke the grant; never an error for a refused code |
 | `POST /api/v1/users/avatar` | `{ data: "<base64>" }`; JPEG/PNG/WebP, max 256 KB decoded |
 | `GET /api/v1/users/:userId/avatar` | Public image bytes with immutable caching |
 

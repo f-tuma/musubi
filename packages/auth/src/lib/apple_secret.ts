@@ -8,8 +8,10 @@ import { createPrivateKey, sign } from "node:crypto";
  * far from any deploy that could explain it. So the server signs its own, fresh
  * per exchange.
  *
- * This is only for the browser flow. The phone sends an identity token that
- * Better Auth verifies against the app's bundle id — no secret involved.
+ * Sign-in needs it only for the browser flow: the phone sends an identity
+ * token that Better Auth verifies against the app's bundle id, no secret
+ * involved. Exchanging the phone's authorization code for a refresh token, and
+ * revoking tokens, need one for the bundle id as well.
  */
 export type AppleWebCredentials = {
   /** Key ID of the .p8 key (portal → Keys). */
@@ -55,9 +57,16 @@ function readPrivateKey(privateKey: string) {
   return createPrivateKey(pem.trim());
 }
 
+/**
+ * `clientId` is the client the secret speaks for and becomes `sub`: the
+ * Services ID for the browser flow (the default), the app's bundle id for a
+ * token the native app obtained. Apple requires `sub` to equal the
+ * `client_id` of the request it accompanies.
+ */
 export function appleClientSecret(
   credentials: AppleWebCredentials,
   now = () => Date.now(),
+  clientId = credentials.servicesId,
 ) {
   const issuedAt = Math.floor(now() / 1000);
   const header = base64Url(
@@ -69,7 +78,7 @@ export function appleClientSecret(
       exp: issuedAt + LIFETIME_SECONDS,
       iat: issuedAt,
       iss: credentials.teamId,
-      sub: credentials.servicesId,
+      sub: clientId,
     }),
   );
   // `ieee-p1363` is the raw r|s pair JWS wants; the default DER encoding would

@@ -214,7 +214,7 @@ async function endEarlierAccess(tx: DbTransaction, userID: string, { keepSignIn,
   await removeExternalAccountsInTransaction(tx, userID);
   const removedAccounts = keepSignIn ? [] : await tx.delete(account)
     .where(and(eq(account.userId, userID), ne(account.providerId, "credential"), keepAccountId ? ne(account.id, keepAccountId) : undefined))
-    .returning({ providerId: account.providerId, accountId: account.accountId, refreshToken: account.refreshToken, accessToken: account.accessToken });
+    .returning({ providerId: account.providerId, accountId: account.accountId, refreshToken: account.refreshToken, refreshTokenIssuedTo: account.refreshTokenIssuedTo, accessToken: account.accessToken });
   const sessions = keepSignIn ? [] : await tx.delete(session).where(eq(session.userId, userID)).returning({ expiresAt: session.expiresAt });
   await tx.delete(musubiAccounts).where(eq(musubiAccounts.userID, userID));
   await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userID, userID));

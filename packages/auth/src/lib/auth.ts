@@ -56,15 +56,32 @@ const appleWeb: AppleWebCredentials = {
 };
 export const appleWebSignInEnabled = appleWebConfigured(appleWeb);
 
+export type AppleClient = { clientId: string; clientSecret: string };
+
 /**
- * What Apple's revocation endpoint needs to end a grant issued to the browser
- * flow: the Services ID and a freshly signed client secret. Null when the
- * browser flow is not configured, in which case no row holds an Apple token.
+ * The client the native app's tokens belong to: the bundle id, with a freshly
+ * signed secret. Apple's token and revocation endpoints take "the identifier
+ * (App ID or Services ID) for your app" as `client_id`, and a token is tied to
+ * the one it was issued to. Null without the signing key or the bundle id.
  */
-export function appleRevocationClient() {
-  return appleWebSignInEnabled
-    ? { clientId: appleWeb.servicesId, clientSecret: appleClientSecret(appleWeb) }
-    : null;
+export function appleNativeClient(): AppleClient | null {
+  const bundleId = config.social.appleClientID;
+  if (!bundleId || !appleWeb.keyId || !appleWeb.privateKey || !appleWeb.teamId) return null;
+  return { clientId: bundleId, clientSecret: appleClientSecret(appleWeb, undefined, bundleId) };
+}
+
+/**
+ * Every client an Apple token stored here can belong to: the Services ID for
+ * the browser flow, the bundle id for the native one. One account row serves
+ * both flows, and Apple answers a revocation with 200 whether or not the
+ * token was that client's, so a revocation is sent as each of them.
+ */
+export function appleRevocationClients(): AppleClient[] {
+  const native = appleNativeClient();
+  return [
+    ...(appleWebSignInEnabled ? [{ clientId: appleWeb.servicesId, clientSecret: appleClientSecret(appleWeb) }] : []),
+    ...(native ? [native] : []),
+  ];
 }
 
 export { observeAccountDeletion, type AccountDeletionObserver, type RemovedProviderAccount } from "./provider-access-observer";
