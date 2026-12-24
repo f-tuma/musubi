@@ -1,0 +1,108 @@
+// The project's own small receiver of the anonymous daily reports. It takes
+// only the closed form, stores no address and logs none, and passes on totals.
+import { appendFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import express, { type ErrorRequestHandler } from "express";
+import ipaddr from "ipaddr.js";
+import type { StructuredLogger } from "@musubi/config/logger";
+import { trustPrivateProxies } from "../middleware/proxy";
+import { parseReport, type TelemetryReport } from "./report";
+import { dayTotals, type Total } from "./totals";
+
+export const LIMITS = {
+  /** Requests from one address between two calls of `forgetAddresses`. */
+  perAddress: 20,
+  /** Addresses remembered at once. A flood from more of them is refused. */
+  addresses: 50_000,
+  /** Reports kept for one day. */
+  perDay: 50_000,
+};
+
+type Options = {
+  directory: string;
+  logger: Pick<StructuredLogger, "info" | "warn" | "error">;
+  forward: (dayStart: number, totals: Total[]) => Promise<void>;
+  now?: () => number;
+  limits?: typeof LIMITS;
+};
+
+/** An IPv6 network counts as one address, because one machine can use all of it. */
+function addressKey(ip: string | undefined): string {
+  if (!ip || !ipaddr.isValid(ip)) return "unknown";
+  const address = ipaddr.process(ip);
+  return address.kind() === "ipv6" ? address.toByteArray().slice(0, 8).join(".") : address.toString();
+}
+
+export async function createReceiver({ directory, logger, forward, now = Date.now, limits = LIMITS }: Options) {
+  await mkdir(directory, { recursive: true });
+  const dayName = (moment: number) => new Date(moment).toISOString().slice(0, 10);
+  const fileOf = (day: string) => join(directory, `${day}.jsonl`);
+
+  /** A line that cannot be read was cut by a crash or changed from outside: it is reported and not counted. */
+  async function readDay(day: string): Promise<TelemetryReport[]> {
+    const text = await readFile(fileOf(day), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return "";
+      throw error;
+    });
+    const lines = text.split("\n").filter(Boolean);
+    const reports = lines.flatMap((line) => {
+      try { return parseReport(JSON.parse(line)) ?? []; } catch { return []; }
+    });
+    if (reports.length < lines.length) logger.error("telemetry.receiver.unreadable_reports", { day, count: lines.length - reports.length });
+    return reports;
+  }
+
+  let today = dayName(now());
+  let seen = new Set((await readDay(today)).map(({ id }) => id));
+  const requests = new Map<string, number>();
+
+  const app = express();
+  app.disable("x-powered-by");
+  trustPrivateProxies(app);
+  app.get("/ok", (_request, response) => { response.json({ ok: true }); });
+  app.post("/v1/report", (request, response, next) => {
+    const address = addressKey(request.ip);
+    const count = (requests.get(address) ?? 0) + 1;
+    if (count > limits.perAddress || (count === 1 && requests.size >= limits.addresses)) return void response.sendStatus(429);
+    requests.set(address, count);
+    next();
+  }, express.json({ limit: "4kb" }), async (request, response) => {
+    const report = parseReport(request.body);
+    if (!report) return void response.sendStatus(400);
+    const day = dayName(now());
+    if (day !== today) [today, seen] = [day, new Set()];
+    // The second try of a report that did arrive.
+    if (seen.has(report.id)) return void response.sendStatus(204);
+    if (seen.size >= limits.perDay) return void response.sendStatus(429);
+    const ids = seen;
+    ids.add(report.id);
+    // The first line break ends a line that a crash cut off.
+    try { await appendFile(fileOf(day), `\n${JSON.stringify(report)}\n`); }
+    catch (error) { ids.delete(report.id); throw error; }
+    response.sendStatus(204);
+  });
+  app.use((_request, response) => { response.sendStatus(404); });
+  // The answer and the log say nothing about the request: its body, address and headers may hold anything.
+  const answerError: ErrorRequestHandler = (error: { status?: unknown; code?: unknown }, _request, response, _next) => {
+    if (typeof error.status === "number" && error.status >= 400 && error.status < 500) return void response.sendStatus(error.status);
+    logger.error("telemetry.receiver.store_failed", { code: typeof error.code === "string" ? error.code : "unknown" });
+    response.sendStatus(503);
+  };
+  app.use(answerError);
+
+  return {
+    app,
+    /** Called every hour. No address is remembered for longer than that. */
+    forgetAddresses: () => requests.clear(),
+    /** Sends the totals of every finished day, oldest first, and deletes its reports once Rustrak has them. */
+    async forwardFinishedDays(): Promise<void> {
+      const days = (await readdir(directory)).flatMap(name => /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(name)?.[1] ?? []).filter(day => day < dayName(now())).sort();
+      for (const day of days) {
+        const reports = await readDay(day);
+        await forward(Date.parse(day), dayTotals(reports));
+        await rm(fileOf(day));
+        logger.info("telemetry.receiver.day_forwarded", { day, servers: reports.length });
+      }
+    },
+  };
+}
