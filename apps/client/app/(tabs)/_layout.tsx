@@ -7,6 +7,7 @@ import { Feather } from '@expo/vector-icons';
 import { Tabs, router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { useUnsavedBarStore } from '@/store/useUnsavedBarStore';
 import { getOnboardingRoute } from '@/lib/onboardingState';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useRefreshData } from '@/hooks/useRefreshData';
@@ -15,12 +16,14 @@ import { getEventLifecycle, useEventsStore } from '@/store/useEventsStore';
 import { useCalendarsStore } from '@/store/useCalendarsStore';
 import { cacheGetAllEvents, cacheGetCalendars, getLastSync } from '@/services/eventsCache';
 import { select } from '@/lib/haptics';
-import { onSessionExpired, signOutAndReset } from '@/lib/signOut';
+import { onSessionExpired, recoverExpiredSession } from '@/lib/signOut';
 import { GlobalEventModals } from '@/components/calendar/GlobalEventModals';
+import { UnsavedChanges } from '@/components/UnsavedChanges';
 import { startAgendaWidgetSync } from '@/services/agendaWidget';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi } from '@/services/api';
 import { refreshTasks, startTaskCollectionSync, taskCollectionScope } from '@/services/taskCollection';
+import { startTaskChanges } from '@/services/taskChanges';
 import { widgetCalendarsLoaded, widgetEventsFailed, widgetEventsLoaded } from '@/store/useWidgetDataStore';
 import { AppState } from 'react-native';
 
@@ -35,11 +38,11 @@ export default function TabLayout() {
   const insets = useSafeAreaInsets();
   const tabBarLabels = useSettingsStore(s => s.tabBarLabels);
   const bottomInset = tabBarBottomInset(insets.bottom, tabBarLabels);
+  const unsavedBar = useUnsavedBarStore(s => s.height);
 
-  // Expired session → any API call 401s → run the full sign-out flow once and
-  // land on welcome, instead of every screen failing silently.
+  // Expired session → any API call 401s → clean up once and land on welcome, instead of every screen failing silently.
   useEffect(() => onSessionExpired(() => {
-    signOutAndReset(authClient).catch(e => console.warn("Session expiry recovery failed:", e));
+    recoverExpiredSession(authClient).catch(e => console.warn("Session expiry recovery failed:", e));
   }), [authClient]);
   const refresh = useRefreshData();
   const refreshRef = useRef(refresh);
@@ -100,9 +103,10 @@ export default function TabLayout() {
   // an empty native snapshot. The widget service owns that separate readiness.
   useEffect(() => {
     if (!scope) return;
+    const stopChanges = startTaskChanges(scope, () => apiRef.current);
     const stopTasks = startTaskCollectionSync(scope, apiRef.current);
     const stopWidget = startAgendaWidgetSync(scope);
-    return () => { stopWidget(); stopTasks(); };
+    return () => { stopWidget(); stopTasks(); stopChanges(); };
   }, [scope]);
 
   useEffect(() => {
@@ -139,6 +143,7 @@ export default function TabLayout() {
         backBehavior="initialRoute"
         screenListeners={{ tabPress: () => select() }}
         screenOptions={{
+          sceneStyle: { paddingBottom: unsavedBar },
           tabBarStyle: {
             backgroundColor: colors.bg1,
             borderTopColor: colors.line,
@@ -182,6 +187,7 @@ export default function TabLayout() {
       </Tabs>
 
       <GlobalEventModals />
+      <UnsavedChanges />
       <LoadingOverlay ready={dataReady} />
     </GestureHandlerRootView>
   );

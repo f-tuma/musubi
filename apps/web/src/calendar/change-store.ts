@@ -185,7 +185,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     observe(saved);
     hold(saved.id);
     const rejected = queue.dispatch({ entity: saved.id, patch, type: "edit" });
-    if (rejected) throw new Error(`This ${kind.name} was deleted. Refresh the calendar.`);
+    if (rejected) throw new Error(`This ${kind.name} is no longer available. Refresh the calendar.`);
     return shown(saved.id);
   }
 
@@ -193,7 +193,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     observe(saved);
     hold(saved.id);
     const rejected = queue.dispatch({ entity: saved.id, type: "remove" });
-    if (rejected) throw new Error(`This ${kind.name} is already deleted.`);
+    if (rejected) throw new Error(`This ${kind.name} is no longer available.`);
   }
 
   /**

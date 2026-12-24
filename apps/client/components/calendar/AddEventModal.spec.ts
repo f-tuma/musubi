@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { isValidElement, type ReactNode } from "react";
-import { EventSchema, DEFAULT_REMINDER_RULE } from "@musubi/types";
+import { editedEvent, EventSchema, DEFAULT_REMINDER_RULE } from "@musubi/types";
 vi.mock("./TimeZonePicker", () => ({ TimeZonePicker: "TimeZonePicker" }));
 
 const state = vi.hoisted(() => ({
@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   stream: {} as Record<string, (event: { data: string }) => void>,
   refresh: vi.fn(),
 }));
+vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useEffect: (effect: () => void, deps: unknown[]) => {
@@ -82,7 +83,7 @@ vi.mock("@/contexts/ServerContext", () => ({
       getSession: async () => ({
         data: { session: { token: "test-session" } },
       }),
-      useSession: () => ({ data: { user: { id: "owner" } } }),
+      useSession: () => ({ data: { session: { token: "test-session" }, user: { id: "owner" } } }),
     },
   }),
 }));
@@ -135,6 +136,7 @@ vi.mock("@/components/SettingRow", () => ({
 }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
 vi.mock("@/lib/haptics", () => ({ success: vi.fn(), warn: vi.fn() }));
+vi.mock("@/hooks/useTabBarInset", () => ({ useTabBarInset: () => 48 }));
 vi.mock("@/store/useSettingsStore", () => ({
   useSettingsStore: () => ({
     timeFormat: "24h",
@@ -153,7 +155,8 @@ vi.mock("@/services/notifications", () => ({
   setEventReminderRule: mocks.reminder,
   syncScheduledReminders: mocks.reconcile,
   cancelEventNotification: vi.fn(),
-  reminderRules: () => ({ events: { event: DEFAULT_REMINDER_RULE } }),
+  // Not read yet, so what the form chose is always set.
+  reminderRules: () => null,
   effectiveReminderRule: () => DEFAULT_REMINDER_RULE,
   inheritedReminderRule: () => DEFAULT_REMINDER_RULE,
   requestEventNotificationPermission: vi.fn(async () => true),
@@ -170,6 +173,7 @@ vi.mock("react-native-sse", () => ({
 }));
 vi.mock("expo-network", () => ({
   addNetworkStateListener: () => ({ remove() {} }),
+  getNetworkStateAsync: async () => ({ isConnected: true }),
 }));
 vi.mock("@/lib/serverDiagnostics", () => ({ recordServerDiagnostic: vi.fn() }));
 vi.mock("@/hooks/useRefreshData", () => ({
@@ -216,7 +220,7 @@ vi.mock("@/store/useEventsStore", async (original) => {
   return {
     ...actual,
     useEventsStore: Object.assign(
-      () => actual.useEventsStore.getState(),
+      (selector = (state: ReturnType<typeof actual.useEventsStore.getState>): unknown => state) => selector(actual.useEventsStore.getState()),
       actual.useEventsStore,
     ),
   };
@@ -238,6 +242,11 @@ vi.mock("@/store/useEventDetailStore", async (original) => {
 const { GlobalEventModals } = await import("./GlobalEventModals");
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
 const { useEventsStore } = await import("@/store/useEventsStore");
+const { endChanges, setChangeOwner } = await import("@/services/changes");
+const { useApi } = await import("@/services/api");
+const { shownEvents, updateEvent } = await import("@/services/eventChanges");
+const { requestEventNotificationPermission } = await import("@/services/notifications");
+const { showToast } = await import("@/components/ui/Toast");
 const { useEditComposerStore, useEventDetailStore, presentEventDetail } = await import("@/store/useEventDetailStore");
 const master = EventSchema.parse({
   revision: 1,
@@ -318,6 +327,7 @@ function saveButton(node: ReactNode): Props | undefined {
   return saveButton(node.props.children);
 }
 beforeEach(() => {
+  setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" }); endChanges();
   state.platform = "android";
   state.persistent = false; state.refs = []; state.dependencies = [];
 
@@ -375,10 +385,9 @@ it("GlobalEventModals scope Cancel retains the actual draft and reminders, then 
   expect(mocks.reminder).not.toHaveBeenCalled();
   const options = mocks.request.mock.lastCall![1];
   expect(options.method).toBe("PATCH");
-  const { scopeEdit, ...update } = JSON.parse(options.body);
+  const update = JSON.parse(options.body);
   expect(update.expectedRevision).toBe(1);
   expect(update.patch).toEqual({ title: "Keep native draft" });
-  expect(scopeEdit).toEqual({ updates: [update], creates: [] });
   expect(useEventsStore.getState().events[0]).not.toHaveProperty("scopeEdit");
   complete({ error: null, data: { ...master, ...update.patch, revision: 2 } });
   await saved;
@@ -441,7 +450,7 @@ it.each([
   "401",
   "426",
 ])(
-  "K06 real composer keeps frozen master and newer SSE across %s",
+  "K06 real composer says once that a newer SSE changed the field, then keeps what was entered across %s",
   async (code) => {
     titleInput(renderComposer(true))!.onChangeText("Second draft title");
     const newer = {
@@ -454,11 +463,22 @@ it.each([
     await useEventsStore.getState().localUpdateEvent(newer);
     mocks.reconcile.mockClear();
     mocks.cache.mockClear();
+    const first = saveButton(renderComposer())!.onPress!();
+    await vi.waitFor(() => expect(mocks.alert).toHaveBeenCalledOnce());
+    scopeAnswer("All events");
+    await first;
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenLastCalledWith("Failed to save", "Also changed elsewhere. Save again to use yours.");
+    expect(titleInput(renderComposer())!.value).toBe("Second draft title");
+    mocks.alert.mockClear();
+
+    const answered = { ...newer, revision: 4, title: code === "provider-conflict" ? "Second draft title" : "Third title" };
     mocks.request.mockImplementation(async (_url, options) => {
       const body = JSON.parse(options.body);
-      expect(body.expectedRevision).toBe(1);
+      expect(body.expectedRevision).toBe(3);
       expect(body.patch).toEqual({ title: "Second draft title" });
-      expect(useEventsStore.getState().events[0]).toEqual(newer);
+      // Only the field of the draft goes over the newer event.
+      expect(useEventsStore.getState().events[0]).toMatchObject({ start: newer.start, title: "Second draft title" });
       if (code === "network") throw new TypeError("Network failed");
       if (["401", "426"].includes(code))
         return {
@@ -474,7 +494,7 @@ it.each([
               : "Event changed. Refresh and reconcile.",
           code,
           localCommitted: code === "provider-conflict",
-          current: { ...newer, revision: 2 },
+          current: answered,
         },
         data: null,
       };
@@ -483,15 +503,26 @@ it.each([
     await vi.waitFor(() => expect(mocks.alert).toHaveBeenCalledOnce());
     scopeAnswer("All events");
     await pending;
-    expect(mocks.request).toHaveBeenCalledOnce();
+    // Only a request that nothing decided about is repeated, and with the same key.
+    const undecided = ["network", "401"].includes(code);
+    const keys = mocks.request.mock.calls.map(([, options]) => options.headers["Idempotency-Key"]);
+    expect(keys).toHaveLength(undecided ? 2 : 1);
+    expect(new Set(keys).size).toBe(1);
+    expect(keys[0]).toEqual(expect.any(String));
+    expect(useEventsStore.getState().events[0]).toEqual(["network", "401", "426"].includes(code) ? newer : answered);
+    // The first save got a no; the second one is saved, although not everywhere.
+    expect(mocks.reminder).toHaveBeenCalledTimes(code === "provider-conflict" ? 1 : 0);
+    if (undecided) {
+      // The change is on the phone now and needs no open form.
+      expect([mocks.close.mock.calls.length, useEditComposerStore.getState().visible]).toEqual([1, false]);
+      expect(shownEvents()[0]).toMatchObject({ start: newer.start, title: "Second draft title" });
+      return;
+    }
+    expect(mocks.alert).toHaveBeenLastCalledWith("Failed to save", expect.any(String));
+    expect(mocks.close).not.toHaveBeenCalled();
     expect(useEditComposerStore.getState().visible).toBe(true);
     expect(titleInput(renderComposer())!.value).toBe("Second draft title");
-    expect(useEventsStore.getState().events[0]).toEqual(newer);
     expect(useEditComposerStore.getState().master?.revision).toBe(1);
-    expect(mocks.close).not.toHaveBeenCalled();
-    expect(mocks.reminder).not.toHaveBeenCalled();
-    expect(mocks.cache).not.toHaveBeenCalled();
-    expect(mocks.reconcile).not.toHaveBeenCalled();
   },
 );
 
@@ -557,12 +588,18 @@ it.each(["network", "provider-conflict"])(
       });
     await pending;
     expect(useEventsStore.getState().events[0]).toEqual(inbound);
+    expect(mocks.cache).not.toHaveBeenCalled();
+    // An event that is saved here gets its reminder; one that waits does not yet.
+    expect(mocks.reminder).toHaveBeenCalledTimes(code === "network" ? 0 : 1);
+    if (code === "network") {
+      // The change waits on the phone, over the later event.
+      expect([mocks.close.mock.calls.length, useEditComposerStore.getState().visible]).toEqual([1, false]);
+      expect(shownEvents()[0]).toMatchObject({ start: inbound.start, title: "Pending draft" });
+      return;
+    }
     expect(titleInput(renderComposer())!.value).toBe("Pending draft");
     expect(useEditComposerStore.getState().master?.revision).toBe(1);
-    expect(mocks.cache).not.toHaveBeenCalled();
-    expect(mocks.reconcile).not.toHaveBeenCalled();
     expect(mocks.close).not.toHaveBeenCalled();
-    expect(mocks.reminder).not.toHaveBeenCalled();
   },
 );
 
@@ -623,11 +660,10 @@ it("K06 postcommit failure accepts server truth without closing or advancing the
   expect(mocks.cache).toHaveBeenLastCalledWith([
     expect.objectContaining({ revision: 2 }),
   ]);
-  expect(mocks.reconcile).toHaveBeenCalledOnce();
   expect(titleInput(renderComposer())!.value).toBe("Locally committed draft");
   expect(useEditComposerStore.getState().master?.revision).toBe(1);
   expect(mocks.close).not.toHaveBeenCalled();
-  expect(mocks.reminder).not.toHaveBeenCalled();
+  expect(mocks.reminder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ revision: 2 }), null);
 });
 
 
@@ -950,7 +986,7 @@ it.each([false, true])("privacy refresh preserves field deltas and accepted revi
   tree = render(redacted);
   expect(JSON.stringify(tree)).not.toMatch(/Private room|private.example|Provider note/);
   await saveButton(tree)!.onPress!();
-  expect(props.onEdit).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, title: "My draft title", description: editExtras ? "My note" : null, location: editExtras ? "My room" : null, url: editExtras ? "https://mine.example" : null }));
+  expect(props.onEdit).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, title: "My draft title", description: editExtras ? "My note" : null, location: editExtras ? "My room" : null, url: editExtras ? "https://mine.example" : null }), { reminder: null });
   props.onEdit.mockClear();
   tree = render(redacted, true);
   await saveButton(tree)!.onPress!();
@@ -1100,4 +1136,28 @@ for (const platform of ["android", "ios"] as const) for (const remove of [false,
   expect(body).toMatchObject({ scope: "series", action: "update", expectedRevision: 1, patch: { recurrence: remove ? "RRULE:FREQ=DAILY;COUNT=2" : "RRULE:FREQ=DAILY;COUNT=2\nRDATE;VALUE=DATE:20260402" } });
   expect(body.time).toBeUndefined(); expect(body.originalStart).toBeUndefined();
   expect(useEditComposerStore.getState().visible).toBe(false);
+});
+
+it("saves the event without its reminder when notifications are not allowed, and says so", async () => {
+  const single = { ...master, recurrence: null };
+  useEventsStore.setState({ events: [single] }); useEditComposerStore.getState().open(single);
+  titleInput(renderComposer(true))!.onChangeText("Mine");
+  vi.mocked(requestEventNotificationPermission).mockResolvedValueOnce(false);
+  mocks.request.mockImplementationOnce(async (_url, { body }) => ({ error: null, data: { ...single, ...JSON.parse(body).patch, revision: 2 } }));
+  await saveButton(renderComposer())!.onPress!();
+  expect(useEventsStore.getState().events[0]).toMatchObject({ revision: 2, title: "Mine" });
+  expect(mocks.reminder).not.toHaveBeenCalled();
+  expect(showToast).toHaveBeenCalledExactlyOnceWith({ message: "Event saved without a reminder. Allow notifications in system settings to enable it." });
+  expect(useEditComposerStore.getState().visible).toBe(false);
+});
+
+it("opens a waiting event with the reminder that was chosen for it", async () => {
+  const single = { ...master, recurrence: null };
+  const chosen = { ...DEFAULT_REMINDER_RULE, minutesBefore: 60 };
+  useEventsStore.setState({ events: [single] });
+  mocks.request.mockRejectedValue(new TypeError("Network request failed"));
+  await updateEvent(editedEvent(single, { ...single, title: "Mine" }), useApi(), { reminder: chosen });
+  useEditComposerStore.getState().open(single);
+  renderComposer(true);
+  expect(state.values[7]).toEqual(chosen);
 });

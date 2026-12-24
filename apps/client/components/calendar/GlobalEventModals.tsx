@@ -7,6 +7,7 @@ import { useApi } from "@/services/api";
 import { privateEditorRefresh } from "@/lib/eventEditorPrivacy";
 import { liveEventDetail, isRetiredGoogleSnapshot } from "@/lib/liveEvent";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
+import { addEvent, applyEventScope, eventChanges, updateEvent, useShownEvents } from "@/services/eventChanges";
 import { useEventsStore } from "@/store/useEventsStore";
 import {
   useEditComposerStore,
@@ -21,7 +22,8 @@ import {
 export function GlobalEventModals() {
   const api = useApi();
   const { calendars } = useCalendarsStore();
-  const { events, retiredGoogleEventIDs, retiredGoogleEventRevisions, addEvent, updateEvent, applyEventScope } = useEventsStore();
+  const { events, retiredGoogleEventIDs, retiredGoogleEventRevisions } = useEventsStore();
+  const shown = useShownEvents();
   const detail = useEventDetailStore();
   const composer = useEditComposerStore();
 
@@ -34,7 +36,7 @@ export function GlobalEventModals() {
   useEffect(() => {
     if (privatePrefilled || privateMaster) refreshPrivateSnapshots(privatePrefilled, privateMaster);
   }, [privatePrefilled, privateMaster, refreshPrivateSnapshots]);
-  const liveDetail = liveEventDetail(events, detail.event, retiredGoogleEventIDs, retiredGoogleEventRevisions);
+  const liveDetail = liveEventDetail(shown, detail.event, retiredGoogleEventIDs, retiredGoogleEventRevisions);
   const detailObservationRevision = events.find(event => event.id === detail.event?.id)?.revision;
 
   const handleEdit = (event: Event) => {
@@ -47,24 +49,23 @@ export function GlobalEventModals() {
       <AddEventModal
         visible={composer.visible}
         onClose={composer.close}
-        onSave={async (e) => {
-          await addEvent(e, api);
-        }}
-        onEdit={async (edited) => {
+        onSave={(e, options) => addEvent(e, api, options)}
+        onEdit={async (edited, options) => {
           // The composer was opened on one occurrence; which occurrences the
           // edit belongs to is the composer's last question, not its first.
           return await applySeriesEdit({
             provider: calendars.find(calendar => calendar.id === (composer.master ?? composer.prefilled)?.originCalendarID)?.provider,
             applyEventScope: (event, request) => applyEventScope(event, request, api),
-            addEvent: (event) => addEvent(event, api),
+            addEvent: (event, reminder) => addEvent(event, api, reminder),
             edited,
             master: privacyRefresh(composer.master) ?? composer.master,
             occurrence: privacyRefresh(composer.prefilled) ?? composer.prefilled ?? edited,
-            updateEvent: (event) => updateEvent(event, api),
+            remind: (saved) => eventChanges.setReminder(saved, options.reminder, api),
+            updateEvent: (event) => updateEvent(event, api, event.id === edited.id ? options : undefined),
           });
         }}
         calendars={calendars}
-        seriesMaster={events.find(event => event.id === composer.master?.id && event.revision === composer.master?.revision)}
+        seriesMaster={shown.find(event => event.id === composer.master?.id && event.revision === composer.master?.revision)}
         event={composer.prefilled}
         privacyEvent={privatePrefilled ?? composer.prefilled}
         sourceRemoved={!!composer.prefilled && isRetiredGoogleSnapshot(composer.prefilled, retiredGoogleEventIDs, retiredGoogleEventRevisions)}

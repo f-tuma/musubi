@@ -100,8 +100,8 @@ export function TaskEditorModal({ task, calendarID, calendars, onSave, onClose }
         {error || !editable ? <Text accessibilityRole="alert" style={styles.errorText}>{error || "This calendar is no longer editable."}</Text> : null}
       </ScrollView>
       <View style={[styles.modalButtons, { paddingBottom: 16 + insets.bottom }]}>
-        <Btn label="Cancel" variant="secondary" disabled={busy} onPress={close} />
-        <Btn label={task ? "Save" : "Create"} loading={busy} disabled={!editable || !draft.title.trim()} onPress={() => { void save(); }} />
+        <Btn label="Cancel" style={{ flex: 1 }} variant="secondary" disabled={busy} onPress={close} />
+        <Btn style={{ flex: 1 }} label={task ? "Save" : "Create"} loading={busy} disabled={!editable || !draft.title.trim()} onPress={() => { void save(); }} />
       </View>
     </BottomSheetFrame>
 

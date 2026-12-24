@@ -1,4 +1,5 @@
 const SHORTEST_MS = 2_000;
+/** The longest pause without a word from the server. */
 const LONGEST_MS = 300_000;
 const RECONNECTED_MS = 2_000;
 

@@ -11,7 +11,7 @@ vi.mock("@/services/federation", async (importOriginal) => ({
 }));
 vi.mock("@/services/notifications", () => ({ setReminderWriter: vi.fn() }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
-vi.mock("@/lib/network", () => ({ fetchWithTimeout: vi.fn() }));
+vi.mock("@/lib/network", async (original) => ({ ...await original<object>(), fetchWithTimeout: vi.fn() }));
 import { useApi } from "./api";
 
 beforeEach(() => { h.fetch.mockReset(); h.remote = false; });
