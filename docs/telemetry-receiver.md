@@ -14,6 +14,8 @@ without a database and without the API's configuration. It
 - keeps addresses in memory for at most an hour, never in a file or in its log,
 - keeps the reports of the running day in one file, sends the totals of a finished
   day to Rustrak within the hour, and deletes the file once Rustrak has taken them.
+  A report that arrives around midnight goes into the day that runs when it is
+  written; a day that was added up takes no more.
 
 ## Why not straight to Rustrak
 
@@ -27,7 +29,8 @@ Measured with Rustrak 0.40.2:
 | Wrong or invented values | Stored | Refused, or limited by address and day |
 | What is stored | Every server's report | Totals |
 
-Invented reports that fit the form are still possible. The limits keep them small,
+Invented reports that fit the form are still possible: one address can add at most
+20 in an hour, 480 in a day. The rest gets a 429 and is neither stored nor logged,
 and more than 25 versions in a day are counted as `other`.
 
 ## Run it
@@ -80,8 +83,8 @@ describes. The value is the number of servers.
 | `musubi_servers_by_error` | `code`, `count`, `version` |
 
 The sum of `musubi_servers` is the number of servers that reported on that day.
-There is no number of different servers in a week or month, because reports of two
-days cannot be linked.
+There is no number of different servers in a week or month: the random number in a
+report is new every day, and only the totals of a finished day are kept.
 
 `telemetry.receiver.forward_failed` in its log means that Rustrak did not take a
 finished day. The file stays and the next hour tries again.

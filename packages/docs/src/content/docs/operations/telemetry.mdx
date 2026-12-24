@@ -15,10 +15,12 @@ Put this in `.env` and recreate the API container with `docker compose up -d`:
 MUSUBI_TELEMETRY=off
 ```
 
-- `DO_NOT_TRACK=1` does the same.
+- `DO_NOT_TRACK=1` or `DO_NOT_TRACK=true` does the same. `0`, `false` and an empty
+  value change nothing.
 - Off means no request, no timer and nothing stored.
-- Any value other than `on` and `off` also means off. The log then has a
-  `telemetry.invalid_setting` warning.
+- A value that is not understood also means off: anything but `on`, `off` or an
+  empty value in `MUSUBI_TELEMETRY`, and anything but the values above in
+  `DO_NOT_TRACK`. The log then has a `telemetry.invalid_setting` warning.
 - The first report goes out no earlier than 24 hours after the first start with
   telemetry, so there is time to switch it off first.
 
@@ -56,7 +58,7 @@ against this list before it sends it, and the project's receiver checks it again
 | Field | What it says | Values |
 |---|---|---|
 | `format` | Version of this form | `1` |
-| `id` | Random, new for every report and never stored. It only lets the receiver recognise a second try of the same report. Reports of two days cannot be linked | 32 hexadecimal digits |
+| `id` | A new random number every day, which your server does not store. It only lets the receiver count a report that arrives twice once | 32 hexadecimal digits |
 | `version` | Musubi version | For example `0.2.26` |
 | `arch` | Kind of processor | `x64`, `arm64`, `other` |
 | `people` | Accounts on this server | `0-9`, `10-49`, `50-199`, `200-999`, `1000+` |
@@ -127,12 +129,19 @@ The receiver keeps the reports of one day until the day is over. It then adds
 them up, sends only the totals ("12 servers run 0.2.26") to the project's own
 [Rustrak](https://github.com/rustrak/rustrak), and deletes the reports.
 
+The random number is new every day, but the other fields of a server often stay the
+same. A server with a rare combination could be recognised by them in the reports of
+two days. The receiver does not compare days, and it keeps only totals of a finished
+day.
+
 ## When it is sent
 
-One request a day to `https://telemetry.musubi.pro/v1/report`, at a random time.
-It has 10 seconds. If it fails, the server tries once more an hour later on the
-same day and then leaves the day out. Nothing else waits for it, and a server
-without internet access works as before.
+At most one request a day (UTC) to `https://telemetry.musubi.pro/v1/report`, at a
+random time. It has 10 seconds. If it fails, the server leaves the day out. Nothing
+else waits for it, and a server without internet access works as before.
+
+A wrong clock does not make it send more often. After the server finds a stored time
+that is still to come, it waits 24 hours before the next report.
 
 Your own error tracking is separate: what `SENTRY_DSN` sends goes only to the
 DSN you set. The web and mobile apps send nothing to the project for this report.
