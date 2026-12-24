@@ -35,12 +35,12 @@ report.failed.push(
 );
 const unread = unreadCalendars(report);
 assert.deepEqual(unread, [
-  { name: "Shared", reason: "Musubi is not allowed to read it." },
-  { name: "Work", reason: "Musubi could not read it." },
-  { name: "Home", reason: "The server did not answer. Try again later." },
-  { name: "Trips", reason: "It changed while it was being read." },
-  { name: "Later", reason: "The server asked Musubi to wait. Try again later." },
-  { name: "Auth", reason: "The server did not accept the password for it." },
+  { name: "Shared", code: "not_allowed", reason: "Musubi is not allowed to read it." },
+  { name: "Work", code: "failed", reason: "Musubi could not read it." },
+  { name: "Home", code: "no_answer", reason: "The server did not answer. Try again later." },
+  { name: "Trips", code: "changed", reason: "It changed while it was being read." },
+  { name: "Later", code: "provider_wait", reason: "The server asked Musubi to wait. Try again later." },
+  { name: "Auth", code: "credentials", reason: "The server did not accept the password for it." },
 ]);
 for (const text of ["secret", "jane", "html", "example"])
   assert.ok(!JSON.stringify(unread).includes(text), `No ${text} in a reason`);

@@ -165,7 +165,7 @@ it("tells a connected CalDAV account with unread calendars from a failed connect
   const input = { serverUrl: "https://caldav.example.test", username: "fixture", password: "fixture" };
   const answer = (body: unknown, status = 400) =>
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })));
-  const connectedAccount = { id: "account-1", readCalendars: 2, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }] };
+  const connectedAccount = { id: "account-1", readCalendars: 2, unreadCalendars: [{ name: "Work", code: "failed", reason: "Musubi could not read it." }] };
 
   answer({ error: "Credentials were accepted, but the initial calendar sync failed.", connectedAccount, requestId: "r1" });
   await expect(connectCaldav(input)).resolves.toEqual({ connectedAccount });

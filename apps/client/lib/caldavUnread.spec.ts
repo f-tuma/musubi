@@ -10,8 +10,8 @@ const account = {
   id: "account-1",
   readCalendars: 2,
   unreadCalendars: [
-    { name: "Work", reason: "Musubi is not allowed to read it." },
-    { name: "Team", reason: "The server did not answer. Try again later." },
+    { name: "Work", code: "not_allowed" as const, reason: "Musubi is not allowed to read it." },
+    { name: "Team", code: "no_answer" as const, reason: "The server did not answer. Try again later." },
   ],
 };
 const tryAgain = () => (alert.mock.lastCall![2] as Button[]).find((button) => button.text === "Try again")!.onPress!();

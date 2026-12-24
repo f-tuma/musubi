@@ -95,7 +95,7 @@ it("a connected CalDAV account names the calendars it could not read, and reads 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   connectCaldav.mockReset().mockResolvedValue({
-    connectedAccount: { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi is not allowed to read it." }] },
+    connectedAccount: { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", code: "not_allowed", reason: "Musubi is not allowed to read it." }] },
   });
   await connect();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -122,7 +122,7 @@ it("a connected CalDAV account names the calendars it could not read, and reads 
 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(onNotice).toHaveBeenCalledWith("All calendars read."));
-  expect(checkCaldavUnread).toHaveBeenLastCalledWith({ id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi is not allowed to read it." }] });
+  expect(checkCaldavUnread).toHaveBeenLastCalledWith({ id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", code: "not_allowed", reason: "Musubi is not allowed to read it." }] });
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refresh connected calendars" })));
   expect(screen.queryByRole("group", { name: "Calendars of me@icloud.com not read" })).toBeNull();
 });
@@ -131,7 +131,7 @@ it("each CalDAV account keeps its own list until a read of it, a disconnect or a
   const onNotice = vi.fn();
   const of = (accountId: string, accountLabel: string) => ({ id: accountId, name: "Home", color: "#7A8BA3", creatorID: "owner", role: "owner", members: [], accountId, accountLabel, provider: "caldav" });
   const calendars = [of("account-1", "one@example.test"), of("account-2", "two@example.test")] as never;
-  const unread = (id: string, name: string) => ({ id, readCalendars: 1, unreadCalendars: [{ name, reason: "Musubi could not read it." }] });
+  const unread = (id: string, name: string) => ({ id, readCalendars: 1, unreadCalendars: [{ name, code: "failed", reason: "Musubi could not read it." }] });
   const view = mount(<ConnectionsPanel calendars={calendars} onNotice={onNotice} userId="lists-owner" />);
   const connect = async () => {
     fireEvent.click(screen.getByRole("button", { name: "CalDAV" }));
@@ -181,7 +181,7 @@ it("calendars Musubi may not read are named after a successful connect, without 
   const calendar = { id: "home", name: "Home", color: "#7A8BA3", creatorID: "owner", role: "owner", members: [], accountId: "account-9", accountLabel: "busy@example.test", provider: "caldav" };
   mount(<ConnectionsPanel calendars={[calendar] as never} onNotice={onNotice} userId="not-allowed-owner" />);
   connectCaldav.mockReset().mockResolvedValue({
-    notAllowed: { id: "account-9", readCalendars: 1, unreadCalendars: [{ name: "Team", reason: "Musubi is not allowed to read it." }] },
+    notAllowed: { id: "account-9", readCalendars: 1, unreadCalendars: [{ name: "Team", code: "not_allowed", reason: "Musubi is not allowed to read it." }] },
   });
   fireEvent.click(screen.getByRole("button", { name: "CalDAV" }));
   fireEvent.change(await screen.findByPlaceholderText("https://caldav.example.com"), { target: { value: "https://dav.example.test" } });
@@ -200,7 +200,7 @@ it("calendars Musubi may not read are named after a successful connect, without 
   checkCaldavUnread.mockResolvedValueOnce({ left: undefined });
   fireEvent.click(screen.getByRole("button", { name: "Refresh connected calendars" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Provider unavailable");
-  expect(checkCaldavUnread).toHaveBeenCalledWith({ id: "account-9", readCalendars: 1, unreadCalendars: [{ name: "Team", reason: "Musubi is not allowed to read it." }] });
+  expect(checkCaldavUnread).toHaveBeenCalledWith({ id: "account-9", readCalendars: 1, unreadCalendars: [{ name: "Team", code: "not_allowed", reason: "Musubi is not allowed to read it." }] });
   expect(screen.queryByRole("group", { name: "Calendars of busy@example.test not read" })).toBeNull();
 });
 
@@ -208,8 +208,8 @@ it.each(["failed first", "not allowed first"])("Try again judges each calendar o
   const onNotice = vi.fn();
   const calendar = { id: "home", name: "Home", color: "#7A8BA3", creatorID: "owner", role: "owner", members: [], accountId: "account-5", accountLabel: "mixed@example.test", provider: "caldav" };
   mount(<ConnectionsPanel calendars={[calendar] as never} onNotice={onNotice} userId={`mixed-${order}`} />);
-  const failedOne = { name: "Work", reason: "Musubi could not read it." };
-  const notAllowedOne = { name: "Team", reason: "Musubi is not allowed to read it." };
+  const failedOne = { name: "Work", code: "failed", reason: "Musubi could not read it." };
+  const notAllowedOne = { name: "Team", code: "not_allowed", reason: "Musubi is not allowed to read it." };
   const answer = (unreadCalendars: { name: string; reason: string }[]) => ({ id: "account-5", readCalendars: 1, unreadCalendars });
   connectCaldav.mockReset().mockResolvedValue({ connectedAccount: answer([notAllowedOne, failedOne]) });
   fireEvent.click(screen.getByRole("button", { name: "CalDAV" }));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { CALDAV_NOT_ALLOWED_REASON, caldavConnectedAccount, caldavHasFailedCalendar, caldavNotAllowedTitle, caldavStillUnread, caldavUnreadTitle } from "./caldav-connect";
+import { caldavConnectedAccount, caldavHasFailedCalendar, caldavNotAllowedTitle, caldavStillUnread, caldavUnreadTitle } from "./caldav-connect";
 
-const unread = [{ name: "Work", reason: "Musubi is not allowed to read it." }];
+const unread = [{ name: "Work", code: "not_allowed" as const, reason: "Musubi is not allowed to read it." }];
 const body = (connectedAccount: unknown) => ({ error: "Old text", requestId: "r", connectedAccount });
 
 // An older server sends only the error text: nothing to read.
@@ -11,7 +11,7 @@ assert.equal(caldavConnectedAccount(null), undefined);
 
 const account = caldavConnectedAccount(body({ id: "a1", readCalendars: 2, unreadCalendars: unread }));
 assert.deepEqual(account, { id: "a1", readCalendars: 2, unreadCalendars: unread });
-const home = { name: "Home", reason: "x" };
+const home = { name: "Home", code: "failed" as const, reason: "x" };
 assert.equal(caldavUnreadTitle(account!), "1 calendar could not be read");
 assert.equal(caldavUnreadTitle({ id: "a1", readCalendars: 1, unreadCalendars: [...unread, home] }), "2 calendars could not be read");
 // Nothing was read: said apart from a partial import.
@@ -25,8 +25,8 @@ for (const broken of [
   { id: "a1", readCalendars: 1.5, unreadCalendars: unread },
   { id: "a1", readCalendars: 1, unreadCalendars: [] },
   { id: "a1", readCalendars: 1, unreadCalendars: [{ name: "Work" }] },
-  { id: "a1", readCalendars: 1, unreadCalendars: [{ reason: "Musubi could not read it." }] },
-  { id: "a1", readCalendars: 1, unreadCalendars: [{ name: " ", reason: "Musubi could not read it." }] },
+  { id: "a1", readCalendars: 1, unreadCalendars: [{ code: "failed", reason: "Musubi could not read it." }] },
+  { id: "a1", readCalendars: 1, unreadCalendars: [{ name: " ", code: "failed", reason: "Musubi could not read it." }] },
   { id: " ", readCalendars: 1, unreadCalendars: unread },
   { id: "a1", readCalendars: 1, unreadCalendars: [null] },
   { id: "a1", readCalendars: 1, unreadCalendars: "Work" },
@@ -34,11 +34,11 @@ for (const broken of [
 
 // After a successful read of the account only a calendar it no longer has
 // stays listed, with its reason; one name vouches for one entry.
-const two = { id: "a1", readCalendars: 1, unreadCalendars: [unread[0]!, { name: "Work", reason: "Musubi could not read it." }, home] };
+const two = { id: "a1", readCalendars: 1, unreadCalendars: [unread[0]!, { name: "Work", code: "failed", reason: "Musubi could not read it." }, home] };
 const of = (accountId: string, name: string, provider = "caldav") => ({ accountId, name, provider });
 assert.equal(caldavStillUnread(account!, [of("a1", "Work")]), undefined);
 assert.deepEqual(caldavStillUnread(two, [of("a1", "Work"), of("a1", "Home")]), {
-  id: "a1", readCalendars: 3, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }],
+  id: "a1", readCalendars: 3, unreadCalendars: [{ name: "Work", code: "failed", reason: "Musubi could not read it." }],
 });
 // A calendar of another account, or of another provider, vouches for nothing.
 assert.deepEqual(caldavStillUnread(account!, [of("a2", "Work"), of("a1", "Work", "google")]), account);
@@ -49,8 +49,18 @@ assert.equal(caldavNotAllowedTitle(account!), "Musubi may not read 1 calendar");
 assert.equal(caldavNotAllowedTitle(two), "Musubi may not read 3 calendars");
 
 // Each calendar on its own: only a failed read is a failure.
-const notAllowedOnly = { id: "a", readCalendars: 1, unreadCalendars: [{ name: "Team", reason: CALDAV_NOT_ALLOWED_REASON }] };
+// Clients decide by the code, never by the sentence.
+const notAllowedOnly = caldavConnectedAccount(body({ id: "a", readCalendars: 1, unreadCalendars: [{ name: "Team", code: "not_allowed", reason: "Any sentence" }] }))!;
 assert.equal(caldavHasFailedCalendar(notAllowedOnly), false);
-assert.equal(caldavHasFailedCalendar({ ...notAllowedOnly, unreadCalendars: [...notAllowedOnly.unreadCalendars, { name: "Work", reason: "Musubi could not read it." }] }), true);
+assert.equal(caldavHasFailedCalendar({ ...notAllowedOnly, unreadCalendars: [...notAllowedOnly.unreadCalendars, { name: "Work", code: "failed", reason: "Musubi could not read it." }] }), true);
+// A failed calendar told with the sentence of one Musubi may not read is still failed.
+assert.equal(caldavHasFailedCalendar(caldavConnectedAccount(body({ id: "a", readCalendars: 1,
+  unreadCalendars: [{ name: "Team", code: "failed", reason: "Musubi is not allowed to read it." }] }))!), true);
+// A code this client does not know, or none, counts as failed; the sentence is kept to show.
+for (const code of ["quota", undefined, 3]) {
+  const parsed = caldavConnectedAccount(body({ id: "a", readCalendars: 1, unreadCalendars: [{ name: "Team", code, reason: "Musubi is not allowed to read it." }] }))!;
+  assert.deepEqual(parsed.unreadCalendars, [{ name: "Team", code: "unknown", reason: "Musubi is not allowed to read it." }]);
+  assert.equal(caldavHasFailedCalendar(parsed), true);
+}
 
-console.log("caldav connect: 26 checks passed");
+console.log("caldav connect: 31 checks passed");

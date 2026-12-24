@@ -96,7 +96,7 @@ it.each([
     useQuery({ queryKey: calendarsKey, queryFn: calendars, staleTime: Infinity });
     return useConnections("owner");
   }, { wrapper });
-  const account = { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }] };
+  const account = { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", code: "failed" as const, reason: "Musubi could not read it." }] };
   let answer: unknown;
   await act(async () => { answer = await result.current.checkCaldavUnread(account); });
   expect(fetch.mock.calls).toEqual([[
@@ -104,13 +104,14 @@ it.each([
     expect.objectContaining({ method: "POST", body: JSON.stringify({ provider: "caldav", accountId: "account-1" }) }),
   ]]);
   expect(calendars).toHaveBeenCalled();
-  expect(answer).toEqual({ left: left && { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }] } });
+  expect(answer).toEqual({ left: left && { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", code: "failed" as const, reason: "Musubi could not read it." }] } });
   client.clear();
 });
 
 it.each([
-  ["a failed calendar is left", [{ name: "Work", reason: "Musubi could not read it." }], true],
-  ["only a calendar Musubi may not read is left", [{ name: "Team", reason: "Musubi is not allowed to read it." }], false],
+  ["a failed calendar is left", [{ name: "Work", code: "failed" as const, reason: "Musubi could not read it." }], true],
+  ["only a calendar Musubi may not read is left", [{ name: "Team", code: "not_allowed" as const, reason: "Musubi is not allowed to read it." }], false],
+  ["a code this page does not know counts as failed", [{ name: "Team", code: "unknown" as const, reason: "Musubi is not allowed to read it." }], true],
 ] as const)("Try again of a CalDAV account answered with its calendars: %s", async (_case, unreadCalendars, failed) => {
   const connectedAccount = { id: "account-1", readCalendars: 1, unreadCalendars };
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Not read.", connectedAccount }), { status: 400, headers: { "content-type": "application/json" } })));
@@ -118,7 +119,7 @@ it.each([
   client.setQueryData(["server-capabilities", window.location.origin], { syncProviders: ["caldav"] });
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const { result } = renderHook(() => useConnections("owner"), { wrapper });
-  const asked = { id: "account-1", readCalendars: 0, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }, { name: "Team", reason: "Musubi is not allowed to read it." }] };
+  const asked = { id: "account-1", readCalendars: 0, unreadCalendars: [{ name: "Work", code: "failed" as const, reason: "Musubi could not read it." }, { name: "Team", code: "not_allowed" as const, reason: "Musubi is not allowed to read it." }] };
   let answer: { left?: unknown; failed?: boolean; error?: unknown } = {};
   await act(async () => { answer = await result.current.checkCaldavUnread(asked); });
   expect(answer.left).toEqual(connectedAccount);

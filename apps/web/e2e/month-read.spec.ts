@@ -3561,7 +3561,7 @@ test("names the calendars a new CalDAV account could not read", async ({
 			connectedAccount: {
 				id: "acc-dav",
 				readCalendars: 1,
-				unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }],
+				unreadCalendars: [{ name: "Work", code: "failed", reason: "Musubi could not read it." }],
 			},
 			error: "Credentials were accepted, but the initial calendar sync failed. Calendar query failed.",
 		},

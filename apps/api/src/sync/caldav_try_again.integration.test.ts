@@ -107,7 +107,7 @@ async function main() {
     assert.equal(failed.status, 400);
     const [account] = await db.select().from(caldavAccounts).where(eq(caldavAccounts.userID, owner));
     assert.deepEqual(failed.body.connectedAccount, {
-      id: account!.id, readCalendars: 1, unreadCalendars: [{ name: "Calendar 0", reason: "Musubi could not read it." }],
+      id: account!.id, readCalendars: 1, unreadCalendars: [{ name: "Calendar 0", code: "failed", reason: "Musubi could not read it." }],
     });
     let accountId = account!.id;
     const tryAgain = () => post("sync", { provider: "caldav", accountId });
@@ -157,7 +157,7 @@ async function main() {
       assert.equal(answer.body.error, forbidden);
     }
     // Connecting again succeeds, as before, and names it with the account.
-    const notAllowed = { id: account!.id, readCalendars: 1, unreadCalendars: [{ name: "Calendar 0", reason: "Musubi is not allowed to read it." }] };
+    const notAllowed = { id: account!.id, readCalendars: 1, unreadCalendars: [{ name: "Calendar 0", code: "not_allowed", reason: "Musubi is not allowed to read it." }] };
     const reconnected = await connect();
     assert.equal(reconnected.status, 200);
     assert.deepEqual(reconnected.body, { connectedAccount: notAllowed });
@@ -175,8 +175,8 @@ async function main() {
 
     // 3. One calendar failed and another may not be read: Try again names
     // each on its own, whichever is repaired first.
-    const failedOne = { name: "Calendar 0", reason: "Musubi could not read it." };
-    const notAllowedOne = { name: "Calendar 1", reason: "Musubi is not allowed to read it." };
+    const failedOne = { name: "Calendar 0", code: "failed", reason: "Musubi could not read it." };
+    const notAllowedOne = { name: "Calendar 1", code: "not_allowed", reason: "Musubi is not allowed to read it." };
     const failedText = "Connected, but the calendar sync failed. Please retry.";
     const lostText = "Musubi can no longer read the calendar “Calendar 1”. Your other calendars are connected. Check the sharing settings at your calendar provider.";
     for (const order of ["failed first", "not allowed first"]) {

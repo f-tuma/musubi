@@ -517,15 +517,28 @@ not read every calendar keeps the account and answers `400` with the usual
   "connectedAccount": {
     "id": "account id",
     "readCalendars": 3,
-    "unreadCalendars": [{ "name": "Work", "reason": "Musubi is not allowed to read it." }]
+    "unreadCalendars": [{ "name": "Work", "code": "failed", "reason": "Musubi could not read it." }]
   },
   "requestId": "…"
 }
 ```
 
-`readCalendars` is `0` when no calendar could be read. Each `reason` is one of a
-fixed set of sentences; it never carries the provider's answer, a URL or an
-address. Wrong credentials answer `400` without `connectedAccount`. Clients
+`readCalendars` is `0` when no calendar could be read. Each calendar has a
+stable `code` and a `reason`, the sentence to show for it; it never carries the
+provider's answer, a URL or an address. Clients decide by `code`, never by the
+sentence:
+
+| `code` | Meaning |
+| --- | --- |
+| `not_allowed` | Musubi has no right to read it (such as one shared as free/busy only); only its sharing at the provider changes that |
+| `provider_wait` | The server asked Musubi to wait |
+| `changed` | It changed while it was being read |
+| `credentials` | The server did not accept the password for it |
+| `no_answer` | The server did not answer |
+| `failed` | Any other failed read |
+
+Every code but `not_allowed` is a failed read that Try again can repeat. A code
+a client does not know counts as a failed read. Wrong credentials answer `400` without `connectedAccount`. Clients
 that do not know the field show `error`, as before; servers before 0.2.26 never
 send it. Connecting the same account again updates it rather than adding a
 second one.
@@ -533,8 +546,7 @@ second one.
 When nothing failed but discovery passed over calendars that Musubi may not
 read (no `read` privilege, such as one shared as free/busy only), the connect
 succeeds as before with `200`, and its body names them in the same
-`connectedAccount` field, each with the reason "Musubi is not allowed to read
-it.". Clients that do not read the body see a success. When a calendar also
+`connectedAccount` field, each with the code `not_allowed`. Clients that do not read the body see a success. When a calendar also
 failed, the answer is the `400` above and lists both.
 
 Two answers keep the account without naming calendars: a `400` without
@@ -548,9 +560,7 @@ may not read answers `400` with an `error` that names it. For a CalDAV
 account (`provider: "caldav"`, the call behind Try again), that `400`, and the
 `400` of a calendar whose read failed, also carry the same `connectedAccount`
 field as the connect answer, naming each calendar still not read with its
-reason. A calendar with the reason "Musubi is not allowed to read it." can only
-be changed by its sharing at the provider; every other reason is a failed read
-that Try again can repeat. Without such a calendar left, the answer is `200`.
+code and reason. Without such a calendar left, the answer is `200`.
 Servers before 0.2.26 never send the field, and other sync calls never carry
 it. A sync asked for this way does not wait out the pause after an earlier
 failed read. When the provider asked Musubi to wait, or a read of the account

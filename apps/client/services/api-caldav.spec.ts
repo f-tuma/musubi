@@ -24,7 +24,7 @@ const json = (body: unknown, status: number, statusText = "") => () =>
   new Response(JSON.stringify(body), { status, statusText, headers: { "content-type": "application/json" } });
 // Wrong credentials and an unreachable server both fail discovery with this sentence.
 const wrongCredentials = { error: "Could not connect to CalDAV server — check URL and credentials. (iCloud requires an app-specific password.)", requestId: "r1" };
-const connectedAccount = { id: "account-1", readCalendars: 0, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }] };
+const connectedAccount = { id: "account-1", readCalendars: 0, unreadCalendars: [{ name: "Work", code: "failed", reason: "Musubi could not read it." }] };
 const partial = { error: "Credentials were accepted, but the initial calendar sync failed.", connectedAccount, requestId: "r2" };
 const signIn = ["https://caldav.icloud.com", "me@icloud.com", "app-password"] as const;
 // What the sheet shows for a failure, with its own fallback.
@@ -40,7 +40,7 @@ it("returns the connected account when some of its calendars were not read", asy
   h.answer = json(null, 200);
   await expect(connect()).resolves.toEqual({});
   // A success that names calendars Musubi may not read.
-  const notAllowed = { ...connectedAccount, readCalendars: 1, unreadCalendars: [{ name: "Team", reason: "Musubi is not allowed to read it." }] };
+  const notAllowed = { ...connectedAccount, readCalendars: 1, unreadCalendars: [{ name: "Team", code: "not_allowed", reason: "Musubi is not allowed to read it." }] };
   h.answer = json({ connectedAccount: notAllowed }, 200, "OK");
   await expect(connect()).resolves.toEqual({ notAllowed });
   h.answer = () => new Response("OK", { status: 200, headers: { "content-type": "text/plain" } });
@@ -91,7 +91,7 @@ it("Try again shows the server's sentence when the account cannot be read", asyn
   h.answer = json(null, 200);
   await expect(tryAgain()).resolves.toBeUndefined();
   // A newer server names each calendar still not read.
-  const left = { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", reason: "Musubi is not allowed to read it." }] };
+  const left = { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", code: "not_allowed", reason: "Musubi is not allowed to read it." }] };
   h.answer = json({ ...forbidden, connectedAccount: left }, 400, "Bad Request");
   const named = await tryAgain().catch((error: unknown) => error);
   expect(named).toBeInstanceOf(CaldavUnreadError);

@@ -1,5 +1,5 @@
 import { SyncReadWorkChanged } from "@musubi/db";
-import { BadRequestError, CALDAV_NOT_ALLOWED_REASON, type CaldavConnectedAccount, type CaldavUnreadCalendar } from "@musubi/types";
+import { BadRequestError, type CaldavConnectedAccount, type CaldavUnreadCalendar, type CaldavUnreadCode } from "@musubi/types";
 import { isTransientSyncError, ProviderAuthError } from "./errors";
 import { syncDeferral } from "./sync_outcome";
 
@@ -42,20 +42,31 @@ export function initialSyncError(intro: string, error: unknown): Error {
   );
 }
 
-/** A fixed sentence per kind of failure. The error itself can carry the
+/** The fixed sentence of each reason code. The error itself can carry the
  * provider's answer or an address, so none of its text reaches the person. */
-function unreadReason(error: unknown): string {
-  if (syncDeferral(error)) return "The server asked Musubi to wait. Try again later.";
-  if (error instanceof SyncReadWorkChanged) return "It changed while it was being read.";
-  if (error instanceof ProviderAuthError) return "The server did not accept the password for it.";
-  if (isTransientSyncError(error)) return "The server did not answer. Try again later.";
-  return "Musubi could not read it.";
+const unreadSentence: Record<CaldavUnreadCode, string> = {
+  not_allowed: "Musubi is not allowed to read it.",
+  provider_wait: "The server asked Musubi to wait. Try again later.",
+  changed: "It changed while it was being read.",
+  credentials: "The server did not accept the password for it.",
+  no_answer: "The server did not answer. Try again later.",
+  failed: "Musubi could not read it.",
+};
+
+function unreadCode(error: unknown): CaldavUnreadCode {
+  if (syncDeferral(error)) return "provider_wait";
+  if (error instanceof SyncReadWorkChanged) return "changed";
+  if (error instanceof ProviderAuthError) return "credentials";
+  if (isTransientSyncError(error)) return "no_answer";
+  return "failed";
 }
+
+const unread = (name: string, code: CaldavUnreadCode): CaldavUnreadCalendar => ({ name, code, reason: unreadSentence[code] });
 
 export function unreadCalendars(report: CalendarReadReport): CaldavUnreadCalendar[] {
   return [
-    ...[...report.lost, ...report.passedOver].map((name) => ({ name, reason: CALDAV_NOT_ALLOWED_REASON })),
-    ...report.failed.map(({ name, error }) => ({ name, reason: unreadReason(error) })),
+    ...[...report.lost, ...report.passedOver].map((name) => unread(name, "not_allowed")),
+    ...report.failed.map(({ name, error }) => unread(name, unreadCode(error))),
   ];
 }
 

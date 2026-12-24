@@ -8,17 +8,21 @@
  * (Try again) carries it too, naming each calendar still not read.
  * Older servers leave it out.
  */
-export type CaldavUnreadCalendar = { name: string; reason: string };
+/** Why a calendar was not read, stable for clients to decide by. `not_allowed`:
+ * Musubi has no right to read it (such as one shared as free/busy only), which
+ * only its sharing at the provider changes. Every other code is a failed read
+ * that Try again can repeat. */
+export const CALDAV_UNREAD_CODES = ["not_allowed", "provider_wait", "changed", "credentials", "no_answer", "failed"] as const;
+export type CaldavUnreadCode = (typeof CALDAV_UNREAD_CODES)[number];
 
-/** The reason of a calendar that Musubi may not read (no read right, such as
- * one shared as free/busy only). Reading again does not change it; every
- * other reason is a failed read, which Try again can repeat. */
-export const CALDAV_NOT_ALLOWED_REASON = "Musubi is not allowed to read it.";
+/** `reason` is the sentence to show, never to decide by. A code this client
+ * does not know (from a newer server) is kept as `unknown`. */
+export type CaldavUnreadCalendar = { name: string; code: CaldavUnreadCode | "unknown"; reason: string };
 
 /** Whether a calendar of the account failed to be read, rather than only
- * being one that Musubi may not read. */
+ * being one that Musubi may not read. An unknown code counts as failed. */
 export function caldavHasFailedCalendar(account: CaldavConnectedAccount): boolean {
-  return account.unreadCalendars.some((calendar) => calendar.reason !== CALDAV_NOT_ALLOWED_REASON);
+  return account.unreadCalendars.some((calendar) => calendar.code !== "not_allowed");
 }
 
 export type CaldavConnectedAccount = {
@@ -43,9 +47,10 @@ export function caldavConnectedAccount(body: unknown): CaldavConnectedAccount | 
   if (!value || !text(value.id) || !Array.isArray(value.unreadCalendars)) return undefined;
   if (typeof value.readCalendars !== "number" || !Number.isInteger(value.readCalendars) || value.readCalendars < 0) return undefined;
   const unread: CaldavUnreadCalendar[] = [];
-  for (const entry of value.unreadCalendars as ({ name?: unknown; reason?: unknown } | null)[]) {
+  for (const entry of value.unreadCalendars as ({ name?: unknown; code?: unknown; reason?: unknown } | null)[]) {
     if (!text(entry?.name) || !text(entry?.reason)) return undefined;
-    unread.push({ name: entry.name, reason: entry.reason });
+    const known = (CALDAV_UNREAD_CODES as readonly unknown[]).includes(entry.code);
+    unread.push({ name: entry.name, code: known ? (entry.code as CaldavUnreadCode) : "unknown", reason: entry.reason });
   }
   if (unread.length === 0) return undefined;
   return { id: value.id, readCalendars: value.readCalendars, unreadCalendars: unread };

@@ -308,7 +308,7 @@ async function main() {
     assert.deepEqual(failedBody.connectedAccount, {
       id: accountId,
       readCalendars: 8,
-      unreadCalendars: [{ name: "Calendar 0", reason: "Musubi could not read it." }],
+      unreadCalendars: [{ name: "Calendar 0", code: "failed", reason: "Musubi could not read it." }],
     });
     const brokenSource = sources.find((item) =>
       item.externalCalendarID.endsWith("calendar-0/"),
@@ -550,7 +550,7 @@ async function main() {
     const lostCalendar0 = {
       id: accountId,
       readCalendars: 8,
-      unreadCalendars: [{ name: "Calendar 0", reason: "Musubi is not allowed to read it." }],
+      unreadCalendars: [{ name: "Calendar 0", code: "not_allowed", reason: "Musubi is not allowed to read it." }],
     };
     const lostNotice =
       "Musubi can no longer read the calendar “Calendar 0”. Your other calendars are connected. Check the sharing settings at your calendar provider.";
@@ -572,7 +572,7 @@ async function main() {
         {
           id: accountId,
           readCalendars: 8,
-          unreadCalendars: [{ name: "Calendar 0", reason: "It changed while it was being read." }],
+          unreadCalendars: [{ name: "Calendar 0", code: "changed", reason: "It changed while it was being read." }],
         },
       ),
       requested,
