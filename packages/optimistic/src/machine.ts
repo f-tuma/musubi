@@ -49,6 +49,8 @@ export type Op = Readonly<{
   id: string;
   /** Idempotency key. One key is only ever sent with one body. */
   key: string;
+  /** The program version that formed the values, which says how they are to be read. */
+  madeBy: string;
   /** An unanswered change is not sent before this time unless the person asks. */
   notBefore: number;
   /** The new values, none when only `along` is new, or `null` to delete the entity. */
@@ -122,6 +124,8 @@ export type Ports = Readonly<{
   /** The most requests that may be out together; without it there is no limit. */
   atOnce?: number;
   key: () => string;
+  /** The version of this program. Changes of two versions never become one. */
+  madeBy: string;
   now: () => number;
   random: () => number;
 }>;
@@ -323,8 +327,9 @@ function reconnected(state: State, ports: Ports): State {
   return { ...state, ops: anew(state.ops, now, Math.ceil(reconnectDelay(ports.random()))), reconnectedAt: now };
 }
 
-function again(state: State, { along, entity, patch }: Op, ports: Ports) {
-  return patch ? edit(state, entity, patch, along, ports) : remove(state, entity, ports);
+/** Values stay those of the version that formed them; a deletion has none. */
+function again(state: State, { along, entity, madeBy, patch }: Op, ports: Ports) {
+  return patch ? edit(state, entity, patch, along, { ...ports, madeBy }) : remove(state, entity, ports);
 }
 
 function create(state: State, entity: string, fields: Fields, along: unknown, ports: Ports): State | string {
@@ -341,7 +346,7 @@ function edit(state: State, entity: string, wanted: Fields, along: unknown, port
   // A new value for a field replaces an earlier draft of that field.
   const ops = state.ops.flatMap(op => op.entity !== entity || isActive(op) ? [op] : without(op, patch, along));
   const last = ops.findLast(op => op.entity === entity && isActive(op));
-  if (!last || last.state !== "queued" || last.attempts > 0 || !last.patch) {
+  if (!last || last.state !== "queued" || last.attempts > 0 || !last.patch || last.madeBy !== ports.madeBy) {
     return { ...state, ops: [...ops, taking(created(state, entity, patch, pick(seen, patch), ports), along)] };
   }
   if (last.creates) return put({ ...state, ops }, { ...taking(last, along), patch: { ...last.patch, ...patch } });
@@ -405,6 +410,8 @@ function rebase(state: State, op: Op, ports: Ports, reason: string | null): Stat
  * What goes along stays with its own change, and only the newest is kept.
  * A delete gives back the edits it replaced, and they go on too. Nothing goes on
  * without the create it was built on.
+ * A later change of another program version is not mixed in: it goes on whole,
+ * and the draft keeps only what that one does not set anew.
  */
 function fail(state: State, op: Op, into: "conflict" | "gone" | "refused", reason: string | null): State {
   const at = state.ops.indexOf(op);
@@ -415,9 +422,14 @@ function fail(state: State, op: Op, into: "conflict" | "gone" | "refused", reaso
   if (!typedOver) return { ...state, ops: [...before, draft, ...op.replaced, ...after] };
   const join = (item: Op): Op[] => {
     if (item.entity !== op.entity || !isActive(item) || !item.patch) return [item];
+    if (item.madeBy !== op.madeBy && !op.creates) {
+      const { was } = draft;
+      draft = without(draft, item.patch, item.along)[0] ?? { ...alone(draft), patch: {}, was: {} };
+      return [{ ...item, was: { ...item.was, ...pick(was, keep(item.patch, field => field in was)) } }];
+    }
     const rest = op.creates ? [] : without(item, typedOver);
     if (item.along !== undefined) draft = rest.length ? alone(draft) : taking(draft, item.along);
-    draft = { ...draft, patch: { ...draft.patch, ...keep(item.patch, field => op.creates || field in typedOver) } };
+    draft = { ...draft, madeBy: item.madeBy, patch: { ...draft.patch, ...keep(item.patch, field => op.creates || field in typedOver) } };
     return rest;
   };
   const later = after.flatMap(join);
@@ -486,6 +498,7 @@ function created(state: State, entity: string, patch: Fields | null, was: Fields
     failures: 0,
     id: key,
     key,
+    madeBy: ports.madeBy,
     notBefore: 0,
     patch,
     reason: null,

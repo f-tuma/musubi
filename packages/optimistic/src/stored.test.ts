@@ -5,7 +5,7 @@ import { restored, storable } from "./stored";
 
 function world() {
   let keys = 0;
-  const ports: Ports = { key: () => `k${++keys}`, now: () => 5, random: () => 0 };
+  const ports: Ports = { key: () => `k${++keys}`, madeBy: "1", now: () => 5, random: () => 0 };
   let state: State = emptyState;
   const does = (...events: Event[]) => {
     for (const event of events) {

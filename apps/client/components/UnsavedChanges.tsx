@@ -15,12 +15,13 @@ import { useUnsavedBarStore } from "@/store/useUnsavedBarStore";
 
 const copy = () => ({ color: colors.fg2, fontFamily: fonts.sans, fontSize: typeSizes[13] });
 
-function Entry({ entry }: { entry: UnsavedEntry }) {
+function Entry({ entry, onLeave }: { entry: UnsavedEntry; onLeave: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const { drop, fields, keep, reason, title } = entry;
 
   async function decide(choice: Choice) {
+    if (choice.opens) onLeave();
     setBusy(true);
     setError(undefined);
     try { await choice.act(); }
@@ -46,14 +47,14 @@ function Entry({ entry }: { entry: UnsavedEntry }) {
   </View>;
 }
 
-function UnsavedSheet({ entries, onClose }: { entries: readonly UnsavedEntry[]; onClose: () => void }) {
+function UnsavedSheet({ entries, onClose, onLeave }: { entries: readonly UnsavedEntry[]; onClose: () => void; onLeave?: () => void }) {
   const motion = useModalAnimation(true, onClose);
   const insets = useSafeAreaInsets();
   return <ModalPortal onRequestClose={motion.handleClose} visible>
     <BottomSheetFrame header={<Text accessibilityRole="header" style={[styles.modalTitle, { paddingHorizontal: spacing[5] }]}>Unsaved changes</Text>}
       motion={motion} onClose={motion.handleClose}>
       <ScrollView contentContainerStyle={{ paddingBottom: Math.max(spacing[5], insets.bottom), paddingHorizontal: spacing[5] }}>
-        {entries.map((entry) => <Entry entry={entry} key={entry.key} />)}
+        {entries.map((entry) => <Entry entry={entry} key={entry.key} onLeave={() => { motion.handleClose(); onLeave?.(); }} />)}
       </ScrollView>
     </BottomSheetFrame>
   </ModalPortal>;
@@ -63,9 +64,10 @@ function UnsavedSheet({ entries, onClose }: { entries: readonly UnsavedEntry[]; 
  * Changes that the server did not take. However many there are, they are one
  * line above the tab bar; the sheet keeps what the person entered until they
  * decide about it. The content of the tabs ends above the line. A window that
- * covers the tab bar shows the line itself: `inline` puts it where it is rendered.
+ * covers the tab bar shows the line itself: `inline` puts it where it is rendered,
+ * and `onLeave` closes that window when a choice opens the item.
  */
-export function UnsavedChanges({ inline = false }: { inline?: boolean }) {
+export function UnsavedChanges({ inline = false, onLeave }: { inline?: boolean; onLeave?: () => void }) {
   const { discard, entries, notice, tryNow } = useUnsavedChanges();
   const [reviewing, setReviewing] = useState(false);
   if (reviewing && !entries.length) setReviewing(false);
@@ -93,6 +95,6 @@ export function UnsavedChanges({ inline = false }: { inline?: boolean }) {
         <Text style={{ color: colors.accent, fontFamily: fonts.sansMedium, fontSize: typeSizes[13] }}>{action.label}</Text>
       </Tap>
     </View>
-    {reviewing ? <UnsavedSheet entries={entries} onClose={() => setReviewing(false)} /> : null}
+    {reviewing ? <UnsavedSheet entries={entries} onClose={() => setReviewing(false)} onLeave={onLeave} /> : null}
   </>;
 }

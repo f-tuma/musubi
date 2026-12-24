@@ -1,11 +1,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { TaskSchema, type Task } from "@musubi/types";
-import { changesServer } from "@/test/changesServer";
+import { CLIENT_VERSION_HEADER, TaskSchema, type Task } from "@musubi/types";
+import { changesServer, refuse } from "@/test/changesServer";
 import { disk, wipePhone } from "@/test/phone";
 import type { TaskChangeApi } from "./taskChanges";
 
 type Cached = { lastSyncedAt: number | null; tasks: Task[] };
-const h = vi.hoisted(() => ({ cache: { value: null as Cached | null }, fetch: vi.fn() }));
+const h = vi.hoisted(() => ({ cache: { value: null as Cached | null }, fetch: vi.fn(), version: "" }));
+vi.mock("@musubi/types", async (load) => ({ ...await load<typeof import("@musubi/types")>(), get PRODUCT_VERSION() { return h.version; } }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: "https://home.test", authClient: { $fetch: h.fetch } }) }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: vi.fn() }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
@@ -65,6 +66,7 @@ let app: Awaited<ReturnType<typeof start>>;
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date", "performance"] });
   wipePhone();
+  h.version = "1.0.0";
   vi.spyOn(console, "error").mockImplementation(() => {});
   server.reset();
   h.cache.value = null;
@@ -98,6 +100,43 @@ it.each(table)("sends a $change once when the app was killed during its request 
   await app.idle();
   expect(sent()).toEqual([first]);
   expect([app.shown(), server.writes, stored()]).toEqual([after, 1, []]);
+});
+
+it("names the version that made the change, after an update of the app too", async () => {
+  server.next = [never];
+  void outcome(app.finish());
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  const [first] = sent();
+  expect(first.headers).toMatchObject({ [CLIENT_VERSION_HEADER]: "1.0.0" });
+  h.version = "2.0.0";
+  app = await start();
+  await app.idle();
+  expect(sent()).toEqual([first]);
+  expect([app.shown(), server.writes, stored()]).toEqual([["Saved: completed"], 1, []]);
+});
+
+it("keeps a change whose version the server refuses after an update, until it is entered again", async () => {
+  server.next = [never];
+  void outcome(app.finish());
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  h.version = "2.0.0";
+  server.next = [refuse(400, { message: "Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved." })];
+  const refused = () => app.taskChanges.failed(app.taskChanges.store.getState().state).map(({ op }) => [op.state, op.reason]);
+  const listed = [["refused", "The server did not accept this change. It was made in another version of Musubi."]];
+  app = await start();
+  await vi.waitFor(() => expect(refused()).toEqual(listed));
+  app.resumeChanges();
+  await app.refresh();
+  expect(sent()).toHaveLength(1);
+  app = await start();
+  await app.list();
+  app.resumeChanges();
+  expect([refused(), sent(), app.shown(), server.writes]).toEqual([listed, [], ["Saved: needs-action"], 0]);
+
+  await app.finish();
+  await app.idle();
+  expect(sent().map(({ headers }) => headers)).toEqual([expect.objectContaining({ [CLIENT_VERSION_HEADER]: "2.0.0" })]);
+  expect([app.shown(), server.writes, stored()]).toEqual([["Saved: completed"], 1, []]);
 });
 
 it("sends nothing after a start whose list of tasks could not be read, until it can", async () => {

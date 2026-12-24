@@ -327,7 +327,7 @@ export default function CalendarDetail({
               </View>
             </GestureDetector>
             {/* Above the grid: the docked composer has the bottom of this window. */}
-            <UnsavedChanges inline />
+            <UnsavedChanges inline onLeave={() => handleClose()} />
             <View style={{ flexShrink: 1, height: calendarSpace }}>
               <CalendarHeader
                 anchorDate={anchorDate}
