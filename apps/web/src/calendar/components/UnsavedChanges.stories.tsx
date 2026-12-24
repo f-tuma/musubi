@@ -1,12 +1,13 @@
 import type { Op } from "@musubi/optimistic";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useRef, type ComponentProps } from "react";
-import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
+import { expect, fn, screen, userEvent, within } from "storybook/test";
 import { readProblem, SAVE_NEEDS_RELOAD } from "~/api/failed-read";
 import { ApiResponseError } from "~/api/http";
 import type { UnsavedEntry } from "../use-unsaved-changes";
 import { unsavedTitles } from "../unsaved-news";
 import { UnsavedChanges } from "./UnsavedChanges";
+import { settled } from "~/tests/settled";
 
 const onResume = fn();
 const insist = fn();
@@ -55,7 +56,7 @@ export const RefreshFailed: Story = {
   args: { entries: [], problem: readProblem("calendar", new TypeError("Failed to fetch")), waiting: [change("1", "unanswered", review).op] },
   play: async () => {
     const notice = within(screen.getByRole("region", { name: "Notice" }));
-    await waitFor(() => expect(notice.getByText("The calendar could not be refreshed. 1 change not saved yet.")).toBeVisible());
+    expect(await settled(await notice.findByText("The calendar could not be refreshed. 1 change not saved yet."))).toBeVisible();
     onResume.mockClear();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await expect(onResume).toHaveBeenCalledOnce();
@@ -68,7 +69,7 @@ export const ReloadNeeded: Story = {
   args: { entries: [], problem: reload, unsavedNames: unsavedTitles(["Product review"]), waiting: [change("1", "unanswered", review).op] },
   play: async () => {
     const notice = within(screen.getByRole("region", { name: "Notice" }));
-    await waitFor(() => expect(notice.getByText("The calendar could not be refreshed. Reload the page. Not saved yet: “Product review”.")).toBeVisible());
+    expect(await settled(await notice.findByText("The calendar could not be refreshed. Reload the page. Not saved yet: “Product review”."))).toBeVisible();
     await expect(notice.getByRole("button", { name: "Reload" })).toBeVisible();
   },
 };
@@ -77,9 +78,9 @@ export const ReloadNeededWithRefused: Story = {
   args: { entries: [refused], problem: reload, unsavedNames: unsavedTitles(["Product review", "Release checklist"]) },
   play: async () => {
     const notice = within(screen.getByRole("region", { name: "Notice" }));
-    await waitFor(() => expect(notice.getByText(/Not saved yet: “Product review” and “Release checklist”\.$/)).toBeVisible());
+    expect(await settled(await notice.findByText(/Not saved yet: “Product review” and “Release checklist”\.$/))).toBeVisible();
     await userEvent.click(notice.getByRole("button", { name: "Review" }));
-    await waitFor(() => expect(screen.getByRole("dialog", { name: "Unsaved changes" })).toBeVisible());
+    expect(await settled(await screen.findByRole("dialog", { name: "Unsaved changes" }))).toBeVisible();
   },
 };
 
@@ -88,7 +89,7 @@ export const SaveNeedsReload: Story = {
   play: async () => {
     await userEvent.click(screen.getByRole("button", { name: "Review" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Unsaved changes" }));
-    await waitFor(() => expect(dialog.getByText("Your changes could not be saved. Reload the page. Not saved yet: “Product review”.")).toBeVisible());
+    expect(await settled(await dialog.findByText("Your changes could not be saved. Reload the page. Not saved yet: “Product review”."))).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Reload" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: /^Try again/ })).toBeVisible();
   },
@@ -105,7 +106,7 @@ export const Review: Story = {
   play: async () => {
     await userEvent.click(screen.getByRole("button", { name: "Review" }));
     const dialog = await screen.findByRole("dialog", { name: "Unsaved changes" });
-    await waitFor(() => expect(dialog).toBeVisible());
+    expect(await settled(dialog)).toBeVisible();
     insist.mockClear();
     await userEvent.click(within(dialog).getByRole("button", { name: /^Use mine/ }));
     await expect(insist).toHaveBeenCalledOnce();
