@@ -6,7 +6,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "tsx src/machine.test.ts && tsx src/convergence.test.ts && tsx src/queue.test.ts",
+    "test": "tsx src/machine.test.ts && tsx src/convergence.test.ts && tsx src/queue.test.ts && tsx src/retry.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "private": true,
