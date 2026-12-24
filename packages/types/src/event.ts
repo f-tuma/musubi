@@ -243,6 +243,11 @@ export const EventMutationFailureSchema = z.object({
   /** With `provider-busy`: when the calendar account takes writes again. */
   retryAt: z.iso.datetime().optional(),
 });
+/** The longest wait of one calendar account a client keeps: the server's
+ * PROVIDER_WAIT_LIMIT_MS (@musubi/config, which this package does not depend
+ * on; event_write_pending.test.ts keeps the two equal). */
+export const ACCOUNT_WAIT_LIMIT_MS = 86_400_000;
+
 export class EventMutationError extends Error {
   constructor(
     message: string,
@@ -262,7 +267,8 @@ export class EventMutationError extends Error {
   }
   /** `answeredAt` is the `Date` of the answer: the server's clock when it named
    * its `retryAt`. With it the wait is measured on the device's own clock, so a
-   * clock that is wrong neither holds the change longer nor sends it earlier. */
+   * clock that is wrong neither holds the change longer nor sends it earlier.
+   * A `Date` far in the past cannot make that wait longer than 24 hours. */
   static from(payload: unknown, status?: number, retryAt?: number, answeredAt?: number) {
     const parsed = EventMutationFailureSchema.parse(payload);
     const named = parsed.code === "provider-busy" && parsed.retryAt ? Date.parse(parsed.retryAt) : undefined;
@@ -273,7 +279,7 @@ export class EventMutationError extends Error {
       parsed.code,
       status,
       retryAt,
-      named === undefined || answeredAt === undefined ? named : Date.now() + Math.max(0, named - answeredAt),
+      named === undefined || answeredAt === undefined ? named : Date.now() + Math.min(ACCOUNT_WAIT_LIMIT_MS, Math.max(0, named - answeredAt)),
     );
   }
 }

@@ -80,3 +80,9 @@ test("the HTTP contract is 503 without Retry-After, provider-busy, localCommitte
   assert.equal(refusal.status, 403); assert.equal(refusal.headers.has("retry-after"), false);
   assert.deepEqual(refusal.body, { error: "Event writing is unknown. No changes were saved.", reason: "unknown", capability: "event-write", requestId: "fixture-request" });
 });
+
+test("a client keeps the wait of one account no longer than the server does", async () => {
+  const { ACCOUNT_WAIT_LIMIT_MS } = await import("@musubi/types");
+  const { PROVIDER_WAIT_LIMIT_MS } = await import("@musubi/config");
+  assert.equal(ACCOUNT_WAIT_LIMIT_MS, PROVIDER_WAIT_LIMIT_MS);
+});
