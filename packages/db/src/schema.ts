@@ -1,3 +1,4 @@
+import type { TaskOutboxErrorCode } from "./queries/task-delivery-codes";
 import type { GraphSeriesDeletionPrepared } from "./queries/graph-series-delete";
 import type { GraphSeriesCreateJournal } from "./queries/graph-series-create";
 import type { CaldavSplitJournal } from "./queries/caldav-split";
@@ -1112,7 +1113,12 @@ export const taskOutbox = pgTable("task_outbox", {
     operationEnvelope?: unknown;
     operationCapture?: unknown;
     projectionBaseline?: Record<string, unknown> | null;
-    providerProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string };
+    providerProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string;
+      /** Preflight found native recurrence lines outside the v1 profile that this change edits. */
+      legacyRecurrence?: true;
+      /** The projection keys the person changed, against the task version
+       * the edit was made from (a pull between edits is not theirs). */
+      edited?: string[] };
     dispatchProjection?: { version: 1; projection: Record<string, unknown>; patch: Record<string, unknown>; baseline: Record<string, unknown> | null; errorCode?: string };
     /** Host-only immutable causal resolution; never rewrites the v1 locator. */
     dispatchResolution?: unknown;
@@ -1130,7 +1136,9 @@ export const taskOutbox = pgTable("task_outbox", {
   uncertain: boolean("uncertain").notNull().default(false),
   resultRef: jsonb("result_ref").$type<{ externalTaskId: string; etag?: string | null; icalUid?: string | null }>(),
   remoteSnapshot: jsonb("remote_snapshot").$type<Record<string, unknown>>(),
-  errorCode: text("error_code"),
+  // Every write names a listed code; a row from an older version may hold
+  // one no longer written, which readers match as text.
+  errorCode: text("error_code").$type<TaskOutboxErrorCode>(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (t) => [

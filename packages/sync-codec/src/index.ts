@@ -1,5 +1,5 @@
 import ICAL from "ical.js";
-import { EventSchema, TaskSchema, type Event, type Task } from "@musubi/types";
+import { EventSchema, isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, TaskSchema, type Event, type Task } from "@musubi/types";
 import { allDayTime, addRecurrence, recurrenceFrom } from "./recurrence";
 import { replaceComponentPropertiesV1 } from "./caldav_resource";
 import { parseNativeWritePlanV1 } from "./native_plan";
@@ -119,8 +119,10 @@ function resource(component: ICAL.Component) {
 }
 function googleRecurrence(value: string, allDay: boolean) {
   // This bounded profile validates dates with the existing DAV serializer first.
-  return value.split("\n").filter(Boolean).map(raw => {
-    let line = /^(RRULE|EXDATE|RDATE|EXRULE)/.test(raw) ? raw : "RRULE:" + raw;
+  return recurrenceLines(value).filter(raw => !/^DTSTART[;:]/i.test(raw)).map(raw => {
+    const rule = recurrenceRuleValue(raw);
+    if (rule === null && !/^(EXDATE|RDATE|EXRULE)[;:]/i.test(raw)) refuse();
+    let line = rule !== null ? "RRULE:" + rule.split(";").filter(Boolean).join(";") : raw;
     if (!allDay) return line;
     if (/^EXDATE:/.test(line)) return "EXDATE;VALUE=DATE:" + line.slice(7).split(",").map(date => date.slice(0, 8)).join(",");
     return line.replace(/UNTIL=(\d{8})T\d{6}Z?/, "UNTIL=$1");
@@ -147,7 +149,7 @@ function normalizedEvent(provider: SyncCodecProvider, event: Event, component: I
   let recurrence: string | null = event.recurrence ?? null;
   if (provider === "google" && recurrence) {
     recurrence = googleRecurrence(recurrence, event.isAllDay).map(line => {
-      if (/^(RRULE:)?FREQ=/.test(line) && /FREQ=YEARLY/.test(line) && /BYMONTHDAY=/.test(line) && !/BYMONTH=/.test(line))
+      if (isRecurrenceRuleLine(line) && /FREQ=YEARLY/.test(line) && /BYMONTHDAY=/.test(line) && !/BYMONTH=/.test(line))
         return line + ";BYMONTH=" + (event.start.getUTCMonth() + 1);
       return line;
     }).join("\n");
@@ -171,10 +173,15 @@ function eventProperties(patch: EventPatchV1) {
   if (patch.recurrence !== undefined || patch.isAllDay !== undefined) for (const name of ["rrule", "exdate", "rdate"]) properties.add(name);
   return [...properties];
 }
+/** The v1 profile (sync-operation-v1): representable RRULE and UTC or DATE
+ * EXDATE/RDATE only, however much more the CalDAV writer itself can express. */
+function assertV1Recurrence(recurrence: string | null | undefined) {
+  if (recurrence && recurrenceLines(recurrence).some(line => !isRecurrenceRuleLine(line) && !/^(?:EXDATE|RDATE)(?:;VALUE=DATE)?:/.test(line))) refuse();
+}
 export function encodeEventV1(providerValue: SyncCodecProvider, input: Event, patch: EventPatchV1 | undefined, context: SyncCodecContextV1): EncodedSyncWriteV1 {
   const targetProvider = provider(providerValue), id = operationId(context), diff = eventPatch(patch, context);
   const event = eventInput({ ...input, ...diff }, context.action);
-  if (event.recurrence && event.recurrence.split("\n").filter(Boolean).some(line => !/^(?:RRULE:)?FREQ=|^(?:EXDATE|RDATE)(?:;VALUE=DATE)?:/.test(line))) refuse();
+  assertV1Recurrence(event.recurrence);
   const uid = context.uid ?? (context.action === "create" ? "musubi-" + id : event.id);
   const replacement = eventComponent(event, uid); // Validates supported recurrence dates before any plan exists.
   let plan: JsonBodyPlanV1 | CaldavPropertyPlanV1;
@@ -222,6 +229,7 @@ export function encodeTaskV1(providerValue: SyncCodecProvider, input: Task, patc
   const task = TaskSchema.parse(input);
   for (const date of [task.start, task.due, task.completedAt]) if (date) finite(date);
   const uid = context.uid ?? task.id;
+  assertV1Recurrence(task.recurrence);
   const replacement = taskComponent(task, uid);
   if (targetProvider !== "caldav" && task.recurrence) refuse();
   const projection = taskProjection(targetProvider, task, replacement);
@@ -291,4 +299,4 @@ export function restrictJsonBodyPlanV1(plan: JsonBodyPlanV1, patchKeys: readonly
 }
 
 export { replaceComponentPropertiesV1 } from "./caldav_resource";
-export { recurrenceFrom as caldavRecurrenceFromV1 } from "./recurrence";
+export { recurrenceFrom as caldavRecurrenceFromV1, addRecurrence as addCaldavRecurrenceV1 } from "./recurrence";

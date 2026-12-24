@@ -13,8 +13,10 @@ import { expandRecurringEvents } from "@musubi/calendar";
 import { TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import type { TaskOutboxErrorCode } from "./task-delivery-codes";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, finishTaskOutboxInTransaction, assertTaskOutboxSourceInTransaction, taskOutboxLeaseGuard, getTaskOutboxPredecessorEvidenceInTransaction, assertTaskOutboxPredecessorResolutionInTransaction, TaskOutboxPredecessorError, type TaskOutboxRow, type TaskOutboxPredecessorResolution } from "./task-outbox";
 import { assertLegacyEventTimePatch } from "./event-time-write";
+import { resendLinkedTaskConflictInTransaction } from "./task-linked-conflict";
 import { recordEventMutation, reserveKeyedEventMutation, type EventMutation } from "./event-mutations";
 import { appendEventOutbox, reserveEventMutation, type EventOutboxIntent } from "./event-outbox";
 import { retainPendingEventPull, retainUnmappedCreatePull, retainUnsupportedEventPull } from "./event-outbox-pull";
@@ -23,7 +25,7 @@ import { ownMirrorMetadataMismatch } from "./event-outbox-projection";
 import { retainUnmappedEventDeletion, lockExternalEventAddress } from "./event-outbox-deletions";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { retireExternalSourceReads } from "./source-read-lifecycle";
-import { and, eq, inArray, isNull, isNotNull, notExists, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, isNotNull, notExists, sql, type SQL } from "drizzle-orm";
 import { logger } from "@musubi/config";
 import {
   availabilityAccounts,
@@ -75,7 +77,7 @@ type EventValues = {
   url: string | null;
 };
 
-type TaskValues = {
+export type TaskValues = {
   title: string;
   description: string | null;
   status: NonNullable<NewTask["status"]>;
@@ -1540,11 +1542,36 @@ export async function upsertExternalTask(
   scope?: TaskSyncScope,
   projection?: Record<string, unknown>,
 ): Promise<boolean> {
-  return withSyncReadTransaction(scope?.readWork, async (tx) => {
+  return withSyncReadTransaction(scope?.readWork, tx => upsertExternalTaskInTransaction(tx,
+    { provider, userID, calendarID, externalCalendarID, externalTaskID, values, etag, icalUid, accessContext, scope, projection }));
+}
+
+/** A delete of a task that still holds: every one but a delete the person
+ * discarded after a conflict, which brings the task back as the calendar
+ * has it (or as the next pull finds it, for one that may have landed), and
+ * one a later create on the same calendar wrote over (a linked CalDAV copy
+ * comes back at its old address). */
+const keptTaskDelete = () => sql`${taskOutbox.errorCode} is distinct from 'conflict-discarded' and ${taskOutbox.errorCode} is distinct from 'unconfirmed-discarded' and not exists (
+  select 1 from task_outbox again where again.task_id = ${taskOutbox.taskID} and again.calendar_id = ${taskOutbox.calendarID}
+    and again.external_calendar_link_id is not distinct from ${taskOutbox.externalCalendarLinkID} and again.action = 'create' and again.status = 'completed'
+    and (again.revision, again.created_at, again.position) > (${taskOutbox.revision}, ${taskOutbox.createdAt}, ${taskOutbox.position}))`;
+
+/** One read native task applied as a pull applies it. `reread`: a discard of
+ * a change the calendar refused. The provider's version is taken even when
+ * its etag is the one already accepted, field by field where it differs from
+ * `local`, the task's own projection. */
+export async function upsertExternalTaskInTransaction(tx: DbTransaction, read: {
+  provider: string; userID: string; calendarID: string; externalCalendarID: string; externalTaskID: string; values: TaskValues;
+  etag: string | null; icalUid: string | null; accessContext?: ExternalCalendarAccessContext; scope?: TaskSyncScope;
+  projection?: Record<string, unknown>; reread?: { local: Record<string, unknown> };
+}): Promise<boolean> {
+  const { provider, userID, calendarID, externalCalendarID, externalTaskID, values, etag, icalUid, accessContext, scope, projection } = read;
+  {
     await lockCalendarLifecycle(tx, [calendarID], "shared");
     await assertExternalCalendarAccess(tx, provider, calendarID, accessContext);
     await assertTaskSyncScope(tx, provider, calendarID, externalCalendarID, scope);
-    const [retainedDelete] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.provider, provider), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.externalCalendarID, externalCalendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.accountID, scope.accountID) : undefined, eq(taskOutbox.action, "delete"), sql`(${taskOutbox.externalTaskID} = ${externalTaskID} or ${taskOutbox.resultRef}->>'externalTaskId' = ${externalTaskID} or exists (
+    if (!read.reread && await resendLinkedTaskConflictInTransaction(tx, read)) return true;
+    const [retainedDelete] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.provider, provider), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.externalCalendarID, externalCalendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.accountID, scope.accountID) : undefined, eq(taskOutbox.action, "delete"), keptTaskDelete(), sql`(${taskOutbox.externalTaskID} = ${externalTaskID} or ${taskOutbox.resultRef}->>'externalTaskId' = ${externalTaskID} or exists (
       with recursive previous as (
         select id, predecessor_id, external_task_id, result_ref from task_outbox where id = ${taskOutbox.predecessorID}
         union
@@ -1562,6 +1589,7 @@ export async function upsertExternalTask(
         originCalendarID: tasks.originCalendarID,
         projectionBaseline: externalTasks.projectionBaseline,
         providerAccessRevision: externalTasks.providerAccessRevision,
+        acceptedRevision: externalTasks.acceptedRevision,
       })
       .from(externalTasks)
       .innerJoin(tasks, eq(externalTasks.taskID, tasks.id))
@@ -1576,7 +1604,13 @@ export async function upsertExternalTask(
       );
 
     if (mapping) {
-      if (etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
+      // A change dropped at the home while it may have landed: the task still
+      // shows it, so the calendar's version is taken whole, even unchanged,
+      // until a read or a later change is accepted past it.
+      const [undecided] = mapping.originCalendarID === calendarID ? await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID),
+        eq(taskOutbox.calendarID, calendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, eq(taskOutbox.errorCode, "unconfirmed-discarded"),
+        gt(taskOutbox.revision, mapping.acceptedRevision))).limit(1) : [];
+      if (!read.reread && !undecided && etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
         return false;
       const [current] = await tx.select().from(tasks).where(eq(tasks.id, mapping.taskID)).for("update");
       const [accepted] = await tx.select().from(externalTasks).where(eq(externalTasks.id, mapping.id)).for("update");
@@ -1586,9 +1620,12 @@ export async function upsertExternalTask(
       let acceptedOriginRevision: number | undefined;
       // A secondary native copy is observation, never the task authority.
       if (current.originCalendarID === calendarID) {
-        const patch = taskOriginPullPatch(provider, values, accepted.projectionBaseline, projection);
+        // A re-read takes every field where the calendar differs from the
+        // task, not only those it changed since the last read: the local
+        // change is being dropped.
+        const patch = taskOriginPullPatch(provider, values, read.reread ? read.reread.local : undecided ? null : accepted.projectionBaseline, projection);
         const [pending] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.providerAccessRevision, scope.providerAccessRevision) : undefined, eq(taskOutbox.retiredGeneration, current.providerReadRetiredGeneration ?? 0), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).limit(1);
-        const [localDeletion] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.action, "delete"))).limit(1);
+        const [localDeletion] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.action, "delete"), keptTaskDelete())).limit(1);
         if (!pending && !(current.deletedAt && localDeletion)) {
           acceptedOriginRevision = current.revision;
           const changed = Object.fromEntries(Object.entries(patch).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(current[key as keyof typeof current])));
@@ -1640,7 +1677,24 @@ export async function upsertExternalTask(
       });
     }
     return true;
-  });
+  }
+}
+
+/** A linked calendar's copy found gone while a change for it stopped in
+ * conflict before anything was written. The copy is never made again, so the
+ * stopped change and every change behind it for that calendar end; any other
+ * waiting change (one being sent, or one whose write may have landed) keeps
+ * the deletion for a later read. Returns whether it ended them. */
+async function closeLinkedConflictOfRemovedCopy(tx: DbTransaction, task: typeof tasks.$inferSelect, calendarID: string, scope?: TaskSyncScope): Promise<boolean> {
+  if ((task.originCalendarID ?? task.calendarID) === calendarID) return false;
+  const waiting = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.taskID, task.id), eq(taskOutbox.calendarID, calendarID),
+    scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`))
+    .orderBy(asc(taskOutbox.revision), asc(taskOutbox.createdAt), asc(taskOutbox.position)).for("update");
+  const [stopped] = waiting;
+  if (!stopped || stopped.status !== "conflict" || stopped.errorCode !== "task-provider-conflict") return false;
+  if (waiting.some(row => row.uncertain || row.leaseToken || row.resultRef || row.remoteSnapshot || (row !== stopped && row.status !== "pending"))) return false;
+  await tx.update(taskOutbox).set({ status: "not-needed", errorCode: "copy-removed", updatedAt: new Date() }).where(inArray(taskOutbox.id, waiting.map(row => row.id)));
+  return true;
 }
 
 async function retireTaskProjection(tx: DbTransaction, provider: string, calendarID: string, externalTaskID: string, scope?: TaskSyncScope): Promise<boolean> {
@@ -1652,7 +1706,7 @@ async function retireTaskProjection(tx: DbTransaction, provider: string, calenda
     const [lateRead] = scope?.readStartedAt ? await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, row.task.id), eq(taskOutbox.calendarID, calendarID), eq(taskOutbox.status, "completed"), sql`${taskOutbox.updatedAt} >= ${scope.readStartedAt.toISOString()}::timestamp`)).limit(1) : [];
     if (lateRead) continue;
     const [pending] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, row.task.id), eq(taskOutbox.calendarID, calendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, scope ? eq(taskOutbox.providerAccessRevision, scope.providerAccessRevision) : undefined, eq(taskOutbox.retiredGeneration, current.providerReadRetiredGeneration ?? 0), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).limit(1);
-    if (pending) continue;
+    if (pending && !await closeLinkedConflictOfRemovedCopy(tx, current, calendarID, scope)) continue;
     await tx.select({ id: externalTasks.id }).from(externalTasks).where(eq(externalTasks.id, row.mapping.id)).for("update");
     if (current.originCalendarID === calendarID && current.deletedAt === null) {
       const [deleted] = await tx.update(tasks).set({ deletedAt: new Date(), revision: sql`${tasks.revision} + 1` }).where(eq(tasks.id, row.task.id)).returning();
@@ -1667,12 +1721,16 @@ async function retireTaskProjection(tx: DbTransaction, provider: string, calenda
 }
 
 export async function deleteExternalTask(provider: string, calendarID: string, externalTaskID: string, accessContext?: ExternalCalendarAccessContext, scope?: TaskSyncScope): Promise<boolean> {
-  return withSyncReadTransaction(scope?.readWork, async tx => {
-    await lockCalendarLifecycle(tx, [calendarID], "shared");
-    await assertExternalCalendarAccess(tx, provider, calendarID, accessContext);
-    await assertTaskSyncScope(tx, provider, calendarID, undefined, scope);
-    return retireTaskProjection(tx, provider, calendarID, externalTaskID, scope);
-  });
+  return withSyncReadTransaction(scope?.readWork, tx => deleteExternalTaskInTransaction(tx, { provider, calendarID, externalTaskID, accessContext, scope }));
+}
+
+/** A native task found gone, applied as a pull applies it. */
+export async function deleteExternalTaskInTransaction(tx: DbTransaction, read: { provider: string; calendarID: string; externalTaskID: string;
+  accessContext?: ExternalCalendarAccessContext; scope?: TaskSyncScope }): Promise<boolean> {
+  await lockCalendarLifecycle(tx, [read.calendarID], "shared");
+  await assertExternalCalendarAccess(tx, read.provider, read.calendarID, read.accessContext);
+  await assertTaskSyncScope(tx, read.provider, read.calendarID, undefined, read.scope);
+  return retireTaskProjection(tx, read.provider, read.calendarID, read.externalTaskID, read.scope);
 }
 
 export async function sweepExternalTasks(provider: string, calendarID: string, seenExternalTaskIDs: string[], accessContext?: ExternalCalendarAccessContext, scope?: TaskSyncScope): Promise<number> {
@@ -1921,7 +1979,7 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
         const [row] = await tx.select().from(taskOutbox).where(taskOutboxLeaseGuard(operationID, leaseToken)).for("update");
         signal?.throwIfAborted();
         if (!row || row.calendarID !== admittedAddress.calendarID || row.taskID !== admittedAddress.taskID) return false;
-        const settle = async (status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">, code: string | null,
+        const settle = async (status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">, code: TaskOutboxErrorCode | null,
           details: Parameters<typeof finishTaskOutboxInTransaction>[5]) => {
           if (!await finishTaskOutboxInTransaction(tx, row.id, leaseToken, status, code, details))
             throw new TaskAcknowledgementLeaseExpired(); // Roll back provisional mapping writes too.
@@ -1993,8 +2051,24 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
           // accepts: the expected one, this change's own write pulled back,
           // or the version the chain was made against.
           const readBeforeRepair = !!mapping && mapping.providerAccessRevision < row.providerAccessRevision;
-          if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision && !readBeforeRepair ||
-              !matchesExpected && !isObservedEcho && !matchesOriginal)) return conflict();
+          if (mapping && (mapping.externalCalendarID !== row.externalCalendarID || mapping.providerAccessRevision !== row.providerAccessRevision && !readBeforeRepair)) return conflict();
+          // A delete whose item is gone from its address: whatever version a
+          // pull read there is gone too, so nothing is left to overwrite.
+          const goneFromItsAddress = row.action === "delete" && !observation && !!deletedRef && mapping?.externalTaskID === deletedRef.externalTaskId;
+          if (mapping && !matchesExpected && !isObservedEcho && !matchesOriginal && !goneFromItsAddress) {
+            // A pull read another version of the same item before this
+            // acknowledgement. The write landed, so this is no settled
+            // conflict: it stays unconfirmed with its result, and the next
+            // attempt reads the calendar again and completes when the calendar
+            // still holds the write, or ends as a conflict the person can
+            // discard. A mapping to another item stays a conflict: a re-read
+            // would only find the same mismatch again.
+            const sameItem = mapping.externalTaskID === expected?.externalTaskId &&
+              (!observation || observation.ref.externalTaskId === mapping.externalTaskID);
+            if (!sameItem) return conflict();
+            await settle("unconfirmed", "task-provider-conflict", { ...proof, uncertain: true });
+            return false;
+          }
           if (row.action === "delete") {
             if (mapping) await tx.delete(externalTasks).where(eq(externalTasks.id, mapping.id));
           } else if (observation) {

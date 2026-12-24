@@ -1,16 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { TaskOutboxErrorCode } from "./task-delivery-codes";
 import { isDeepStrictEqual } from "node:util";
 import { admitTaskOperationInTransaction } from "./operation-admission";
 import { assertPinnedOutboxSourceInTransaction } from "./operation-admission";
 import { decodeTaskOutboxOperation } from "./outbox-operation";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
 import { retireKnownUnwrittenOutboxInTransaction } from "./outbox-causal-retirement";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { TaskSchema, ForbiddenError, SyncOperationCaptureSchema, type Task } from "@musubi/types";
 import { db } from "..";
 import { externalCalendars, externalTasks, taskOutbox, tasks } from "../schema";
 import type { DbTransaction } from "./calendars";
 import { ownerIsConverted } from "./federation";
+import { endCreatesAwaitingChoiceInTransaction } from "./task-create-unconfirmed";
 
 export type TaskOutboxRow = typeof taskOutbox.$inferSelect;
 export type TaskOutboxIntent = Omit<typeof taskOutbox.$inferInsert,
@@ -38,6 +40,30 @@ export function staleNotWrittenTaskOutbox(capture: { providerAccessRevision: num
     and ${taskOutbox.resultRef} is null and ${taskOutbox.remoteSnapshot} is null
     and (${taskOutbox.providerAccessRevision} <> ${capture.providerAccessRevision}
       or ${taskOutbox.retiredGeneration} <> ${capture.retiredGeneration ?? 0})`;
+}
+
+/** A refused repetition change that never reached its calendar, and the
+ * operations queued behind it that were never attempted. Each operation
+ * carries the whole task, so a newer revision replaces them where nothing
+ * the calendar holds must be compared with: a refused CREATE, a linked
+ * calendar, which only copies the home (a change found in conflict there
+ * too, against the copy as last read), and every refused change at the home
+ * when the newer operation is a delete. An edit never replaces a refused
+ * UPDATE at the home (`exceptUpdates`): the provider may have changed
+ * meanwhile, so only a discard (which reads the provider) ends it.
+ * `conflicts`: a delete at the home also replaces a change found in conflict
+ * before anything was written. Either way the delete is written against the
+ * version the replaced change was made against (`taskDeliveryBase`), so a
+ * calendar change the person has not seen makes it conflict too. */
+export function replaceableRefusedTaskOutbox(taskID: string, externalCalendarLinkID: string, exceptUpdates: boolean, conflicts = false) {
+  const unwritten = (row: string) => sql.raw(`${row}.uncertain = false and ${row}.result_ref is null and ${row}.remote_snapshot is null and ${row}.lease_token is null${exceptUpdates ? ` and ${row}.action = 'create'` : ""}`);
+  const stopped = (row: string) => sql.raw(`(${row}.status = 'blocked' and ${row}.error_code = 'task-recurrence-projection-unsupported'${conflicts ? ` or ${row}.status = 'conflict' and ${row}.error_code = 'task-provider-conflict'` : ""})`);
+  return sql`${taskOutbox.taskID} = ${taskID} and ${taskOutbox.externalCalendarLinkID} = ${externalCalendarLinkID} and ${unwritten("task_outbox")}
+    and (${stopped("task_outbox")}
+      or ${taskOutbox.status} = 'pending' and ${taskOutbox.attempts} = 0 and exists (
+        select 1 from task_outbox refused where refused.task_id = ${taskID} and refused.external_calendar_link_id = ${externalCalendarLinkID}
+          and ${stopped("refused")} and ${unwritten("refused")}
+          and (refused.revision, refused.created_at, refused.position) < (task_outbox.revision, task_outbox.created_at, task_outbox.position)))`;
 }
 
 /** Capture addresses under canonical/source admission locks, before removing a
@@ -79,6 +105,14 @@ export async function prepareTaskOutboxInTransaction(
     await retireKnownUnwrittenOutboxInTransaction(tx, { ...source, calendarID, externalCalendarLinkID: source.id }, {
       kind: "task", id: task.id, privacyEpoch: `task:${task.providerReadRetiredGeneration ?? 0}`,
     });
+    const home = calendarID === (task.originCalendarID ?? task.calendarID);
+    // Before the CREATE check below, so an edit or delete after a refused
+    // CREATE replaces it instead of waiting behind it.
+    await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "superseded-by-revision", updatedAt: new Date() })
+      .where(replaceableRefusedTaskOutbox(task.id, source.id, action !== "delete" && home, action === "delete" || !home));
+    // A delete never waits on a CREATE that only the person can end: it
+    // acts as that CREATE's Remove.
+    const removedAddress = action === "delete" ? await endCreatesAwaitingChoiceInTransaction(tx, task.id, source.id) : null;
     const pending = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(
       eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, source.id),
       eq(taskOutbox.action, "create"), sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
@@ -86,7 +120,8 @@ export async function prepareTaskOutboxInTransaction(
     )).limit(1);
     // A local delete may precede acknowledgement of an earlier CREATE. Retain
     // that successor even without a mapping; the worker resolves its address.
-    if (action === "delete" && !mapping && !pending.length) continue;
+    // A removed CREATE whose answer gave an address is deleted there.
+    if (action === "delete" && !mapping && !pending.length && !removedAddress) continue;
     const effectiveAction = action === "update" && !mapping && !pending.length ? "create" : action;
     const proof = prepared?.find((p) => p.calendarID === calendarID);
     intents.push({
@@ -94,8 +129,9 @@ export async function prepareTaskOutboxInTransaction(
       taskID: task.id, calendarID, externalCalendarLinkID: source.id,
       provider: source.provider, userID: source.userID, accountID: source.accountID,
       externalCalendarID: source.externalCalendarID,
-      externalTaskID: mapping?.externalTaskID ?? null, expectedEtag: mapping?.etag ?? null,
-      icalUid: mapping?.icalUid ?? null, providerAccessRevision: source.providerAccessRevision,
+      externalTaskID: mapping?.externalTaskID ?? removedAddress?.externalTaskId ?? null,
+      expectedEtag: mapping ? mapping.etag : removedAddress?.etag ?? null,
+      icalUid: mapping ? mapping.icalUid : removedAddress?.icalUid ?? null, providerAccessRevision: source.providerAccessRevision,
       retiredGeneration: task.providerReadRetiredGeneration ?? 0,
       action: effectiveAction,
       ...(unavailable ? { status: "blocked" as const, errorCode: "task-source-read-only" } : {}),
@@ -180,8 +216,10 @@ export async function appendTaskOutbox(tx: DbTransaction, task: Task, intents: r
 }
 
 /** Ordering eligibility without timing, also reused for future wake hints. */
+/** The states delivery picks up again by itself. */
+export const SCHEDULABLE_TASK_OUTBOX_STATUSES = ["pending", "retry", "unconfirmed", "attempting"] as const satisfies readonly TaskOutboxRow["status"][];
 export function schedulableTaskOutbox() {
-  return sql`${taskOutbox.status} in ('pending','retry','unconfirmed','attempting')
+  return sql`${inArray(taskOutbox.status, [...SCHEDULABLE_TASK_OUTBOX_STATUSES])}
   and (${taskOutbox.predecessorID} is null or exists (
     select 1 from task_outbox predecessor where predecessor.id = ${taskOutbox.predecessorID}
       and predecessor.status in ('completed', 'not-needed')
@@ -248,32 +286,41 @@ export async function setTaskOutboxProjection(id: string, leaseToken: string,
 type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextAttemptAt" | "resultRef" | "remoteSnapshot">;
 export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
-  errorCode: string | null = null, details: TaskOutboxFinishDetails = {}) {
+  errorCode: TaskOutboxErrorCode | null = null, details: TaskOutboxFinishDetails = {}) {
+  const uncertain = details.uncertain ?? status === "unconfirmed";
+  // A settled conflict holds nothing of this change at the calendar: it was
+  // never written, or written and then overwritten there. Its result is no
+  // base for anything, and keeping it would hold back the discard, the next
+  // change and the linked resend, which all wait on a written result.
+  const settledConflict = status === "conflict" && !uncertain;
   const rows = await tx.update(taskOutbox).set({
     status, errorCode, updatedAt: new Date(), leaseToken: null, leaseUntil: null,
-    uncertain: status === "unconfirmed", ...details,
+    ...details, uncertain, ...(settledConflict ? { resultRef: null, remoteSnapshot: null } : {}),
   }).where(taskOutboxLeaseGuard(id, leaseToken)).returning({ id: taskOutbox.id });
   return rows.length === 1;
 }
 
 export async function finishTaskOutbox(id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
-  errorCode: string | null = null, details: TaskOutboxFinishDetails = {}) {
+  errorCode: TaskOutboxErrorCode | null = null, details: TaskOutboxFinishDetails = {}) {
   return db.transaction((tx) => finishTaskOutboxInTransaction(tx, id, leaseToken, status, errorCode, details));
 }
 
 /** Caller first holds calendar lifecycle then task row locks. Fresh source scope
  * and privacy generation are required both before dispatch and map ACK. Global
  * delete evidence may outlive the canonical row; other actions cannot. */
+/** `lock: false` only reads, for a read-only transaction that decides
+ * nothing (the delivery status). */
 export async function assertTaskOutboxSourceInTransaction(tx: DbTransaction, row: TaskOutboxRow,
-  { allowDeletedTask = false }: { allowDeletedTask?: boolean } = {}) {
-  const [source] = await tx.select().from(externalCalendars).where(and(
+  { allowDeletedTask = false, lock = true }: { allowDeletedTask?: boolean; lock?: boolean } = {}) {
+  const query = tx.select().from(externalCalendars).where(and(
     eq(externalCalendars.id, row.externalCalendarLinkID), eq(externalCalendars.calendarID, row.calendarID),
     eq(externalCalendars.provider, row.provider), eq(externalCalendars.userID, row.userID),
     eq(externalCalendars.accountID, row.accountID), eq(externalCalendars.externalCalendarID, row.externalCalendarID),
     eq(externalCalendars.providerAccessRevision, row.providerAccessRevision), eq(externalCalendars.disabled, false),
     eq(externalCalendars.supportsTasks, true),
-  )).for("share");
+  ));
+  const [source] = lock ? await query.for("share") : await query;
   if (!source || source.providerAccessRole?.startsWith("caldav:read=no;")) return false;
   const [task] = await tx.select().from(tasks).where(eq(tasks.id, row.taskID));
   if (!task) return row.action === "delete" || allowDeletedTask;

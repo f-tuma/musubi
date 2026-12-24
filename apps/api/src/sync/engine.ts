@@ -44,6 +44,8 @@ import {
   upsertExternalEvent,
   replaceExternalEventResource,
   upsertExternalTask,
+  discardRefusedTaskChange,
+  TaskDiscardError,
 } from "@musubi/db";
 import { notifyMembersOf, notifyReadersOf, notifyUser } from "../member_notices";
 import type {
@@ -96,7 +98,15 @@ export function getAdapter(provider: string): CalendarAdapter | null {
   return adapters[provider] ?? null;
 }
 
-export async function prepareTaskWrites(task: Task, actions: readonly { calendarID: string; action: "create" | "update" | "delete" }[]): Promise<TaskPreparedWrite[]> {
+/** With `refuseRecurrence`, a repetition change the task's home calendar
+ * cannot store is refused here, before anything is saved, with the reason the
+ * form shows. The home calendar alone decides: a linked calendar that cannot
+ * store the change never refuses the edit, it only blocks its own delivery,
+ * as every destination does for an edit that leaves the repetition alone. */
+export async function prepareTaskWrites(task: Task, actions: readonly { calendarID: string; action: "create" | "update" | "delete" }[],
+  // `from`: the task version an edit was made from, so a delivery status
+  // names only what the person changed.
+  options: { refuseRecurrence?: boolean; from?: Task } = {}): Promise<TaskPreparedWrite[]> {
   const prepared: TaskPreparedWrite[] = [];
   for (const { calendarID, action } of actions) {
     const source = await getExternalLinkForCalendar(calendarID);
@@ -107,25 +117,63 @@ export async function prepareTaskWrites(task: Task, actions: readonly { calendar
     let baseline = null;
     let patch = {};
     let errorCode: string | undefined;
+    let legacyRecurrence = false;
+    let edited: string[] | undefined;
     try {
       if (source.disabled || !source.supportsTasks || !adapter?.projectTask || !adapter.assertTaskWrite) throw new ProviderTaskWriteError("task-source-read-only");
-      const secondary = calendarID !== (task.originCalendarID ?? task.calendarID);
+      const secondary = secondaryOf(task, calendarID);
       if (secondary && action !== "delete" && task.recurrence) throw new ProviderTaskWriteError("task-recurrence-projection-unsupported");
       projection = jsonTaskProjection(adapter.projectTask(task));
       const external = await getExternalTask(source.provider, task.id, source.externalCalendarID, calendarID, { sourceID: source.id, accountID: source.accountID, providerAccessRevision: source.providerAccessRevision });
       baseline = external?.projectionBaseline ?? null;
       patch = baseline ? diffTaskProjection(baseline, projection) : projection;
+      if (options.from) edited = Object.keys(diffTaskProjection(jsonTaskProjection(adapter.projectTask(options.from)), projection)).sort();
       // A pending CREATE may not yet have an address. The immutable predecessor
       // resolves it in the executor; preflight never sends a speculative POST.
-      if (action !== "delete" || external) await withDeliveryDeadline(signal => adapter.assertTaskWrite!(source.userID, source.accountID, source.externalCalendarID, { task, action: action === "update" && !external ? "create" : action, external: external ?? undefined, projection, secondary, signal }));
+      if (action !== "delete" || external) legacyRecurrence = (await withDeliveryDeadline(signal => adapter.assertTaskWrite!(source.userID, source.accountID, source.externalCalendarID, { task, action: action === "update" && !external ? "create" : action, external: external ?? undefined, projection, secondary, signal })))?.legacyRecurrence === true;
     } catch (error) {
+      if (options.refuseRecurrence && action !== "delete" && !secondaryOf(task, calendarID) && error instanceof ProviderTaskWriteError && error.code === "task-recurrence-projection-unsupported")
+        throw new EventWriteError("recurrence", "unsupported", error.detail?.endsWith("No changes were saved.") ? error.detail
+          : `This calendar cannot store this repetition${error.detail ? ` (${error.detail.replace(/\.$/, "")})` : ""}. No changes were saved.`);
       // No provider validation result exists for a scheduler/budget refusal.
       // Keep the frozen projection; the real executor must preflight it again.
       if (!providerDeferral(error)) errorCode = error instanceof ProviderTaskWriteError ? error.code : "task-write-failed";
     }
-    prepared.push({ ...captured, providerProjection: { version: 1, projection, baseline, patch, ...(errorCode ? { errorCode } : {}) } });
+    prepared.push({ ...captured, providerProjection: { version: 1, projection, baseline, patch, ...(errorCode ? { errorCode } : {}), ...(legacyRecurrence ? { legacyRecurrence: true as const } : {}), ...(edited ? { edited } : {}) } });
   }
   return prepared;
+}
+
+/** Reads the task's home calendar for a discard of a change it refused and
+ * applies that version as a pull does (see `discardRefusedTaskChange`).
+ * Throws `TaskDiscardError` when there is nothing to go back to or the task
+ * changed meanwhile. Returns the deliveries queued for linked calendars. */
+export async function discardTaskChangeFromCalendar(local: Task, operationID: string, calendarID: string) {
+  const taskID = local.id, expectedRevision = local.revision!;
+  const source = await getExternalLinkForCalendar(calendarID);
+  const adapter = source && getAdapter(source.provider);
+  if (!source || !adapter?.readTask || !adapter.projectTask) throw new TaskDiscardError("stale");
+  const scope = { sourceID: source.id, accountID: source.accountID, providerAccessRevision: source.providerAccessRevision };
+  const external = await getExternalTask(source.provider, taskID, source.externalCalendarID, calendarID, scope);
+  if (!external) throw new TaskDiscardError("no-calendar-version");
+  let read: Awaited<ReturnType<NonNullable<CalendarAdapter["readTask"]>>>;
+  // A failed read changes nothing; the user can try again.
+  try { read = await withDeliveryDeadline(signal => adapter.readTask!(source.userID, source.accountID, source.externalCalendarID, external, signal)); }
+  catch (error) { logger.warn("tasks.discard.read_failed", { taskID, calendarID, error }); throw new TaskDiscardError("unavailable"); }
+  if (!read) return discardRefusedTaskChange(taskID, operationID, { revision: expectedRevision, etag: external.etag ?? null },
+    { provider: source.provider, calendarID, externalTaskID: external.externalTaskId, scope, gone: true });
+  if (!read.task) throw new Error(`${source.provider} task read has no task to apply.`);
+  if (read.ref.externalTaskId !== external.externalTaskId) throw new TaskDiscardError("stale");
+  const values = toTaskValues(read.task);
+  return discardRefusedTaskChange(taskID, operationID, { revision: expectedRevision, etag: external.etag ?? null }, {
+    provider: source.provider, userID: source.userID, calendarID, externalCalendarID: source.externalCalendarID, externalTaskID: external.externalTaskId,
+    values, etag: read.ref.etag ?? null, icalUid: read.ref.icalUid ?? null, scope,
+    projection: adapter.projectTask({ ...values, id: read.task.externalId, creatorID: source.userID, calendarID }), local: adapter.projectTask(local),
+  });
+}
+
+function secondaryOf(task: Task, calendarID: string) {
+  return calendarID !== (task.originCalendarID ?? task.calendarID);
 }
 
 export async function deliverTaskOutbox(id: string, adapterFor: (provider: string) => CalendarAdapter | null = getAdapter) {

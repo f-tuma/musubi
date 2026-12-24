@@ -320,6 +320,30 @@ export function useApi() {
       return result.task;
     },
 
+    /** Drops the changes waiting for the home calendar and takes its version
+     * back, if the task is still at `expectedRevision`; returns the new delivery state. */
+    async discardTaskRecurrence(taskId: string, operationId: string, expectedRevision: number) {
+      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/discard-recurrence`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision }) });
+      throwOnError(error);
+      const result = readWire(TaskMutationResponseSchema, data, "POST /task-mutations/discard-recurrence", { requireValid: true });
+      useTaskRefreshStore.getState().refresh();
+      return result.delivery;
+    },
+
+    /** Ends a CREATE that may already be in the calendar: `remove-create`
+     * deletes it there when its address is known and takes it out of Musubi;
+     * `resend-create` sends it again. Returns the new delivery state. */
+    async settleTaskCreate(taskId: string, operationId: string, expectedRevision: number, choice: "remove-create" | "resend-create") {
+      const address = choice === "remove-create"
+        ? `${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/remove-create`
+        : `${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/resend-create`;
+      const { error, data } = await authClient.$fetch(address, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision }) });
+      throwOnError(error);
+      const result = readWire(TaskMutationResponseSchema, data, `POST /task-mutations/${choice}`, { requireValid: true });
+      useTaskRefreshStore.getState().refresh();
+      return result.delivery;
+    },
+
     async linkTask(task: Task, calendarID: string): Promise<Task | null> {
       const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(task.id)}/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ calendarID, expectedRevision: requireTaskRevision(task), expectedProviderReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0 }) });
       throwOnError(error);
