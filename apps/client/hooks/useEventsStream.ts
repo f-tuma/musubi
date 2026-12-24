@@ -41,6 +41,7 @@ export function useConnectToEventStream() {
   useEffect(() => {
     refreshRef.current = refresh;
   });
+  const streamedLifecycle = useRef<number | undefined>(undefined);
   const silentRefresh = async (full = false) => {
     useDeliveryRefreshStore.getState().refresh();
     useTaskRefreshStore.getState().refresh();
@@ -191,8 +192,11 @@ export function useConnectToEventStream() {
       pollingInterval: REOPEN_MS,
     });
     // Every open after the first, or after a failed one, catches up lost frames.
+    // A new session token replaces the stream, and the first open of the new one
+    // comes after whatever was sent in between.
     // ponytail: full home snapshot; add link tombstones if this becomes costly.
-    let opened = false;
+    let opened = streamedLifecycle.current === lifecycle;
+    streamedLifecycle.current = lifecycle;
     let disconnected = false;
     // Written into the same ring buffer the request log reads. A stream that
     // opens and never delivers looks exactly like a quiet calendar, and the

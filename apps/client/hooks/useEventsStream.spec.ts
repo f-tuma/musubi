@@ -178,6 +178,23 @@ it("reads everything again when the stream is back, so a message a dead server n
   unmount();
 });
 
+it.each([
+  ["reads everything again when only the session token is new", false, 1],
+  ["leaves the reading to a new sign-in", true, 0],
+])("a stream that replaces another %s", async (_name, reset, times) => {
+  const hook = mountedHook(); await settle();
+  h.streams[0].emit("open", {}); await settle();
+  if (reset) useEventsStore.getState().resetEvents();
+  h.session.mockReturnValue({ data: { session: { token: "next-session" } } });
+  hook.rerender();
+  expect(h.streams[0].close).toHaveBeenCalledOnce();
+  expect(h.streams[1].options.headers.Authorization).toBe("Bearer next-session");
+  expect(h.refresh).not.toHaveBeenCalled();
+  h.streams[1].emit("open", {}); await settle();
+  expect(h.refresh.mock.calls).toEqual(Array(times).fill([{ providerSync: false, full: true }]));
+  hook.unmount();
+});
+
 it("ignores old network and SSE callbacks after reset", async () => {
   const unmount = mount(); await settle();
   useEventsStore.getState().resetEvents();
