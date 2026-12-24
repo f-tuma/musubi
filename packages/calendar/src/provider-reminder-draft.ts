@@ -1,3 +1,4 @@
+import { counted } from "./text";
 import { CaldavAlarmEditSchema, GoogleReminderWriteSchema, ProviderReminderEditSchema, type ProviderEventStateResponse } from "@musubi/types";
 
 export type ProviderReminderDraft = {
@@ -39,5 +40,5 @@ export function providerReminderReceiptMessage(status: string, provider: "google
 }
 
 export function caldavAlarmDescription(alarms: { minutesBeforeStart: number | null }): string {
-  return alarms.minutesBeforeStart === null ? "Off" : alarms.minutesBeforeStart === 0 ? "Display at event start" : `Display ${alarms.minutesBeforeStart} minutes before start`;
+  return alarms.minutesBeforeStart === null ? "Off" : alarms.minutesBeforeStart === 0 ? "Display at event start" : `Display ${counted(alarms.minutesBeforeStart, "minute")} before start`;
 }

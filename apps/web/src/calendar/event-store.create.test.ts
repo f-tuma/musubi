@@ -147,10 +147,13 @@ describe("a new event", () => {
   });
 
   it("is asked for in the same words also when a list has it already", async () => {
+    vi.useFakeTimers();
     store.create(fresh);
     await loseAll();
     const asked = calls.length;
     await read([saved, { ...made, sequence: 4 } as Event]);
+    expect(calls).toHaveLength(asked);
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
     expect(ids()).toEqual(["event", "new"]);
     expect(calls[asked]!.args).toEqual(calls[0]!.args);
     calls[asked]!.resolve(made);

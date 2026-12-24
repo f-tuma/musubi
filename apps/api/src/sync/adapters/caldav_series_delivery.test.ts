@@ -448,6 +448,25 @@ async function main() {
         assert.equal(createPuts, 1); assert.ok(created.master.recurrence!.includes(until));
       }
     }
+    // This and following on rules as Apple, Google and Outlook write them, and
+    // reordered: both resources carry the planned rule in its own order.
+    for (const [rule, cut, count] of [
+      ["FREQ=WEEKLY;INTERVAL=1;UNTIL=20261130T225959Z;BYDAY=MO", "2026-11-02T08:00:00.000Z", "COUNT=2"],
+      ["FREQ=WEEKLY;WKST=MO;UNTIL=20261130T225959Z;BYDAY=MO", "2026-11-02T08:00:00.000Z", "COUNT=2"],
+      ["FREQ=WEEKLY;UNTIL=20261130T230000Z;INTERVAL=1;BYDAY=MO;WKST=SU", "2026-11-02T08:00:00.000Z", "COUNT=2"],
+      ["UNTIL=20261130T225959Z;FREQ=WEEKLY;BYDAY=MO", "2026-11-02T08:00:00.000Z", "COUNT=2"],
+      ["UNTIL=20261030T080000Z;FREQ=DAILY", "2026-10-26T08:00:00.000Z", "COUNT=7"],
+    ] as const) {
+      const fixture = moveFamily("zoned", rule);
+      const request = { operationID: randomUUID(), scope: "following", action: "update", expectedRevision: 1, originalStart: { kind: "instant", value: cut }, expectedOccurrenceRevision: null, patch: { title: "Later" } };
+      const split = prepareCaldavSeriesSplit(fixture.evidence, fixture.baseline, request);
+      assert.equal(split.creation.master.recurrence, "RRULE:" + rule, rule);
+      assert.ok(split.creation.data.includes("RRULE:" + rule) && split.source.after.includes(count), rule);
+      createPath = new URL(split.creation.ref.externalEventId).pathname; createData = null; createPuts = 0; mode = "ok";
+      await createCaldavSplitResource(collection, JSON.parse(JSON.stringify(split)), auth, AbortSignal.timeout(5000));
+      assert.equal(createPuts, 1, rule);
+      await deliverMoved(fixture, split.source);
+    }
     console.log("CalDAV series HTTP delivery: preserved family, CAS, full-resource recovery and refusals OK");
   } finally {
     server.closeAllConnections();

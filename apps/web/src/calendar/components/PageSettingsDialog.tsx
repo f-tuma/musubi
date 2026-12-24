@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import type {
   Calendar,
   CreatePageRequest,
@@ -44,7 +45,7 @@ import { PAGE_ITEM_TYPES, pageItemTypes } from "../page-item-filters";
 // Steps rather than a free number: every value between 12 and 16 weeks looks
 // the same, and a spinner invites fiddling with a setting nobody tunes twice.
 const WEEKS_OPTIONS = [1, 2, 3, 4, 6, 8, 12, 16, 20].map((weeks) => ({
-  label: weeks === 1 ? "1 week" : `${weeks} weeks`,
+  label: counted(weeks, "week"),
   value: String(weeks),
 }));
 

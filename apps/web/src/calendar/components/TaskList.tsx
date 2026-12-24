@@ -1,5 +1,5 @@
 import { taskDisplayCalendar, taskHomeCalendarID } from "@musubi/calendar";
-import { changedFields, contentPatch } from "../task-fields";
+import { changedFields, contentPatch } from "@musubi/calendar/task-fields";
 import { formatTaskDate } from "../task-format";
 import { canEditTask } from "../task-permissions";
 import { X, ChevronDown, CalendarDays, GripVertical, Circle, CircleCheck, Clock3, CircleX, Flag, FlagOff, Plus, Repeat2, Trash2 } from "lucide-react";
@@ -10,7 +10,7 @@ import {
   splitRecurrence,
 } from "@musubi/calendar/rrule-editor";
 import { Fragment, useId, useLayoutEffect, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { providerFlavor } from "@musubi/types";
+import { providerFlavor, retypeRecurrenceDates, TASK_DATES_UNTURNED_MESSAGE, taskDatesLeftUnturned, zoneDateTurn } from "@musubi/types";
 import type {
   Calendar,
   Settings,
@@ -125,15 +125,18 @@ export function taskDateKey(value: Date | null | undefined, allDay = false) {
   return value ? (allDay ? value.toISOString().slice(0, 10) : toDateKey(value)) : "";
 }
 
-/** All-day dates are UTC calendar days, never instants in the browser's zone. */
-export function withTaskAllDay<T extends { start?: Date | null; due?: Date | null; isAllDay: boolean }>(draft: T, allDay: boolean): T {
+/** All-day dates are UTC calendar days, never instants in the browser's zone.
+ * The task's extra dates (RDATE, EXDATE) turn with the due, in the same zone;
+ * a line that cannot turn stays, and the server refuses the edit with why. */
+export function withTaskAllDay<T extends { start?: Date | null; due?: Date | null; isAllDay: boolean; recurrence?: string | null }>(draft: T, allDay: boolean): T {
   if (draft.isAllDay === allDay) return draft;
   const convert = (value: Date | null | undefined) => {
     if (!value) return value;
     const day = taskDateKey(value, draft.isAllDay);
     return allDay ? new Date(`${day}T00:00:00.000Z`) : parseDateKey(day);
   };
-  return { ...draft, isAllDay: allDay, start: convert(draft.start), due: convert(draft.due) };
+  const recurrence = draft.recurrence && (retypeRecurrenceDates(draft.recurrence, zoneDateTurn(Intl.DateTimeFormat().resolvedOptions().timeZone, allDay)) ?? draft.recurrence);
+  return { ...draft, isAllDay: allDay, start: convert(draft.start), due: convert(draft.due), ...(draft.recurrence ? { recurrence } : {}) };
 }
 
 /** Keep an existing time-of-day while a date picker replaces only its date. */
@@ -165,6 +168,13 @@ export function taskRecurrenceSummary(
 ) {
   if (!recurrence) return "Does not repeat";
   const { rrule, extras } = splitRecurrence(recurrence);
+  // Dates without a rule (RFC 5545 RDATE) repeat the task on those dates
+  // only; an EXDATE with the same value cancels one.
+  const values = (name: string) => extras.filter((line) => new RegExp(`^${name}[;:]`, "i").test(line))
+    .flatMap((line) => line.slice(line.indexOf(":") + 1).split(","));
+  const cancelled = new Set(values("EXDATE"));
+  const dates = rrule ? 0 : new Set(values("RDATE").filter((value) => !cancelled.has(value))).size;
+  if (dates) return `On ${dates} more ${dates === 1 ? "date" : "dates"}`;
   if (extras.length || !isEditableRRule(rrule)) return "Custom recurrence";
   const config = parseAdvanced(rrule, allDay ? start?.getUTCDay() : start?.getDay());
   if (!start && !rrule.includes("BYDAY=")) config.days = new Set();
@@ -332,6 +342,8 @@ export function TaskList({
     try {
       const calendar = calendars.find(calendar => calendar.id === draft.calendarID);
       const input = { ...withTaskAllDay(draft, calendar?.provider === "google" || draft.isAllDay), title: draft.title.trim() };
+      // The server stores the dates as sent; dates this zone could not turn stay here.
+      if (editing && taskDatesLeftUnturned(editing, input, Intl.DateTimeFormat().resolvedOptions().timeZone)) { setError(TASK_DATES_UNTURNED_MESSAGE); return; }
       if (editing) await onUpdate(editing, input);
       else await onCreate({ ...input, id: draft.id });
       resetEditor();

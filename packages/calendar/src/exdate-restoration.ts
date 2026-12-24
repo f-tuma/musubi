@@ -1,11 +1,11 @@
-import { EventSchema, EventWriteError, type Event } from "@musubi/types";
+import { EventSchema, EventWriteError, isRecurrenceRuleLine, type Event } from "@musubi/types";
 import { finiteSeriesFootprint } from "./finite-series";
 
 /** Parse only explicit DATE exclusions. No floating/zoned interpretation. */
 export function allDayExclusionDates(recurrence: string | null | undefined): string[] | null {
   if (!recurrence || recurrence.length > 8192) return null;
   const [rule, ...lines] = recurrence.split("\n");
-  if (!/^(?:RRULE:)?FREQ=[^\r\n]+$/.test(rule!) || !/(?:^|;)COUNT=[1-9]\d*(?:;|$)/.test(rule!)) return null;
+  if (!isRecurrenceRuleLine(rule!) || !/(?:^|[;:])COUNT=[1-9]\d*(?:;|$)/.test(rule!)) return null;
   const dates: string[] = [];
   for (const line of lines) {
     const match = /^EXDATE;VALUE=DATE:([0-9,]+)$/.exec(line);

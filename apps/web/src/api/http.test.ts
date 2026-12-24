@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUTH_EXPIRED_EVENT } from "~/auth/auth-client";
 import { ApiError, ApiResponseError, apiRawBodyRequest, apiRequest, apiTextRequest } from "./http";
 import { getEventMutationError } from "~/calendar/event-permissions";
+import { needsReload } from "./failed-read";
+import { isUnreachableError } from "./online-status";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -159,6 +161,38 @@ describe("apiRequest", () => {
         responseSchema: z.object({ value: z.number() }),
       }),
     ).rejects.toBeInstanceOf(ApiResponseError);
+  });
+
+  const requests = (responseSchema: z.ZodType<unknown>) => [
+    () => apiRequest("/api/v1/test", { responseSchema }),
+    () => apiRawBodyRequest("/api/v1/test", { body: "fixture", contentType: "text/plain", responseSchema }),
+  ];
+  const page = "<!doctype html><title>Sign in to the network</title>";
+
+  it.each([
+    ["a page of the network", page, z.object({ value: z.number() })],
+    ["a page of the network for a write that returns nothing", page, z.void()],
+    ["a page of the network for a write whose answer is not read", page, z.unknown()],
+    ["JSON that broke off", '{"value":', z.object({ value: z.number() })],
+    ["nothing where data belongs", "", z.object({ value: z.number() })],
+  ])("takes %s for a failed connection", async (_name, body, schema) => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(body)));
+    for (const request of requests(schema)) {
+      const error = await request().then(() => undefined, (cause: unknown) => cause);
+      expect(error).toBeInstanceOf(TypeError);
+      expect(isUnreachableError(error)).toBe(true);
+      expect(needsReload(error)).toBe(false);
+    }
+  });
+
+  it.each(["", "OK"])("takes %j for the end of a write that returns nothing", async (body) => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(body)));
+    for (const request of [...requests(z.void()), ...requests(z.unknown())]) await expect(request()).resolves.toBeUndefined();
+  });
+
+  it.each([401, 403, 404, 426, 502])("retains HTTP %s of a page", async (status) => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(page, { status })));
+    for (const request of requests(z.unknown())) await expect(request()).rejects.toMatchObject({ name: "ApiError", status });
   });
 
   it("uses the current API error envelope", async () => {

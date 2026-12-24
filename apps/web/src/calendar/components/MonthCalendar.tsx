@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { isWaiting } from "../use-change-store";
 import type { Calendar, Event, Settings } from "@musubi/types";
 import { eventDayKeys, getMonthGrid } from "@musubi/calendar/layout";
@@ -569,9 +570,7 @@ export function MonthCalendar({
                     aria-label={
                       muted
                         ? getLongDateLabel(day)
-                        : `${getLongDateLabel(day)}, ${itemCount} ${
-                            itemCount === 1 ? "calendar item" : "calendar items"
-                          }`
+                        : `${getLongDateLabel(day)}, ${counted(itemCount, "calendar item")}`
                     }
                     tabIndex={focusedIndex === index ? 0 : -1}
                     data-day-key={dateKey}
@@ -808,8 +807,7 @@ export function MonthCalendar({
                                   {day.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
                                 </h2>
                                 <p className="m-0 text-11 whitespace-nowrap text-foreground-secondary">
-                                  {itemCount}{" "}
-                                  {itemCount === 1 ? "item" : "items"}
+                                  {counted(itemCount, "item")}
                                 </p>
                               </div>
                               <div className="grid min-h-0 gap-1 overflow-y-auto p-2" data-event-list="overflow">

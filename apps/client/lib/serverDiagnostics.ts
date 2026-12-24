@@ -37,7 +37,8 @@ export function diagnosticFetchFor(serverOrigin: string) {
 		recordServerDiagnostic(`→ ${init?.method ?? "GET"} ${requested}`);
 		try {
 			const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-			headers.set(CLIENT_VERSION_HEADER, PRODUCT_VERSION);
+			// A stored change names the version that made it.
+			if (!headers.has(CLIENT_VERSION_HEADER)) headers.set(CLIENT_VERSION_HEADER, PRODUCT_VERSION);
 			const response = await fetch(requestedUrl, { ...init, headers });
 			recordServerDiagnostic(
 				`← ${response.status} ${requested} => ${safeTarget(response.url)}`,
