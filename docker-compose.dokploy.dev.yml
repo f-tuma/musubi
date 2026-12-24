@@ -12,6 +12,14 @@
 services:
   gateway:
     image: caddy:2-alpine
+    # The lists take commas as TRUSTED_PROXIES does; Caddy reads spaces.
+    command:
+      - sh
+      - -c
+      - >-
+        export GATEWAY_TRUSTED_PROXIES="$$(echo "$$GATEWAY_TRUSTED_PROXIES" | tr , ' ')"
+        GATEWAY_CDN_RANGES="$$(echo "$$GATEWAY_CDN_RANGES" | tr , ' ')"
+        && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     environment:
       PUBLIC_HOST: :80
       API_UPSTREAM: musubi-api-internal:7531
@@ -19,6 +27,10 @@ services:
       # Development has no separate marketing site; `/` reaches the app and
       # its index route redirects to the default calendar under `/app`.
       MARKETING_UPSTREAM: musubi-web-internal:3000
+      # Who may name the client (ops/gateway/Caddyfile).
+      GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-}
+      GATEWAY_CDN_CLIENT_HEADER: ${GATEWAY_CDN_CLIENT_HEADER:-X-Forwarded-For}
+      GATEWAY_CDN_RANGES: ${GATEWAY_CDN_RANGES:-}
     volumes:
       - ./ops/gateway/Caddyfile:/etc/caddy/Caddyfile:ro
       - dev-caddy-data:/data
