@@ -357,6 +357,41 @@ so bypasses Caddy and can send `/api/*` to the TanStack catch-all.
 SSE uses Caddy's explicit unbuffered `/api/stream` route, the same as the default
 Compose stack.
 
+#### Services the API calls on the same host
+
+The API is not on the shared Dokploy network (`dokploy-network`), so it cannot
+find other Dokploy apps by their service or container name. A value such as
+`S3_ENDPOINT=http://minio:9000`, `SMTP_HOST=mailserver` or a `SENTRY_DSN` with
+`rustrak:8000` stops working: uploads and error reports fail, and email is not
+sent (the API logs `email.smtp_unavailable`). Point the setting at such a
+service in one of two ways:
+
+- **Its public address**, the same one used from outside, e.g.
+  `S3_ENDPOINT=https://s3.example.com`. The API reaches the internet and the
+  host's own published ports. Nothing changes on any network.
+- **The API's own network.** Add `musubi-metrics` (or your
+  `MUSUBI_METRICS_NETWORK`) to that service in its own Compose file, with an
+  alias that is unique on the host, and use the alias in the setting:
+
+  ```yaml
+  # the other app's Compose file
+  services:
+    mailserver:
+      networks:
+        default: {}
+        musubi-metrics:
+          aliases: [mail.internal]
+  networks:
+    musubi-metrics:
+      external: true
+  ```
+
+  Then `SMTP_HOST=mail.internal`. Deploy Musubi first, because it creates the
+  network. A service on this network can reach the API directly, so join only
+  services you run yourself. Never add the API to `dokploy-network`, which lets
+  every app on the host reach it past the gateway. Without the alias, a service
+  named like one of Musubi's (`db`, `web`, `gateway`) is ambiguous.
+
 ### Using your own reverse proxy instead
 
 If you already run nginx, Traefik or another proxy, you can skip the gateway
