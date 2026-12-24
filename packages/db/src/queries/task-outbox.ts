@@ -205,7 +205,7 @@ export async function appendTaskOutbox(tx: DbTransaction, task: Task, intents: r
     let inserted: { id: string } | undefined;
     try {
       [inserted] = await tx.insert(taskOutbox).values({
-        ...based, ...recordedTaskState("pending", null, false), revision: task.revision!, predecessorID: predecessor?.id ?? null,
+        ...based, ...recordedTaskState(based.status ?? "pending", based.errorCode ?? null, false), revision: task.revision!, predecessorID: predecessor?.id ?? null,
         createdAt: sql`greatest(clock_timestamp(), coalesce((select max(created_at) + interval '1 microsecond' from task_outbox where task_id = ${task.id} and external_calendar_link_id = ${intent.externalCalendarLinkID}), clock_timestamp()))`,
         payload,
       }).onConflictDoNothing().returning({ id: taskOutbox.id });
