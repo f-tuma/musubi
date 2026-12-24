@@ -13,7 +13,8 @@ import {
 import { getEventDateLabel, getEventRangeLabel } from "../calendar-math";
 import { toDateKey } from "../date-key";
 import { eventHomeCalendarId } from "../event-permissions";
-import { EventMarks } from "./EventMarks";
+import { isWaiting } from "../use-change-store";
+import { EventMarks, EventSavingMark, savingLabel } from "./EventMarks";
 import {
 	EventDetailsPopover,
 	type EventActionHandlers,
@@ -22,6 +23,8 @@ import { AccountMark } from "./ProviderIcon";
 
 type AgendaViewProps = EventActionHandlers & {
 	anchor: Date;
+	/** Events a write is in flight for; they say that they are waiting. */
+	busyEventIds?: ReadonlySet<string>;
 	calendars: Calendar[];
 	events: Event[];
 	timeFormat: Settings["timeFormat"];
@@ -34,6 +37,7 @@ const monthFormatter = new Intl.DateTimeFormat("en", { month: "long" });
 
 export function AgendaView({
 	anchor,
+	busyEventIds,
 	calendars,
 	events,
 	timeFormat,
@@ -178,6 +182,7 @@ export function AgendaView({
 										const calendar = calendarsById.get(eventHomeCalendarId(event) ?? "");
 										const eventColor = calendar?.color ?? event.color;
 										const rangeLabel = getEventRangeLabel(event, timeFormat);
+										const pending = isWaiting(busyEventIds, event);
 										const [starts, ends] = rangeLabel.split(" – ");
 
 										return (
@@ -201,7 +206,8 @@ export function AgendaView({
 													)}, ${getEventRangeLabel(
 														event,
 														timeFormat,
-													)}, ${calendar?.name ?? "calendar"}`}
+													)}, ${calendar?.name ?? "calendar"}${savingLabel(pending)}`}
+													aria-busy={pending || undefined}
 													data-agenda-event={event.id}
 												>
 													<span className="flex w-20 flex-none flex-col gap-1 text-13 leading-normal tabular-nums max-sm:w-14">
@@ -211,7 +217,8 @@ export function AgendaView({
 													{/* The pigment is the rule down the copy: colour marks the
                               item without filling it. */}
 													<span className="min-w-0 flex-1 border-l-3 border-pigment pl-4 max-sm:pl-3">
-														<span className="block text-15 leading-normal font-medium wrap-anywhere">
+														<span className="block text-15 leading-normal font-medium wrap-anywhere" data-event-title="">
+															{pending ? <EventSavingMark size={14} /> : null}
 															{isCalendarTask(event) && event.calendarTask.status === "completed" ? (
 																<s className="text-foreground-secondary">{event.title}</s>
 															) : (

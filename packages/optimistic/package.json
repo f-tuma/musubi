@@ -3,10 +3,11 @@
   "description": "Pure state machine for changes that are shown before the server confirms them.",
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./retry": "./src/retry.ts"
   },
   "scripts": {
-    "test": "tsx src/machine.test.ts && tsx src/convergence.test.ts && tsx src/queue.test.ts",
+    "test": "tsx src/machine.test.ts && tsx src/convergence.test.ts && tsx src/queue.test.ts && tsx src/retry.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "private": true,
