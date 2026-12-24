@@ -364,7 +364,7 @@ async function main() {
       // A CREATE whose answer was lost: nothing is sent by itself, the plain
       // Discard (which keeps the task) is refused, and the person chooses.
       const { handlerRemoveTask, handlerResendTaskCreate, handlerDiscardTaskRecurrence } = await import("../handlers/tasks");
-      const { getTaskDeliveryStatus, resendUnconfirmedTaskCreate, discardUnconfirmedTaskChange } = database, { taskDeliveryCanDiscard, taskDeliveryCanRetry, taskDeliveryCreateDetail } = await import("@musubi/calendar");
+      const { getTaskDeliveryStatus, resendUnconfirmedTaskCreate, discardUnconfirmedTaskChange } = database, { taskDeliveryCanDiscard, taskDeliveryCreateDetail } = await import("@musubi/calendar");
       const call = async (handler: (req: never, res: never) => Promise<unknown>, f: Awaited<ReturnType<typeof seed>>, body: unknown) => {
         const answer = { code: 200, body: undefined as unknown };
         const res = { status(code: number) { answer.code = code; return res; }, json(value: unknown) { answer.body = value; return res; }, setHeader() { return res; } };
@@ -386,7 +386,7 @@ async function main() {
           const stopped = await f.run(newAdapter);
           assert.deepEqual([stopped?.status, stopped?.errorCode, stopped?.uncertain], ["blocked", "delivery-source-changed", false]);
           const target = (await getTaskDeliveryStatus(f.owner, f.taskID)).targets.find(candidate => candidate.operationId === f.id)!;
-          assert.deepEqual([target.createUnconfirmed, taskDeliveryCanRetry(target), taskDeliveryCanDiscard(target)], ["linked", false, false]);
+          assert.deepEqual(target.actions, ["drop"], "never sent: nothing can come back from the calendar, so it is dropped or replaced by the unlink");
           const answer = await call(handlerRemoveTask, f, { expectedRevision: (await f.canonical()).revision, unlinkCalendarID: f.secondary });
           assert.equal(answer.code, 200, JSON.stringify(answer.body));
           assert.deepEqual((await db.select().from(taskOutbox).where(eq(taskOutbox.taskID, f.taskID))).map(row => `${row.action} ${row.status}/${row.errorCode}`),
@@ -408,8 +408,8 @@ async function main() {
           if (choice === "matched no item") await db.update(taskOutbox).set({ status: "conflict", errorCode: "task-provider-conflict" }).where(eq(taskOutbox.id, f.id));
           assert.equal(posts(), sent, `${choice}: nothing is sent again by itself`);
           const target = (await getTaskDeliveryStatus(f.owner, f.taskID)).targets.find(candidate => candidate.operationId === f.id)!;
-          assert.equal(target.createUnconfirmed, "linked", `${choice}: the person chooses`);
-          assert.deepEqual([target.discardUnconfirmed, taskDeliveryCanDiscard(target)], [undefined, false], choice);
+          assert.deepEqual(target.actions, ["remove", "resend"], `${choice}: the person chooses`);
+          assert.equal(taskDeliveryCanDiscard(target), false, choice);
           assert.match(taskDeliveryCreateDetail(target) ?? "", /may already be in the calendar/, choice);
           const revision = (await f.canonical()).revision;
           if (choice === "access changed" || choice === "matched no item") {

@@ -165,6 +165,16 @@ try {
     process.env.TZ = zone;
     const dated = ICAL.Component.fromString("BEGIN:VTODO\r\nUID:zoned\r\nDUE:20261012T143000Z\r\nRDATE;TZID=Europe/Prague:20261018T163000\r\nRDATE:20261019T080000\r\nEXDATE;TZID=Europe/Prague:20261020T163000\r\nEND:VTODO");
     assert.equal(caldavRecurrenceFromV1(dated), "EXDATE:20261020T143000Z\nRDATE:20261018T143000Z\nRDATE:20261019T080000Z", zone);
+    // A TZID the resource defines itself is read with that definition first,
+    // even a name the platform does not know, or one it knows differently.
+    const definition = (tzid: string, standard: string, daylight: string) => ["BEGIN:VTIMEZONE", `TZID:${tzid}`,
+      "BEGIN:STANDARD", "DTSTART:16011028T030000", `TZOFFSETFROM:${daylight}`, `TZOFFSETTO:${standard}`, "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10", "END:STANDARD",
+      "BEGIN:DAYLIGHT", "DTSTART:16010325T020000", `TZOFFSETFROM:${standard}`, `TZOFFSETTO:${daylight}`, "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3", "END:DAYLIGHT", "END:VTIMEZONE"];
+    const inFile = (tzid: string, zoneLines: string[]) => ICAL.Component.fromString(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Zones//EN", ...zoneLines, "BEGIN:VTODO", "UID:defined",
+      "DUE:20261012T143000Z", `RDATE;TZID=${tzid}:20261018T163000`, `RDATE;TZID=${tzid}:20261201T090000`, "END:VTODO", "END:VCALENDAR"].join("\r\n")).getFirstSubcomponent("vtodo")!;
+    assert.equal(caldavRecurrenceFromV1(inFile("W. Europe Standard Time", definition("W. Europe Standard Time", "+0100", "+0200"))), "RDATE:20261018T143000Z\nRDATE:20261201T080000Z", zone);
+    assert.equal(caldavRecurrenceFromV1(inFile("Europe/Prague", definition("Europe/Prague", "+0300", "+0400"))), "RDATE:20261018T123000Z\nRDATE:20261201T060000Z", zone);
+    assert.equal(caldavRecurrenceFromV1(inFile("Europe/Prague", [])), "RDATE:20261018T143000Z\nRDATE:20261201T080000Z", zone);
   }
 } finally { if (serverZone === undefined) delete process.env.TZ; else process.env.TZ = serverZone; }
 

@@ -34,7 +34,7 @@ async function main() {
     assert.deepEqual((await getTaskDeliveryInbox(outsider)).items, []);
     assert.deepEqual((await getTaskDeliveryInbox(collaborator)).items, [{ taskId: task.id, savedTitle: task.title }]);
     const [receipt] = await db.select().from(taskOutbox).where(and(eq(taskOutbox.taskID, task.id), eq(taskOutbox.externalCalendarLinkID, sources[1].id)));
-    await db.update(taskOutbox).set({ status: "blocked", errorCode: "provider-write-denied", uncertain: false }).where(eq(taskOutbox.id, receipt.id));
+    await db.update(taskOutbox).set({ status: "blocked", errorCode: "task-source-read-only", uncertain: false }).where(eq(taskOutbox.id, receipt.id));
     assert.equal(await requestTaskDeliveryRetry(collaborator, task.id, receipt.id), receipt.id);
     assert.equal((await db.select().from(taskOutbox).where(eq(taskOutbox.id, receipt.id)))[0].status, "retry");
     await db.update(taskOutbox).set({ status: "unconfirmed", uncertain: true }).where(eq(taskOutbox.id, receipt.id));
@@ -46,12 +46,14 @@ async function main() {
     await db.update(taskOutbox).set({ status: "blocked", remoteSnapshot: null, errorCode: "task-conditional-write-unsupported" }).where(eq(taskOutbox.id, receipt.id));
     await assert.rejects(() => requestTaskDeliveryRetry(collaborator, task.id, receipt.id), TaskDeliveryRetryError);
     await db.update(externalCalendars).set({ providerAccessRevision: 1 }).where(eq(externalCalendars.id, sources[1].id));
-    await db.update(taskOutbox).set({ status: "blocked", errorCode: "provider-write-denied" }).where(eq(taskOutbox.id, receipt.id));
+    await db.update(taskOutbox).set({ status: "blocked", errorCode: "task-source-read-only" }).where(eq(taskOutbox.id, receipt.id));
     await assert.rejects(() => requestTaskDeliveryRetry(collaborator, task.id, receipt.id), TaskDeliveryRetryError);
     await db.update(externalCalendars).set({ disabled: true }).where(eq(externalCalendars.id, sources[1].id));
     assert.equal((await getTaskDeliveryStatus(collaborator, task.id)).localRevision, null, "Membership alone does not authorize a retired provider source");
     assert.deepEqual((await getTaskDeliveryInbox(collaborator)).items, [{ taskId: task.id, savedTitle: "Task" }]);
     await db.update(externalCalendars).set({ disabled: false }).where(eq(externalCalendars.id, sources[1].id));
+    // A settled receipt outlives the unlink (an open CREATE that never wrote is ended by it).
+    await db.update(taskOutbox).set({ status: "cancelled", errorCode: "destination-disconnected" }).where(eq(taskOutbox.id, receipt.id));
     await unlinkTask(task.id, shared.id, { actorID: collaborator, mutationID: randomUUID(), expectedRevision: 3 });
     assert.equal((await getTaskDeliveryStatus(collaborator, task.id)).localRevision, null);
     assert.deepEqual((await getTaskDeliveryInbox(collaborator)).items, [{ taskId: task.id, savedTitle: "Task" }], "Retained receipts do not resurrect private content after unlink");

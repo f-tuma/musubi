@@ -39,6 +39,11 @@ async function main() {
   // Native items by path. Every write checks If-Match and mints a new version.
   const items = new Map<string, { body: string; etag: string }>();
   let versions = 0, online = true, loseResponse = false;
+  // The orders run side by side, each on its own calendar: a calendar out of
+  // reach, or whose next answer is lost, is held by its id (the first id in
+  // a request's path). The other cases switch the whole fixture.
+  const offline = new Set<string>(), losing = new Set<string>();
+  const laneOf = (pathname: string) => /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/.exec(decodeURIComponent(pathname))?.[0];
   // A calendar change made, and pulled, right after a write lands, before its
   // answer. `staleRead`: the delivery's next read of the item still shows its
   // write, as a read back made before that change would.
@@ -60,7 +65,9 @@ async function main() {
     try {
       const url = new URL(req.url!, "http://fixture.test"), method = req.method!;
       let body = ""; for await (const chunk of req) body += chunk;
-      if (!online) { res.writeHead(503); return res.end(); }
+      const lane = laneOf(url.pathname);
+      if (!online || lane && offline.has(lane)) { res.writeHead(503); return res.end(); }
+      const loses = () => loseResponse || Boolean(lane && losing.has(lane));
       const json = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
       const xml = (href: string, props: string) => { res.writeHead(207, { "content-type": "application/xml" }); res.end(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>${xmlEscape(href)}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`); };
       if (method === "PROPFIND") return xml(url.pathname, body.includes("current-user-principal") ? "<d:current-user-principal><d:href>/dav/principal/</d:href></d:current-user-principal>"
@@ -82,12 +89,12 @@ async function main() {
       if (!item && method !== "PUT") { res.writeHead(404); return res.end(); }
       if ((req.headers["if-match"] ?? null) !== (item?.etag ?? null)) { res.writeHead(412); return res.end(); }
       // The write lands; with loseResponse the connection drops before the answer.
-      const lost = () => { loseResponse = false; req.socket.destroy(); };
-      if (method === "DELETE") { items.delete(url.pathname); if (loseResponse) return lost(); res.writeHead(204); return res.end(); }
+      const lost = () => { loseResponse = false; if (lane) losing.delete(lane); req.socket.destroy(); };
+      if (method === "DELETE") { items.delete(url.pathname); if (loses()) return lost(); res.writeHead(204); return res.end(); }
       if (dav) {
         assert.equal(method, "PUT"); const etag = next(true); items.set(url.pathname, { body, etag });
         await raceAfterWrite(url.pathname);
-        if (loseResponse) return lost();
+        if (loses()) return lost();
         res.writeHead(204, { etag }); return res.end();
       }
       assert.equal(method, "PATCH");
@@ -95,7 +102,7 @@ async function main() {
       const merged = { ...JSON.parse(item!.body), ...JSON.parse(body), ...(google ? { etag } : { "@odata.etag": etag }) };
       items.set(url.pathname, { body: JSON.stringify(merged), etag });
       await raceAfterWrite(url.pathname);
-      if (loseResponse) return lost();
+      if (loses()) return lost();
       return json(200, merged);
     } catch (error) { res.writeHead(500); res.end(String(error)); }
   });
@@ -123,19 +130,34 @@ async function main() {
   const stream = await fetch(`${apiOrigin}/stream`, { headers });
   const reader = stream.body!.getReader(), decoder = new TextDecoder();
   let buffered = "";
-  // The handler's delivery ends with an external_sync event to the owner.
-  const delivered = async () => {
+  // The handler's delivery ends with an external_sync event to the owner,
+  // naming the calendar. One reader takes the events in order: a wait for a
+  // calendar takes the first event that names it, a wait without one the
+  // first event of any.
+  const backlog: string[][] = [], waiters: { calendarID?: string; resolve: () => void; reject: (error: Error) => void }[] = [];
+  let closed: Error | undefined;
+  const takes = (calendarID: string | undefined, calendars: string[]) => calendarID === undefined || calendars.includes(calendarID);
+  void (async () => {
     for (;;) {
       const end = buffered.indexOf("\n\n");
       if (end >= 0) {
         const data = /^data: (.*)$/m.exec(buffered.slice(0, end))?.[1]; buffered = buffered.slice(end + 2);
-        if (data && JSON.parse(data).type === "external_sync") return;
+        const event = data ? JSON.parse(data) as { type: string; payload?: { calendars?: string[] } } : undefined;
+        if (event?.type !== "external_sync") continue;
+        const calendars = event.payload?.calendars ?? [], waiter = waiters.findIndex(entry => takes(entry.calendarID, calendars));
+        if (waiter >= 0) waiters.splice(waiter, 1)[0]!.resolve(); else backlog.push(calendars);
         continue;
       }
       const { value, done } = await reader.read();
-      if (done) throw new Error("The event stream closed.");
+      if (done) { closed = new Error("The event stream closed."); for (const waiter of waiters.splice(0)) waiter.reject(closed); return; }
       buffered += decoder.decode(value, { stream: true });
     }
+  })();
+  const delivered = (calendarID?: string) => {
+    const known = backlog.findIndex(calendars => takes(calendarID, calendars));
+    if (known >= 0) { backlog.splice(known, 1); return Promise.resolve(); }
+    if (closed) return Promise.reject(closed);
+    return new Promise<void>((resolve, reject) => waiters.push({ calendarID, resolve, reject }));
   };
   try {
     const dav = await saveCaldavAccount(owner, `${origin}/dav/`, "fixture", encryptSecret("fixture"));
@@ -232,10 +254,9 @@ async function main() {
     // A repair of the calendar access: discovery records a new access role.
     // Google Tasks and To Do lists have no discovery of their own, so their
     // revision moves as the event discovery of the same account moves it.
-    let repairs = 0;
-    const repair = async (seeded: Seeded) => {
+    const repair = async (seeded: Seeded, readFreeBusy: boolean) => {
       if (seeded.provider === "caldav") {
-        assert.notEqual(await reconcileCaldavReadAccess(owner, seeded.source.accountID, seeded.calendarID, { read: true, readFreeBusy: ++repairs % 2 === 0 }, false), false);
+        assert.notEqual(await reconcileCaldavReadAccess(owner, seeded.source.accountID, seeded.calendarID, { read: true, readFreeBusy }, false), false);
         return;
       }
       await db.update(externalCalendars).set({ providerAccessRevision: sql`${externalCalendars.providerAccessRevision} + 1`, sourceGeneration: sql`${externalCalendars.sourceGeneration} + 1`,
@@ -244,38 +265,41 @@ async function main() {
     const settled = ["completed", "not-needed", "cancelled"];
     // A change made in Musubi while the calendar is out of reach. Its own
     // delivery runs once when nothing waits before it, and is not written.
-    const local = async (taskID: string, method: string, path: string, body: unknown) => {
-      online = false;
+    // `lane`: the calendar of an order running beside others; without it the
+    // whole fixture is switched.
+    const reach = (lane: string | undefined, on: boolean) => { if (!lane) online = on; else if (on) offline.delete(lane); else offline.add(lane); };
+    const local = async (taskID: string, method: string, path: string, body: unknown, lane?: string) => {
+      reach(lane, false);
       const before = new Set((await rows(taskID)).map(row => row.id));
       const response = await fetch(apiOrigin + path, { method, headers, body: JSON.stringify(body) });
       assert.ok(response.status < 300, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
       const after = await rows(taskID);
       for (const row of after.filter(row => !before.has(row.id))) {
         const predecessor = after.find(previous => previous.id === row.predecessorID);
-        if (!predecessor || ["completed", "not-needed"].includes(predecessor.status)) await delivered();
+        if (!predecessor || ["completed", "not-needed"].includes(predecessor.status)) await delivered(lane);
       }
     };
     // Delivery with the calendar in reach, until no waiting change can run.
-    const deliver = async (taskID: string) => {
-      online = true;
+    const deliver = async (taskID: string, lane?: string) => {
+      reach(lane, true);
       for (let pass = 0; pass < 8; pass++) {
         const open = (await rows(taskID)).filter(row => row.status === "pending" || row.status === "retry" || row.status === "unconfirmed");
         if (!open.length) break;
         await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(inArray(taskOutbox.id, open.map(row => row.id)));
         let ran = false;
-        for (const row of open) if (await deliverTaskOutbox(row.id)) { ran = true; await delivered(); }
+        for (const row of open) if (await deliverTaskOutbox(row.id)) { ran = true; await delivered(lane); }
         if (!ran) break;
       }
-      online = false;
+      reach(lane, false);
     };
     // Delivery of the first waiting change, whose write lands while its
     // response is lost.
-    const deliverLosingResponse = async (taskID: string) => {
+    const deliverLosingResponse = async (taskID: string, lane: string) => {
       const first = (await rows(taskID)).find(row => row.status === "pending" || row.status === "retry");
       if (!first) return;
-      online = true; loseResponse = true;
+      reach(lane, true); losing.add(lane);
       await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(eq(taskOutbox.id, first.id));
-      try { if (await deliverTaskOutbox(first.id)) await delivered(); } finally { online = false; loseResponse = false; }
+      try { if (await deliverTaskOutbox(first.id)) await delivered(lane); } finally { reach(lane, false); losing.delete(lane); }
     };
 
     // The rule as the person sees it. Each change is sent against the version
@@ -381,24 +405,26 @@ async function main() {
 
     const failures: string[] = [];
     const only = process.env.MUSUBI_CASES?.split(",");
-    for (const provider of Object.keys(providers) as Provider[]) for (const steps of orders) {
-      const label = `${provider}: ${steps.join(" ")}`;
-      if (only && !only.some(filter => label.includes(filter))) continue;
+    const runs = (Object.keys(providers) as Provider[]).flatMap(provider => orders.map(steps => ({ provider, steps, label: `${provider}: ${steps.join(" ")}` })))
+      .filter(run => !only || only.some(filter => run.label.includes(filter)));
+    const runOrder = async ({ provider, steps, label }: (typeof runs)[number], index: number) => {
+      let lane: string | undefined;
       try {
         const seeded = await seed(provider), expected = model(steps, provider === "caldav");
+        lane = seeded.calendarID;
         for (const [n, step] of steps.entries()) {
-          if (step === "E" || step === "R") await local(seeded.taskID, "PATCH", `/api/v1/task-mutations/${seeded.taskID}`, { patch: { title: `Edit ${n}` }, expectedRevision: await revision(seeded.taskID) });
+          if (step === "E" || step === "R") await local(seeded.taskID, "PATCH", `/api/v1/task-mutations/${seeded.taskID}`, { patch: { title: `Edit ${n}` }, expectedRevision: await revision(seeded.taskID) }, lane);
           // The calendar refuses it, as a repetition it cannot store: by
           // hand, since Google's and To Do's writers never refuse.
           if (step === "E") continue;
           if (step === "R") await db.update(taskOutbox).set({ status: "blocked", errorCode: "task-recurrence-projection-unsupported" })
             .where(eq(taskOutbox.id, (await rows(seeded.taskID)).slice(-1)[0]!.id));
-          else if (step === "D") await local(seeded.taskID, "DELETE", `/api/v1/task-mutations/${seeded.taskID}`, { expectedRevision: await revision(seeded.taskID) });
+          else if (step === "D") await local(seeded.taskID, "DELETE", `/api/v1/task-mutations/${seeded.taskID}`, { expectedRevision: await revision(seeded.taskID) }, lane);
           else if (step === "C") { if (items.has(seeded.path)) changeRemotely(seeded, `Calendar ${n}`); }
           else if (step === "P") await pull(seeded);
-          else if (step === "A") await repair(seeded);
-          else if (step === "L") await deliverLosingResponse(seeded.taskID);
-          else await deliver(seeded.taskID);
+          else if (step === "A") await repair(seeded, index % 2 === 0);
+          else if (step === "L") await deliverLosingResponse(seeded.taskID, lane);
+          else await deliver(seeded.taskID, lane);
         }
         const changes = await rows(seeded.taskID);
         assert.equal(changes.map(row => `${row.action === "delete" ? "delete" : "edit"} ${row.status === "blocked" ? "refused" : settled.includes(row.status) || row.status === "conflict" ? row.status : "waits"}`).join(", "),
@@ -406,14 +432,14 @@ async function main() {
         assert.deepEqual(native(seeded), expected.cal && { title: expected.cal.title, completed: false }, "the calendar");
         const [task] = await db.select().from(tasks).where(eq(tasks.id, seeded.taskID));
         assert.deepEqual([task!.title, task!.deletedAt !== null], [expected.task.deleted ? task!.title : expected.task.title, expected.task.deleted], "the task");
-        if (expected.changes.some(row => row.status === "open")) continue;
+        if (expected.changes.some(row => row.status === "open")) return;
         // A refused change or a conflict: the person discards it and the task
         // takes what the calendar holds, a deleted task included.
         if (expected.changes.some(row => row.status === "conflict" || row.status === "refused")) {
           const status = await (await fetch(`${apiOrigin}/api/v1/tasks/${seeded.taskID}/delivery`, { headers })).json() as TaskDelivery;
           const [target] = status.targets;
           assert.ok(target && taskDeliveryCanDiscard(target), "a stopped change can be discarded");
-          online = true;
+          reach(lane, true);
           const discarded = await fetch(`${apiOrigin}/discard/${seeded.taskID}/${target.operationId}`,
             { method: "POST", headers, body: JSON.stringify({ expectedRevision: status.localRevision }) });
           assert.equal(discarded.status, 200, `discard: ${await discarded.clone().text()}`);
@@ -429,8 +455,11 @@ async function main() {
         assert.equal(mapping?.etag ?? null, items.get(seeded.path)?.etag ?? null, "the stored version after one more pull");
         assert.equal((await rows(seeded.taskID)).filter(row => !settled.includes(row.status)).length, 0, "nothing waits after one more pull");
       } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
-      finally { online = true; }
-    }
+      finally { if (lane) { offline.delete(lane); losing.delete(lane); } }
+    };
+    // Eight orders at a time, in the order of the table.
+    let nextRun = 0;
+    await Promise.all(Array.from({ length: 8 }, async () => { while (nextRun < runs.length) { const index = nextRun++; await runOrder(runs[index]!, index); } }));
     // A linked CalDAV calendar beside each home. It only copies the home and
     // the task never shows its pulls, so a change in the linked copy that
     // Musubi has read is written over, and one it has not read stops the

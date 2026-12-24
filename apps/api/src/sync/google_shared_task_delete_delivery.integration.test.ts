@@ -75,7 +75,7 @@ async function main() {
   try {
     const database = await import("@musubi/db");
     const { db, user, account, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-      appendTaskOutbox, getTaskOutbox, unlinkTask, upsertExternalTask, discardableTaskChange } = database;
+      appendTaskOutbox, getTaskOutbox, unlinkTask, upsertExternalTask, taskDeliveryWayInTransaction } = database;
     pools.add(db.$client); observer = new Pool({ connectionString: databaseUrl.href, max: 3 }); pools.add(observer);
     const { migrateDatabase } = await import("../../../../packages/db/src/migrate"); const { config } = await import("@musubi/config");
     const { deliverTaskOutbox } = await import("./task_delivery"); const { googleAdapter, toGoogleTask } = await import("./adapters/google");
@@ -271,9 +271,15 @@ async function main() {
         remote = { ...remote!, etag: '"v2"', title: "Changed there" }; await f.due();
         const result = await f.run(newAdapter); assert(result);
         assert.equal(result.status, "conflict"); assert.equal(result.errorCode, "task-provider-conflict"); assert.equal(result.uncertain, false);
-        assert(discardableTaskChange(result)); assert.equal(requests.filter(r => r.method === "DELETE").length, 1);
+        // A linked calendar has no version Musubi takes back: the person drops
+        // the delete without a request, and the next read decides.
+        const stopped = (await getTaskOutbox(f.id))!;
+        assert.deepEqual(await db.transaction(tx => taskDeliveryWayInTransaction(tx, stopped, { lock: false })), { end: "person", actions: ["drop"] }); assert.equal(requests.filter(r => r.method === "DELETE").length, 1);
         assert.equal(remote?.title, "Changed there"); assert.equal((await f.mapped())?.etag, '"v1"');
-        assert.deepEqual(failures, []); passed++; console.log("Google task DELETE PG/HTTP: a lost DELETE whose read finds another version is a discardable conflict: PASS");
+        await database.discardUnconfirmedTaskChange(f.taskID, f.id, (await f.canonical()).revision!);
+        assert.deepEqual([(await getTaskOutbox(f.id))?.status, (await getTaskOutbox(f.id))?.errorCode], ["not-needed", "unconfirmed-discarded"]);
+        assert.equal(requests.filter(r => r.method === "DELETE").length, 1, "the drop sends nothing");
+        assert.deepEqual(failures, []); passed++; console.log("Google task DELETE PG/HTTP: a lost DELETE whose read finds another version at a linked calendar is dropped: PASS");
       } finally { await f.cleanup(); }
     }
     {

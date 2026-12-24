@@ -228,7 +228,7 @@ async function main() {
           ["blocked", accessChanged === "before the retry" ? "delivery-source-changed" : "operation-source-changed", true], accessChanged);
         const target = (await getTaskDeliveryStatus(fixture.owner, fixture.taskID)).targets.find(candidate => candidate.operationId === fixture.id)!;
         assert.equal(taskDeliveryCanDiscard(target), true, `${accessChanged}: Discard is offered`);
-        assert.match(taskDeliveryDiscardDetail(target) ?? "", /may already be in the calendar/, accessChanged);
+        assert.match(taskDeliveryDiscardDetail(target) ?? "", /Discard stops sending this change/, accessChanged);
         const shown = await fixture.canonical(), sent = requests.length, answer = { code: 200, body: undefined as unknown };
         const res = { status(code: number) { answer.code = code; return res; }, json(body: unknown) { answer.body = body; return res; } };
         await handlerDiscardTaskRecurrence({ user: { id: fixture.owner }, params: { taskId: fixture.taskID, operationId: fixture.id }, body: { expectedRevision: shown.revision }, headers: {} } as never, res as never);

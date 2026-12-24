@@ -352,7 +352,7 @@ async function main() {
       const [row] = (await rows(s.taskID)).filter(item => !done.includes(item.status));
       assert.deepEqual([row?.status, row?.errorCode, row?.payload.unseenDates], ["blocked", "task-unseen-dates", rdate]);
       const shown = (await getTaskDeliveryStatus(owner, s.taskID)).targets[0]!;
-      assert.deepEqual([shown.reason, shown.unseenDates, shown.issue, shown.discardDrops], ["unseen-dates", ["2026-10-25T16:00:00Z"], null, ["repetition", "title"]]);
+      assert.deepEqual([shown.reason, shown.unseenDates, shown.issue, shown.discardDrops, shown.actions], ["unseen-dates", ["2026-10-25T16:00:00Z"], null, ["repetition", "title"], ["apply", "discard"]]);
       assert.match(resources.get(s.path)!.data, /SUMMARY:Water[\s\S]*RDATE:20261025T160000Z/);
       assert.doesNotMatch(resources.get(s.path)!.data, /RRULE/);
       await pull(s);

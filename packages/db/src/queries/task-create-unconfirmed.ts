@@ -4,41 +4,56 @@ import type { DbTransaction } from "./calendars";
 import { db } from "..";
 import { calendarTasks, taskOutbox, tasks } from "../schema";
 import { TaskDiscardError } from "./task-discard";
-import { retryCannotEndTaskBlock } from "./task-delivery-codes";
+import { taskDeliveryFactsInTransaction, taskDeliveryOffers, taskDeliveryWay, taskDeliveryWayInTransaction } from "./task-delivery-actions";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, taskOutboxSnapshot } from "./task-outbox";
-
-/** A CREATE that may have written the task but that delivery cannot end by
- * itself. A CalDAV task lives at an address made from its UID, so reading
- * that address ends an unconfirmed CREATE there: found, it is done; absent,
- * it is sent again. Google Tasks and To Do give a task its address only in
- * the answer, so without a certain match nothing is sent automatically, and
- * neither is anything after the calendar access changed or the write matched
- * no item. The person then removes the task from Musubi or sends it again.
- * So too for a CREATE that was never sent but that sending again cannot end
- * (`retryCannotEndTaskBlock`), or that found the task's address taken: no
- * edit replaces it, as only a refused repetition is replaced. */
-export function createAwaitsChoice(row: { action: string; uncertain: boolean; status: string; provider: string; errorCode: string | null }) {
-  if (row.action !== "create") return false;
-  if (row.uncertain) return row.status === "blocked" || row.status === "conflict" || row.status === "unconfirmed" && row.provider !== "caldav";
-  return row.status === "conflict" || row.status === "blocked" && retryCannotEndTaskBlock(row.errorCode);
-}
 
 const open = sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`;
 
-/** Before a delete for a calendar: ends each such CREATE there, with every
- * change behind it, so the delete never waits on it. Nothing is read from or
- * written to the calendar. A task the CREATE did write there comes back
- * once, at the next pull (`upsertExternalTask` imports it while no CREATE
- * waits). A CREATE being sent decides its outcome first. */
+/** Before a delete for a calendar: ends each CREATE there whose way out
+ * offers Remove (`taskDeliveryWay`: it may have written the task) or Discard
+ * (it certainly never wrote), with every change behind it, so the delete
+ * never waits on it. Returns the address the
+ * CREATE's answer gave, if any: the delete is then written there, since a
+ * task left at a known address would come back at the next pull. Without an
+ * address nothing is sent; a task the CREATE did write comes back once, at
+ * the next pull (`upsertExternalTask` imports it while no CREATE waits). A
+ * CREATE being sent decides its outcome first. */
 export async function endCreatesAwaitingChoiceInTransaction(tx: DbTransaction, taskID: string, externalCalendarLinkID: string) {
   const waiting = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.taskID, taskID),
     eq(taskOutbox.externalCalendarLinkID, externalCalendarLinkID), open)).for("update");
-  if (!waiting.some(row => createAwaitsChoice(row) && !row.leaseToken)) return;
+  const removed: typeof waiting = [];
+  for (const row of waiting) {
+    const way = row.leaseToken ? null : await taskDeliveryWayInTransaction(tx, row, { lock: true });
+    if (way && (taskDeliveryOffers(way, "remove") || row.action === "create" && taskDeliveryOffers(way, "drop"))) removed.push(row);
+  }
+  if (!removed.length) return null;
   await tx.update(taskOutbox).set({ status: "not-needed", errorCode: "unconfirmed-create-removed", updatedAt: new Date() })
     .where(and(eq(taskOutbox.taskID, taskID), eq(taskOutbox.externalCalendarLinkID, externalCalendarLinkID), open));
+  return removed.find(row => row.resultRef?.externalTaskId)?.resultRef ?? null;
 }
 
-/** Sends a CREATE that awaits the person's choice again: it and every change
+/** Remove for a CREATE whose task is no longer in its calendar in Musubi
+ * (deleted, or unlinked from it while the CREATE was being sent): the task
+ * stays as it is, the CREATE ends, and a delete goes to the address its
+ * answer gave. With the task still there, Remove is an ordinary delete or
+ * unlink, which ends the CREATE the same way. Returns the queued delete. */
+export async function removeUnlinkedTaskCreate(taskID: string, operationID: string, expectedRevision: number, actorID: string) {
+  return db.transaction(async tx => {
+    const [current] = await tx.select().from(tasks).where(eq(tasks.id, taskID)).for("update");
+    if (!current || current.revision !== expectedRevision) throw new TaskDiscardError("stale");
+    const [stopped] = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.id, operationID), eq(taskOutbox.taskID, taskID))).for("update");
+    if (!stopped || stopped.leaseToken) throw new TaskDiscardError("stale");
+    const facts = await taskDeliveryFactsInTransaction(tx, stopped, { lock: true });
+    if (facts.linked || !taskDeliveryOffers(taskDeliveryWay(facts), "remove")) throw new TaskDiscardError("stale");
+    const links = (await tx.select({ calendarID: calendarTasks.calendarID }).from(calendarTasks).where(eq(calendarTasks.taskID, taskID))).map(link => link.calendarID);
+    const snapshot = taskOutboxSnapshot(current, links);
+    const intents = await prepareTaskOutboxInTransaction(tx, snapshot, [{ calendarID: stopped.calendarID, action: "delete" }], { actorID, mutationID: randomUUID() }, undefined, true);
+    await appendTaskOutbox(tx, snapshot, intents);
+    return intents.map(intent => intent.id);
+  });
+}
+
+/** Sends a CREATE again when its way out offers it (`taskDeliveryWay`): it and every change
  * behind it end, and the task as it is now is queued as a new CREATE under
  * the calendar access of today. If the first CREATE did land, the calendar
  * then holds the task twice; the person was told so before choosing this.
@@ -48,7 +63,7 @@ export async function resendUnconfirmedTaskCreate(taskID: string, operationID: s
     const [current] = await tx.select().from(tasks).where(eq(tasks.id, taskID)).for("update");
     if (!current || current.deletedAt || current.revision !== expectedRevision) throw new TaskDiscardError("stale");
     const [stopped] = await tx.select().from(taskOutbox).where(and(eq(taskOutbox.id, operationID), eq(taskOutbox.taskID, taskID))).for("update");
-    if (!stopped || stopped.leaseToken || !createAwaitsChoice(stopped)) throw new TaskDiscardError("stale");
+    if (!stopped || stopped.leaseToken || !taskDeliveryOffers(await taskDeliveryWayInTransaction(tx, stopped, { lock: true }), "resend")) throw new TaskDiscardError("stale");
     const links = (await tx.select({ calendarID: calendarTasks.calendarID }).from(calendarTasks).where(eq(calendarTasks.taskID, taskID))).map(link => link.calendarID);
     if (!links.includes(stopped.calendarID)) throw new TaskDiscardError("stale");
     await tx.update(taskOutbox).set({ status: "cancelled", errorCode: "unconfirmed-create-resent", updatedAt: new Date() })
