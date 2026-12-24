@@ -226,11 +226,17 @@ test("an account without a calendar page names what waits", async ({ page }) => 
 test("a first load that this version cannot read offers a reload", async ({ page }) => {
   const server = await start(page);
   server.reads = (route) => events.test(route.request().url()) ? status(426)(route) : route.fallback();
+  // The page is loaded twice here; each check starts when the app has its answer, not while its code still loads.
+  const answered = (code: number) => page.waitForResponse((response) => events.test(response.url()) && response.status() === code);
+  const refused = answered(426);
   await page.goto(week);
+  await refused;
   await expect(errorScreen(page)).toBeVisible();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
   server.reads = undefined;
+  const read = answered(200);
   await page.getByRole("button", { exact: true, name: "Reload" }).click();
+  await read;
   await expect(block(page)).toBeVisible();
 });
 
