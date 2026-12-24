@@ -2,14 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { logger } from "@musubi/config";
 import {
-  BadRequestError, ForbiddenError, NotFoundError, calendarSupportsTaskLinks, TaskCreateSchema, TaskDeleteRequestSchema,
+  BadRequestError, TaskDatesNeedUpdateError, ForbiddenError, NotFoundError, calendarSupportsTaskLinks, TaskCreateSchema, TaskDeleteRequestSchema,
   TASK_FORK_NOT_COMMITTED_CODE, TaskDiscardRequestSchema, TaskLinkRequestSchema, TaskPatchRequestSchema, TaskSchema, TaskUpdateSchema,
   anyZoneDateTurn, CLIENT_VERSION_HEADER, hasRecurrenceDates, isCompatibleVersion, retypeRecurrenceDates, TASK_DATES_TURNED_SINCE, type Task, type TaskContentPatch, type TaskCreate, type TaskUpdate,
 } from "@musubi/types";
 import {
   createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getExternalLinkForCalendar, getTaskDeliveryStatus,
   getTaskMutationOutboxIDs, getTaskMutationReceipt, getTaskSnapshot, getUserTask, getUserTasks, linkTask, rejectTaskFork, removeTask,
-  taskOutboxSnapshot, TaskDiscardError, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
+  taskOutboxSnapshot, TaskDiscardError, discardUnconfirmedTaskChange, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
 } from "@musubi/db";
 import { taskDeliveryCanDiscard } from "@musubi/calendar";
 import { assertCan } from "../permissions";
@@ -74,7 +74,7 @@ export function withTaskDatesTurned(existing: Task, patch: TaskContentPatch, cli
   if (isCompatibleVersion(clientVersion, TASK_DATES_TURNED_SINCE)) return patch;
   const before = existing.start ?? existing.due, after = (patch.start === undefined ? existing.start : patch.start) ?? (patch.due === undefined ? existing.due : patch.due);
   const turned = before && after ? retypeRecurrenceDates(existing.recurrence!, anyZoneDateTurn(before, existing.isAllDay, after, allDay)) : null;
-  if (turned === null) throw new BadRequestError("Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.");
+  if (turned === null) throw new TaskDatesNeedUpdateError("Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.");
   return { ...patch, recurrence: turned };
 }
 function taskIdentity(req: Request, fallback: string = randomUUID()) {
@@ -246,6 +246,13 @@ export async function handlerDiscardTaskRecurrence(req: Request, res: Response) 
   const target = (await getTaskDeliveryStatus(req.user!.id, taskID)).targets.find(item => item.operationId === operationID);
   const unavailable = (error: string) => res.status(409).json({ error, code: "task-recurrence-discard-unavailable", localCommitted: false });
   if (!target || !taskDeliveryCanDiscard(target) && !(target.reason === "recurrence-unsupported" && target.action === "create")) return unavailable("This change can no longer be discarded. Refresh its status.");
+  if (target.discardUnconfirmed) {
+    // The change may already be in the calendar: nothing is read or written
+    // there, and the next read of the calendar decides what the task shows.
+    try { await discardUnconfirmedTaskChange(taskID, operationID, snapshot.revision); }
+    catch (error) { if (error instanceof TaskDiscardError) return changed(req, res, taskID); throw error; }
+    return res.json(await mutationResponse(req, { ...snapshot, id: taskID }));
+  }
   // Nothing in the calendar to go back to: the user edits the task instead,
   // and that edit replaces the refused CREATE.
   const nothing = "The calendar never received this task, so there is nothing to go back to. Change or remove the repetition, or delete the task.";
@@ -255,7 +262,6 @@ export async function handlerDiscardTaskRecurrence(req: Request, res: Response) 
   catch (error) {
     if (!(error instanceof TaskDiscardError)) throw error;
     if (error.code === "no-calendar-version") return unavailable(nothing);
-    if (error.code === "gone") return unavailable("The calendar no longer has this task, so there is nothing to go back to. Delete the task to end this; the edits waiting behind this change go with it.");
     if (error.code === "unavailable") return res.status(503).json({ error: "The calendar could not be reached. Nothing was changed; try again.", code: "task-calendar-unavailable", localCommitted: false });
     return changed(req, res, taskID);
   }

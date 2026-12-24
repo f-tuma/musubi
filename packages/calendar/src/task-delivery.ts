@@ -28,6 +28,7 @@ export function taskDeliveryUnseenDetail(target: TaskDeliveryTarget) {
  * conflict): Musubi drops the changes waiting for that calendar and takes its
  * version back. A task it never received has no version to go back to. */
 export function taskDeliveryCanDiscard(target: TaskDeliveryTarget) {
+  if (target.discardUnconfirmed) return target.status === "conflict" || target.status === "blocked";
   return (target.status === "blocked" && (target.reason === "recurrence-unsupported" || target.reason === "unseen-dates") || target.status === "conflict" && target.issue === "conflict")
     && target.discardDrops !== undefined;
 }
@@ -37,6 +38,7 @@ const fieldName: Record<NonNullable<TaskDeliveryTarget["discardDrops"]>[number],
 };
 /** What a discard gives back to the calendar's version, by name when known. */
 export function taskDeliveryDiscardDetail(target: TaskDeliveryTarget) {
+  if (target.discardUnconfirmed) return "This change may already be in the calendar. Discard stops sending it; the next sync decides what the task shows";
   if (target.action === "delete") return "Discard brings the task back as the calendar has it";
   const fields = target.discardDrops;
   return fields?.length ? `Discard drops your ${fields.map(field => fieldName[field]).join(", ")} changes` : "Discard drops the changes waiting for this calendar";
