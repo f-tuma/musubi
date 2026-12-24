@@ -257,7 +257,8 @@ async function main() {
         }, '"v3"', null, undefined, { sourceID: fixture.source.id, accountID: fixture.accountID, providerAccessRevision: fixture.source.providerAccessRevision }, { ...fixture.target, title: "New inbound content" });
       };
       try {
-        const result = await fixture.run(newAdapter); assert.equal(result?.status, "conflict"); assert.equal(result?.errorCode, "task-provider-conflict");
+        // The write landed, so the inbound version leaves it unconfirmed, to be read again.
+        const result = await fixture.run(newAdapter); assert.equal(result?.status, "unconfirmed"); assert.equal(result?.errorCode, "task-provider-conflict");
         assert.equal(result?.uncertain, true); assert.equal(result?.resultRef?.etag, '"v2"'); assert.deepEqual(result?.remoteSnapshot, fixture.target);
         assert.equal((await fixture.mapped()).etag, '"v3"'); assert.equal((await fixture.canonical()).title, "Accepted A");
         assert.deepEqual(failures, []); passed++; console.log("Google task UPDATE PG/HTTP: actual inbound mapping wins over shared ACK: PASS");
