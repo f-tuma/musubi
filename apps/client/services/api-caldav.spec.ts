@@ -22,7 +22,8 @@ vi.mock("@/lib/serverDiagnostics", () => ({ diagnosticFetchFor: vi.fn() }));
 
 const json = (body: unknown, status: number, statusText = "") => () =>
   new Response(JSON.stringify(body), { status, statusText, headers: { "content-type": "application/json" } });
-const wrongCredentials = { error: "Could not connect to CalDAV server — check URL and credentials.", requestId: "r1" };
+// Wrong credentials and an unreachable server both fail discovery with this sentence.
+const wrongCredentials = { error: "Could not connect to CalDAV server — check URL and credentials. (iCloud requires an app-specific password.)", requestId: "r1" };
 const connectedAccount = { id: "account-1", readCalendars: 0, unreadCalendars: [{ name: "Work", reason: "Musubi could not read it." }] };
 const partial = { error: "Credentials were accepted, but the initial calendar sync failed.", connectedAccount, requestId: "r2" };
 const signIn = ["https://caldav.icloud.com", "me@icloud.com", "app-password"] as const;
@@ -40,16 +41,34 @@ it("returns the connected account when some of its calendars were not read", asy
   await expect(connect()).resolves.toEqual({});
 });
 
-it("keeps wrong credentials and answers without the account as errors, shown as before", async () => {
+it("shows the server's sentence for a plain 400 over HTTP/1.1 and HTTP/2", async () => {
   const api = useApi();
   const connect = () => api.connectCaldav(...signIn);
-  // Over HTTP/1.1 the status line has a reason phrase; HTTP/2 has none. The
-  // error text of the body is not what the phone has shown so far.
-  for (const [statusText, text] of [["Bad Request", "Bad Request"], ["", "Could not connect — check your credentials."]]) {
+  const missing = { error: "serverUrl, username and password are required...", requestId: "r3" };
+  // Over HTTP/1.1 the status line has a reason phrase; HTTP/2 has none.
+  for (const statusText of ["Bad Request", ""]) {
     h.answer = json(wrongCredentials, 400, statusText);
-    expect(shown(await connect().catch((error: unknown) => error))).toBe(text);
+    expect(shown(await connect().catch((error: unknown) => error))).toBe(wrongCredentials.error);
+    h.answer = json(missing, 400, statusText);
+    expect(shown(await connect().catch((error: unknown) => error))).toBe(missing.error);
     // An older server: the same failure without the account.
     h.answer = json({ ...partial, connectedAccount: undefined }, 400, statusText);
+    expect(shown(await connect().catch((error: unknown) => error))).toBe(partial.error);
+  }
+});
+
+it("keeps today's text for a 400 without a sentence and for other statuses", async () => {
+  const api = useApi();
+  const connect = () => api.connectCaldav(...signIn);
+  for (const [body, statusText, text] of [
+    [{ requestId: "r4" }, "Bad Request", "Bad Request"],
+    [{ error: " ", requestId: "r5" }, "", "Could not connect — check your credentials."],
+  ] as const) {
+    h.answer = json(body, 400, statusText);
     expect(shown(await connect().catch((error: unknown) => error))).toBe(text);
   }
+  h.answer = json({ error: "Internal server error", requestId: "r6" }, 500, "Internal Server Error");
+  expect(shown(await connect().catch((error: unknown) => error))).toBe(
+    shown(new Error("500: Internal Server Error")),
+  );
 });

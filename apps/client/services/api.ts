@@ -1089,6 +1089,10 @@ export function useApi() {
       // The error carries the fields of the answer next to its status.
       const connectedAccount = caldavConnectedAccount(error);
       if (connectedAccount) return { connectedAccount };
+      // A plain 400 carries the server's sentence (wrong credentials, a server
+      // that does not answer); without one the error stays as it was.
+      const sentence: unknown = error && (error as Record<string, unknown>).error;
+      if (error?.status === 400 && typeof sentence === "string" && sentence.trim()) throw new Error(sentence);
       throwOnError(error);
       return {};
     },
