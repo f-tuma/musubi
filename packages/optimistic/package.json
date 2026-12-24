@@ -7,7 +7,7 @@
     "./retry": "./src/retry.ts"
   },
   "scripts": {
-    "test": "tsx src/machine.test.ts && tsx src/convergence.test.ts && tsx src/queue.test.ts && tsx src/retry.test.ts",
+    "test": "tsx src/machine.test.ts && tsx src/convergence.test.ts && tsx src/queue.test.ts && tsx src/retry.test.ts && tsx src/stored.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "private": true,

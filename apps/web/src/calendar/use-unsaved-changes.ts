@@ -78,8 +78,11 @@ export function useUnsavedChanges({ onCreateEvent, onCreateTask, settings, userI
 
   const { news: eventNews } = events.snapshot;
   const { news: taskNews } = tasks.snapshot;
+  const waiting = [...unsaved(events.snapshot.state), ...unsaved(tasks.snapshot.state)];
   return {
-    count: unsaved(events.snapshot.state).length + unsaved(tasks.snapshot.state).length + entries.length,
+    /** How many of them the server may have already. */
+    asked: waiting.filter((op) => op.attempts > 0).length,
+    count: waiting.length + entries.length,
     entries,
     events,
     /** One at a time; the other waits for its turn. */

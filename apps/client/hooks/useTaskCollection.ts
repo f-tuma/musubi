@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useServer } from "@/contexts/ServerContext";
+import { useStore } from "zustand";
 import { useApi } from "@/services/api";
+import { taskChanges } from "@/services/taskChanges";
 import { refreshTasks, startTaskCollectionSync, taskCollectionScope } from "@/services/taskCollection";
 import { emptyTaskCollection, useTasksStore } from "@/store/useTasksStore";
 
@@ -15,5 +17,8 @@ export function useTaskCollection() {
   const collection = state.scope === scope ? state : emptyTaskCollection;
   useEffect(() => startTaskCollectionSync(scope, apiRef.current), [scope]);
   const refresh = useCallback((providerSync = false) => refreshTasks(scope, apiRef.current, { providerSync }), [scope]);
-  return { ...collection, scope, apiRef, refresh };
+  const changes = useStore(taskChanges.store);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `apply` reads `changes`.
+  const tasks = useMemo(() => state.scope === scope ? taskChanges.apply(collection.tasks) : collection.tasks, [collection.tasks, changes, state.scope, scope]);
+  return { ...collection, tasks, scope, apiRef, refresh };
 }

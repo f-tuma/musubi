@@ -12,8 +12,7 @@ import { create } from "zustand";
 import { colors, fonts } from "@/constants/theme";
 import { Tap } from "@/components/ui/Tap";
 import { usePathname } from "expo-router";
-import { tabBarHeight } from "@/constants/layout";
-import { useSettingsStore } from "@/store/useSettingsStore";
+import { useTabBarInset } from "@/hooks/useTabBarInset";
 import { motionDurations } from "@musubi/design-system";
 
 // A single bottom toast — transient message with an optional action (e.g. Undo).
@@ -53,12 +52,12 @@ export function ToastHost() {
 	const hide = useToastStore((s) => s.hide);
 	const insets = useSafeAreaInsets();
 	const pathname = usePathname();
-	const tabBarLabels = useSettingsStore((s) => s.tabBarLabels);
+	const tabBarInset = useTabBarInset();
 	const bottom =
 		pathname === "/sign-in"
 			? insets.bottom + SIGN_IN_ACTIONS_H
 			: TAB_PATHS.has(pathname)
-				? tabBarHeight(insets.bottom, tabBarLabels) + 10
+				? tabBarInset + 10
 				: insets.bottom + 16;
 	const ty = useSharedValue(TRAVEL);
 	const op = useSharedValue(0);
@@ -122,7 +121,7 @@ export function ToastHost() {
 						paddingLeft: 24,
 						paddingVertical: 12,
 						backgroundColor: colors.fg,
-						borderRadius: 999,
+						borderRadius: 24, // round at one line, and clear of the words at five
 						borderCurve: "continuous",
 						shadowColor: "#000",
 						shadowOpacity: 0.25,
@@ -134,7 +133,6 @@ export function ToastHost() {
 				]}
 			>
 				<Text
-					numberOfLines={2}
 					style={{
 						flexShrink: 1,
 						fontFamily: fonts.sans,

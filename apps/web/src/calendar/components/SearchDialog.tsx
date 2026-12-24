@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import { taskCalendarIDs, uniqueTasks } from "@musubi/calendar";
 import { providerFlavor, type Calendar, type Event, type Task } from "@musubi/types";
 import { ArrowRight, CalendarDays, CheckSquare, Search, Users } from "lucide-react";
@@ -160,7 +161,7 @@ export function SearchDialog({ activeView, canCreateEvents, canCreateTasks, canC
           </InputGroup>
           <Segmented className="flex-none sm:w-64" label="Search type" value={filter} options={filters} onChange={value => { setFilter(value); setActive(0); setLimit(40); }} />
         </div>
-        <p className="-mt-2 min-h-4 text-12 text-muted-foreground" role="status" id={`${id}-status`}>{loading ? "Searching…" : normalized ? `${matches.length} ${matches.length === 1 ? "result" : "results"}` : ""}</p>
+        <p className="-mt-2 min-h-4 text-12 text-muted-foreground" role="status" id={`${id}-status`}>{loading ? "Searching…" : normalized ? counted(matches.length, "result") : ""}</p>
         {error ? (
           <InlineError actions={<Button size="compact" variant="ghost" onClick={accountSource?.retry}>Retry</Button>}>
             Account search could not load. Showing loaded data.

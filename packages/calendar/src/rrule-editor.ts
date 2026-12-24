@@ -1,3 +1,4 @@
+import { counted } from "./text";
 // Dependency-free RRULE helpers shared by the web and mobile event editors.
 // The editors deliberately support a small, predictable RFC 5545 subset; raw
 // imported rules outside it must round-trip untouched until explicitly replaced.
@@ -189,7 +190,7 @@ export function describeAdvanced(config: AdvancedRRuleConfig): string {
 			.join(", ")}`;
 	}
 	if (config.endType === "count") {
-		summary += `, ${config.count} time${config.count === 1 ? "" : "s"}`;
+		summary += `, ${counted(config.count, "time")}`;
 	} else if (config.until) {
 		summary += `, until ${config.until.slice(0, 4)}-${config.until.slice(4, 6)}-${config.until.slice(6, 8)}`;
 	}

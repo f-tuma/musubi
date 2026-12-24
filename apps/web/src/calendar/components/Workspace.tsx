@@ -1,3 +1,4 @@
+import { counted, mayBeSaved } from "@musubi/calendar/text";
 import { taskCalendarIDs, uniqueTasks } from "@musubi/calendar";
 import { DateFormatContext } from "~/components/ui/date-picker";
 import { applyTheme } from "~/design/theme";
@@ -8,7 +9,7 @@ import { eventDayKeys, getMonthGrid } from "@musubi/calendar/layout";
 import { getTimeGridDays } from "../time-grid-math";
 import { getAgendaGroups } from "../agenda-math";
 import { TaskLayoutSwitch } from "./TaskLayoutSwitch";
-import { movedEvent, timeEditOf } from "../event-fields";
+import { movedEvent, timeEditOf } from "@musubi/calendar/event-fields";
 import { useWaiting } from "../use-change-store";
 import { useUnsavedChanges } from "../use-unsaved-changes";
 import { useReturnMotion } from "../use-return-motion";
@@ -1500,7 +1501,7 @@ export function Workspace({
         ) : null}
         <ConfirmationDialog
           confirmLabel="Sign out"
-          description={unsavedCount === 1 ? "1 change is not saved and will be lost." : `${unsavedCount} changes are not saved and will be lost.`}
+          description={`${counted(unsavedCount, "change is", "changes are")} not ${changes.asked ? "confirmed" : "saved"} and will be discarded.${mayBeSaved(changes.asked, unsavedCount)}`}
           onConfirm={onSignOut}
           onOpenChange={setSignOutOpen}
           open={signOutOpen}
