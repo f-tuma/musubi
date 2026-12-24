@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { closeRealtimeStream } from "~/api/realtime";
 import { authClient } from "~/auth/auth-client";
 import { stopChangeStores } from "~/calendar/change-stores";
+import { endPushOnSignOut } from "~/push/subscribe";
 import { clearAllSnapshots } from "./persister";
 import { clearSessionMarker } from "./session-marker";
 
@@ -19,9 +20,15 @@ import { clearSessionMarker } from "./session-marker";
  * client's SQLite mirror.
  */
 export async function signOutAndReset({
+  chosen,
   onDone,
   queryClient,
 }: {
+  /**
+   * The person asked for it, as opposed to a session that ran out. Reminders
+   * outlive the second: nobody would notice that they stopped.
+   */
+  chosen: boolean;
   /** Where to go once nothing local is left — usually the login route. */
   onDone?: () => void;
   queryClient: QueryClient;
@@ -34,6 +41,7 @@ export async function signOutAndReset({
   queryClient.clear();
   await clearAllSnapshots();
   clearSessionMarker();
+  if (chosen) await endPushOnSignOut();
   // Last, and allowed to fail: with no network the cookie cannot be revoked, but
   // everything on this machine is already gone. The session becomes invalid on
   // the server the next time it is asked, and nothing local survives to render.

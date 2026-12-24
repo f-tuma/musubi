@@ -11539,8 +11539,8 @@ test("task delivery notifications recover proven failed writes without retrying 
   const operationId = "11111111-1111-4111-8111-111111111111", uncertainId = "22222222-2222-4222-8222-222222222222";
   await page.route("**/api/v1/task-deliveries*", route => respond(route, { items: recovered ? [] : [{ taskId: "delivery-task", savedTitle: "Saved shared task" }], nextCursor: null }));
   const delivery = () => ({ taskId: "delivery-task", localRevision: 4, targets: [
-    { operationId, calendarId: "studio", calendarName: "Studio", provider: "caldav", action: "update", status: recovered ? "completed" : "not-written", revision: 4, owned: true, issue: recovered ? null : "delivery-failed", updatedAt: "2026-07-26T12:00:00Z" },
-    { operationId: uncertainId, calendarId: "family", calendarName: "Family", provider: "google", action: "create", status: "unconfirmed", revision: 4, owned: true, issue: "unconfirmed", updatedAt: "2026-07-26T12:00:00Z" },
+    { operationId, calendarId: "studio", calendarName: "Studio", provider: "caldav", action: "update", status: recovered ? "completed" : "not-written", revision: 4, owned: true, issue: recovered ? null : "delivery-failed", actions: recovered ? [] : ["retry"], updatedAt: "2026-07-26T12:00:00Z" },
+    { operationId: uncertainId, calendarId: "family", calendarName: "Family", provider: "google", action: "create", status: "unconfirmed", revision: 4, owned: true, issue: "unconfirmed", actions: [], updatedAt: "2026-07-26T12:00:00Z" },
   ] });
   await page.route("**/api/v1/tasks/delivery-task/delivery", route => respond(route, delivery()));
   await page.route(`**/api/v1/tasks/delivery-task/delivery/${operationId}/retry`, route => { expect(route.request().method()).toBe("POST"); recovered = true; return respond(route, delivery(), 202); });
