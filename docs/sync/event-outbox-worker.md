@@ -49,6 +49,15 @@ attempt, including after waiting for a DB lock. No HTTP runs in that transaction
 - Transient failures back off with jitter and respect `Retry-After`. Permission,
   reconnect and unsupported writes block. Unconfirmed operations retain their
   ambiguity even while waiting for the next reconciliation attempt.
+- A new sign-in of the account queues what stopped for want of one, events and
+  tasks alike, in the transaction that stores the sign-in. The change is sent
+  against the version it was made against: a provider item changed since then
+  ends as a visible conflict, and a change that may have been written is only
+  reconciled. A sign-in that lands while an attempt is being refused queues it
+  once more. An Outlook request to guests that was never sent stays cancelled.
+- A changed calendar access is not ended by signing in. The next edit retires
+  the stopped update (`superseded-admission-generation`) and also writes the
+  event fields it had not sent, unless the event's privacy changed.
 
 Pull holds the event lock before inspecting outbound state. An accepted old
 ETag is a no-op. Own in-flight echo preserves newer local content; other incoming
@@ -111,3 +120,48 @@ retained pull conflict, authoritative fan-out and disconnect cancellation.
 K15 live-account compatibility remains a separate gate. K09 adds client-visible
 delivery state and explicit resolution; background delivery does not manufacture
 successful receipts for blocked/conflicting operations.
+
+## Finding updates retired without being sent
+
+Releases up to 0.2.26 also retired a stopped update after a new sign-in, and the
+newer edit wrote only its own fields. This read-only query counts the fields that
+no later change of the event covers. It returns counts only, no content:
+
+```sql
+begin transaction read only;
+with fields(field) as (
+  values ('title'), ('description'), ('location'), ('start'), ('end'), ('isAllDay'), ('recurrence')
+), unsent as (
+  select r.id, r.provider, r.event_id, f.field, r.payload->'event'->>f.field as wanted
+  from event_outbox r cross join fields f
+  where r.action = 'update' and r.status = 'cancelled' and r.error_code = 'superseded-admission-generation'
+    and (jsonb_typeof(r.payload->'patch') is distinct from 'object' or r.payload->'patch' ? f.field)
+    and not exists (
+      select 1 from event_outbox n
+      where n.event_id = r.event_id and n.external_calendar_link_id = r.external_calendar_link_id
+        and n.revision > r.revision and n.status <> 'cancelled'
+        and (n.action <> 'update' or jsonb_typeof(n.payload->'patch') is distinct from 'object' or n.payload->'patch' ? f.field))
+), compared as (
+  select u.*, case
+    when e.id is null or e.deleted_at is not null then 'event deleted'
+    when (case u.field
+      when 'title' then e.name is not distinct from u.wanted
+      when 'description' then coalesce(e.description, '') = coalesce(u.wanted, '')
+      when 'location' then coalesce(e.location, '') = coalesce(u.wanted, '')
+      when 'start' then e.start_at = u.wanted::timestamptz at time zone 'UTC'
+      when 'end' then e.end_at = u.wanted::timestamptz at time zone 'UTC'
+      when 'isAllDay' then e.is_all_day = coalesce(u.wanted::boolean, false)
+      when 'recurrence' then coalesce(e.recurrence, '') = coalesce(u.wanted, '') end)
+    then 'Musubi still shows it' else 'only the ended row holds it' end as state
+  from unsent u left join events e on e.id = u.event_id
+)
+select provider, field, state, count(distinct event_id) as events, count(distinct id) as changes
+from compared group by provider, field, state order by provider, field, state;
+rollback;
+```
+
+`Musubi still shows it` means the event holds the value: changing that field in
+Musubi sends it. `only the ended row holds it` means a later pull replaced the
+value, so it exists only in the ended row, for as long as that row is kept. The
+query does not read the provider, so a value entered there by hand is counted too.
+Tasks are not affected: every task write holds the whole task.
