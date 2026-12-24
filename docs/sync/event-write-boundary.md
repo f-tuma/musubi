@@ -207,7 +207,8 @@ for new persisted intents. Automatic recovery still belongs to K08b.
   retry/backoff, pull coordination/fan-out and disconnect cleanup. Checks before
   HTTP do not eliminate races during HTTP. K09 owns user-visible delivery state.
   Payloads of finished operations go 30 days after they finished
-  ([worker rules](event-outbox-worker.md)); do not drop pending rows or roll back to an outbox-unaware binary while writes are active.
+  ([worker rules](event-outbox-worker.md)), and unfinished ones lose their text 30
+  days after the event or task was deleted; do not drop pending rows or roll back to an outbox-unaware binary while writes are active.
 
 ## Integrated API / CAS / client ordering
 

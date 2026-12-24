@@ -2,7 +2,7 @@ import { withDeliveryBudgetScope, providerDeferral } from "./provider_budget";
 import { currentSyncWorkParking } from "./work_coordinator";
 import * as budgetPersistence from "@musubi/db";
 import { TaskSchema, unreadTaskDates } from "@musubi/types";
-import { claimTaskOutbox, decodeTaskOutboxOperation, assertPinnedOutboxSource, getTaskOutbox, getTaskOutboxPredecessorEvidence, renewTaskOutboxLease, assertTaskOutboxDeliverySource, setTaskOutboxProjection, finishTaskOutbox, acceptTaskOutboxDelivery, TaskOutboxPredecessorError, blocksTaskWrite, taskWriteFailureStatus, isTaskWriteFailureCode, type TaskOutboxRow } from "@musubi/db";
+import { claimTaskOutbox, decodeTaskOutboxOperation, assertPinnedOutboxSource, getTaskOutbox, getTaskOutboxPredecessorEvidence, renewTaskOutboxLease, assertTaskOutboxDeliverySource, setTaskOutboxProjection, finishTaskOutbox, acceptTaskOutboxDelivery, TaskOutboxPredecessorError, blocksTaskWrite, taskWriteFailureStatus, isTaskWriteFailureCode, taskProjectionWithoutContent, type TaskOutboxRow } from "@musubi/db";
 import type { CalendarAdapter } from "./adapter";
 import { deliveryNextAttemptAt, validateDeliveryAttemptOptions, type DeliveryAttemptOptions } from "./delivery_policy";
 import { withProviderCallMetrics } from "./provider_http_metrics";
@@ -47,7 +47,17 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     await finishTaskOutbox(row.id, token, "blocked", "delivery-source-changed", { uncertain: row.reconciling });
     return getTaskOutbox(row.id);
   }
-  if (pinned && row.provider === "google" && row.action === "create") {
+  // The text of this change is gone, so it is never written. The delete
+  // behind it goes on from its own base; a create that may have been sent is
+  // only looked up.
+  const observeOnly = !!row.payload.contentRemoved && row.action !== "delete";
+  // A base without its text equals no remote copy; the version alone decides.
+  const known = <T>(baseline: T | null | undefined) => row.payload.contentRemoved ? null : baseline ?? null;
+  if (observeOnly && !(row.action === "create" && row.reconciling)) {
+    await finishTaskOutbox(row.id, token, "not-needed", null, { uncertain: false, resultRef: row.resultRef, remoteSnapshot: null });
+    return getTaskOutbox(row.id);
+  }
+  if (pinned && !observeOnly && row.provider === "google" && row.action === "create") {
     const adapter = adapterFor(row.provider);
     if (usesSharedGoogleTaskCreate(pinned, adapter))
       return deliverSharedGoogleTaskCreate(row, pinned, adapter!.googleTaskCreateV1!, options);
@@ -175,12 +185,12 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
         externalTaskId: `${row.externalCalendarID.replace(/\/?$/, "/")}${task.id}.ics`, icalUid: task.id,
       } : undefined);
       signal.throwIfAborted();
-      return { kind: "ready", decoded, profile, task, authority: secondary ? "secondary" : "home", dispatchAllowed: canDispatch,
-        paired: { ref: expected, projectionBaseline: predecessor.projectionBaseline, hasPredecessor: !!row.predecessorID },
-        projectionBaseline: row.payload.projectionBaseline ?? null, target, ...(saved ? { saved } : {}),
+      return { kind: "ready", decoded, profile, task, authority: secondary ? "secondary" : "home", dispatchAllowed: canDispatch && !observeOnly,
+        paired: { ref: expected, projectionBaseline: known(predecessor.projectionBaseline), hasPredecessor: !!row.predecessorID },
+        projectionBaseline: known(row.payload.projectionBaseline), target, ...(saved ? { saved: { ...saved, baseline: known(saved.baseline) } } : {}),
         recovery: { kind: row.provider === "caldav" ? "task-uuid-resource" : "response-address-only", ...(recoveryRef ? { ref: recoveryRef } : {}) } };
     },
-    saveProjection: saved => setTaskOutboxProjection(row.id, token, saved),
+    saveProjection: saved => setTaskOutboxProjection(row.id, token, row.payload.contentRemoved ? taskProjectionWithoutContent(saved, saved.projection) : saved),
     renew: signal => { signal.throwIfAborted(); return renewTaskOutboxLease(row.id, token); },
     beforeMutation: async signal => {
       signal.throwIfAborted();

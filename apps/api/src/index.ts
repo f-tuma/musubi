@@ -9,13 +9,6 @@ import { config, logger } from "@musubi/config";
 import { auth } from "@musubi/auth";
 import { canSendEmail, initializeEmailCapability } from "@musubi/emails";
 import {
-  deleteExpiredInvites,
-  deleteExpiredMemberTokens,
-  deleteExpiredSessions,
-  deleteExpiredProviderCooldowns,
-  purgeDeletedEvents,
-  purgeEventMutations,
-  purgeFinishedRecords,
 } from "@musubi/db";
 import { migrateDatabase } from "@musubi/db/migrate";
 import { runMemberConversions } from "./member_conversions";
@@ -157,6 +150,7 @@ import { drainPendingNotifications } from "./notification_dispatch";
 import { monitored, nonOverlapping } from "./scheduling";
 import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground } from "./sync/background";
 import { acquireApiSingletonLock } from "./singleton";
+import { cleanupExpired } from "./cleanup";
 import { nameClientAddress, trustProxies } from "./middleware/proxy";
 import { middlewareResponseHeaders } from "./middleware/response_headers";
 import { middlewareSessionEnds, observeSessionEnds } from "./session_ends";
@@ -576,28 +570,6 @@ app.get("/api/v1/users/:userId/avatar", wrap(handlerGetAvatar)); // public — <
 // ── Server ────────────────────────────────────────────────────────────────────
 // Error middleware must be registered last so it catches everything above.
 app.use(middlewareErrorHandler);
-
-// Periodic cleanup of expired rows (Postgres has no native row TTL).
-// Scheduling lives here (app concern); the deletes live in @musubi/db.
-async function cleanupExpired() {
-  const startedAt = performance.now();
-  try {
-    await deleteExpiredInvites();
-    await deleteExpiredMemberTokens();
-    await deleteExpiredSessions();
-    await deleteExpiredProviderCooldowns();
-    const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    await purgeDeletedEvents(monthAgo);
-    await purgeEventMutations(monthAgo);
-    await purgeFinishedRecords(monthAgo);
-    logger.debug("cleanup.completed", {
-      durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
-    });
-  } catch (e) {
-    logger.error("cleanup.failed", { error: e });
-    throw e;
-  }
-}
 
 // Near-realtime external sync: poll every connected Google/CalDAV account on a
 // schedule; syncUser broadcasts an SSE "external_sync" to affected members when

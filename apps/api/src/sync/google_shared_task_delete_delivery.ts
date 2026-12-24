@@ -2,7 +2,7 @@ import { reserveProviderMutation } from "./provider_budget";
 import { randomUUID } from "node:crypto";
 import { assertPinnedOutboxSource, assertTaskOutboxDeliverySource, getTaskOutboxPredecessorEvidence, setTaskOutboxProjection,
   renewTaskOutboxLease, acceptTaskOutboxDelivery, finishTaskOutbox, getTaskOutbox, isTaskWriteFailureCode, blocksTaskWrite, taskWriteFailureStatus, prepareTaskOutboxPredecessorResolution,
-  assertTaskOutboxPredecessorResolution, setTaskOutboxCausalProjection, TaskOutboxPredecessorError, type TaskOutboxRow } from "@musubi/db";
+  assertTaskOutboxPredecessorResolution, setTaskOutboxCausalProjection, TaskOutboxPredecessorError, taskProjectionWithoutContent, type TaskOutboxRow } from "@musubi/db";
 import { TaskSchema, SyncOperationCaptureSchema, type SyncOperationEnvelope } from "@musubi/types";
 import { diffGoogleTaskProjection, type GoogleTaskProjection, type GoogleTaskUpdateBody } from "@musubi/provider-google";
 import { runClaimedGoogleTaskDelete, supportsGoogleTaskDeleteEnvelope, SyncRuntimeHostError,
@@ -29,6 +29,9 @@ export async function deliverSharedGoogleTaskDelete(row: TaskOutboxRow & { recon
   let expectedRef: Readonly<{ externalTaskId: string | null; etag: string | null; icalUid: string | null }> | undefined;
   let resultRef: ExternalTaskRef | null = row.resultRef, persisted = row.payload.dispatchProjection;
   let predecessorAddress: GoogleTaskPredecessorResolution | undefined;
+  // A base without its text equals no remote copy: the version alone decides,
+  // and the text just read is compared in memory but never stored.
+  const textless = !!row.payload.contentRemoved;
   // Existing executor sets mutationAccepted when pushTaskDelete returns even
   // if its final GET found absence. Preserve that coarse host settlement flag
   // separately from the kernel's truthful no-dispatch/native response facts.
@@ -93,8 +96,8 @@ export async function deliverSharedGoogleTaskDelete(row: TaskOutboxRow & { recon
           expectedRef = Object.freeze(prepared.expectedRef ?? { externalTaskId: null, etag: null, icalUid: null });
           persisted = prepared.saved;
           return { acceptedEtag: predecessorAddress.kind === "predecessor-task-reference" ? predecessorAddress.validator : null,
-            baseline: prepared.projectionBaseline, dispatchAllowed: canDispatch, predecessorAddress,
-            ...(persisted ? { saved: { projection: persisted.projection, baseline: persisted.baseline, patch: persisted.patch } } : {}) };
+            baseline: textless ? null : prepared.projectionBaseline, dispatchAllowed: canDispatch, predecessorAddress,
+            ...(persisted && !textless ? { saved: { projection: persisted.projection, baseline: persisted.baseline, patch: persisted.patch } } : {}) };
         } catch (error) { if (error instanceof TaskOutboxPredecessorError) throw taskError("task-projection-unavailable"); throw error; }
       }
       const predecessor = await getTaskOutboxPredecessorEvidence(row); signal.throwIfAborted();
@@ -102,23 +105,26 @@ export async function deliverSharedGoogleTaskDelete(row: TaskOutboxRow & { recon
       if (expectedRef.externalTaskId !== row.externalTaskID) throw taskError("task-projection-unavailable");
       if (persisted?.errorCode) throw taskError(persisted.errorCode);
       const originalBaseline = persisted?.baseline ?? (row.predecessorID ? predecessor.projectionBaseline : null) ?? row.payload.projectionBaseline ?? null;
-      return { acceptedEtag: expectedRef.etag, baseline: originalBaseline, dispatchAllowed: canDispatch,
-        ...(persisted ? { saved: { projection: persisted.projection, baseline: persisted.baseline, patch: persisted.patch } } : {}) };
+      return { acceptedEtag: expectedRef.etag, baseline: textless ? null : originalBaseline, dispatchAllowed: canDispatch,
+        ...(persisted && !textless ? { saved: { projection: persisted.projection, baseline: persisted.baseline, patch: persisted.patch } } : {}) };
     },
     async prepareProjection(input, signal) {
       signal.throwIfAborted();
+      const patch = diffGoogleTaskProjection(input.baseline, input.target), prepared = { version: 1 as const, projection: input.target, baseline: input.baseline, patch };
+      const initial = textless ? taskProjectionWithoutContent(prepared, input.target) : prepared;
+      const answer = (saved: NonNullable<typeof persisted>) => textless ? { projection: input.target, baseline: input.baseline, patch }
+        : { projection: saved.projection as GoogleTaskProjection, baseline: saved.baseline!, patch: saved.patch as GoogleTaskUpdateBody };
       if (predecessorAddress) {
         try {
-          persisted = await setTaskOutboxCausalProjection(row, token, predecessorAddress, persisted ?? { version: 1, projection: input.target,
-            baseline: input.baseline, patch: diffGoogleTaskProjection(input.baseline, input.target) }, signal);
-          return { projection: persisted.projection as GoogleTaskProjection, baseline: persisted.baseline!, patch: persisted.patch as GoogleTaskUpdateBody };
+          persisted = await setTaskOutboxCausalProjection(row, token, predecessorAddress, persisted ?? initial, signal);
+          return answer(persisted);
         } catch (error) { if (error instanceof TaskOutboxPredecessorError) throw taskError("task-projection-unavailable"); throw error; }
       }
       if (!persisted) {
-        persisted = { version: 1, projection: input.target, baseline: input.baseline, patch: diffGoogleTaskProjection(input.baseline, input.target) };
+        persisted = initial;
         if (!await setTaskOutboxProjection(row.id, token, persisted)) throw taskError("task-projection-unavailable"); signal.throwIfAborted();
       }
-      return { projection: persisted.projection as GoogleTaskProjection, baseline: persisted.baseline!, patch: persisted.patch as GoogleTaskUpdateBody };
+      return answer(persisted);
     },
     renew: signal => { signal.throwIfAborted(); return renewTaskOutboxLease(row.id, token); },
     accountSession: { open: (connection, signal) => native().ports.accountSession.open(connection, signal),

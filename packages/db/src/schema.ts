@@ -986,6 +986,9 @@ export const eventOutbox = pgTable(
     payload: jsonb("payload")
       .$type<{
         event: Event;
+        /** The event was deleted long ago and its text is gone from this row:
+         * a create or update is never written, a delete compares no text. */
+        contentRemoved?: true;
         // Decoder-first persistence seam. No admission encoder/backfill yet.
         operationEnvelope?: unknown;
       operationCapture?: unknown;
@@ -1118,6 +1121,9 @@ export const taskOutbox = pgTable("task_outbox", {
   action: text("action").$type<"create" | "update" | "delete">().notNull(),
   payload: jsonb("payload").$type<{
     task: Task;
+    /** The task was deleted long ago and its text is gone from this row: a
+     * create or update is never written. */
+    contentRemoved?: true;
     // Unknown persisted formats must be decoded before any provider action.
     operationEnvelope?: unknown;
     operationCapture?: unknown;

@@ -266,7 +266,9 @@ async function prepare(
     const observed = await adapter.readCaldavSeriesDeletionResolution(row.userID, row.accountID, row.externalCalendarID, { ...saved.baseline, ref }, saved.before, signal);
     const prepared = {
       context: { ...context.caldavContext, mappings: context.caldavContext.mappings.map(item => ({ ...item, etag: requireEventEtag(observed.evidence.ref.etag) })) },
-      deletion: prepareCaldavSeriesDeletion(observed.evidence, observed.baseline),
+      // Text that was removed from the saved delete is shown, never saved again.
+      deletion: row.payload.contentRemoved ? { baseline: { ...saved.baseline, ref: observed.evidence.ref }, before: "" }
+        : prepareCaldavSeriesDeletion(observed.evidence, observed.baseline),
     };
     const preview: EventDeliveryConflict = {
       eventId: row.eventID, operationId: row.id, latestOperationId: context.latest.id, localRevision: null,

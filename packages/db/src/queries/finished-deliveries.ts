@@ -10,9 +10,20 @@ const HISTORY_BATCH = 100;
 const ROW_BATCH = 1000;
 const FINISHED = sql.raw("('completed', 'not-needed', 'cancelled')");
 
-const uuids = (ids: readonly string[]) => sql`${sql.param([...ids])}::uuid[]`;
+export const uuids = (ids: readonly string[]) => sql`${sql.param([...ids])}::uuid[]`;
 /** The outbox end times are UTC without a zone. */
-const endedBefore = (before: Date) => sql`${before.toISOString()}::timestamp`;
+export const endedBefore = (before: Date) => sql`${before.toISOString()}::timestamp`;
+/** A stored row whose data has not the shape the cleanup has to read. */
+export type UnreadableRow = { table: "event_outbox" | "task_outbox" | "task_mutations" | "outlook_moves"; id: string; error: unknown };
+
+const isUuid = (value: string) => sql.raw(`pg_input_is_valid(${value}, 'uuid')`);
+/** An id from stored JSON, or null. One bad value must not fail a statement
+ * about other rows; `unreadableReferences` finds and holds its row. */
+const uuidOrNull = (value: string) => sql`case when ${isUuid(value)} then ${sql.raw(`(${value})::uuid`)} end`;
+const elements = (value: string) => sql.raw(`jsonb_array_elements(case when jsonb_typeof(${value}) = 'array' then ${value} else '[]' end)`);
+const REPLACED = "o.payload->'resolution'->'replacedOperationIDs'";
+const SPLIT_REFERENCES = ["o.payload->'caldavSplit'->>'sourceOperationID'", "o.payload->'caldavSplit'->>'creationOperationID'", "o.payload->'caldavSplit'->'futureRecovery'->>'originalCreationOperationID'"];
+
 /** The order the outbox itself uses to tell the newest change. */
 const order = (row: string) => sql.raw(`(${row}.revision, ${row}.created_at, ${row}.position, ${row}.id)`);
 
@@ -39,6 +50,22 @@ async function purgeHistories(outbox: SQL, owner: SQL, before: Date, purge: (tx:
   return deleted;
 }
 
+/** Finds rows that name another row in a way that cannot be read. What such a
+ * row depends on is unknown, so its events are held whole. */
+async function unreadableReferences() {
+  const { rows } = await db.execute<{ table: "event_outbox" | "outlook_moves"; id: string; event_id: string }>(sql`
+    select 'event_outbox' as table, o.id, o.event_id from event_outbox o where jsonb_typeof(o.payload) <> 'object'
+      or o.payload ? 'caldavSplit' and not (${sql.join(SPLIT_REFERENCES.map(value => sql`coalesce(${isUuid(value)}, true)`), sql` and `)})
+      or o.payload ? 'resolution' and (coalesce(jsonb_typeof(${sql.raw(REPLACED)}), 'array') <> 'array'
+        or exists (select 1 from ${elements(REPLACED)} item where ${isUuid("item #>> '{}'")} is not true))
+    union all
+    select 'outlook_moves', move.id, family.id from outlook_moves move join events family on move.event_id in (family.id, family.series_id)
+      where move.status = 'running' and (jsonb_typeof(move.journal->'items') is distinct from 'array'
+        or exists (select 1 from ${elements("move.journal->'items'")} item where not coalesce(${isUuid("item->>'operationID'")}, true)))`);
+  const unreadable = [...new Map(rows.map(row => [row.id, { table: row.table, id: row.id, error: new Error("The row names another delivery row by an id that cannot be read.") }])).values()];
+  return { unreadable, eventIDs: [...new Set(rows.map(row => row.event_id))] };
+}
+
 /** Deletes the delivery rows of events that ended before `before`. Kept:
  * - every row of an event with an unfinished change, and of an event such a
  *   change or a running Outlook move refers to, through any number of steps;
@@ -50,24 +77,24 @@ async function purgeHistories(outbox: SQL, owner: SQL, before: Date, purge: (tx:
  * Unfinished is spelled as the inbox index spells it, so that index is used.
  * `offset 0` makes the walk look an event's rows up by index; without it the
  * planner reads the whole table for every batch. */
-async function purgeFinishedEventDeliveries(before: Date) {
+async function purgeFinishedEventDeliveries(before: Date, heldIDs: readonly string[]) {
   return purgeHistories(sql`event_outbox`, sql`event_id`, before, async (tx, ids) => {
     const locked = await lockHistories(tx, events, sql`event_outbox`, sql`event_id`, ids);
     if (!locked.length) return 0;
     const result = await tx.execute(sql`with recursive held(event_id) as (
       (select event_id from event_outbox where status not in ('completed', 'not-needed') and status <> 'cancelled'
         union
-        select child.event_id from outlook_moves move cross join lateral jsonb_array_elements(move.journal->'items') item
-          join event_outbox child on child.id = (item->>'operationID')::uuid where move.status = 'running')
+        select unnest(${uuids(heldIDs)})
+        union
+        select child.event_id from outlook_moves move cross join lateral ${elements("move.journal->'items'")} item
+          join event_outbox child on child.id = ${uuidOrNull("item->>'operationID'")} where move.status = 'running')
       union
       select referred.event_id from held
         cross join lateral (select * from event_outbox where event_id = held.event_id offset 0) o
         cross join lateral (
           select o.predecessor_id as id
-          union all select (o.payload->'caldavSplit'->>'sourceOperationID')::uuid
-          union all select (o.payload->'caldavSplit'->>'creationOperationID')::uuid
-          union all select (o.payload->'caldavSplit'->'futureRecovery'->>'originalCreationOperationID')::uuid
-          union all select value::uuid from jsonb_array_elements_text(o.payload->'resolution'->'replacedOperationIDs')
+          ${sql.join(SPLIT_REFERENCES.map(value => sql`union all select ${uuidOrNull(value)}`), sql` `)}
+          union all select ${uuidOrNull("item #>> '{}'")} from ${elements(REPLACED)} item
         ) reference join event_outbox referred on referred.id = reference.id
     )
     delete from event_outbox gone where gone.id = any(${uuids(locked)})
@@ -134,6 +161,14 @@ async function purgeRows(purge: () => Promise<{ rowCount: number | null }>) {
   }
 }
 
+const isReadableFork = sql.raw("pg_input_is_valid(m.fork_request->>'sourceTaskID', 'uuid') and pg_input_is_valid(m.fork_request->>'expectedRevision', 'integer')");
+
+async function unreadableForks(before: Date): Promise<UnreadableRow[]> {
+  const { rows } = await db.execute<{ id: string }>(sql`select m.mutation_id as id from task_mutations m where m.created_at < ${endedBefore(before)}
+    and m.operation = 'fork' and m.fork_request is not null and (${isReadableFork}) is not true`);
+  return rows.map(({ id }) => ({ table: "task_mutations", id, error: new Error("The copy request does not name its source.") }));
+}
+
 /** Deletes the request keys of task changes saved before `before`. The key of
  * a copy stays while its source is still at the revision the request names:
  * a client keeps that key without an age limit, and only the key stops the
@@ -142,8 +177,8 @@ async function purgeRows(purge: () => Promise<{ rowCount: number | null }>) {
 async function purgeTaskMutations(before: Date) {
   return purgeRows(() => db.delete(taskMutations).where(sql`(${taskMutations.actorID}, ${taskMutations.mutationID}) in (
     select m.actor_id, m.mutation_id from task_mutations m where m.created_at < ${endedBefore(before)}
-      and not (m.operation = 'fork' and (m.fork_request is null or exists (select 1 from tasks source
-        where source.id = (m.fork_request->>'sourceTaskID')::uuid and source.deleted_at is null and source.revision = (m.fork_request->>'expectedRevision')::int)))
+      and not (m.operation = 'fork' and (m.fork_request is null or (${isReadableFork}) is not true or exists (select 1 from tasks source
+        where source.id::text = lower(m.fork_request->>'sourceTaskID') and source.deleted_at is null and source.revision::text = m.fork_request->>'expectedRevision')))
     order by m.created_at limit ${ROW_BATCH} for update skip locked)`));
 }
 
@@ -180,14 +215,18 @@ async function purgeDeletedTasks(before: Date) {
 
 /** Deletes what ended for good before `before`: Outlook moves first, because
  * a move refers to delivery rows, and deleted tasks last, because their
- * delivery rows have to be gone. Returns the number of deleted rows. */
+ * delivery rows have to be gone. Returns the number of deleted rows, and the
+ * rows it kept because it could not read them. */
 export async function purgeFinishedRecords(before: Date) {
+  const outlookMoves = await purgeOutlookMoves(before);
+  const references = await unreadableReferences();
   return {
-    outlookMoves: await purgeOutlookMoves(before),
-    eventDeliveries: await purgeFinishedEventDeliveries(before),
+    outlookMoves,
+    eventDeliveries: await purgeFinishedEventDeliveries(before, references.eventIDs),
     eventScopeOperations: await purgeEventScopeOperations(before),
     taskDeliveries: await purgeFinishedTaskDeliveries(before),
     taskMutations: await purgeTaskMutations(before),
     tasks: await purgeDeletedTasks(before),
+    unreadable: [...references.unreadable, ...await unreadableForks(before)],
   };
 }

@@ -16,6 +16,7 @@ import { EventSchema, SyncOperationEnvelopeSchema } from "@musubi/types";
 import { googleAdapter } from "./adapters/google";
 import type { CalendarAdapter } from "./adapter";
 import { deliverEventOutbox } from "./event_delivery";
+import { removeEventContent } from "./removed_content.fixture";
 import { deliverSharedGoogleCreate } from "./google_shared_create_delivery";
 
 const scope = "https://www.googleapis.com/auth/calendar.events";
@@ -194,6 +195,30 @@ async function main() {
       const writes = requests.filter(value => value.method === "POST"); assert.equal(writes.length, 2); assert.deepEqual(writes[1], first);
       assert.equal((await f.mapped())!.externalEventID, nativeID);
     });
+    for (const adapter of [oldAdapter, newAdapter]) for (const pinned of [true, false]) {
+      const label = `${pinned ? "pinned" : "legacy"} ${adapter === oldAdapter ? "original" : "shared"}`;
+      const seeded = async (f: Fixture) => {
+        if (pinned) return;
+        const { operationCapture, operationEnvelope, ...payload } = (await f.row()).payload;
+        await db.update(eventOutbox).set({ payload }).where(eq(eventOutbox.id, f.operationID));
+      };
+      const writes = () => requests.filter(value => value.method === "POST").length;
+      await fixture(`text removed before the create was sent, ${label}`, async f => {
+        await seeded(f); await removeEventContent(f.event.id);
+        const ended = await deliverEventOutbox(f.operationID, () => adapter);
+        assert.equal(ended?.status, "not-needed", `${ended?.status} ${ended?.errorCode}`); assert.equal(requests.length, 0); assert.equal(await f.mapped(), undefined);
+      });
+      for (const found of [true, false]) await fixture(`text removed after the create was sent, remote copy ${found ? "found" : "absent"}, ${label}`, async f => {
+        await seeded(f); mode = "lost"; await deliverEventOutbox(f.operationID, () => adapter); assert.equal(writes(), 1);
+        await removeEventContent(f.event.id);
+        if (!found) { remote = null; mode = "success"; } else mode = "success";
+        await retry(f);
+        const ended = await deliverEventOutbox(f.operationID, () => adapter);
+        if (found) { assert.equal(ended?.status, "conflict", `${ended?.status} ${ended?.errorCode}`); assert.equal(ended?.errorCode, "provider-conflict"); }
+        else { assert.equal(ended?.status, "not-needed", `${ended?.status} ${ended?.errorCode}`); }
+        assert.equal(writes(), 1, "An event without its text is never created");
+      });
+    }
     await fixture("retained deletion blocks before credentials and native requests", async f => {
       await db.insert(externalEventTombstones).values({ externalCalendarLinkID: f.source.id, externalEventID: nativeID });
       const result = await deliverEventOutbox(f.operationID, () => newAdapter);

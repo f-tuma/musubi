@@ -1415,9 +1415,9 @@ export const microsoftAdapter: CalendarAdapter = scopeCalendarAdapter({
     await assertOAuthEventWriteGrant(context.address.userID, "microsoft", context.link.accountID);
     return prepareGraphSeriesDeletion(await getAccessToken(context.address.userID, context.link.accountID), context, request, signal);
   },
-  async deleteGraphSeries(saved, reconciling, beforeWrite, signal) {
+  async deleteGraphSeries(saved, reconciling, beforeWrite, signal, contentRemoved) {
     await assertOAuthEventWriteGrant(saved.context.address.userID, "microsoft", saved.context.link.accountID);
-    return deleteGraphSeries(await getAccessToken(saved.context.address.userID, saved.context.link.accountID), saved, reconciling, beforeWrite, signal);
+    return deleteGraphSeries(await getAccessToken(saved.context.address.userID, saved.context.link.accountID), saved, reconciling, beforeWrite, signal, contentRemoved);
   },
   async readGraphFamily(userID, accountId, externalCalendarId, template, ref, signal) {
     const timeout = AbortSignal.timeout(60_000);
