@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { logger } from "@musubi/config";
 import {
-  BadRequestError, ForbiddenError, NotFoundError, calendarSupportsTaskLinks, TaskCreateSchema, TaskDeleteRequestSchema,
+  BadRequestError, TaskDatesNeedUpdateError, ForbiddenError, NotFoundError, calendarSupportsTaskLinks, TaskCreateSchema, TaskDeleteRequestSchema,
   TASK_FORK_NOT_COMMITTED_CODE, TaskDiscardRequestSchema, TaskLinkRequestSchema, TaskPatchRequestSchema, TaskSchema, TaskUpdateSchema,
   anyZoneDateTurn, CLIENT_VERSION_HEADER, hasRecurrenceDates, isCompatibleVersion, retypeRecurrenceDates, TASK_DATES_TURNED_SINCE, type Task, type TaskContentPatch, type TaskCreate, type TaskUpdate,
 } from "@musubi/types";
@@ -74,7 +74,7 @@ export function withTaskDatesTurned(existing: Task, patch: TaskContentPatch, cli
   if (isCompatibleVersion(clientVersion, TASK_DATES_TURNED_SINCE)) return patch;
   const before = existing.start ?? existing.due, after = (patch.start === undefined ? existing.start : patch.start) ?? (patch.due === undefined ? existing.due : patch.due);
   const turned = before && after ? retypeRecurrenceDates(existing.recurrence!, anyZoneDateTurn(before, existing.isAllDay, after, allDay)) : null;
-  if (turned === null) throw new BadRequestError("Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.");
+  if (turned === null) throw new TaskDatesNeedUpdateError("Musubi could not move this task's extra dates. Update Musubi to change this task. No changes were saved.");
   return { ...patch, recurrence: turned };
 }
 function taskIdentity(req: Request, fallback: string = randomUUID()) {
