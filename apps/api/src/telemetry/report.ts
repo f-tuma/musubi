@@ -51,7 +51,7 @@ const subset = <Value extends string>(values: readonly Value[]) =>
 
 const reportForm = z.strictObject({
   format: z.literal(1),
-  /** Random, made for one day's report and forgotten with it: a second try is recognised, two days are not linked. */
+  /** Random, made for one day's report and forgotten with it. The receiver uses it only to count a report that arrives twice once. */
   id: z.string().regex(/^[0-9a-f]{32}$/),
   version: z.string().regex(/^\d{1,3}\.\d{1,3}\.\d{1,4}$/),
   arch: z.enum(ARCHITECTURES),

@@ -101,20 +101,154 @@ function errorCodes() {
 }
 
 async function dates() {
-  const { nextReportAt } = await import("./send");
+  const { allowedFrom } = await import("./send");
   const first = Date.parse("2026-12-24T15:00:00Z");
-  for (const random of [0, 0.5, 0.999999]) {
-    const due = nextReportAt(first, first, null, () => random);
-    assert.ok(due >= first + DAY, "not before 24 hours after the first start");
-    assert.ok(due < Date.parse("2026-12-26T00:00:00Z"));
-    // Then once in each UTC day, at any time of it, however often the API restarts.
-    const next = nextReportAt(due + 1, first, due, () => random);
-    assert.equal(new Date(next).toISOString().slice(0, 10), "2026-12-26");
-    assert.equal(nextReportAt(due + 1, first, due, () => random), next);
-  }
-  // Off for a month: the next one is due today, and nothing is made up for.
+  assert.equal(allowedFrom(first, first, null), first + DAY, "not before 24 hours after the first start");
+  // Then once in each UTC day, however often the API restarts.
+  assert.equal(new Date(allowedFrom(first + DAY + 1, first, first + DAY)).toISOString(), "2026-12-26T00:00:00.000Z");
+  // Off for a month: the next one may go today, and nothing is made up for.
   const late = Date.parse("2027-02-01T12:00:00Z");
-  assert.equal(nextReportAt(late, first, first + 2 * DAY, () => 0), late);
+  assert.equal(allowedFrom(late, first, first + 2 * DAY), late);
+}
+
+/** A small generator with a seed, so that a failure can be repeated. */
+function seeded(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+/** Runs `run` without the network and the log lines of the reports. */
+async function withoutNetwork(request: () => void, run: () => Promise<void>) {
+  const { logger } = await import("@musubi/config");
+  const realFetch = globalThis.fetch, write = process.stdout.write, sink = logger.sink;
+  globalThis.fetch = (async () => { request(); return new Response(null, { status: 503 }); }) as typeof fetch;
+  process.stdout.write = () => true;
+  try { await run(); }
+  finally { globalThis.fetch = realFetch; process.stdout.write = write; logger.sink = sink; }
+}
+
+/** A database row for each name, as `dispatch_cursors` keeps them. */
+function storedCursors(start?: Date, report?: Date) {
+  const rows = new Map<string, Date>();
+  if (start) rows.set("telemetry-first-start", start);
+  if (report) rows.set("telemetry-last-report", report);
+  return { rows, read: async (name: string) => rows.get(name) ?? null, write: async (name: string, at: Date) => { rows.set(name, at); } };
+}
+
+/** At most one request a day for any stored moments, any jumps of the clock and any restarts. */
+async function anyClock() {
+  const { startTelemetry } = await import("./send");
+  const utcDay = (moment: number) => Math.floor(moment / DAY);
+  let requests: { passed: number; clock: number; run: number }[] = [];
+  let passed = 0, offset = 0, runs = 0;
+  await withoutNetwork(() => { requests.push({ passed, clock: passed + offset, run: runs }); }, async () => {
+    for (let seed = 1; seed <= 400; seed++) {
+      const random = seeded(seed), what = `seed ${seed}`;
+      const jump = () => (random() - 0.5) * 2 * [1000, HOUR, DAY, 30 * DAY, 4000 * DAY][Math.floor(random() * 5)]!;
+      const moment = () => random() < 0.1 ? new Date(NaN) : new Date(Date.parse("2026-12-24T12:00:00Z") + jump());
+      [requests, passed, offset, runs] = [[], 0, Date.parse("2026-12-24T12:00:00Z"), 0];
+      const steady = seed % 4 === 0;
+      const cursors = storedCursors(random() < 0.7 ? moment() : undefined, random() < 0.7 ? moment() : undefined);
+      let timers: { at: number; run: () => Promise<void> }[] = [], begun = 0, wakes = 0, jumps = 0;
+      const start = async () => {
+        [timers, begun] = [[], passed];
+        runs++;
+        await startTelemetry({ setting: { on: true }, environment: "prod", published: true, url: "http://telemetry.test/", random, cursors, facts: async () => facts,
+          now: () => Math.floor(passed + offset), uptime: () => passed,
+          after: (delay, run) => {
+            assert.ok(delay >= 0 && delay <= HOUR, `${what}: a wait of ${delay} ms`);
+            timers.push({ at: passed + delay, run });
+          } });
+      };
+      await start();
+      while (passed < 12 * DAY) {
+        assert.equal(timers.length, 1, `${what}: one timer at a time`);
+        const timer = timers.pop()!;
+        passed = Math.max(passed, timer.at + random() * 20);
+        if (!steady && random() < 0.05) { offset += jump(); jumps++; }
+        wakes++;
+        await timer.run();
+        if (!steady && random() < 0.02) { if (random() < 0.5) offset += jump(); await start(); }
+        const own = requests.filter(({ run }) => run === runs).length;
+        assert.ok(own <= Math.ceil((passed - begun) / DAY), `${what}: more than one request in a day of the process`);
+      }
+      assert.ok(wakes <= 12 * 24 + 3 * (requests.length + jumps + runs) + 12, `${what}: ${wakes} wakes`);
+      for (const [index, later] of requests.entries()) {
+        for (const earlier of requests.slice(0, index)) {
+          assert.ok(utcDay(earlier.clock) !== utcDay(later.clock) || later.passed - earlier.passed >= DAY, `${what}: two requests in one day of the clock`);
+        }
+      }
+      if (steady) {
+        // Whatever was stored, the reports begin within three days, and then no day is left out.
+        assert.ok(requests[0]!.passed <= 3 * DAY, `${what}: waited for a moment that is still to come`);
+        const days = requests.map(({ clock }) => utcDay(clock));
+        assert.deepEqual(days, days.map((_, index) => days[0]! + index), what);
+        assert.ok(days.length >= 9, what);
+        for (const at of cursors.rows.values()) assert.ok(at.getTime() <= passed + offset, `${what}: a wrong moment is still stored`);
+      }
+    }
+  });
+}
+
+/** The clock is set back over midnight while the report of the new day waits for its moment. */
+async function clockSetBack() {
+  const { startTelemetry } = await import("./send");
+  const today = Date.parse("2026-12-24T00:00:00Z");
+  let now = today + DAY - HOUR / 2, requests = 0;
+  const timers: { at: number; run: () => Promise<void> }[] = [];
+  await withoutNetwork(() => { requests++; }, async () => {
+    await startTelemetry({ setting: { on: true }, environment: "prod", published: true, url: "http://telemetry.test/", facts: async () => facts, random: () => 0,
+      cursors: storedCursors(new Date(today - 9 * DAY), new Date(today + HOUR)), now: () => now, uptime: () => 0, after: (delay, run) => { timers.push({ at: now + delay, run }); } });
+    assert.equal(timers[0]!.at, today + DAY);
+    now = today + DAY - HOUR;
+    await timers.shift()!.run();
+    assert.deepEqual([requests, timers.length], [0, 1], "that day has its report");
+    now = timers[0]!.at;
+    await timers.shift()!.run();
+    assert.deepEqual([requests, now], [1, today + DAY]);
+  });
+}
+
+/** With the timer of Node, which takes a wait of more than 24.8 days for none at all. */
+async function realTimer() {
+  const { startTelemetry } = await import("./send");
+  const realSetTimeout = globalThis.setTimeout;
+  const waits: number[] = [], timers: NodeJS.Timeout[] = [];
+  let requests = 0;
+  globalThis.setTimeout = ((run: () => void, delay: number) => {
+    const timer = realSetTimeout(run, delay);
+    waits.push(delay); timers.push(timer);
+    return timer;
+  }) as typeof setTimeout;
+  const on = { setting: { on: true }, environment: "prod", published: true, url: "http://telemetry.test/", facts: async () => facts };
+  try {
+    await withoutNetwork(() => { requests++; }, async () => {
+      const far = [30 * DAY, 400 * DAY, 36500 * DAY].map(ahead => new Date(Date.now() + ahead));
+      const past = new Date(Date.now() - 10 * DAY);
+      for (const moment of [...far, new Date(NaN)]) {
+        for (const cursors of [storedCursors(moment), storedCursors(past, moment), storedCursors(moment, moment)]) await startTelemetry({ ...on, cursors });
+      }
+      const started = waits.length;
+      assert.equal(started, 12);
+      await new Promise(resolve => realSetTimeout(resolve, 1000));
+      assert.deepEqual([requests, waits.length], [0, started], "nothing is sent and nothing wakes");
+      assert.ok(waits.every(wait => wait <= HOUR));
+
+      // A report that is due goes out through the same timer, once.
+      const cursors = storedCursors(past, past);
+      await startTelemetry({ ...on, cursors, random: () => 0 });
+      await new Promise(resolve => realSetTimeout(resolve, 500));
+      assert.deepEqual([requests, waits.length], [1, started + 2]);
+      assert.ok(Math.abs(cursors.rows.get("telemetry-last-report")!.getTime() - Date.now()) < 60_000);
+    });
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    timers.forEach(timer => clearTimeout(timer));
+  }
 }
 
 async function marker() {
@@ -223,6 +357,9 @@ async function main() {
   ranges();
   errorCodes();
   await dates();
+  await anyClock();
+  await clockSetBack();
+  await realTimer();
   await marker();
   await off();
   await network();

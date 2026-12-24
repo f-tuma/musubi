@@ -15,7 +15,7 @@ export const FIELD_LIST_URL = "https://musubi.pro/docs/operations/telemetry/";
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const SEND_LIMIT_MS = 10_000;
-/** When telemetry first ran on this database, and when the last report was due. */
+/** When telemetry first ran on this database, and when the last report was sent. */
 const FIRST_START = "telemetry-first-start", LAST_REPORT = "telemetry-last-report";
 
 /** Written by apps/api/Dockerfile only for the build argument of the publishing workflow. */
@@ -26,12 +26,11 @@ export function isPublishedImage(file: URL = PUBLISHED_IMAGE_FILE): boolean {
   catch { return false; }
 }
 
-/** Random moment of the first UTC day that has no report yet and starts to be allowed 24 hours after the first start. */
-export function nextReportAt(now: number, firstStart: number, lastReport: number | null, random: () => number = Math.random): number {
-  const nextDay = lastReport === null ? 0 : (Math.floor(lastReport / DAY_MS) + 1) * DAY_MS;
-  const from = Math.max(now, firstStart + DAY_MS, nextDay);
-  const dayEnd = (Math.floor(from / DAY_MS) + 1) * DAY_MS;
-  return from + Math.floor(random() * (dayEnd - from));
+const nextUtcDay = (moment: number) => (Math.floor(moment / DAY_MS) + 1) * DAY_MS;
+
+/** The first allowed moment: 24 hours after the first start, in a UTC day that has no report yet. */
+export function allowedFrom(now: number, firstStart: number, lastReport: number | null): number {
+  return Math.max(now, firstStart + DAY_MS, lastReport === null ? 0 : nextUtcDay(lastReport));
 }
 
 /** Puts together the day's report and refuses it when a part is not on the list. */
@@ -42,7 +41,7 @@ export async function buildReport(errors: TelemetryReport["errors"], facts = rea
   return report;
 }
 
-/** One request with a short time limit. A refusal is final; a failure may be tried again. */
+/** One request with a short time limit. It is never repeated: a day whose report fails is left out. */
 export async function postReport(url: string, report: TelemetryReport): Promise<"accepted" | "refused" | "failed"> {
   try {
     const response = await fetch(url, {
@@ -64,6 +63,9 @@ export async function postReport(url: string, report: TelemetryReport): Promise<
 type Options = {
   setting?: TelemetrySetting; environment?: string; published?: boolean;
   url?: string; now?: () => number; random?: () => number; facts?: typeof readFacts;
+  /** Milliseconds that really passed, whatever happens to the clock. */
+  uptime?: () => number;
+  cursors?: { read: typeof getDispatchCursor; write: typeof setDispatchCursor };
   after?: (delayMs: number, run: () => Promise<void>) => void;
 };
 
@@ -72,10 +74,17 @@ type Options = {
  * in tests, in an image that was not published by the project, and when it is
  * switched off: no request, no timer and nothing stored. Never throws, and no
  * failure in here reaches the rest of the server.
+ *
+ * At most one request a day, whatever is stored and wherever the clock goes:
+ * one in each UTC day of the clock, and one in each 24 hours that this process
+ * runs. A stored moment that is still to come was written by a wrong clock and
+ * counts as now. It is replaced in the database only together with the next
+ * report, because the wrong clock may just as well be the present one.
  */
 export async function startTelemetry({
   setting = config.telemetry, environment = config.api.environment, published = isPublishedImage(),
   url = TELEMETRY_URL, now = Date.now, random = Math.random, facts = readFacts,
+  uptime = () => performance.now(), cursors = { read: getDispatchCursor, write: setDispatchCursor },
   after = (delayMs, run) => { setTimeout(() => void run(), delayMs); },
 }: Options = {}): Promise<void> {
   if (setting.invalid) {
@@ -89,35 +98,57 @@ export async function startTelemetry({
     try { await run(); }
     catch (error) { logger.info("telemetry.skipped", { error }); }
   };
-  const send = async (report: TelemetryReport, secondTry: boolean) => {
-    const result = await postReport(url, report);
-    if (result === "accepted") return void logger.info("telemetry.sent", { report });
-    logger.info("telemetry.not_sent", { result });
-    // At most one more try, and only while it still counts for the same day.
-    const again = now() + HOUR_MS;
-    if (result === "failed" && !secondTry && Math.floor(again / DAY_MS) === Math.floor(now() / DAY_MS)) {
-      after(HOUR_MS, () => quietly(() => send(report, true)));
-    }
-  };
 
   await quietly(async () => {
-    let firstStart = (await getDispatchCursor(FIRST_START))?.getTime();
-    if (firstStart === undefined) await setDispatchCursor(FIRST_START, new Date(firstStart = now()));
-    let lastReport = (await getDispatchCursor(LAST_REPORT))?.getTime() ?? null;
+    const begun = uptime();
+    /** How long this process has to run before it may send. */
+    let heldUntil = 0;
+    const holdUntil = (runtime: number) => { heldUntil = Math.max(heldUntil, runtime); };
 
-    const schedule = () => {
-      const due = nextReportAt(now(), firstStart, lastReport, random);
-      after(due - now(), async () => {
-        lastReport = due;
-        schedule();
-        await quietly(async () => {
-          // Stored before it is sent: a restart leaves a gap, never a second report.
-          await setDispatchCursor(LAST_REPORT, new Date(due));
-          await send(await buildReport(takeErrors(), facts), false);
-        });
+    const [storedStart, storedReport] = [await cursors.read(FIRST_START), await cursors.read(LAST_REPORT)];
+    let firstStart = storedStart?.getTime() ?? now();
+    let lastReport = storedReport?.getTime() ?? null;
+    if (!storedStart) {
+      await cursors.write(FIRST_START, new Date(firstStart));
+      holdUntil(DAY_MS);
+    }
+
+    /** Written so that a date that is no date counts as wrong too. */
+    const correctFuture = () => {
+      const moment = now();
+      if (firstStart <= moment && (lastReport === null || lastReport <= moment)) return;
+      if (!(firstStart <= moment)) firstStart = moment;
+      if (lastReport !== null && !(lastReport <= moment)) lastReport = moment;
+      // The wrong moment may hide a report that has just been sent.
+      holdUntil(uptime() - begun + DAY_MS);
+    };
+    const report = async () => {
+      // Stored before it is sent: a restart leaves a gap, never a second report.
+      await cursors.write(LAST_REPORT, new Date(lastReport!));
+      if (firstStart !== storedStart?.getTime()) await cursors.write(FIRST_START, new Date(firstStart));
+      const content = await buildReport(takeErrors(), facts);
+      const result = await postReport(url, content);
+      if (result === "accepted") logger.info("telemetry.sent", { report: content });
+      else logger.info("telemetry.not_sent", { result });
+    };
+    /** Wakes at least every hour and looks at the clock again, so no wait depends on a moment far away. */
+    const plan = () => {
+      correctFuture();
+      const moment = now();
+      const from = Math.max(allowedFrom(moment, firstStart, lastReport), moment + Math.ceil(heldUntil - (uptime() - begun)));
+      const wait = from - moment + Math.floor(random() * (nextUtcDay(from) - from));
+      after(Math.min(wait, HOUR_MS), async () => {
+        correctFuture();
+        const woken = now();
+        const allowed = allowedFrom(woken, firstStart, lastReport) === woken && uptime() - begun >= heldUntil;
+        if (wait > HOUR_MS || !allowed) return plan();
+        lastReport = woken;
+        holdUntil((Math.floor((uptime() - begun) / DAY_MS) + 1) * DAY_MS);
+        plan();
+        await quietly(report);
       });
     };
-    schedule();
+    plan();
     logger.info("telemetry.enabled", {
       purpose: "One small anonymous report a day tells the Musubi project how many servers run which version, how large they roughly are, what they use and which errors they meet.",
       switchOff: "Set MUSUBI_TELEMETRY=off and recreate the API container.",

@@ -77,16 +77,24 @@ async function main() {
 
   let now = Date.parse("2026-12-24T12:00:00Z");
   let timers: { at: number; run: () => Promise<void> }[] = [];
-  const start = (on = true) => startTelemetry({ setting: { on }, environment: "prod", published: true, now: () => now, random: () => 0,
+  const start = (on = true) => startTelemetry({ setting: { on }, environment: "prod", published: true, now: () => now, uptime: () => now, random: () => 0,
     url: `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/v1/report`, after: (delay, run) => { timers.push({ at: now + delay, run }); } });
-  const next = async () => {
+  const wake = async () => {
     const timer = timers.shift()!;
     now = timer.at;
-    const sent = bodies.length;
     await timer.run();
+  };
+  const next = async () => {
+    const sent = bodies.length;
+    // It wakes every hour, so a day and a half has at most 37 wakes.
+    for (let wakes = 0; bodies.length === sent; wakes++) {
+      assert.ok(wakes < 37, "a report goes out");
+      await wake();
+    }
     assert.equal(bodies.length, sent + 1);
     return JSON.parse(bodies[bodies.length - 1]!);
   };
+  const lastReport = async () => (await client.query("select value::text from dispatch_cursors where name = 'telemetry-last-report'")).rows[0].value as string;
   const cursors = async () => (await client.query("select name from dispatch_cursors where name like 'telemetry-%' order by name")).rows;
 
   /** Checked against the lists word by word, not with the code that is tested. */
@@ -107,7 +115,7 @@ async function main() {
     // --- Private text everywhere ----------------------------------------------
     await fillEveryTable(client);
     await start();
-    assert.equal(timers[0]!.at, now + DAY, "not before 24 hours after the first start");
+    const firstStart = now;
     process.stderr.write = () => true;
     for (const secret of SECRETS) {
       logger.error(secret, { error: new Error(secret) });
@@ -116,6 +124,7 @@ async function main() {
     }
     process.stderr.write = write;
     const everything = await next();
+    assert.equal(now, firstStart + DAY, "not before 24 hours after the first start");
     onlyListed(everything);
     for (const secret of [...SECRETS, ...SECRETS.flatMap(text => text.split(/[ @]/)).filter(text => text.length > 3)]) assert.ok(!bodies[0]!.includes(secret), secret);
     assert.deepEqual(everything.errors, { other: "10-99", "sync.push.failed": "1-9" });
@@ -124,13 +133,13 @@ async function main() {
     // A restart on the same day sends nothing more that day.
     timers = [];
     await start();
-    assert.equal(new Date(timers[0]!.at).toISOString(), "2026-12-26T00:00:00.000Z");
     assert.equal((await cursors()).length, 2);
 
     // --- Small servers ----------------------------------------------------------
     const { rows: tables } = await client.query<{ name: string }>(`select quote_ident(relname) as name from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace and relname <> 'dispatch_cursors'`);
     await client.query(`truncate ${tables.map(table => table.name).join()} cascade`);
     const nobody = await next();
+    assert.equal(new Date(now).toISOString(), "2026-12-26T00:00:00.000Z");
     const grow = async (from: number, to: number, calendars: number, events: number) => {
       await client.query(`insert into "user" (id, name, email, email_verified) select 'p' || n, 'P', 'p' || n || '@example.test', true from generate_series($1::int, $2::int) n`, [from, to]);
       await client.query(`insert into calendars (id, creator_id, name, color) select gen_random_uuid(), 'p' || n, 'C', '#123456' from generate_series($1::int, $2::int) n, generate_series(1, $3::int)`, [from, to, calendars]);
@@ -150,10 +159,22 @@ async function main() {
 
     // --- A database that fails: nothing is sent, and the next day is planned ------
     await client.query(`alter table calendars rename to calendars_away`);
-    const sent = bodies.length, timer = timers.shift()!;
-    now = timer.at;
-    await timer.run();
+    const sent = bodies.length, before = await lastReport();
+    for (let wakes = 0; await lastReport() === before; wakes++) {
+      assert.ok(wakes < 37, "the day was tried");
+      await wake();
+    }
     assert.deepEqual([bodies.length, timers.length], [sent, 1]);
+    await client.query(`alter table calendars_away rename to calendars`);
+
+    // --- Moments that a wrong clock stored -----------------------------------------
+    await client.query(`update dispatch_cursors set value = $1 where name like 'telemetry-%'`, [new Date(now + 400 * DAY)]);
+    timers = [];
+    const restarted = now;
+    await start();
+    await next();
+    assert.equal(now, restarted + DAY, "counts as now and is not waited for");
+    assert.equal((await client.query(`select 1 from dispatch_cursors where name like 'telemetry-%' and value <= $1`, [new Date(now)])).rowCount, 2, "and is replaced");
   } finally {
     process.stderr.write = write;
     receiver.closeAllConnections();
