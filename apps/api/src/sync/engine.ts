@@ -840,12 +840,35 @@ export async function awaitReadGeneration(request: { workID: string; requestedGe
   if (result.kind === "deferred") throw new SyncWorkDeferred(result.retryAtMs);
   throw new SyncWorkDeferred(Math.max(Date.now() + 1000, status?.notBeforeEpochMs ?? 0, status?.leaseUntilEpochMs ?? 0));
 }
+/** The coordinator holds a read back for this long after it failed. */
+const FAILED_READ_HOLD_MS = 1_000;
+/** A read a person asked for waits out the coordinator's short hold after a
+ * failed read, then answers with the result of the read that follows, instead
+ * of "try again in a second" while the calendar is still broken. A longer wait
+ * (the provider's, or a read that is running) is answered as before. */
+async function awaitAskedRead(request: { workID: string; requestedGeneration: string }): Promise<ReadReceipt> {
+  try { return await awaitReadGeneration(request); }
+  catch (error) {
+    if (!(error instanceof SyncWorkDeferred)) throw error;
+    const wait = error.retryAtMs - Date.now();
+    if (wait > FAILED_READ_HOLD_MS) throw error;
+    // A reconnect binds the row again, which clears its deferral kind while
+    // the hold stays; a budget wait or a running read is never waited out.
+    const status = await getSyncReadWorkStatus(request.workID);
+    if (!status || (status.lastDeferralKind !== "failure" && status.lastDeferralKind !== null) ||
+      (status.leaseUntilEpochMs ?? 0) > Date.now()) throw error;
+    // The hold ends at a known time; the read after it is the answer.
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, wait)));
+    return awaitReadGeneration(request);
+  }
+}
 async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string },
   report?: CalendarReadReport, asked = false) {
   const provider = adapter.provider as SyncReadWorkAddress["provider"];
   // A person who asks reads now, not after the pause that follows a failure.
   if (asked) await endSyncReadFailurePauses({ userID, provider, accountID: account.id });
-  const receipt = await awaitReadGeneration(await requestSyncReadWork({ userID, provider, accountID: account.id,
+  const read = asked ? awaitAskedRead : awaitReadGeneration;
+  const receipt = await read(await requestSyncReadWork({ userID, provider, accountID: account.id,
     stream: "discovery", configurationFingerprint: readConfiguration(provider, "discovery"), policyFingerprint: readPolicy() }));
   if (!receipt.discovery || !receipt.collections) throw new Error("Sync discovery receipt is unavailable.");
   for (const link of receipt.discovery.links)
@@ -853,7 +876,7 @@ async function syncProviderQueued(adapter: CalendarAdapter, userID: string, acco
   const changed = [...receipt.changedCalendarIDs];
   changed.push(...await awaitCollectionReads(receipt.collections, async collection => {
     try {
-      const result = await awaitReadGeneration(collection);
+      const result = await read(collection);
       if (report) report.read++;
       return result;
     } catch (error) {

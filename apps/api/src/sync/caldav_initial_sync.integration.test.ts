@@ -340,7 +340,6 @@ async function main() {
     // A failure from before the request says nothing about the request: the
     // person's request reads the calendar again, past the pause after that
     // failure, and answers with what this read found.
-    await new Promise((resolve) => setTimeout(resolve, 1100));
     const readsBefore = batches.filter((item) => item.calendar === 0).length;
     const afterFailure = await connect();
     assert.equal(

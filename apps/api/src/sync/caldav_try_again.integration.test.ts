@@ -11,7 +11,7 @@ async function main() {
   const { default: express } = await import("express");
   const { and, eq, isNull } = await import("drizzle-orm");
   const { config } = await import("@musubi/config");
-  const { db, user, memberTokens, caldavAccounts, externalCalendars, syncReadWork } = await import("@musubi/db");
+  const { db, user, memberTokens, caldavAccounts, externalCalendars, syncReadWork, removeExternalAccountData } = await import("@musubi/db");
   config.security.federationAllowPrivateHosts = true;
   const { initializeSyncEngine, syncUser } = await import("./engine");
   const { stopSyncWorkCoordinator } = await import("./work_coordinator");
@@ -94,7 +94,6 @@ async function main() {
     const json = response.headers.get("content-type")?.includes("json");
     return { status: response.status, body: (json ? await response.json() : {}) as Record<string, unknown> };
   };
-  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const connect = () => post("caldav", { serverUrl: state.origin, username: "fixture", password: "password" });
   await db.insert(user).values({ id: owner, name: "Try again fixture", email: `${owner}@federated.invalid`, isExternal: true });
   await db.insert(memberTokens).values({ userID: owner, tokenHash: token.tokenHash });
@@ -109,23 +108,29 @@ async function main() {
     assert.deepEqual(failed.body.connectedAccount, {
       id: account!.id, readCalendars: 1, unreadCalendars: [{ name: "Calendar 0", reason: "Musubi could not read it." }],
     });
-    const tryAgain = () => post("sync", { provider: "caldav", accountId: account!.id });
+    let accountId = account!.id;
+    const tryAgain = () => post("sync", { provider: "caldav", accountId });
     // The scheduled sync keeps the pause after a failure: it does not read the
     // calendar again right away.
     const listingsBefore = state.listings;
     await syncUser(owner);
     assert.equal(state.listings, listingsBefore, "A scheduled sync waits after a failure");
+    // Presses while the calendar is still broken each answer with a real read
+    // that failed, not with "try again in a second" after the read before.
+    for (const press of [1, 2, 3]) {
+      const listings = state.listings;
+      const broken = await tryAgain();
+      assert.equal(broken.status, 400, `press ${press}`);
+      assert.equal(broken.body.error, "Connected, but the calendar sync failed. Please retry.", `press ${press}`);
+      assert.ok(state.listings > listings, `press ${press} read the calendars`);
+    }
     state.broken = false;
-    // The coordinator holds a failed read back for one second in memory, so a
-    // double press does not hammer the server; a person is slower than that.
-    await pause(1100);
     const repaired = await tryAgain();
     assert.equal(repaired.status, 200, JSON.stringify(repaired.body));
     // Connecting again in that pause reads as well, instead of answering 202.
     state.broken = true;
     assert.equal((await connect()).status, 400);
     state.broken = false;
-    await pause(1100);
     const again = await connect();
     assert.equal(again.status, 200, JSON.stringify(again.body));
 
@@ -139,22 +144,27 @@ async function main() {
       assert.equal(answer.status, 400, `attempt ${attempt}`);
       assert.equal(answer.body.error, forbidden);
     }
-    // Connecting again names it with the account, as the first connect did.
+    // Connecting again succeeds, as before, and names it with the account.
+    const notAllowed = { id: account!.id, readCalendars: 1, unreadCalendars: [{ name: "Calendar 0", reason: "Musubi is not allowed to read it." }] };
     const reconnected = await connect();
-    assert.equal(reconnected.status, 400);
-    assert.equal(reconnected.body.error, forbidden);
-    assert.deepEqual(reconnected.body.connectedAccount, {
-      id: account!.id, readCalendars: 1, unreadCalendars: [{ name: "Calendar 0", reason: "Musubi is not allowed to read it." }],
-    });
+    assert.equal(reconnected.status, 200);
+    assert.deepEqual(reconnected.body, { connectedAccount: notAllowed });
     // A refresh of every account goes on as before.
     assert.equal((await post("sync", {})).status, 200);
+    // So does a first connect: the account was never read in full.
+    await removeExternalAccountData("caldav", owner, account!.id);
+    const first = await connect();
+    const [fresh] = await db.select().from(caldavAccounts).where(eq(caldavAccounts.userID, owner));
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body, { connectedAccount: { ...notAllowed, id: fresh!.id } });
+    accountId = fresh!.id;
     state.noRead = false;
     assert.equal((await tryAgain()).status, 200, "Readable again");
 
     // 3. A provider that asked Musubi to wait is not asked again: the person
     // is told when to try.
     const [discovery] = await db.select().from(syncReadWork)
-      .where(and(eq(syncReadWork.userID, owner), eq(syncReadWork.stream, "discovery"), isNull(syncReadWork.sourceID)));
+      .where(and(eq(syncReadWork.userID, owner), eq(syncReadWork.accountID, accountId), eq(syncReadWork.stream, "discovery"), isNull(syncReadWork.sourceID)));
     await db.update(syncReadWork).set({ notBefore: new Date(Date.now() + 10 * 60_000), lastDeferralKind: "budget" })
       .where(eq(syncReadWork.id, discovery!.id));
     const waiting = await tryAgain();

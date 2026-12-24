@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { caldavConnectedAccount, caldavStillUnread, caldavUnreadTitle } from "./caldav-connect";
+import { caldavConnectedAccount, caldavNotAllowedTitle, caldavStillUnread, caldavUnreadTitle } from "./caldav-connect";
 
 const unread = [{ name: "Work", reason: "Musubi is not allowed to read it." }];
 const body = (connectedAccount: unknown) => ({ error: "Old text", requestId: "r", connectedAccount });
@@ -44,4 +44,8 @@ assert.deepEqual(caldavStillUnread(two, [of("a1", "Work"), of("a1", "Home")]), {
 assert.deepEqual(caldavStillUnread(account!, [of("a2", "Work"), of("a1", "Work", "google")]), account);
 assert.deepEqual(caldavStillUnread(account!, []), account);
 
-console.log("caldav connect: 22 checks passed");
+// Calendars Musubi may not read, named by a connect that succeeded.
+assert.equal(caldavNotAllowedTitle(account!), "Musubi may not read 1 calendar");
+assert.equal(caldavNotAllowedTitle(two), "Musubi may not read 3 calendars");
+
+console.log("caldav connect: 24 checks passed");

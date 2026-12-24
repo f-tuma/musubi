@@ -1,8 +1,10 @@
 /**
  * A CalDAV account that stays connected although some of its calendars could
- * not be read during the first import. It is an optional part of the error
- * answer of `POST /api/v1/users/connections/caldav`, next to `error`, which
- * keeps the text older clients show. Older servers leave it out.
+ * not be read during the first import. It is an optional part of the answer
+ * of `POST /api/v1/users/connections/caldav`: of a `400`, next to `error`,
+ * which keeps the text older clients show, when a calendar failed; of a `200`
+ * when calendars were only passed over because Musubi may not read them.
+ * Older servers leave it out.
  */
 export type CaldavUnreadCalendar = { name: string; reason: string };
 
@@ -41,6 +43,13 @@ export function caldavUnreadTitle(account: CaldavConnectedAccount): string {
   const count = account.unreadCalendars.length;
   if (account.readCalendars === 0) return count === 1 ? "The calendar could not be read" : "No calendar could be read";
   return count === 1 ? "1 calendar could not be read" : `${count} calendars could not be read`;
+}
+
+/** The title for the calendars named by a connect that succeeded: Musubi may
+ * not read them (shared as free/busy only), which is not a failure. */
+export function caldavNotAllowedTitle(account: CaldavConnectedAccount): string {
+  const count = account.unreadCalendars.length;
+  return count === 1 ? "Musubi may not read 1 calendar" : `Musubi may not read ${count} calendars`;
 }
 
 /**

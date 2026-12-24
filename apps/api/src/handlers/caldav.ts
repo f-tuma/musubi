@@ -12,7 +12,6 @@ import { syncUser } from "../sync/engine";
 import { withPreconnectionBudgetScope } from "../sync/provider_budget";
 import { syncDeferral } from "../sync/sync_outcome";
 import {
-  CalendarReadAccessLost,
   ConnectedWithUnreadCalendars,
   emptyCalendarReadReport,
   initialSyncError,
@@ -72,11 +71,13 @@ export async function handlerConnectCaldav(req: Request, res: Response) {
       throw new ConnectedWithUnreadCalendars(answer, { id: account.id, readCalendars: report.read, unreadCalendars: unread });
     throw answer;
   }
-  // Discovery passes over a calendar that Musubi may not read, so a connect
-  // that finds one is not a full import either.
-  if (report.passedOver.length > 0)
-    throw new ConnectedWithUnreadCalendars(new CalendarReadAccessLost({ read: report.read, lost: report.passedOver }),
-      { id: account.id, readCalendars: report.read, unreadCalendars: unreadCalendars(report) });
+  // Discovery passes over a calendar that Musubi may not read (one shared as
+  // free/busy only). Nothing failed, so the connect succeeded as before; the
+  // answer names those calendars for the clients that read it.
+  if (report.passedOver.length > 0) {
+    res.status(200).json({ connectedAccount: { id: account.id, readCalendars: report.read, unreadCalendars: unreadCalendars(report) } });
+    return;
+  }
 
   res.sendStatus(200);
 }
