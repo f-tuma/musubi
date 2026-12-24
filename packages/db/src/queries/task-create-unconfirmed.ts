@@ -4,6 +4,7 @@ import type { DbTransaction } from "./calendars";
 import { db } from "..";
 import { calendarTasks, taskOutbox, tasks } from "../schema";
 import { TaskDiscardError } from "./task-discard";
+import { retryCannotEndTaskBlock } from "./task-delivery-codes";
 import { appendTaskOutbox, prepareTaskOutboxInTransaction, taskOutboxSnapshot } from "./task-outbox";
 
 /** A CREATE that may have written the task but that delivery cannot end by
@@ -12,10 +13,14 @@ import { appendTaskOutbox, prepareTaskOutboxInTransaction, taskOutboxSnapshot } 
  * it is sent again. Google Tasks and To Do give a task its address only in
  * the answer, so without a certain match nothing is sent automatically, and
  * neither is anything after the calendar access changed or the write matched
- * no item. The person then removes the task from Musubi or sends it again. */
-export function createAwaitsChoice(row: { action: string; uncertain: boolean; status: string; provider: string }) {
-  return row.action === "create" && row.uncertain
-    && (row.status === "blocked" || row.status === "conflict" || row.status === "unconfirmed" && row.provider !== "caldav");
+ * no item. The person then removes the task from Musubi or sends it again.
+ * So too for a CREATE that was never sent but that sending again cannot end
+ * (`retryCannotEndTaskBlock`), or that found the task's address taken: no
+ * edit replaces it, as only a refused repetition is replaced. */
+export function createAwaitsChoice(row: { action: string; uncertain: boolean; status: string; provider: string; errorCode: string | null }) {
+  if (row.action !== "create") return false;
+  if (row.uncertain) return row.status === "blocked" || row.status === "conflict" || row.status === "unconfirmed" && row.provider !== "caldav";
+  return row.status === "conflict" || row.status === "blocked" && retryCannotEndTaskBlock(row.errorCode);
 }
 
 const open = sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`;

@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { TaskOutboxErrorCode } from "./task-delivery-codes";
 import { isDeepStrictEqual } from "node:util";
 import { admitTaskOperationInTransaction } from "./operation-admission";
 import { assertPinnedOutboxSourceInTransaction } from "./operation-admission";
 import { decodeTaskOutboxOperation } from "./outbox-operation";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
 import { retireKnownUnwrittenOutboxInTransaction } from "./outbox-causal-retirement";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { TaskSchema, ForbiddenError, SyncOperationCaptureSchema, type Task } from "@musubi/types";
 import { db } from "..";
 import { externalCalendars, externalTasks, taskOutbox, tasks } from "../schema";
@@ -213,8 +214,10 @@ export async function appendTaskOutbox(tx: DbTransaction, task: Task, intents: r
 }
 
 /** Ordering eligibility without timing, also reused for future wake hints. */
+/** The states delivery picks up again by itself. */
+export const SCHEDULABLE_TASK_OUTBOX_STATUSES = ["pending", "retry", "unconfirmed", "attempting"] as const satisfies readonly TaskOutboxRow["status"][];
 export function schedulableTaskOutbox() {
-  return sql`${taskOutbox.status} in ('pending','retry','unconfirmed','attempting')
+  return sql`${inArray(taskOutbox.status, [...SCHEDULABLE_TASK_OUTBOX_STATUSES])}
   and (${taskOutbox.predecessorID} is null or exists (
     select 1 from task_outbox predecessor where predecessor.id = ${taskOutbox.predecessorID}
       and predecessor.status in ('completed', 'not-needed')
@@ -281,7 +284,7 @@ export async function setTaskOutboxProjection(id: string, leaseToken: string,
 type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextAttemptAt" | "resultRef" | "remoteSnapshot">;
 export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
-  errorCode: string | null = null, details: TaskOutboxFinishDetails = {}) {
+  errorCode: TaskOutboxErrorCode | null = null, details: TaskOutboxFinishDetails = {}) {
   const uncertain = details.uncertain ?? status === "unconfirmed";
   // A settled conflict holds nothing of this change at the calendar: it was
   // never written, or written and then overwritten there. Its result is no
@@ -297,7 +300,7 @@ export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: strin
 
 export async function finishTaskOutbox(id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
-  errorCode: string | null = null, details: TaskOutboxFinishDetails = {}) {
+  errorCode: TaskOutboxErrorCode | null = null, details: TaskOutboxFinishDetails = {}) {
   return db.transaction((tx) => finishTaskOutboxInTransaction(tx, id, leaseToken, status, errorCode, details));
 }
 

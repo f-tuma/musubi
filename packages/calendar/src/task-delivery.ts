@@ -5,8 +5,11 @@ export const taskDeliveryLabel: Record<TaskDeliveryTarget["status"], string> = {
   conflict: "Provider conflict", "not-written": "Not delivered", unconfirmed: "Delivery unconfirmed",
   retry: "Retry pending", blocked: "Delivery blocked", cancelled: "Delivery stopped",
 };
+/** A change the person may send again. One the server already ends another
+ * way (the create choice or a discard without a read) is one that sending
+ * again cannot pass, and the server refuses to retry it. */
 export function taskDeliveryCanRetry(target: TaskDeliveryTarget) {
-  return target.owned && !["write-unsupported", "permission-unknown", "destination-unavailable", "conflict", "unconfirmed", "recovery-unavailable"].includes(target.issue ?? "") && (target.status === "not-written" || target.status === "blocked");
+  return target.owned && !target.createUnconfirmed && !target.discardUnconfirmed && !["write-unsupported", "permission-unknown", "destination-unavailable", "conflict", "unconfirmed", "recovery-unavailable"].includes(target.issue ?? "") && (target.status === "not-written" || target.status === "blocked");
 }
 /** The reason a blocked delivery shows, when the user can act on it. */
 export const taskDeliveryReason: Record<NonNullable<TaskDeliveryTarget["reason"]>, string> = {

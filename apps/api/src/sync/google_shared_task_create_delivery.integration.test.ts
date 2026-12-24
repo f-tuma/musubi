@@ -364,7 +364,7 @@ async function main() {
       // A CREATE whose answer was lost: nothing is sent by itself, the plain
       // Discard (which keeps the task) is refused, and the person chooses.
       const { handlerRemoveTask, handlerResendTaskCreate, handlerDiscardTaskRecurrence } = await import("../handlers/tasks");
-      const { getTaskDeliveryStatus, resendUnconfirmedTaskCreate, discardUnconfirmedTaskChange } = database, { taskDeliveryCanDiscard, taskDeliveryCreateDetail } = await import("@musubi/calendar");
+      const { getTaskDeliveryStatus, resendUnconfirmedTaskCreate, discardUnconfirmedTaskChange } = database, { taskDeliveryCanDiscard, taskDeliveryCanRetry, taskDeliveryCreateDetail } = await import("@musubi/calendar");
       const call = async (handler: (req: never, res: never) => Promise<unknown>, f: Awaited<ReturnType<typeof seed>>, body: unknown) => {
         const answer = { code: 200, body: undefined as unknown };
         const res = { status(code: number) { answer.code = code; return res; }, json(value: unknown) { answer.body = value; return res; }, setHeader() { return res; } };
@@ -376,6 +376,25 @@ async function main() {
         assert.equal((await f.run(newAdapter))?.status, "unconfirmed"); remote = null;
         return f;
       };
+      {
+        // A CREATE whose access changed before its first attempt was never
+        // sent, and sending it again cannot pass the change: the person
+        // removes the task from that calendar or sends a fresh one.
+        reset("success"); const f = await seed();
+        try {
+          await db.update(externalCalendars).set({ providerAccessRevision: f.source.providerAccessRevision + 1 }).where(eq(externalCalendars.id, f.source.id));
+          const stopped = await f.run(newAdapter);
+          assert.deepEqual([stopped?.status, stopped?.errorCode, stopped?.uncertain], ["blocked", "delivery-source-changed", false]);
+          const target = (await getTaskDeliveryStatus(f.owner, f.taskID)).targets.find(candidate => candidate.operationId === f.id)!;
+          assert.deepEqual([target.createUnconfirmed, taskDeliveryCanRetry(target), taskDeliveryCanDiscard(target)], ["linked", false, false]);
+          const answer = await call(handlerRemoveTask, f, { expectedRevision: (await f.canonical()).revision, unlinkCalendarID: f.secondary });
+          assert.equal(answer.code, 200, JSON.stringify(answer.body));
+          assert.deepEqual((await db.select().from(taskOutbox).where(eq(taskOutbox.taskID, f.taskID))).map(row => `${row.action} ${row.status}/${row.errorCode}`),
+            ["create cancelled/superseded-admission-generation"], "never sent, so the unlink simply cancels it");
+          assert.equal(requests.filter(r => r.method === "POST").length, 0, "the calendar is not written");
+          passed++; console.log("Google task CREATE PG/HTTP: a never-sent CREATE behind changed access is removed: PASS");
+        } finally { await f.cleanup(); }
+      }
       for (const choice of ["waits", "access changed", "matched no item", "remove", "resend"] as const) {
         const f = await lost();
         try {

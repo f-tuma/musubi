@@ -2,7 +2,7 @@ import { withDeliveryBudgetScope, providerDeferral } from "./provider_budget";
 import { currentSyncWorkParking } from "./work_coordinator";
 import * as budgetPersistence from "@musubi/db";
 import { TaskSchema } from "@musubi/types";
-import { claimTaskOutbox, decodeTaskOutboxOperation, assertPinnedOutboxSource, getTaskOutbox, getTaskOutboxPredecessorEvidence, renewTaskOutboxLease, assertTaskOutboxDeliverySource, setTaskOutboxProjection, finishTaskOutbox, acceptTaskOutboxDelivery, TaskOutboxPredecessorError, type TaskOutboxRow } from "@musubi/db";
+import { claimTaskOutbox, decodeTaskOutboxOperation, assertPinnedOutboxSource, getTaskOutbox, getTaskOutboxPredecessorEvidence, renewTaskOutboxLease, assertTaskOutboxDeliverySource, setTaskOutboxProjection, finishTaskOutbox, acceptTaskOutboxDelivery, TaskOutboxPredecessorError, blocksTaskWrite, taskWriteFailureStatus, isTaskWriteFailureCode, type TaskOutboxRow } from "@musubi/db";
 import type { CalendarAdapter } from "./adapter";
 import { deliveryNextAttemptAt, validateDeliveryAttemptOptions, type DeliveryAttemptOptions } from "./delivery_policy";
 import { withProviderCallMetrics } from "./provider_http_metrics";
@@ -82,6 +82,8 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
       }
     }
     if (outcome.kind === "blocked") {
+      // Only this host's prepare stops an attempt, with a write failure code.
+      if (!isTaskWriteFailureCode(outcome.code)) throw new Error(`Task delivery stopped with an unknown code: ${outcome.code}.`);
       await finishTaskOutbox(row.id, token, "blocked", outcome.code, { uncertain: row.reconciling });
       return;
     }
@@ -93,9 +95,10 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
       return;
     }
     const providerError = outcome.error, facts = outcome.facts;
-    const code = providerError?.code ?? "task-write-failed";
+    // As in the shared Google deliveries: a code outside the list is a failed write.
+    const code = providerError && isTaskWriteFailureCode(providerError.code) ? providerError.code : "task-write-failed";
     const retryableStatus = providerError?.providerStatus === 429 || providerError?.providerStatus === 408 || (providerError?.providerStatus ?? 0) >= 500;
-    const blocked = ["task-source-read-only", "task-conditional-write-unsupported", "task-recurrence-projection-unsupported", "task-projection-unavailable"].includes(code);
+    const blocked = blocksTaskWrite(code);
     const resourceAuthFailure = providerError?.providerStatus === 401 && !facts.possibleDispatch;
     const definite = !!providerError && !retryableStatus && !resourceAuthFailure && (providerError.providerStatus != null && providerError.providerStatus < 500 || blocked || code === "task-provider-conflict");
     // Preserve the historical complete-writer-return boundary independently of
@@ -105,7 +108,7 @@ export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, opti
     // change, before writing again: a conflict the person can discard.
     const readConflict = row.reconciling && code === "task-provider-conflict" && providerError?.outcome === "not-written" && !facts.possibleDispatch && !facts.writerFulfilled;
     const uncertain = !readConflict && (row.reconciling || providerError?.outcome === "unconfirmed" || facts.possibleDispatch && !definiteRejection);
-    const status = uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry";
+    const status = taskWriteFailureStatus(code, uncertain, definite);
     await finishTaskOutbox(row.id, token, status, code, { uncertain, resultRef: facts.resultRef ?? row.resultRef,
       ...(facts.acknowledgementProjection === undefined ? {} : { remoteSnapshot: facts.acknowledgementProjection }),
       nextAttemptAt: deliveryNextAttemptAt(row.attempts, providerError?.retryAfterMs) });

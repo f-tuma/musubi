@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { Client, Pool } from "pg";
 import { dropOwnedTestDatabase } from "./owned_database_fixture_cleanup";
 import { TaskSchema } from "@musubi/types";
-import { taskDeliveryCanDiscard, taskDeliveryDiscardDetail } from "@musubi/calendar";
+import { taskDeliveryCanDiscard, taskDeliveryCanRetry, taskDeliveryDiscardDetail } from "@musubi/calendar";
 import type { CalendarAdapter, TaskReadEvidence } from "./adapter";
 
 async function main() {
@@ -157,6 +157,23 @@ async function main() {
         assert.deepEqual((await mappingFor(f.mapping.id)).projectionBaseline, calendarVersion, `${label}: a later change is sent against the version pulled`);
       }
       passed++; console.log(`Task ACK delivery PG: identity fence, ${label}: discarded without a request: PASS`);
+    }
+    // A change stopped after it may have written, or for a reason sending it
+    // again cannot end, offers no Retry: Discard drops it without a request.
+    for (const linked of [false, true]) for (const [code, uncertain] of [["delivery-serializer-unavailable", true], ["task-projection-unavailable", true],
+      ["task-conditional-write-unsupported", false], ["operation-envelope-malformed", false]] as const) {
+      const f = await fixture(linked), label = `${code}${uncertain ? " after a possible write" : ""} at the ${linked ? "linked calendar" : "home"}`;
+      await db.update(taskOutbox).set({ status: "blocked", errorCode: code, uncertain }).where(eq(taskOutbox.id, f.id));
+      const target = (await getTaskDeliveryStatus(owner, f.taskID)).targets.find(candidate => candidate.calendarId === f.calendarID)!;
+      assert.deepEqual([taskDeliveryCanRetry(target), taskDeliveryCanDiscard(target), target.discardUnconfirmed], [false, true, true], label);
+      const before = (await db.select().from(tasks).where(eq(tasks.id, f.taskID)))[0]!;
+      const answer = { code: 200, body: undefined as unknown };
+      const res = { status(status: number) { answer.code = status; return res; }, json(body: unknown) { answer.body = body; return res; } };
+      await handlerDiscardTaskRecurrence({ user: { id: owner }, params: { taskId: f.taskID, operationId: f.id }, body: { expectedRevision: before.revision }, headers: {} } as never, res as never);
+      assert.equal(answer.code, 200, `${label}: ${JSON.stringify(answer.body)}`);
+      assert.deepEqual([(await getTaskOutbox(f.id))?.status, (await getTaskOutbox(f.id))?.errorCode], ["not-needed", "unconfirmed-discarded"], label);
+      assert.deepEqual(f.counters(), { reads: 0, writes: 0 }, `${label}: the discard sends nothing`);
+      passed++; console.log(`Task ACK delivery PG: stopped ${label}: discarded without a request: PASS`);
     }
     {
       const f = await fixture(), inbound = { ...f.target, title: "New inbound content" };
