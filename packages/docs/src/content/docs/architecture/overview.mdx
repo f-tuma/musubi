@@ -111,7 +111,7 @@ sequenceDiagram
     H->>P: prepareEventWrites(intent, identity) / preflight
     H->>DB: createEvent(event, calendars, deliver.outbox)
     Note over DB: local event + outbound intent commit together
-    Note over H: notifyCalendarMembers() broadcast (SSE)
+    Note over H: notifyMembersOf() broadcast (SSE)
     H->>P: deliver() / claim persisted operation
     H-->>API: 201 + event JSON
     API-->>S: write store + local SQLite cache

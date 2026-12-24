@@ -12,6 +12,9 @@ import { prepareEventDeliveryResolution } from "./event_resolution";
 import { deliverEventOutbox } from "./event_delivery";
 import { handlerStream } from "../handlers/stream";
 
+/** The whole message: it reaches members of different calendars, so it names none. */
+const READ_AGAIN = 'data: {"type":"external_sync","payload":{}}\n\n';
+
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
   const userID = `google-redaction-${randomUUID()}`, viewerID = `google-redaction-viewer-${randomUUID()}`;
@@ -98,7 +101,7 @@ async function main() {
     assert.equal((await db.select().from(pendingNotifications).where(eq(pendingNotifications.subjectID, original.id))).length, 0);
     const [currentMap] = await db.select().from(externalEvents).where(eq(externalEvents.eventID, original.id));
     assert.equal(currentMap!.id, mapping!.id); assert.equal(currentMap!.externalEventID, mapping!.externalEventID); assert.equal(currentMap!.etag, null);
-    assert.ok(emitted.some(value => value.includes("external_sync") && value.includes(shared.id)), "Linked readers are invalidated before failed fetch returns");
+    assert.ok(emitted.some(value => value === READ_AGAIN), "Linked readers are invalidated before failed fetch returns");
     await assert.rejects(sync(), /Google 503/);
     assert.deepEqual(await getEventSnapshot(original.id), redacted, "Repeated unchanged discovery does not churn revisions");
     role = "owner";
@@ -106,11 +109,11 @@ async function main() {
     assert.deepEqual(await getEventSnapshot(original.id), redacted, "Regaining access alone does not restore saved data");
     // Keep the REAL queued personal intent. Restore only from native evidence,
     // then explicitly confirm a fresh replacement; never delete the old journal.
-    const beforeRestoration = emitted.filter(value => value.includes("external_sync") && value.includes(shared.id)).length;
+    const beforeRestoration = emitted.filter(value => value === READ_AGAIN).length;
     failEvents = false;
     const restoredCalendars = await sync();
     assert.ok(restoredCalendars.includes(shared.id));
-    assert.ok(emitted.filter(value => value.includes("external_sync") && value.includes(shared.id)).length > beforeRestoration, "Linked readers receive the committed restoration as well");
+    assert.ok(emitted.filter(value => value === READ_AGAIN).length > beforeRestoration, "Linked readers receive the committed restoration as well");
     assert.equal((await getEventSnapshot(original.id))!.title, original.title);
     assert.equal((await getOwnProviderEventState(userID, original.id))?.organizer?.address, "native-private@example.test");
     assert.equal((await db.select().from(externalEvents).where(eq(externalEvents.eventID, original.id)))[0]!.id, mapping!.id);

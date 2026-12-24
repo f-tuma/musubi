@@ -9,10 +9,10 @@ import { settled } from "~/tests/settled";
 const onResume = fn();
 const insist = fn();
 
-function change(id: string, state: Op["state"], entry: Pick<UnsavedEntry, "fields" | "kind" | "title">, reason: string | null = null): UnsavedEntry {
+function change(id: string, state: Op["state"], entry: Pick<UnsavedEntry, "fields" | "kind" | "title">, reason: string | null = null, patch: Op["patch"] = {}): UnsavedEntry {
   const op: Op = {
-    acceptedRev: null, attempts: 1, baseRev: 1, creates: false, entity: id, id, key: id, patch: {},
-    reason, rebases: 0, replaced: [], since: 0, state, was: {},
+    acceptedRev: null, attempts: 1, baseRev: 1, creates: false, entity: id, id, key: id, patch,
+    failures: 0, madeBy: "1", notBefore: 0, reason, rebases: 0, replaced: [], restsFrom: 0, retryAt: 0, signalled: false, since: 0, state, was: {},
   };
   return { createAgain: async () => undefined, dismiss: fn(), errorText: () => "Try again.", insist, key: id, op, retry: fn(), ...entry };
 }
@@ -21,7 +21,7 @@ function Example({ entries, problem, waiting = [] }: { entries: UnsavedEntry[]; 
   const returnFocus = useRef<HTMLElement>(null);
   return (
     <main className="h-dialog bg-canvas" ref={returnFocus} tabIndex={-1}>
-      <UnsavedChanges entries={entries} onResume={onResume} problem={problem} returnFocus={returnFocus} states={[{ documents: {}, ops: waiting, paused: false }]} />
+      <UnsavedChanges entries={entries} onResume={onResume} problem={problem} returnFocus={returnFocus} states={[{ documents: {}, ops: waiting, paused: false, reconnectedAt: null }]} />
     </main>
   );
 }
@@ -64,6 +64,7 @@ export const Review: Story = {
       refused,
       change("2", "conflict", { fields: [{ label: "Status", mine: "Completed", name: "progress", theirs: "In progress" }], kind: "task", title: "Release checklist" }),
       change("3", "gone", { fields: [{ label: "Location", mine: "Room 2", name: "location" }], kind: "event", title: "Client call" }),
+      change("4", "refused", { fields: [], kind: "event", title: "Old standup" }, "You can no longer edit this calendar.", null),
     ],
   },
   play: async () => {
@@ -73,5 +74,7 @@ export const Review: Story = {
     insist.mockClear();
     await userEvent.click(within(dialog).getByRole("button", { name: /^Use mine/ }));
     await expect(insist).toHaveBeenCalledOnce();
+    await expect(within(dialog).getByRole("heading", { name: "Delete “Old standup”" })).toBeVisible();
+    await expect(within(dialog).getByRole("button", { name: "Delete again: Old standup" })).toBeVisible();
   },
 };

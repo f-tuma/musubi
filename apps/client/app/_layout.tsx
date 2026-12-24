@@ -94,7 +94,7 @@ function AppContent() {
   });
 
   const { data: session, isPending } = authClient.useSession();
-  const accountCacheReady = useAccountCacheReady({ apiUrl, userId: session?.user.id, isPending, migrated });
+  const accountCacheReady = useAccountCacheReady({ apiUrl, user: session?.user, isPending, migrated });
 
   const [versionChecked, setVersionChecked] = useState(false);
   const [updateRequired, setUpdateRequired] = useState(false);

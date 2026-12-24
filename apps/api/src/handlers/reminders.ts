@@ -11,7 +11,7 @@ import {
 import type { Request, Response } from "express";
 import { assertCanViewEvent } from "../permissions";
 import { requireUUID } from "../request_validation";
-import { notifyCalendarMembers } from "./stream";
+import { notifyUser } from "../member_notices";
 
 // Reminder rules belong to one person. Nobody else is told when somebody's
 // phone will buzz, so every broadcast here fans out to the caller alone — the
@@ -30,7 +30,7 @@ function parseRule(body: unknown) {
 type ReminderDependencies = {
   assertCanView?: typeof assertCanViewEvent;
   getDocument?: typeof getRemindersDocument;
-  notify?: typeof notifyCalendarMembers;
+  notify?: typeof notifyUser;
   setCalendar?: typeof setCalendarReminder;
   setEvent?: typeof setEventReminder;
 };
@@ -40,12 +40,12 @@ export function createReminderHandlers(
 ) {
   const assertCanView = dependencies.assertCanView ?? assertCanViewEvent;
   const getDocument = dependencies.getDocument ?? getRemindersDocument;
-  const notify = dependencies.notify ?? notifyCalendarMembers;
+  const notify = dependencies.notify ?? notifyUser;
   const setCalendar = dependencies.setCalendar ?? setCalendarReminder;
   const setEvent = dependencies.setEvent ?? setEventReminder;
 
   function notifyOwnDevices(userID: string) {
-    notify([userID], "reminders_updated", {});
+    notify(userID, "reminders_updated", {});
   }
 
   return {

@@ -13,9 +13,11 @@ const mocks = vi.hoisted(() => ({
   reminders: vi.fn(),
   provider: undefined as string | undefined,
 }));
+vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useEffect: () => {},
+  useMemo: (fn: () => unknown) => fn(),
   useState: (value: unknown) => [value, vi.fn()],
 }));
 vi.mock("react-native", () => ({
@@ -80,6 +82,7 @@ vi.mock("@/services/federation", () => ({
   fedFetch: vi.fn(),
 }));
 vi.mock("@/services/notifications", () => ({
+  reminderRules: () => null,
   setReminderWriter: vi.fn(),
   cancelEventNotification: vi.fn(async () => {}),
   syncScheduledReminders: mocks.reminders,
@@ -89,7 +92,7 @@ vi.mock("@/store/useEventsStore", async (original) => {
   const actual = await original<typeof import("@/store/useEventsStore")>();
   return {
     useEventsStore: Object.assign(
-      () => actual.useEventsStore.getState(),
+      (selector = (state: ReturnType<typeof actual.useEventsStore.getState>): unknown => state) => selector(actual.useEventsStore.getState()),
       actual.useEventsStore,
     ),
   };
@@ -97,6 +100,8 @@ vi.mock("@/store/useEventsStore", async (original) => {
 
 const { default: EventDetailModal } = await import("./EventDetailModal");
 const { useEventsStore } = await import("@/store/useEventsStore");
+const { endChanges, setChangeOwner } = await import("@/services/changes");
+const { eventChanges, shownEvents } = await import("@/services/eventChanges");
 const { useApi } = await import("@/services/api");
 const { applySeriesEdit } = await import("@/lib/seriesEdit");
 const master = EventSchema.parse({
@@ -134,6 +139,7 @@ function deleteButton(node: ReactNode): (() => void) | undefined {
   return deleteButton(node.props.children);
 }
 beforeEach(() => {
+  endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
   vi.clearAllMocks();
   mocks.provider = undefined;
   mocks.choose.mockReset();
@@ -185,7 +191,7 @@ for (const scope of [
   "plain",
 ]) {
   it.each(["denied", "unknown", "unsupported", "success"])(
-    `real native ${scope} callback awaits save and preserves detail on %s`,
+    `real native ${scope} callback answers for %s`,
     async (reason) => {
       if (scope === "plain") useEventsStore.setState({ events: [{ ...master, recurrence: null }] });
       let complete!: (value: unknown) => void;
@@ -216,10 +222,14 @@ for (const scope of [
             ).onPress;
       const pending = callback();
       await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledOnce());
-      expect(mocks.close).not.toHaveBeenCalled();
+      const deletion = ["plain", "All events"].includes(scope);
+      // A whole deletion is shown at once, but only on the screen.
+      if (deletion) await vi.waitFor(() => expect(mocks.close).toHaveBeenCalledOnce());
+      else expect(mocks.close).not.toHaveBeenCalled();
+      expect(shownEvents()).toHaveLength(deletion ? 0 : 1);
+      expect(useEventsStore.getState().events).toHaveLength(1);
       expect(mocks.reminders).not.toHaveBeenCalled();
       const message = `Event writing is ${reason}. No changes were saved.`;
-      const deletion = ["plain", "All events"].includes(scope);
       const options = mocks.request.mock.lastCall![1];
       const { scopeEdit, ...update } = JSON.parse(options.body);
       expect(options.method).toBe(deletion ? "DELETE" : "PATCH");
@@ -249,14 +259,22 @@ for (const scope of [
             },
       );
       await pending;
+      if (deletion) await vi.waitFor(() => expect(eventChanges.store.getState().state.ops.some((op) => op.state === "sending")).toBe(false));
+      const failed = eventChanges.failed(eventChanges.store.getState().state);
       if (reason === "success") {
+        expect(failed).toEqual([]);
         expect(mocks.close).toHaveBeenCalledOnce();
         expect(mocks.toast).not.toHaveBeenCalled();
         expect(mocks.reminders).toHaveBeenCalledTimes(deletion ? 0 : 2);
       } else {
-        expect(mocks.close).not.toHaveBeenCalled();
         expect(mocks.reminders).not.toHaveBeenCalled();
-        expect(mocks.toast).toHaveBeenCalledWith({ message });
+        if (deletion) {
+          expect(failed).toEqual([{ item: expect.objectContaining({ id: master.id }), op: expect.objectContaining({ patch: null, reason: message, state: "refused" }) }]);
+          expect(shownEvents()).toHaveLength(1);
+        } else {
+          expect(mocks.close).not.toHaveBeenCalled();
+          expect(mocks.toast).toHaveBeenCalledWith({ message });
+        }
         expect(useEventsStore.getState().events[0]?.title).toBe(master.title);
       }
     },
@@ -267,7 +285,7 @@ for (const reconciliation of [
   "other-removal",
   "full-unchanged-target",
 ] as const) {
-  it(`confirmed B deletion closes detail only after applying cache/reminder cleanup despite ${reconciliation} of A`, async () => {
+  it(`B deletion cleans up cache and reminders only when it is confirmed, despite ${reconciliation} of A`, async () => {
     const { cacheDeleteEvents } = await import("@/services/eventsCache");
     const { cancelEventNotification } = await import(
       "@/services/notifications"
@@ -299,16 +317,19 @@ for (const reconciliation of [
     else useEventsStore.getState().loadEvents([target]);
     vi.mocked(cacheDeleteEvents).mockClear();
     vi.mocked(cancelEventNotification).mockClear();
-    expect(mocks.close).not.toHaveBeenCalled();
+    await pending;
+    expect(mocks.close).toHaveBeenCalledOnce();
+    expect(shownEvents()).toEqual([]);
+    expect(useEventsStore.getState().events.map((event) => event.id)).toEqual([target.id]);
+    expect(cacheDeleteEvents).not.toHaveBeenCalled();
+    expect(cancelEventNotification).not.toHaveBeenCalled();
     complete({
       data: { id: target.id, removed: true, calendars: [], revision: 2 },
       error: null,
     });
-    await pending;
-    expect(useEventsStore.getState().events).toEqual([]);
+    await vi.waitFor(() => expect(useEventsStore.getState().events).toEqual([]));
     expect(cacheDeleteEvents).toHaveBeenCalledWith([target.id]);
     expect(cancelEventNotification).toHaveBeenCalledWith(target.id);
-    expect(mocks.close).toHaveBeenCalledOnce();
   });
 }
 

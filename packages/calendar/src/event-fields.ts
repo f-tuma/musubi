@@ -1,5 +1,3 @@
-import { instantToCivil, resolveEventTimeEdit } from "@musubi/calendar";
-import type { Document, Fields } from "@musubi/optimistic";
 import {
   editedEvent,
   eventContentPatch,
@@ -10,6 +8,9 @@ import {
   type EventTimeModel,
   type EventWriteRequest,
 } from "@musubi/types";
+import type { Document, Fields } from "./fields";
+import { resolveEventTimeEdit } from "./time-edit";
+import { instantToCivil } from "./time-zone";
 
 /**
  * The parts of an event that may change on screen before the server confirms
@@ -19,6 +20,10 @@ import {
 const CONTENT = ["title", "color", "description", "location", "url"] as const;
 type ContentField = (typeof CONTENT)[number];
 export type ShownField = ContentField | "time";
+
+export const EVENT_FIELD_LABELS: Record<ShownField, string> = {
+  color: "Colour", description: "Notes", location: "Location", time: "Time", title: "Title", url: "Link",
+};
 
 /** Start, end and their meaning conflict together, so they are one field. */
 export type EventTime = Readonly<{
@@ -62,6 +67,10 @@ function contentFields(patch: object): Fields | undefined {
   if (!entries.every(([field]) => (CONTENT as readonly string[]).includes(field))) return undefined;
   return Object.fromEntries(entries.map(([field, value]) => [field, value ?? null]));
 }
+
+/** Is a reminder the most that this edit can change? */
+export const isUnchanged = ({ contentPatch, scopeEdit, timeEdit }: EventWriteRequest) =>
+  !!contentPatch && !scopeEdit && !timeEdit && Object.values(contentPatch).every(value => value === undefined);
 
 /** What an edit changes on screen, or nothing when it must wait for the server. */
 export function shownPatch(saved: Event, edited: EventWriteRequest): Fields | undefined {

@@ -9,6 +9,9 @@ import { googleAdapter } from "./adapters/google";
 import { syncProvider } from "./engine";
 import { handlerStream } from "../handlers/stream";
 
+/** The whole message: it reaches members of different calendars, so it names none. */
+const READ_AGAIN = 'data: {"type":"external_sync","payload":{}}\n\n';
+
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
   const userID = `google-removal-${randomUUID()}`, viewerID = `linked-${randomUUID()}`, sourceViewerID = `source-${randomUUID()}`;
@@ -92,7 +95,7 @@ async function main() {
       const [cancelled] = await db.select().from(eventOutbox).where(eq(eventOutbox.id, queued.operationID));
       assert.deepEqual(cancelled!.payload, intent!.payload); assert.equal(cancelled!.status, "cancelled"); assert.equal(cancelled!.errorCode, "destination-disconnected");
       assert.equal(cancelled!.uncertain, true); assert.equal(cancelled!.leaseToken, null); assert.equal(cancelled!.leaseUntil, null);
-      for (const output of emitted.values()) assert.ok(output.some(value => value.includes("external_sync") && value.includes(source.calendarID) && value.includes(linked.id)), "Source-only and linked readers are notified before later fetch failure");
+      for (const output of emitted.values()) assert.ok(output.some(value => value === READ_AGAIN), "Source-only and linked readers are notified before later fetch failure");
     }
     console.log("Google authoritative removal: redacted shared tombstones, incomplete discovery, source identity, cancellation and reader invalidation OK");
   } finally {

@@ -1,5 +1,5 @@
 import { taskDisplayCalendar, taskHomeCalendarID } from "@musubi/calendar";
-import { changedFields, contentPatch } from "../task-fields";
+import { changedFields, contentPatch } from "@musubi/calendar/task-fields";
 import { formatTaskDate } from "../task-format";
 import { canEditTask } from "../task-permissions";
 import { X, ChevronDown, CalendarDays, GripVertical, Circle, CircleCheck, Clock3, CircleX, Flag, FlagOff, Plus, Repeat2, Trash2 } from "lucide-react";

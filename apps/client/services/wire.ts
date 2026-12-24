@@ -2,6 +2,14 @@ import { CalendarSchema, EventSchema, InviteSchema } from "@musubi/types";
 import { recordServerDiagnostic } from "@/lib/serverDiagnostics";
 import { z } from "zod";
 
+/** The server answered, but not in a way that says what became of the change. */
+export class UnconfirmedError extends Error {
+  constructor() {
+    super("The server did not confirm the change. Try again.");
+    this.name = "UnconfirmedError";
+  }
+}
+
 /**
  * Check a response against the shape this build was compiled against.
  *
@@ -55,7 +63,7 @@ export function readWire<T>(
 
   // A committed mutation receipt is evidence, not render-only content. Never
   // acknowledge an unknown outcome or discard its retry identity on mismatch.
-  if (options.requireValid) throw new Error("The server did not confirm the change. Try again.");
+  if (options.requireValid) throw new UnconfirmedError();
   if (typeof __DEV__ !== "undefined" && __DEV__) throw new Error(summary);
 
   // Exactly what this call returned before there was any checking at all.

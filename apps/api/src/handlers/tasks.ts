@@ -7,14 +7,14 @@ import {
   anyZoneDateTurn, CLIENT_VERSION_HEADER, hasRecurrenceDates, isCompatibleVersion, retypeRecurrenceDates, TASK_DATES_TURNED_SINCE, type Task, type TaskContentPatch, type TaskCreate, type TaskUpdate,
 } from "@musubi/types";
 import {
-  createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getCalendarMembers, getExternalLinkForCalendar, getTaskDeliveryStatus,
+  createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getExternalLinkForCalendar, getTaskDeliveryStatus,
   getTaskMutationOutboxIDs, getTaskMutationReceipt, getTaskSnapshot, getUserTask, getUserTasks, linkTask, rejectTaskFork, removeTask,
   taskOutboxSnapshot, TaskDiscardError, discardUnconfirmedTaskChange, removeUnlinkedTaskCreate, resendUnconfirmedTaskCreate, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
 } from "@musubi/db";
 import { assertCan } from "../permissions";
 import { requireUUID } from "../request_validation";
 import { deliverTaskOutbox, discardTaskChangeFromCalendar, prepareTaskWrites } from "../sync/engine";
-import { notifyCalendarMembers } from "./stream";
+import { notifyMembersOf } from "../member_notices";
 
 function normalizeCompletion<T extends TaskCreate | TaskUpdate>(task: T): T {
   return task.status === "completed" ? { ...task, completedAt: task.completedAt ?? new Date(), percentComplete: 100 } : task;
@@ -106,20 +106,13 @@ async function changed(req: Request, res: Response, taskID: string) {
 }
 /** No text or private memberships in the frame. Current authorized reads
  * determine what a recipient may see, including after unlink/deletion. */
-async function notifyTask(actorID: string, task: TaskSnapshot, type: "task_created" | "task_updated" | "task_removed", previous: string[] = []) {
-  const members = await Promise.all([...new Set([...previous, ...task.calendars])].map(getCalendarMembers));
-  const audience = [...new Set([actorID, ...members.flatMap(rows => rows.map(member => member.userID))])];
-  const payload = { id: task.id, revision: task.revision, actorID };
-  switch (type) {
-    case "task_created": notifyCalendarMembers(audience, "task_created", payload); break;
-    case "task_updated": notifyCalendarMembers(audience, "task_updated", payload); break;
-    case "task_removed": notifyCalendarMembers(audience, "task_removed", payload); break;
-  }
+function notifyTask(actorID: string, task: TaskSnapshot, type: "task_created" | "task_updated" | "task_removed", previous: string[] = []) {
+  return notifyMembersOf([...previous, ...task.calendars], type, { id: task.id, revision: task.revision, actorID }, [actorID]);
 }
 function afterTaskCommit(identity: ReturnType<typeof taskIdentity>, task: TaskSnapshot,
   type: "task_created" | "task_updated" | "task_removed", previous: string[] = []) {
-  // Wakeup failure cannot turn a saved local task into an apparent failed save.
-  void notifyTask(identity.actorID, task, type, previous).catch(() => logger.warn("tasks.notification.failed", { taskID: task.id }));
+  // A failed notice cannot turn a saved local task into an apparent failed save. It logs itself.
+  void notifyTask(identity.actorID, task, type, previous).catch(() => undefined);
   void getTaskMutationOutboxIDs(identity.actorID, identity.mutationID).then(ids => Promise.all(ids.map(({ id }) => deliverTaskOutbox(id))))
     .catch(() => logger.warn("tasks.delivery.wakeup_failed", { taskID: task.id }));
 }
