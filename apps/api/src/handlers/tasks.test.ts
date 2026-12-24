@@ -86,6 +86,13 @@ async function main() {
   assert.deepEqual(withTaskDatesTurned(timed, toDay, old), { ...toDay, recurrence: "RDATE:20261025T000000Z" });
   assert.deepEqual(withTaskDatesTurned(timed, { ...toDay, recurrence: timed.recurrence }, old), { ...toDay, recurrence: "RDATE:20261025T000000Z" }, "an older web client sends the dates unchanged");
   assert.throws(() => withTaskDatesTurned({ ...timed, recurrence: "RDATE:20261026T233000Z" }, toDay, old), /^Error: Musubi could not move this task's extra dates\. Update Musubi to change this task\. No changes were saved\.$/);
+  // The phone recognises the refusal by its code, as it does other task errors.
+  const { middlewareErrorHandler } = await import("../middleware/error_handler");
+  const refusal = (() => { try { withTaskDatesTurned({ ...timed, recurrence: "RDATE:20261026T233000Z" }, toDay, old); } catch (error) { return error; } })();
+  const answer = { status: 0, body: {} as Record<string, unknown> };
+  const res = { headersSent: false, setHeader() {}, status(code: number) { answer.status = code; return res; }, json(body: Record<string, unknown>) { answer.body = body; return res; } };
+  middlewareErrorHandler(refusal as Error, { method: "PATCH", requestId: "r" } as never, res as never, () => {});
+  assert.deepEqual([answer.status, answer.body.code, answer.body.localCommitted], [400, "task-dates-need-update", false]);
   // A date no client can turn is refused with its own reason.
   for (const version of [old, current])
     assert.throws(() => withTaskDatesTurned({ ...timed, recurrence: "RDATE;VALUE=PERIOD:20261025T160000Z/PT1H" }, toDay, version), /one has a duration or its own time zone\. No changes were saved\./);
