@@ -129,6 +129,13 @@ test("external Retry-After parsing distinguishes invalid, unsupported and suppor
   assert.equal(parseProviderRetryAfter("9999999999999999999999999999999", 0).kind, "unsupported");
   assert.deepEqual(parseProviderRetryAfter("2", 1000), { kind: "supported", notBeforeEpochMs: 3000, minimumDelayMs: 2000 });
   assert.deepEqual(parseProviderRetryAfter("Mon, 26 Oct 2026 10:00:00 GMT", 0), { kind: "supported", notBeforeEpochMs: Date.parse("2026-10-26T10:00:00Z") });
+  // asctime has no zone and is UTC whatever the process time zone.
+  const zone = process.env.TZ; process.env.TZ = "Europe/Prague";
+  try {
+    assert.equal(new Date(Date.UTC(2026, 9, 26, 10)).getHours(), 11, "The process runs an hour off UTC");
+    assert.deepEqual(parseProviderRetryAfter("Mon Oct 26 10:00:00 2026", 0), { kind: "supported", notBeforeEpochMs: Date.parse("2026-10-26T10:00:00Z") });
+    assert.deepEqual(parseProviderRetryAfter("Mon Oct  5 10:00:00 2026", 0), { kind: "supported", notBeforeEpochMs: Date.parse("2026-10-05T10:00:00Z") });
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });
 test("overlapping inherited children cannot send concurrently under one parent permit", async () => {
   const gate = deferred<void>(); let children = 0;

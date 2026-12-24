@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "..";
 import { account, calendarMembers, externalCalendars, syncReadWork } from "../schema";
@@ -7,12 +6,13 @@ import type { DbTransaction } from "./calendars";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { getOwnedCaldavAccountBinding } from "./caldav";
 import { hasProviderSyncScopes } from "./oauth";
+import { providerWaitEnd } from "./provider-wait";
 
 /** When a read is due: its pause, which holds at most the provider wait limit
  * from the read that set it, so a pause stored before the limit existed ends
  * by it too. `w` names the sync_read_work row. */
 export function syncReadWorkDueAt(w = sql.raw("sync_read_work")) {
-  return sql`least(${w}.not_before,coalesce(${w}.last_started_at,${w}.created_at)+${PROVIDER_WAIT_LIMIT_MS}*interval '1 millisecond')`;
+  return providerWaitEnd(sql`${w}.not_before`, sql`coalesce(${w}.last_started_at,${w}.created_at)`);
 }
 export type SyncReadStream = "discovery" | "events" | "tasks" | "components";
 export type SyncReadDeferralKind = "optional-unavailable" | "budget" | "failure";

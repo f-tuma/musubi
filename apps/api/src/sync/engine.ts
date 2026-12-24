@@ -1,10 +1,10 @@
-import { beginAvailabilityDiscovery, reconcileAvailabilitySources } from "@musubi/db";
+import { beginAvailabilityDiscovery, outboxDueAtMs, reconcileAvailabilitySources } from "@musubi/db";
 import { deliverEventOutbox } from "./event_delivery";
 import { deliverTaskOutbox as executeTaskOutbox } from "./task_delivery";
 import { diffTaskProjection, jsonTaskProjection, ProviderTaskWriteError } from "./task_write";
 import { randomUUID } from "node:crypto";
 import { SYNC_PROFILE_V1, SyncCoverageSchema, hasKnownEventTime, EventWriteError, type Event, type Task } from "@musubi/types";
-import { config, logger } from "@musubi/config";
+import { config, logger, PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
 import {
   type SyncReadWorkExecution,
   getEventOutboxRow,
@@ -809,11 +809,13 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
       }),
     }));
   } catch (error) {
-    // A calendar answering 429 with Retry-After asked for that wait: it is kept
-    // like a budget wait, which no press passes, and told as such.
+    // A calendar answering 429 with Retry-After asked for that wait, up to the
+    // provider wait limit: it is kept like a budget wait, which no press
+    // passes, and told as such. The coordinator holds the read in memory
+    // until this time, so the limit applies here and not only to the row.
     const asked = error instanceof ProviderEventWriteError && error.providerStatus === 429 &&
       error.retryAfterMs !== undefined && Number.isSafeInteger(error.retryAfterMs) && error.retryAfterMs > 0
-      ? { retryAtMs: Math.min(253_402_300_799_999, Date.now() + error.retryAfterMs) } : undefined;
+      ? { retryAtMs: Date.now() + Math.min(PROVIDER_WAIT_LIMIT_MS, error.retryAfterMs) } : undefined;
     const deferral = providerDeferral(error) ?? asked, retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
     // Before the row says "failure", so whoever reads that finds the error.
     if (!deferral) saveBounded(readFailures, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken, error });
@@ -919,8 +921,11 @@ export function initializeSyncEngine(families: readonly SyncWorkFamily[]) {
       return result ? { kind: "deferred", retryAtMs: result.retryAtMs, changedCalendarIDs: [] } : { kind: "settled", changedCalendarIDs: [] };
     }
     const row = reference.family === "event-delivery" ? await executeEventDeliveryAndNotify(reference.id) : await executeTaskDeliveryAndNotify(reference.id);
-    if (row && ["retry", "unconfirmed", "pending"].includes(row.status) && row.nextAttemptAt.getTime() > Date.now())
-      return { kind: "deferred", retryAtMs: row.nextAttemptAt.getTime(), changedCalendarIDs: [row.calendarID] };
+    // An unclaimed row comes back as stored; the coordinator holds it in memory
+    // until this time, so it is read by the provider wait limit as well.
+    const retryAtMs = row ? outboxDueAtMs(row) : 0;
+    if (row && ["retry", "unconfirmed", "pending"].includes(row.status) && retryAtMs > Date.now())
+      return { kind: "deferred", retryAtMs, changedCalendarIDs: [row.calendarID] };
     return { kind: "settled", changedCalendarIDs: row ? [row.calendarID] : [] };
   } });
 }

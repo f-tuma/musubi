@@ -15,6 +15,7 @@ import {
   externalCalendars,
 } from "../schema";
 import { unresolvedEventOutbox } from "./event-outbox";
+import { outboxDueAt } from "./provider-wait";
 
 function deliveryIssue(
   status: EventDeliveryTarget["status"],
@@ -123,7 +124,7 @@ export async function getEventDeliveryStatus(
         status: eventOutbox.status,
         revision: eventOutbox.revision,
         updatedAt: eventOutbox.updatedAt,
-        nextAttemptAt: eventOutbox.nextAttemptAt,
+        nextAttemptAt: outboxDueAt("event_outbox").mapWith(eventOutbox.nextAttemptAt),
         errorCode: eventOutbox.errorCode,
         graphCreateCheck: sql<boolean>`${eventOutbox.provider} = 'microsoft' and ${eventOutbox.action} = 'create' and ${eventOutbox.actorID} = ${userID} and ${eventOutbox.uncertain} and ${eventOutbox.payload}->'graphSeriesCreate'->'version' = '1'::jsonb`,
         caldavRsvp: sql<boolean>`${eventOutbox.provider} = 'caldav' and ${eventOutbox.payload}->'rsvp'->'request'->>'provider' = 'caldav'`,

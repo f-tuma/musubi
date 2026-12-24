@@ -11,6 +11,7 @@ import { db } from "..";
 import { externalCalendars, externalTasks, taskOutbox, tasks } from "../schema";
 import type { DbTransaction } from "./calendars";
 import { ownerIsConverted } from "./federation";
+import { outboxDueAt } from "./provider-wait";
 
 export type TaskOutboxRow = typeof taskOutbox.$inferSelect;
 export type TaskOutboxIntent = Omit<typeof taskOutbox.$inferInsert,
@@ -150,13 +151,13 @@ export function schedulableTaskOutbox() {
 }
 /** Shared by claims and monitoring: waiting predecessors/active leases are not due. */
 export function eligibleTaskOutbox() {
-  return sql`${schedulableTaskOutbox()} and ${taskOutbox.nextAttemptAt} <= clock_timestamp()
+  return sql`${schedulableTaskOutbox()} and ${outboxDueAt("task_outbox")} <= clock_timestamp()
     and (${taskOutbox.status} <> 'attempting' or ${taskOutbox.leaseUntil} is null or ${taskOutbox.leaseUntil} <= clock_timestamp())`;
 }
 
 export async function getDueTaskOutboxIDs(limit = 50) {
   return db.select({ id: taskOutbox.id }).from(taskOutbox).where(eligibleTaskOutbox())
-    .orderBy(asc(taskOutbox.nextAttemptAt), asc(taskOutbox.createdAt), asc(taskOutbox.id)).limit(limit);
+    .orderBy(asc(outboxDueAt("task_outbox")), asc(taskOutbox.createdAt), asc(taskOutbox.id)).limit(limit);
 }
 
 export async function getTaskOutbox(id: string) {
@@ -179,6 +180,8 @@ export async function claimTaskOutbox(id: string) {
     if (!previous) return undefined;
     const [row] = await tx.update(taskOutbox).set({
       status: "attempting", attempts: sql`${taskOutbox.attempts} + 1`,
+      // A claim spends the wait, so one held to the limit does not outlast this attempt.
+      nextAttemptAt: outboxDueAt("task_outbox"),
       attemptedAt: new Date(), updatedAt: new Date(), uncertain: true,
       leaseToken: randomUUID(), leaseUntil: sql`clock_timestamp() + interval '120 seconds'`,
     }).where(eq(taskOutbox.id, id)).returning();

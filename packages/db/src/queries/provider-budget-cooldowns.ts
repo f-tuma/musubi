@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
 import { asc, inArray, sql } from "drizzle-orm";
 import { db } from "..";
+import { providerWaitEnd } from "./provider-wait";
 import { providerBudgetCooldowns } from "../schema";
 import type { DbTransaction } from "./calendars";
 
@@ -34,7 +35,7 @@ export function providerBudgetScopeKey(namespace: string, input:
 }
 /** A stored cooldown holds at most the wait limit from its last update, so a
  * row stored before the limit existed ends by it too, without a migration. */
-const limitedNotBefore = sql`least(c.not_before,c.updated_at+${PROVIDER_WAIT_LIMIT_MS}*interval '1 millisecond')`;
+const limitedNotBefore = providerWaitEnd(sql`c.not_before`, sql`c.updated_at`);
 type SnapshotRow = { scope_key: string; dimension: ProviderCooldownDimension; not_before_ms: string; remaining_ms: string };
 function snapshot(rows: SnapshotRow[]): ProviderCooldownSnapshot {
   return { rows: rows.map(row => ({ scope: { key: row.scope_key, dimension: row.dimension },

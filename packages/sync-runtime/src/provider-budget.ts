@@ -64,7 +64,8 @@ export function parseProviderRetryAfter(value: string | null, nowEpochMs: number
   }
   // HTTP-date permits IMF-fixdate and the two obsolete recipient formats.
   if (!/^(?:[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]+, \d{2}-[A-Za-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/.test(text)) return { kind: "invalid" };
-  const at = Date.parse(text);
+  // asctime carries no zone and means UTC; Date.parse would read it as local time.
+  const at = Date.parse(text.endsWith("GMT") ? text : `${text} GMT`);
   if (!Number.isFinite(at)) return { kind: "invalid" };
   return Number.isSafeInteger(at) && at >= 0 && at <= MAX_BUDGET_EPOCH_MS ? { kind: "supported", notBeforeEpochMs: at } : { kind: "unsupported" };
 }
