@@ -194,26 +194,27 @@ release, environment and SDK version.
 
 ## Cost
 
-Measured on made-up data: 1,000 people, 500,000 events, 450,000 imported event
-links, 500,000 event members, 60,000 writes and 100,000 task changes, in
-PostgreSQL 17 with 128 MB of shared buffers, on a busy machine.
+Measured on a busy machine with made-up data: 1,000 people, 500,000 events of
+which 50,000 were created in Musubi, 450,000 imported event links, 500,000 event
+members, 60,000 writes and 100,000 task changes, in PostgreSQL 17 with 128 MB of
+shared buffers. Lowest and highest of six runs.
 
 | Query | What | Time |
 |---|---|---|
-| 1 | Seen people | 0.01–0.02 s |
-| 2 | Sharing and connections | 0.01–0.05 s |
-| 3 | New events and tasks | 0.8–1.1 s |
-| 4 | Writes | 0.03–0.04 s |
-| 5 | Returning people | 0.04–0.05 s |
-| 6 | Features | 0.8–1.1 s |
-| 7 | New people and hours | 0.6–0.7 s |
-| 8 | Planned events | 0.08–0.10 s |
+| 1 | Seen people | 0.02–0.04 s |
+| 2 | Sharing and connections | 0.03–0.07 s |
+| 3 | New events and tasks | 0.04–0.16 s |
+| 4 | Writes | 0.02–0.04 s |
+| 5 | Returning people | 0.05–0.15 s |
+| 6 | Features | 0.10–0.21 s |
+| 7 | New people and hours | 0.07–0.09 s |
+| 8 | Planned events | 0.38–0.73 s |
 | 9 | Seen in the week | 0.02–0.03 s |
 
-A day (1 to 4) takes 0.1 to 1.3 seconds and a week (5 to 9) 0.4 to 2.3 seconds,
+A day (1 to 4) takes 0.1 to 0.3 seconds and a week (5 to 9) 0.6 to 1.2 seconds,
 each once, on its own connection and in one read-only snapshot. Each query stops
-after 30 seconds. The larger ones read `events` from start to end; no index
-exists only for these numbers.
+after 30 seconds. Query 8 reads `events` from start to end, and PostgreSQL spends
+most of its time compiling it. No index exists only for these numbers.
 
 ## Reading them in Rustrak
 
