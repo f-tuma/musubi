@@ -10,7 +10,7 @@ function world(fields: Fields = { color: "red", place: "Brno", title: "old" }) {
   let keys = 0;
   const sent: Request[] = [];
   const wakes: number[] = [];
-  const ports = { key: () => `k${++keys}`, now: () => ++clock + skipped, random: () => 0 };
+  const ports = { key: () => `k${++keys}`, madeBy: "1", now: () => ++clock + skipped, random: () => 0 };
   const self = {
     does(event: Event) {
       const step = reduce(state, event, ports);
@@ -25,6 +25,7 @@ function world(fields: Fields = { color: "red", place: "Brno", title: "old" }) {
     edit: (patch: Fields, along?: unknown) => self.does({ along, entity: "e", patch, type: "edit" }),
     observed: (rev: number, value: Fields | null) => self.does({ document: { fields: value, rev }, entity: "e", type: "observed" }),
     later: (ms: number) => (skipped += ms, self),
+    updated: () => (ports.madeBy = "2", self),
     ops: () => state.ops.map(({ patch, state: at }) => [at, patch]),
     ports,
     remove: () => self.does({ entity: "e", type: "remove" }),
@@ -640,7 +641,7 @@ function crowd(entities: readonly string[], atOnce?: number) {
   let state: State = emptyState;
   const sent: string[] = [];
   const does = (event: Event) => {
-    const step = reduce(state, event, { ...(atOnce !== undefined && { atOnce }), key: () => `k${++keys}`, now: () => 1, random: () => 0 });
+    const step = reduce(state, event, { ...(atOnce !== undefined && { atOnce }), key: () => `k${++keys}`, madeBy: "1", now: () => 1, random: () => 0 });
     assert.equal(step.rejected, null);
     state = step.state;
     for (const effect of step.effects) if (effect.type === "send") sent.push(`${effect.request.entity}:${effect.request.key}`);
@@ -743,4 +744,44 @@ test("a delete that is refused gives back what went along with the unsent edits"
   assert.deepEqual(it.state.ops.map(op => op.patch), [{ title: "a" }, null]);
   it.does({ key: "k1", rev: 2, type: "accepted" }).does(refused(it.state.ops.at(-1)!.key));
   assert.deepEqual(alongs(it).filter(([at]) => at !== "accepted" && at !== "refused"), [["sending", {}, "b"]]);
+});
+
+test("a change keeps the version that made it, whatever is asked again", () => {
+  const it = world().edit({ title: "mine" }).updated();
+  it.does({ current: { fields: { ...server, color: "blue" }, rev: 2 }, key: "k1", type: "conflicted" });
+  assert.deepEqual([it.sent.at(-1)!.key, it.state.ops[0]!.madeBy], ["k2", "1"]);
+  it.does({ current: { fields: { ...server, title: "theirs" }, rev: 3 }, key: "k2", type: "conflicted" }).does({ id: "k1", type: "insist" });
+  assert.deepEqual([it.sent.length, it.state.ops[0]!.madeBy], [3, "1"]);
+  it.does({ key: it.sent.at(-1)!.key, reason: "no", type: "refused" }).does({ id: "k1", type: "retry" });
+  assert.deepEqual([it.sent.length, it.state.ops[0]!.madeBy], [4, "1"]);
+});
+
+test("a deletion that is asked for again is made by the version that asks", () => {
+  const it = world().remove().does({ key: "k1", reason: "no", type: "refused" }).updated().does({ id: "k1", type: "retry" });
+  assert.deepEqual(it.state.ops.map(op => [op.state, op.patch, op.madeBy]), [["sending", null, "2"]]);
+});
+
+const makers = (it: ReturnType<typeof world>) => it.state.ops.map(op => [op.madeBy, op.state, op.patch, op.along]);
+
+test("an edit does not join an unsent one of another version", () => {
+  const it = reach.queued().updated().does({ entity: "e", patch: { place: "Oslo", title: "newer" }, type: "edit" });
+  assert.deepEqual(makers(it).slice(1), [["1", "queued", { title: "mine" }, undefined], ["2", "queued", { place: "Oslo", title: "newer" }, undefined]]);
+});
+
+test("a later edit of another version goes on whole when the one before it is refused", () => {
+  const it = world().edit({ color: "blue", title: "mine" }, "a").updated().edit({ place: "Oslo", title: "newer" }, "b");
+  it.does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(makers(it), [["1", "refused", { color: "blue" }, undefined], ["2", "sending", { place: "Oslo", title: "newer" }, "b"]]);
+  assert.deepEqual(it.state.ops.map(op => op.was), [{ color: "red" }, { place: "Brno", title: "old" }]);
+});
+
+test("a refused edit is not asked about when a later one of another version has all of it", () => {
+  const it = world().edit({ title: "mine" }).updated().edit({ title: "newer" }).does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(makers(it), [["2", "sending", { title: "newer" }, undefined]]);
+});
+
+test("something new that is refused keeps the edits of another version, and is theirs then", () => {
+  const it = world().does({ entity: "n", fields: { place: "Brno", title: "new" }, type: "create" }).updated()
+    .does({ entity: "n", patch: { title: "newer" }, type: "edit" }).does({ key: "k1", reason: "no", type: "refused" });
+  assert.deepEqual(makers(it), [["2", "refused", { place: "Brno", title: "newer" }, undefined]]);
 });

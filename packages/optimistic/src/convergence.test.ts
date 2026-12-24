@@ -4,7 +4,7 @@ import { emptyState, isActive, reduce, unsaved, view, type Document, type Event,
 
 /**
  * Generated orders of the person's actions, someone else's changes, answers
- * (also lost, before or after saving), refusals, pauses and documents that
+ * (also lost, before or after saving), refusals, pauses, updates of the program and documents that
  * arrive twice, late and out of order. Every typed value is unique, so what the
  * person sees can always be traced to who wrote it and when.
  */
@@ -13,7 +13,7 @@ const FIELDS_BY_NAME = Object.fromEntries(FIELDS.map(field => [field, null]));
 const RUNS = 20_000;
 const STEPS = 40;
 
-type Typed = { by: "person" | "someone"; entity: string; field: string; order: number; savedAt: number | null };
+type Typed = { by: "person" | "someone"; entity: string; field: string; madeBy: string; order: number; savedAt: number | null };
 
 function generator(seed: number) {
   let value = seed;
@@ -38,7 +38,7 @@ class World {
   /** Values whose draft the person dropped. */
   readonly dismissed = new Set<unknown>();
   private counter = 0;
-  private readonly ports = { key: () => `k${++this.counter}`, now: () => ++this.counter, random: () => 0 };
+  private readonly ports = { key: () => `k${++this.counter}`, madeBy: "1", now: () => ++this.counter, random: () => 0 };
   private readonly server = new Map<string, Document>();
   private readonly receipts = new Map<string, { body: string; rev: number }>();
   /** The newest value of the person that was shown, per entity and field. */
@@ -65,7 +65,7 @@ class World {
 
   type(by: Typed["by"], entity: string, field: string, savedAt: number | null) {
     const value = `v${++this.counter}`;
-    this.typed.set(value, { by, entity, field, order: this.counter, savedAt });
+    this.typed.set(value, { by, entity, field, madeBy: this.ports.madeBy, order: this.counter, savedAt });
     return value;
   }
 
@@ -178,8 +178,15 @@ class World {
     if (op.state !== "gone") this.dispatch({ id: op.id, type: op.state === "conflict" ? "insist" : "retry" });
   }
 
+  /** The program goes on as its next version, with the changes that the earlier one made. */
+  update() {
+    this.ports.madeBy = String(Number(this.ports.madeBy) + 1);
+  }
+
   /** After every step: the person never sees a value go back in time. */
   private look() {
+    for (const op of this.state.ops) if (!op.creates) for (const value of Object.values(op.patch ?? {}))
+      assert.equal(this.typed.get(value as string)!.madeBy, op.madeBy, `${op.entity}: a change says that another version made it`);
     for (const entity of this.entities()) {
       const fields = view(this.state, entity)?.fields;
       const ops = this.state.ops.filter(op => op.entity === entity);
@@ -264,6 +271,7 @@ test(`${RUNS} generated orders end in the server's state and lose no edit`, () =
           () => world.dispatch({ type: "confirmed" }),
           () => world.dispatch({ type: "reconnected" }),
           () => world.dispatch({ type: "wake" }),
+          () => world.update(),
         ])();
         for (const op of world.state.ops) reached.add(op.state);
       }

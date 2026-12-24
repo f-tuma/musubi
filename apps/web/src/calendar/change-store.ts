@@ -10,7 +10,7 @@ import {
   type Request,
   type State,
 } from "@musubi/optimistic";
-import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
+import { EventMutationError, PRODUCT_VERSION, SESSION_USER_CHANGED_CODE } from "@musubi/types";
 import type { QueryClient } from "@tanstack/react-query";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { getServerOrigin } from "~/api/query-keys";
@@ -118,6 +118,7 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
   const queue = createQueue({
     elapsed: () => performance.now(),
     key: () => crypto.randomUUID(),
+    madeBy: PRODUCT_VERSION,
     now: () => Date.now(),
     random: Math.random,
     report: (error) => console.error(error),

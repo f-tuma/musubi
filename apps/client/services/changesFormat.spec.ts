@@ -17,6 +17,7 @@ vi.mock("@/services/notifications", () => ({ cancelEventNotification: vi.fn(asyn
 vi.mock("@/services/eventsCache", () => ({ cacheDeleteEvents: vi.fn(async () => {}), cacheUpsertEvents: vi.fn(async () => {}) }));
 vi.mock("@/services/tasksCache", () => ({ cacheDeleteTasks: vi.fn(), cacheGetTasks: () => null, cacheSetTasks: vi.fn() }));
 // The same in every run, so that a sample is too.
+vi.mock("@musubi/types", async (load) => ({ ...await load<typeof import("@musubi/types")>(), get PRODUCT_VERSION() { return "1.0.0"; } }));
 vi.mock("uuidv7", () => ({ uuidv7: () => `01990000-0000-7000-8000-${String(++h.ids).padStart(12, "0")}` }));
 vi.mock("./changesFormat", async (load) => {
   const real = await load<typeof import("./changesFormat")>();

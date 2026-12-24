@@ -16,6 +16,7 @@ function setup(more: Partial<QueuePorts> = {}) {
   const queue = createQueue({
     elapsed: () => time,
     key: () => `k${++keys}`,
+    madeBy: "1",
     now: () => START + time + set,
     random: () => 0,
     report: error => reported.push(error),

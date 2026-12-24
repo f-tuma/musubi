@@ -2,8 +2,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { CalendarSchema, editedEvent, EventSchema, TaskSchema, type Event } from "@musubi/types";
 import { changesServer, lostBefore, refuse } from "@/test/changesServer";
 
-const h = vi.hoisted(() => ({ remind: vi.fn(async () => {}), confirm: vi.fn(), fetch: vi.fn(), refresh: vi.fn(async () => {}) }));
+const h = vi.hoisted(() => ({ remind: vi.fn(async () => {}), confirm: vi.fn(), fetch: vi.fn(), navigate: vi.fn(), version: "", refresh: vi.fn(async () => {}) }));
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(), useState: (value: unknown) => [value, vi.fn()] }));
+vi.mock("@musubi/types", async (load) => ({ ...await load<typeof import("@musubi/types")>(), get PRODUCT_VERSION() { return h.version; } }));
+vi.mock("expo-router", () => ({ router: { navigate: h.navigate } }));
 vi.mock("react-native", () => ({ Alert: {}, Platform: { OS: "android" } }));
 vi.mock("@/lib/confirm", () => ({ confirm: h.confirm }));
 vi.mock("zustand", async (original) => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
@@ -20,11 +22,12 @@ vi.mock("@/services/tasksCache", () => ({ cacheDeleteTasks: vi.fn(), cacheGetTas
 vi.mock("@/store/useSettingsStore", () => ({ useSettingsStore: () => ({ dateFormat: "DMY", timeFormat: "24h" }) }));
 
 const { useApi } = await import("@/services/api");
-const { endChanges, resumeChanges, setChangeOwner, unsavedChanges } = await import("@/services/changes");
-const { eventChanges, removeEvent, shownEvents, updateEvent } = await import("@/services/eventChanges");
+const { endChanges, noteServerTime, resumeChanges, setChangeOwner, unsavedChanges } = await import("@/services/changes");
+const { addEvent, eventChanges, removeEvent, shownEvents, updateEvent } = await import("@/services/eventChanges");
 const { changeTask } = await import("@/services/taskChanges");
 const { resetTaskCollection, startTaskCollectionSync, taskCollectionScope } = await import("@/services/taskCollection");
 const { useCalendarsStore } = await import("@/store/useCalendarsStore");
+const { useEventDetailStore } = await import("@/store/useEventDetailStore");
 const { useEventsStore } = await import("@/store/useEventsStore");
 const { useTasksStore } = await import("@/store/useTasksStore");
 const { useKeptChanges, useUnsavedChanges } = await import("./useUnsavedChanges");
@@ -43,6 +46,7 @@ const idle = () => vi.waitFor(() => expect(eventChanges.store.getState().state.o
 const edit = (patch: Partial<Event>) => updateEvent(editedEvent(saved, { ...saved, ...patch }), api, { keep: true }).catch(() => {});
 
 beforeEach(() => {
+  h.version = "1.0.0";
   setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" }); endChanges();
   server.reset(); useEventsStore.getState().resetEvents(); resetTaskCollection(); vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -107,6 +111,52 @@ it("tells what was refused and why, and tries it again", async () => {
   await idle();
   expect([useUnsavedChanges().entries, shownEvents()[0].title]).toEqual([[], "Dinner"]);
   expect(server.seen[0].key).not.toBe(server.seen[1].key);
+});
+
+/** Changes whose values the server refuses are from before an update of the app. */
+async function refusedBeforeUpdate(...changes: (() => Promise<unknown>)[]) {
+  for (const change of changes) {
+    server.next = [refuse(400)];
+    await change().catch(() => {});
+    await idle();
+  }
+  h.version = "2.0.0";
+  return useUnsavedChanges().entries;
+}
+
+it("opens the event to enter a change of an older version again, and keeps the change until then", async () => {
+  const [entry] = await refusedBeforeUpdate(() => edit({ title: "Dinner" }));
+  expect(entry).toMatchObject({ drop: { label: "Discard" }, fields: [{ mine: "Dinner" }], keep: { label: "Enter it again", opens: true } });
+  await entry.keep!.act();
+  expect(useEventDetailStore.getState()).toMatchObject({ event: { id: saved.id, title: "Lunch" }, visible: true });
+  expect([useUnsavedChanges().entries.length, server.seen.length]).toEqual([1, 1]);
+  await edit({ title: "Dinner" });
+  expect([useUnsavedChanges().entries, shownEvents()[0].title]).toEqual([[], "Dinner"]);
+});
+
+it("opens the task to enter a change of an older version again", async () => {
+  const scope = taskCollectionScope("https://home.test", "me");
+  startTaskCollectionSync(scope, { getTasks: async () => [task], syncProviderCalendars: async () => undefined } as never);
+  await vi.waitFor(() => expect(useTasksStore.getState()).toMatchObject({ refreshing: false, status: "ready" }));
+  const [entry] = await refusedBeforeUpdate(() => changeTask(task, { status: "completed" }, { api, scope }));
+  expect(entry).toMatchObject({ keep: { label: "Enter it again", opens: true }, title: "Call" });
+  await entry.keep!.act();
+  expect(h.navigate).toHaveBeenCalledWith({ pathname: "/tasks", params: { taskId: task.id } });
+  expect(useUnsavedChanges().entries).toHaveLength(1);
+});
+
+it("creates and deletes again what an older version could not", async () => {
+  const fresh = { ...saved, id: "00000000-0000-4000-8000-000000000003", revision: undefined, title: "New" };
+  // The editor of the new event is closed, since the change waits for the server.
+  noteServerTime(new Date());
+  server.next = [lostBefore, lostBefore];
+  await addEvent(fresh, api);
+  const [created, removed] = await refusedBeforeUpdate(async () => { resumeChanges(); }, () => removeEvent(saved, api));
+  expect([created.keep!.label, removed.keep!.label]).toEqual(["Create it again", "Delete again"]);
+  await created.keep!.act();
+  await removed.keep!.act();
+  await idle();
+  expect([useUnsavedChanges().entries, [...server.rows.values()].map(({ title }) => title)]).toEqual([[], ["New"]]);
 });
 
 it("names a refused deletion as one, and deletes only when asked to", async () => {

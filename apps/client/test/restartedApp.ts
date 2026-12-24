@@ -12,7 +12,10 @@ import type { Reminder } from "@/services/storedChanges";
 const h = vi.hoisted(() => ({
   cache: { remove: vi.fn(async (_ids: string[]) => {}), upsert: vi.fn(async (_events: unknown[]) => {}) },
   fetch: vi.fn(), refresh: vi.fn(async () => {}), remind: vi.fn(), toast: vi.fn(),
+  /** The version of the app; a later one at the next `start` is an update. */
+  version: "",
 }));
+vi.mock("@musubi/types", async (load) => ({ ...await load<typeof import("@musubi/types")>(), get PRODUCT_VERSION() { return h.version; } }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: "https://home.test", authClient: { $fetch: h.fetch } }) }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: h.toast }));
 vi.mock("@/hooks/useRefreshData", () => ({ refreshEventData: h.refresh }));
@@ -110,6 +113,7 @@ beforeEach(async () => {
   // Every pause is the shortest one.
   vi.spyOn(Math, "random").mockReturnValue(0);
   wipePhone();
+  h.version = "1.0.0";
   vi.clearAllMocks(); vi.spyOn(console, "error").mockImplementation(() => {});
   server.reset(); tombstones.clear(); reminders = new Map();
   clock.now = new Date("2026-08-01T08:00:00Z");

@@ -116,12 +116,15 @@ function throwOnError(
   }
 }
 
-/** Names one attempt of a write, the same at every repeat, and whose it is. */
-export type WriteAttempt = Readonly<{ key: string; userId: string | undefined }>;
+/** Names one attempt of a write, the same at every repeat, whose it is, and the app version that made it. */
+export type WriteAttempt = Readonly<{ clientVersion: string; key: string; userId: string | undefined }>;
 
 function attemptHeaders(attempt: WriteAttempt | undefined): Record<string, string> {
   if (!attempt) return {};
-  return { "Idempotency-Key": attempt.key, ...(attempt.userId ? { [EXPECTED_USER_HEADER]: attempt.userId } : {}) };
+  return {
+    [CLIENT_VERSION_HEADER]: attempt.clientVersion, "Idempotency-Key": attempt.key,
+    ...(attempt.userId ? { [EXPECTED_USER_HEADER]: attempt.userId } : {}),
+  };
 }
 
 export class EventDeliveryRequestError extends Error {

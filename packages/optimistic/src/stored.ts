@@ -59,6 +59,7 @@ function readOp(value: unknown): Op {
     failures: whole(op.failures, "failures"),
     id: text(op.id, "id"),
     key: text(op.key, "key"),
+    madeBy: text(op.madeBy, "madeBy"),
     notBefore: whole(op.notBefore, "notBefore"),
     patch: orNull(op.patch, item => object(item, "patch")),
     reason: orNull(op.reason, item => text(item, "reason")),

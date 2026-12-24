@@ -3,7 +3,7 @@ import {
   contains, createQueue, isActive, isEmpty,
   type Answer, type Document, type Event as Change, type Fields, type Op, type Request, type State,
 } from "@musubi/optimistic";
-import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
+import { EventMutationError, PRODUCT_VERSION, SESSION_USER_CHANGED_CODE } from "@musubi/types";
 import { uuidv7 } from "uuidv7";
 import { createStore } from "zustand/vanilla";
 import { isUnanswered, retryAtOf, statusOf, userFacingError } from "@/lib/network";
@@ -19,7 +19,7 @@ import { isSameReminder, reminderOf, storedChanges, type Account, type Asked, ty
 export type Item = { id: string; revision?: number; title: string };
 
 /** What one attempt of a change says about itself, the same at every repeat. */
-export type Sent = Readonly<{ key: string; userId: string | undefined }>;
+export type Sent = Readonly<{ clientVersion: string; key: string; userId: string | undefined }>;
 
 export type Accepted = Extract<Answer, { type: "accepted" }>;
 
@@ -77,6 +77,12 @@ export const changeCount = (count: number) => counted(count, "change");
 
 /** Changes nothing of the item itself: it only takes a reminder along. */
 export const isReminderOnly = ({ patch }: Op) => patch !== null && isEmpty(patch);
+
+/** The server reads its values as that version meant them, so this one cannot send them as its own. */
+export const isFromAnotherVersion = ({ madeBy }: Op) => madeBy !== PRODUCT_VERSION;
+
+/** The server does not take the body, or the version that made it. */
+const UNREADABLE = [400, 426];
 
 /** What a refusal without words of its own means. */
 function refusalOf(op: Op) {
@@ -200,6 +206,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       elapsed: () => performance.now(),
       initial: stored?.state,
       key: uuidv7,
+      madeBy: PRODUCT_VERSION,
       now: () => Date.now(),
       random: Math.random,
       report: (error) => console.error(error),
@@ -470,7 +477,7 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
       const now = serverTime();
       if (!at || !now || now.getTime() - Date.parse(at) > REMEMBERED_MS) return lookUp(item, context);
     }
-    const attempt = kind.attempt(item, op, { key: op.key, userId: account?.userId }, context);
+    const attempt = kind.attempt(item, op, { clientVersion: op.madeBy, key: op.key, userId: account?.userId }, context);
     try {
       const answer = await attempt.save();
       if (during !== signIns) return { type: "lost" };
@@ -526,8 +533,12 @@ export function createChanges<T extends Item, C>(kind: Kind<T, C>) {
   }
 
   function refusal(error: unknown, op: Op): Answer {
+    const status = statusOf(error);
     // Something new cannot be missing; what it was to be put into is.
-    if (statusOf(error) === 404 && !op.creates) return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
+    if (status === 404 && !op.creates) return { current: { fields: null, rev: op.baseRev }, type: "conflicted" };
+    // The server may ask for an update that this app already has.
+    if (isFromAnotherVersion(op) && status !== undefined && UNREADABLE.includes(status))
+      return { reason: `${refusalOf(op)} It was made in another version of Musubi.`, type: "refused" };
     return { reason: userFacingError(error, refusalOf(op)), type: "refused" };
   }
 

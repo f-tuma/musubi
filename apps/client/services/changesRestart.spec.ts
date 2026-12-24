@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { EventSchema, type Event } from "@musubi/types";
+import { CLIENT_VERSION_HEADER, EventSchema, type Event } from "@musubi/types";
 import { held, lostBefore, refuse } from "@/test/changesServer";
 import { AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY } from "expo-secure-store";
 import { disk, secure, wipePhone } from "@/test/phone";
@@ -46,6 +46,51 @@ it("repeats the request as it was, although the event looks different now", asyn
   expect(sent()[0]).toEqual(first);
   expect(server.rows.get(saved.id)).toMatchObject({ location: "Prague", title: "Mine" });
   expect([server.writes, app.failed()]).toEqual([1, []]);
+});
+
+it.each(Object.keys(changesOf) as (keyof typeof changesOf)[])("names the version that made a $0, after an update of the app too", async (change) => {
+  h.fetch.mockImplementation(never);
+  void outcome(changesOf[change].make());
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  const [first] = sent();
+  expect(first.headers).toMatchObject({ [CLIENT_VERSION_HEADER]: "1.0.0" });
+  h.fetch.mockClear();
+  h.version = "2.0.0";
+  await start();
+  await app.refresh();
+  await app.idle();
+  expect(sent()).toEqual([first]);
+  expect([app.shown(), server.writes, app.failed(), stored()]).toEqual([changesOf[change].after, 1, [], []]);
+});
+
+it.each([
+  [426, "Update Musubi to 2.0.0 or newer to continue. Your open draft has not been submitted."],
+  [400, "This version of Musubi cannot change this event."],
+])("keeps a change whose version the server refuses with %i after an update, until it is entered again", async (status, message) => {
+  h.fetch.mockImplementation(never);
+  void outcome(app.edit({ title: "Mine" }));
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  h.version = "2.0.0";
+  h.fetch.mockClear();
+  await start();
+  server.next = [refuse(status, { message })];
+  await app.refresh();
+  await app.idle();
+  const listed = [{ op: { patch: { title: "Mine" }, reason: "The server did not accept this change. It was made in another version of Musubi.", state: "refused" } }];
+  expect(app.failed()).toMatchObject(listed);
+  app.changes.resumeChanges();
+  await start();
+  await app.refresh();
+  app.changes.resumeChanges();
+  await app.idle();
+  expect(app.failed()).toMatchObject(listed);
+  expect([sent().length, server.writes, app.shown()]).toEqual([1, 0, ["Saved"]]);
+
+  h.fetch.mockClear();
+  await app.edit({ title: "Mine" });
+  await app.idle();
+  expect(sent().map(({ headers }) => headers)).toEqual([expect.objectContaining({ [CLIENT_VERSION_HEADER]: "2.0.0" })]);
+  expect([app.shown(), server.writes, app.failed(), stored()]).toEqual([["Mine"], 1, [], []]);
 });
 
 it("keeps the order of a new event and its edits over a restart", async () => {
@@ -301,6 +346,7 @@ it.each([
   ["has a state that is not known", (text: string) => text.replace(/"state":"(unanswered|queued|sending)"/, '"state":"later"')],
   ["has lost its item", (text: string) => JSON.stringify({ ...JSON.parse(text), item: undefined })],
   ["has lost what its first request was made from", (text: string) => JSON.stringify({ ...JSON.parse(text), asked: undefined })],
+  ["does not say which version made it", (text: string) => text.replace('"madeBy":"1.0.0",', "")],
   ["has an item that is no event", (text: string) => text.replace(/"start":"[^"]*"/g, '"start":"some day"')],
 ])("keeps a stored change that %s, says so, and sends nothing", async (_, damage) => {
   server.next = [lostBefore, lostBefore];

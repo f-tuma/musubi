@@ -3,6 +3,7 @@ import { EVENT_FIELD_LABELS, withFields, type ShownField } from "@musubi/calenda
 import { TASK_FIELD_LABELS, TASK_STATUS_LABELS, type TaskField, type TaskProgress, type TaskTime } from "@musubi/calendar/task-fields";
 import { useStore } from "zustand";
 import { hasKnownEventTime, type Event } from "@musubi/types";
+import { router } from "expo-router";
 import { useState } from "react";
 import { showToast } from "@/components/ui/Toast";
 import { useServer } from "@/contexts/ServerContext";
@@ -13,16 +14,22 @@ import { userFacingError } from "@/lib/network";
 import { reminderLabel } from "@/lib/reminderLabel";
 import { formatTaskDate, taskPriorityLabel } from "@/lib/taskPresentation";
 import { useApi } from "@/services/api";
-import { blockedChanges, changeCount, discardBlocked, discardKept, isReminderOnly, keptChanges, reasonOf, resumeChanges, type Blocked, type Failed, type Item } from "@/services/changes";
+import { blockedChanges, changeCount, discardBlocked, discardKept, isFromAnotherVersion, isReminderOnly, keptChanges, reasonOf, resumeChanges, type Blocked, type Failed, type Item } from "@/services/changes";
 import { eventChanges, recreateEvent } from "@/services/eventChanges";
 import { reminderOf } from "@/services/storedChanges";
 import { refreshTasks, taskCollectionScope } from "@/services/taskCollection";
 import { recreateTask, taskChanges } from "@/services/taskChanges";
+import { useEventDetailStore } from "@/store/useEventDetailStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 type Formats = Readonly<{ dateFormat: DateFormat; timeFormat: TimeFormat }>;
 type FieldText = Readonly<{ label: string; mine: string; name: string; theirs?: string }>;
-export type Choice = Readonly<{ act: () => Promise<unknown> | void; label: string }>;
+export type Choice = Readonly<{
+  act: () => Promise<unknown> | void;
+  label: string;
+  /** Shows the item itself, so what covers it has to close. */
+  opens?: true;
+}>;
 
 /** A change that the server did not take, as the person decides about it. */
 export type UnsavedEntry = Readonly<{
@@ -87,11 +94,15 @@ function reminderField({ item, op }: Failed<Event>): FieldText[] {
 
 type Changes = Readonly<Record<"dismiss" | "insist" | "retry", (op: Op) => unknown>> & Readonly<{ name: "event" | "task" }>;
 
-function entryOf(changes: Changes, item: Item, op: Op, fields: FieldText[], recreate: () => Promise<unknown>): UnsavedEntry {
+function entryOf(changes: Changes, item: Item, op: Op, fields: FieldText[], recreate: () => Promise<unknown>, open: () => void): UnsavedEntry {
   const dismiss = () => { changes.dismiss(op); };
   const conflict = op.state === "conflict";
   let keep: Choice | undefined = { act: () => { changes.retry(op); }, label: op.patch ? "Try again" : "Delete again" };
   if (conflict) keep = { act: () => { changes.insist(op); }, label: op.patch ? "Use mine" : "Delete anyway" };
+  // The values are to be read as the version that made them did, so this one cannot send them for its own:
+  // the person enters them again. A new item is entered whole, and a deletion or a reminder has no such values.
+  if (op.state === "refused" && op.patch && !isReminderOnly(op) && isFromAnotherVersion(op))
+    keep = op.creates ? { act: () => recreate().then(dismiss), label: "Create it again" } : { act: open, label: "Enter it again", opens: true };
   // A reminder alone is no reason to bring back what somebody deleted.
   if (op.state === "gone") keep = isReminderOnly(op) ? undefined : { act: () => recreate().then(dismiss), label: "Create it again" };
   let drop = conflict ? "Keep theirs" : "Discard";
@@ -160,10 +171,11 @@ export function useUnsavedChanges() {
   const entries = [
     ...eventChanges.failed(events).map((change) => entryOf(eventChanges, change.item, change.op,
       [...fieldsOf(change.op, events, (name) => EVENT_FIELD_LABELS[name as ShownField], (name, value) => eventText(change.item, name, value, formats)), ...reminderField(change)],
-      () => recreateEvent(change, api))),
+      () => recreateEvent(change, api), () => useEventDetailStore.getState().open(change.item))),
     ...taskChanges.failed(tasks).map((change) => entryOf(taskChanges, change.item, change.op,
       fieldsOf(change.op, tasks, (name) => TASK_FIELD_LABELS[name as TaskField], (name, value) => taskText(name, value, formats)),
-      () => recreateTask(change, userId ?? "", context))),
+      () => recreateTask(change, userId ?? "", context),
+      () => router.navigate({ pathname: "/tasks", params: { taskId: change.item.id } }))),
   ].sort((one, other) => one.since - other.since);
 
   async function tryNow() {
