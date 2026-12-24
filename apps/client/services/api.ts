@@ -357,7 +357,10 @@ export function useApi() {
      * deletes it there when its address is known and takes it out of Musubi;
      * `resend-create` sends it again. Returns the new delivery state. */
     async settleTaskCreate(taskId: string, operationId: string, expectedRevision: number, choice: "remove-create" | "resend-create") {
-      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/${choice}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision }) });
+      const address = choice === "remove-create"
+        ? `${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/remove-create`
+        : `${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/resend-create`;
+      const { error, data } = await authClient.$fetch(address, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision }) });
       throwOnError(error);
       const result = readWire(TaskMutationResponseSchema, data, `POST /task-mutations/${choice}`, { requireValid: true });
       useTaskRefreshStore.getState().refresh();
