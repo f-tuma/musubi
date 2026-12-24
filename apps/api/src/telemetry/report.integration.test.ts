@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { Client } from "pg";
+import { Client, Pool } from "pg";
+import { dropOwnedTestDatabase } from "../sync/owned_database_fixture_cleanup";
 
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const SECRETS = ["Ann Example", "ann@example.test", "calendar.example.com", "192.0.2.77", "Dentist at noon"];
@@ -56,8 +57,7 @@ async function fillEveryTable(client: Client) {
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Run only against a test database");
-  const admin = new Client({ connectionString: process.env.DATABASE_URL });
-  await admin.connect();
+  const admin = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
   const name = `telemetry_${randomUUID().replace(/-/g, "")}`;
   await admin.query(`create database ${name}`);
   const url = new URL(process.env.DATABASE_URL!);
@@ -181,7 +181,8 @@ async function main() {
     await new Promise(resolve => receiver.close(resolve));
     await client.end();
     await db.$client.end();
-    await admin.query(`drop database ${name} with (force)`);
+    // An ended pool may still have connections that are closing.
+    await dropOwnedTestDatabase(admin, name, "telemetry_", { timeoutMs: 10_000 });
     await admin.end();
   }
   console.log("telemetry report on a real database: PASS");
