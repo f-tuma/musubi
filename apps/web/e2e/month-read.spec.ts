@@ -7888,7 +7888,9 @@ for (const code of ["provider-conflict", "committed-fallback", "401", "426", "ne
 			patch: { title: "Keep delivery draft" },
 		};
 		if (code === "426") {
-			await expect(unsavedNews(page)).toContainText("“Delivery draft” was not saved.");
+			await expect(unsavedNews(page)).toHaveText(
+				"Your changes could not be saved. Reload the page. Not saved yet: “Delivery draft”.",
+			);
 			await expect(entered).toHaveCount(0);
 			await page.getByRole("button", { exact: true, name: "Review" }).click();
 			const review = page.getByRole("dialog", { name: "Unsaved changes" });
