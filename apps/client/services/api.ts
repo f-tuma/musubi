@@ -111,6 +111,15 @@ function throwOnError(
   }
 }
 
+/** A plain 400 of a connection request carries the server's sentence (wrong
+ * credentials, a calendar Musubi may not read, when to try again); without
+ * one the error stays as it was. */
+function throwConnectionError(error: Parameters<typeof throwOnError>[0]): asserts error is null {
+  const sentence = error?.error;
+  if (error?.status === 400 && typeof sentence === "string" && sentence.trim()) throw new Error(sentence);
+  throwOnError(error);
+}
+
 export class EventDeliveryRequestError extends Error {
   constructor(readonly status: number, message: string, readonly organizerAdmissionRejected = false) {
     super(message);
@@ -1067,7 +1076,7 @@ export function useApi() {
         },
       );
 
-      throwOnError(error);
+      throwConnectionError(error);
     },
 
     /** Resolves when the account is connected; `connectedAccount` is set when
@@ -1089,11 +1098,7 @@ export function useApi() {
       // The error carries the fields of the answer next to its status.
       const connectedAccount = caldavConnectedAccount(error);
       if (connectedAccount) return { connectedAccount };
-      // A plain 400 carries the server's sentence (wrong credentials, a server
-      // that does not answer); without one the error stays as it was.
-      const sentence: unknown = error && (error as Record<string, unknown>).error;
-      if (error?.status === 400 && typeof sentence === "string" && sentence.trim()) throw new Error(sentence);
-      throwOnError(error);
+      throwConnectionError(error);
       return {};
     },
 

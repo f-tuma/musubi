@@ -18,8 +18,12 @@ const tryAgain = () => (alert.mock.lastCall![2] as Button[]).find((button) => bu
 
 beforeEach(() => alert.mockReset());
 
-it("names each unread calendar and reads the account again until it works", async () => {
-  const readAgain = vi.fn().mockRejectedValueOnce(new Error("Musubi can no longer read the calendar “Work”.")).mockResolvedValue(undefined);
+it("names each unread calendar and reads the account again until nothing is left", async () => {
+  const work = { ...account, readCalendars: 3, unreadCalendars: [account.unreadCalendars[0]!] };
+  const readAgain = vi.fn()
+    .mockRejectedValueOnce(new Error("Musubi can no longer read the calendar “Work”."))
+    .mockResolvedValueOnce(work)
+    .mockResolvedValue(undefined);
   alertUnreadCalendars(account, readAgain);
   expect(alert).toHaveBeenLastCalledWith(
     "2 calendars could not be read",
@@ -32,9 +36,14 @@ it("names each unread calendar and reads the account again until it works", asyn
   await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(2));
   expect(alert).toHaveBeenLastCalledWith("The calendars could not be read", "Musubi can no longer read the calendar “Work”.", expect.anything());
 
+  // A read that leaves a calendar unread names it again instead of claiming success.
   tryAgain();
-  await vi.waitFor(() => expect(readAgain).toHaveBeenCalledTimes(2));
-  expect(alert).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(3));
+  expect(alert).toHaveBeenLastCalledWith("1 calendar could not be read", "Work: Musubi is not allowed to read it.", expect.anything());
+
+  tryAgain();
+  await vi.waitFor(() => expect(readAgain).toHaveBeenCalledTimes(3));
+  expect(alert).toHaveBeenCalledTimes(3);
 });
 
 it("tells apart an account none of whose calendars could be read", () => {

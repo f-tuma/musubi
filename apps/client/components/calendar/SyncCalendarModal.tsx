@@ -1,4 +1,4 @@
-import { GOOGLE_AVAILABILITY_SCOPE, parseInviteLink } from "@musubi/types";
+import { GOOGLE_AVAILABILITY_SCOPE, caldavStillUnread, parseInviteLink } from "@musubi/types";
 import AvailabilityModal from "./AvailabilityModal";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useServer } from "@/contexts/ServerContext";
@@ -225,8 +225,12 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
       if (connectedAccount)
         alertUnreadCalendars(connectedAccount, async () => {
           await api.syncProviderCalendars({ provider: "caldav", accountId: connectedAccount.id });
-          haptics.success();
           onConnected("caldav");
+          // Success for the account means each calendar it has was read; one
+          // it no longer has stays named.
+          const left = caldavStillUnread(connectedAccount, await api.getCalendars());
+          if (!left) haptics.success();
+          return left;
         });
     } catch (e: any) {
       haptics.warn();

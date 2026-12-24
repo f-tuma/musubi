@@ -4,24 +4,30 @@ import { userFacingError } from "@/lib/network";
 
 /**
  * After a CalDAV account was connected while some of its calendars were not
- * read: names them and offers Try again, which runs `readAgain` until it
- * succeeds or the person leaves it for later.
+ * read: names them and offers Try again. `readAgain` reads the account and
+ * answers what is still not read; that is named again, and nothing left ends
+ * it. A failed read offers Try again with its reason.
  */
-export function alertUnreadCalendars(account: CaldavConnectedAccount, readAgain: () => Promise<void>) {
+export function alertUnreadCalendars(
+  account: CaldavConnectedAccount,
+  readAgain: () => Promise<CaldavConnectedAccount | undefined>,
+) {
   const offer = (title: string, message: string) =>
     Alert.alert(title, message, [
       { style: "cancel", text: "Later" },
       {
         text: "Try again",
         onPress: () => {
-          readAgain().catch((error: unknown) =>
-            offer("The calendars could not be read", userFacingError(error)),
+          readAgain().then(
+            (left) => {
+              if (left) name(left);
+            },
+            (error: unknown) => offer("The calendars could not be read", userFacingError(error)),
           );
         },
       },
     ]);
-  offer(
-    caldavUnreadTitle(account),
-    account.unreadCalendars.map((calendar) => `${calendar.name}: ${calendar.reason}`).join("\n"),
-  );
+  const name = (left: CaldavConnectedAccount) =>
+    offer(caldavUnreadTitle(left), left.unreadCalendars.map((calendar) => `${calendar.name}: ${calendar.reason}`).join("\n"));
+  name(account);
 }

@@ -72,3 +72,16 @@ it("keeps today's text for a 400 without a sentence and for other statuses", asy
     shown(new Error("500: Internal Server Error")),
   );
 });
+
+it("Try again shows the server's sentence when the account cannot be read", async () => {
+  const api = useApi();
+  const tryAgain = () => api.syncProviderCalendars({ provider: "caldav", accountId: "account-1" });
+  const forbidden = { error: "Musubi can no longer read the calendar “Work”. Your other calendars are connected. Check the sharing settings at your calendar provider.", requestId: "r7" };
+  const wait = { error: "Musubi cannot read the calendars right now. Try again in 10 minutes.", requestId: "r8" };
+  for (const statusText of ["Bad Request", ""]) for (const body of [forbidden, wait]) {
+    h.answer = json(body, 400, statusText);
+    expect(userFacingError(await tryAgain().catch((error: unknown) => error))).toBe(body.error);
+  }
+  h.answer = json(null, 200);
+  await expect(tryAgain()).resolves.toBeUndefined();
+});
