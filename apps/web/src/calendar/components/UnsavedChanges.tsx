@@ -16,8 +16,8 @@ function reasonOf({ op }: UnsavedEntry) {
   return op.patch ? "Also changed elsewhere." : "Changed elsewhere before it was deleted.";
 }
 
-/** One sentence for everything that is not saved, or nothing. */
-function summary(entries: readonly UnsavedEntry[], states: readonly State[]) {
+/** One message for everything that is not saved or not read, or nothing. */
+function summary(entries: readonly UnsavedEntry[], states: readonly State[], problem?: string) {
   if (entries.length === 1) {
     const [entry] = entries;
     return { message: `“${entry!.title}” was not saved. ${reasonOf(entry!)}`, review: true };
@@ -25,8 +25,8 @@ function summary(entries: readonly UnsavedEntry[], states: readonly State[]) {
   if (entries.length > 1) return { message: `${changeCount(entries.length)} were not saved.`, review: true };
   const waiting = states.flatMap((state) =>
     unsaved(state).filter((op) => op.state === "unanswered" || op.attempts > QUIET_ATTEMPTS || state.paused));
-  if (waiting.length === 0) return undefined;
-  return { message: `Waiting for the server. ${changeCount(waiting.length)} not saved yet.`, review: false };
+  if (waiting.length === 0) return problem ? { message: problem, review: false } : undefined;
+  return { message: `${problem ?? "Waiting for the server."} ${changeCount(waiting.length)} not saved yet.`, review: false };
 }
 
 function ChangeFields({ entry }: { entry: UnsavedEntry }) {
@@ -94,6 +94,8 @@ function ChangeActions({ entry }: { entry: UnsavedEntry }) {
 type UnsavedChangesProps = {
   entries: readonly UnsavedEntry[];
   onResume: () => void;
+  /** Why the calendar on screen could not be read again. */
+  problem?: string;
   /** Another notice has the one place on screen. */
   quiet?: boolean;
   returnFocus: RefObject<HTMLElement | null>;
@@ -101,14 +103,14 @@ type UnsavedChangesProps = {
 };
 
 /**
- * Changes that the server did not take. However many there are, they are one
- * notice and one polite announcement; the dialog keeps what the person entered
- * until they decide about it.
+ * Changes that the server did not take, and a refresh that failed. However much
+ * there is, it is one notice and one polite announcement; the dialog keeps what
+ * the person entered until they decide about it.
  */
-export function UnsavedChanges({ entries, onResume, quiet = false, returnFocus, states }: UnsavedChangesProps) {
+export function UnsavedChanges({ entries, onResume, problem, quiet = false, returnFocus, states }: UnsavedChangesProps) {
   const [reviewing, setReviewing] = useState(false);
   if (reviewing && entries.length === 0) setReviewing(false);
-  const notice = summary(entries, states);
+  const notice = summary(entries, states, problem);
 
   return (
     <>
@@ -121,7 +123,7 @@ export function UnsavedChanges({ entries, onResume, quiet = false, returnFocus, 
         <Toast
           action={notice.review
             ? { label: "Review", onClick: () => setReviewing(true) }
-            : { label: "Try now", onClick: onResume }}
+            : { label: problem ? "Try again" : "Try now", onClick: onResume }}
           announce={false}
           message={notice.message}
           placement="workspace"

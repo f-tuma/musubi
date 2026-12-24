@@ -2,10 +2,11 @@ import type { TaskDelivery } from "@musubi/types";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { expect, screen, waitFor } from "storybook/test";
+import { expect, screen } from "storybook/test";
 import { DESKTOP_MODES } from "../../../.storybook/modes";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { TaskDeliveryDialog } from "./TaskDeliveryDialog";
+import { settled } from "~/tests/settled";
 
 const data: TaskDelivery = { taskId: "review", localRevision: 4, targets: [
   { operationId: "11111111-1111-4111-8111-111111111111", calendarId: "studio", calendarName: "Studio", provider: "caldav", action: "update", status: "completed", revision: 4, owned: true, issue: null, updatedAt: new Date() },
@@ -18,5 +19,5 @@ function DeliveryStory({ retryable = false }: { retryable?: boolean }) {
 const meta = { title: "Calendar/Tasks/Delivery", component: DeliveryStory, parameters: { chromatic: { modes: DESKTOP_MODES } } } satisfies Meta<typeof DeliveryStory>;
 export default meta;
 type Story = StoryObj<typeof meta>;
-export const UnconfirmedCreate: Story = { play: async () => { await waitFor(() => expect(screen.getByText("Delivery unconfirmed")).toBeVisible()); await expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument(); } };
-export const Retryable: Story = { args: { retryable: true }, play: async () => { await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()); } };
+export const UnconfirmedCreate: Story = { play: async () => { expect(await settled(await screen.findByText("Delivery unconfirmed"))).toBeVisible(); await expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument(); } };
+export const Retryable: Story = { args: { retryable: true }, play: async () => { expect(await settled(await screen.findByRole("button", { name: "Retry" }))).toBeVisible(); } };

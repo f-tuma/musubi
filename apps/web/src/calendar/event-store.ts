@@ -212,3 +212,4 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
 const stores = storePerAccount(createEventStore);
 export const getEventStore = stores.get;
 export const stopEventStore = stores.stop;
+export const countUnsavedEvents = stores.count;

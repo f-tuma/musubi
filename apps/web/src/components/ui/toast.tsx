@@ -22,7 +22,7 @@ type ToastAction = {
 type ToastProps = {
   /** At most one, and it should be Undo. */
   action?: ToastAction;
-  /** Off when a standing live region already reads the message out. */
+  /** Off when a standing live region already reads the message out. The notice is then a landmark, so its action can be found. */
   announce?: boolean;
   message: ReactNode;
   /** `workspace` centres on the calendar grid and clears the create button. */
@@ -40,9 +40,11 @@ function Toast({ action, announce = true, message, placement = "page", tone = "n
 
   const content = (
     <div
+      aria-label={announce ? undefined : "Notice"}
       data-slot="toast-region"
       data-placement={placement}
       className="pointer-events-none fixed bottom-(--toast-bottom) left-(--toast-left) z-popover-elevated flex w-96 max-w-full -translate-x-1/2 justify-center px-3"
+      role={announce ? undefined : "region"}
     >
       <div
         data-tone={tone}

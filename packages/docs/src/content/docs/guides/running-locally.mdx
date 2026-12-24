@@ -217,6 +217,17 @@ logs need to be copyable:
 pnpm exec turbo run dev storybook --ui=stream
 ```
 
+The web client and Storybook answer only to loopback host names. To open them
+through a tunnel or proxy, name its host for that run, comma-separated if there
+are several:
+
+```sh
+DEV_ALLOWED_HOSTS=dev.example.com pnpm dev
+```
+
+IP addresses always pass, and a leading dot, as in `.example.com`, matches the name
+and all its subdomains.
+
 ## Verify the setup
 
 Before editing code, establish the same baseline contributors use:
