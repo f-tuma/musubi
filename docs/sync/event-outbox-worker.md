@@ -88,8 +88,8 @@ ago. It keeps the whole history of an event with an unfinished change, every row
 such a change refers to, a cancelled change whose end is not known, and the
 create of a copy outside the event's home while that copy is mapped: later echoes
 and ambiguous retries still need that create identity. The last change of a
-disconnected calendar stays too, without its text 30 days after the disconnect:
-no action ends that notice, and only it says that the calendar's copy may differ.
+disconnected calendar stays too, with its text while the event exists: no action
+ends that notice, and only it says that the calendar's copy may differ.
 
 What the purge keeps of an event or task deleted more than 30 days ago loses its
 text: `removeDeletedContent` takes title, notes, place and people out of the

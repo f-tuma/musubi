@@ -117,8 +117,8 @@ ended without being written, or while a cancelled delete left its copy in a
 connected calendar. While a younger row of a calendar stays, so does the last
 written row before it: the next change takes its address and base from there, and
 the walk over predecessors ends below it. A change stopped by a disconnect stays
-until the person drops it, without its text after 30 days. Rows that stay lose the text of the task 30 days after it was
-deleted, and a waiting delete still goes out without it.
+until the person drops it. Rows that stay lose the text of the task 30 days after
+it was deleted, not before, and a waiting delete still goes out without it.
 
 | Provider | Destination and current boundary |
 | --- | --- |

@@ -215,20 +215,23 @@ async function main() {
       await reset();
     }
 
-    // A disconnected calendar: its last change stays to say so, without text,
-    // also when the event or task lives on in another calendar.
-    for (const uncertain of [false, true]) {
-      const e = await event({ deletedAt: null }), t = await task({ deletedAt: null });
-      const cut = { action: "update" as const, errorCode: "destination-disconnected" as const, uncertain };
-      const id = await eventRow(e, { ...cut, status: "cancelled" }), taskID = await taskRow(t, { ...cut, status: "blocked" });
-      const recent = [await eventRow(e, { ...cut, status: "cancelled", updatedAt: young }), await taskRow(t, { ...cut, status: "blocked", updatedAt: young })];
-      assert.deepEqual(await removeDeletedContent(limit), { events: 1, tasks: 1, unreadable: [] });
-      const [now, taskNow] = [await eventOf(id), await taskOf(taskID)];
-      assert.ok(!JSON.stringify([now, taskNow]).includes(MARK));
-      assert.deepEqual([now.status, now.errorCode, now.uncertain, taskNow.status, taskNow.errorCode], ["cancelled", cut.errorCode, uncertain, "blocked", cut.errorCode]);
-      assert.equal((await eventOf(recent[0]!)).payload.contentRemoved, undefined); assert.equal((await taskOf(recent[1]!)).payload.contentRemoved, undefined);
-      assert.equal((await db.select().from(events).where(eq(events.id, e.id)))[0]!.title, e.title); assert.equal((await db.select().from(tasks).where(eq(tasks.id, t.id)))[0]!.title, t.title);
-      assert.deepEqual(await removeDeletedContent(limit), { events: 0, tasks: 0, unreadable: [] });
+    // Changes stopped by a disconnect keep their text while the event or task
+    // lives, and lose it 30 days after that was deleted, not after the disconnect.
+    {
+      const e = await event({ deletedAt: null }), t = await task({ deletedAt: null }), id = [] as string[], taskID = [] as string[];
+      for (const action of ["create", "update"] as const) for (const uncertain of [false, true]) {
+        const cut = { action, errorCode: "destination-disconnected" as const, uncertain };
+        id.push(await eventRow(e, { ...cut, status: "cancelled" })); taskID.push(await taskRow(t, { ...cut, status: "blocked" }));
+      }
+      const stored = async () => [await Promise.all(id.map(eventOf)), await Promise.all(taskID.map(taskOf))], before = await stored();
+      for (const deletedAt of [null, young]) {
+        await db.update(events).set({ deletedAt }).where(eq(events.id, e.id)); await db.update(tasks).set({ deletedAt }).where(eq(tasks.id, t.id));
+        assert.deepEqual(await removeDeletedContent(limit), { events: 0, tasks: 0, unreadable: [] });
+        assert.deepEqual(await stored(), before);
+      }
+      await db.update(events).set({ deletedAt: old }).where(eq(events.id, e.id)); await db.update(tasks).set({ deletedAt: old }).where(eq(tasks.id, t.id));
+      assert.deepEqual((await removeDeletedContent(limit)).unreadable, []);
+      assert.deepEqual(await holding(), []);
       await reset();
     }
 
