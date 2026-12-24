@@ -12,7 +12,8 @@ without a database and without the API's configuration. It
 - stores 4 reports an hour from one address (one /64 network for IPv6), answers 20
   requests an hour from it, refused and repeated ones included, and stores 50 000
   reports a day,
-- keeps addresses in memory for at most an hour, never in a file or in its log,
+- keeps addresses in memory for at most an hour, never in a file or in its log
+  (Cloudflare, in front of it, sees them too),
 - keeps the reports of the running day in one file, sends the totals of a finished
   day to Rustrak within the hour, and deletes the file once Rustrak has taken them.
   A report that arrives around midnight goes into the day that runs when it is
@@ -36,36 +37,40 @@ and more than 25 versions in a day are counted as `other`.
 
 ## Run it
 
-```yaml
-services:
-  telemetry:
-    image: frgtndev/musubi:${MUSUBI_TAG:?}
-    command: ["node_modules/.bin/tsx", "src/telemetry/receiver_main.ts"]
-    environment:
-      TELEMETRY_RECEIVER_DSN: ${TELEMETRY_RECEIVER_DSN:?}
-      TELEMETRY_RECEIVER_DIR: /app/data/telemetry
-      TELEMETRY_RECEIVER_PORT: 7540
-    volumes:
-      - telemetry-data:/app/data
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7540/ok').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 30s
-    expose:
-      - "7540"
-    restart: unless-stopped
-volumes:
-  telemetry-data: {}
-```
+[`ops/telemetry/docker-compose.yml`](../ops/telemetry/docker-compose.yml) is a
+Compose project of its own for a host with Traefik (tried with 3.8.0), behind
+Cloudflare. It needs `MUSUBI_TAG`, a published version, and `TELEMETRY_RECEIVER_DSN`,
+the DSN of a Rustrak project used for nothing else.
 
-Run one copy. Use a Rustrak project of its own, so its key opens nothing else.
+| Part | What it does |
+|---|---|
+| `edge` | A small Caddy, the only part on the network it shares with Traefik. Accepts only what came from a Cloudflare address, and hands on the sender's address that Cloudflare names |
+| `receiver` | The program above, on a network of its own. It cannot reach Musubi or its database |
 
-- Route `telemetry.musubi.pro` straight to it over HTTPS, not through a CDN. The
-  proxy must set `X-Forwarded-For`, or every server counts as one address.
-- **The proxy must not log addresses for this name.** Neither Traefik nor Caddy
-  has an access log until somebody turns it on. Check it before the first release.
-- Start it before the first release that sends, and update it before each release
-  that adds a value to `report.ts`. An older receiver refuses reports with values it
-  does not know.
+Both run without root, on a read-only file system and with a memory limit. The
+reports of the running day are in the volume `telemetry-data`. Run one copy.
+
+- **The sender's address comes from Cloudflare only.** `CF-Connecting-IP` counts when
+  the other end of the connection is in
+  [Cloudflare's ranges](https://www.cloudflare.com/ips/). A request that goes around
+  Cloudflare gets a 403, whatever its headers say. Compare the ranges in the file with
+  the published ones when you update it: a missing range means refused reports.
+  Another Cloudflare customer who knows the origin might still get an invented address
+  through. That gains only more invented reports, up to the limit for a day.
+- Traefik must see the real other end of the connection and must not trust forwarded
+  headers of others: no `forwardedHeaders.insecure` on its entry points.
+- **Nothing may log addresses for this name.** Both routes switch off Traefik's access
+  log for themselves, and Caddy leaves out its lines about failed requests, which hold
+  the sender's address. While the project is stopped, Traefik has no route for the name
+  and its access log, if there is one, gets Cloudflare's address, not the sender's.
+- **Cloudflare must not challenge the reports.** They come from programs in data
+  centres, which cannot solve a challenge. Bot Fight Mode cannot be switched off for
+  one name; Super Bot Fight Mode and Browser Integrity Check can, with a skip rule. The
+  managed transform "Remove visitor IP headers" must be off, or all servers count as
+  one address.
+- Start it right after the publication of the first version that sends: the first
+  reports come 24 hours later at the earliest. After a release that adds a value to
+  `report.ts`, update it at once. Until then it refuses reports with the new value.
 - musubi.pro runs the same image as everybody else, so its API needs
   `MUSUBI_TELEMETRY=off`.
 

@@ -1,0 +1,96 @@
+# Receiver of the anonymous daily reports, behind Traefik and Cloudflare.
+#
+# In Dokploy: a Compose service of its own, with the variables MUSUBI_TAG and
+# TELEMETRY_RECEIVER_DSN. Add no Domain in the UI: Dokploy would write a second
+# route, and that one would be in Traefik's access log.
+services:
+  # The only part on the shared network. It passes on what came through
+  # Cloudflare, with the address Cloudflare names, and refuses everything else.
+  edge:
+    image: caddy:2-alpine
+    # Read from standard input: Compose cannot place a file into a read-only container.
+    command: ["sh", "-c", "exec caddy run --adapter caddyfile --config - <<END\n$$CADDYFILE\nEND"]
+    environment:
+      CADDYFILE: |
+        {
+          admin off
+          auto_https off
+          persist_config off
+          # Caddy writes the caller's address into the lines about failed requests.
+          log default {
+            exclude http
+          }
+          servers {
+            trusted_proxies static private_ranges
+            trusted_proxies_strict
+            client_ip_headers X-Forwarded-For
+          }
+        }
+        :8080 {
+          # Traefik drops the X-Forwarded-For of its caller and names the caller
+          # itself, so this is the real other end of the connection.
+          # https://www.cloudflare.com/ips/
+          @cloudflare client_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+          handle @cloudflare {
+            reverse_proxy receiver:7540 {
+              header_up X-Forwarded-For {header.CF-Connecting-IP}
+            }
+          }
+          handle {
+            respond 403
+          }
+        }
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.services.musubi-telemetry.loadbalancer.server.port: "8080"
+      traefik.http.routers.musubi-telemetry.rule: Host(`telemetry.musubi.pro`)
+      traefik.http.routers.musubi-telemetry.entrypoints: websecure
+      traefik.http.routers.musubi-telemetry.tls.certresolver: letsencrypt
+      traefik.http.routers.musubi-telemetry.service: musubi-telemetry
+      traefik.http.routers.musubi-telemetry.observability.accesslogs: "false"
+      traefik.http.routers.musubi-telemetry-http.rule: Host(`telemetry.musubi.pro`)
+      traefik.http.routers.musubi-telemetry-http.entrypoints: web
+      traefik.http.routers.musubi-telemetry-http.middlewares: redirect-to-https@file
+      traefik.http.routers.musubi-telemetry-http.service: musubi-telemetry
+      traefik.http.routers.musubi-telemetry-http.observability.accesslogs: "false"
+    networks: [dokploy-network, default]
+    user: "65534:65534"
+    read_only: true
+    tmpfs: ["/data:size=1m,mode=1777"]
+    cap_drop: [ALL]
+    # The caddy binary carries this capability and does not start without it.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 64
+    restart: unless-stopped
+
+  receiver:
+    image: frgtndev/musubi:${MUSUBI_TAG:?}
+    command: ["node_modules/.bin/tsx", "src/telemetry/receiver_main.ts"]
+    environment:
+      TELEMETRY_RECEIVER_DSN: ${TELEMETRY_RECEIVER_DSN:?}
+      TELEMETRY_RECEIVER_DIR: /app/data/telemetry
+      TELEMETRY_RECEIVER_PORT: 7540
+    volumes:
+      - telemetry-data:/app/data
+    networks: [default]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7540/ok').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      start_period: 20s
+    read_only: true
+    tmpfs: ["/tmp:size=32m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    restart: unless-stopped
+
+volumes:
+  telemetry-data: {}
+
+networks:
+  dokploy-network:
+    external: true

@@ -3,7 +3,7 @@
 // in it neither leaves a server nor enters the project's statistics.
 //
 // Servers of an older version keep sending the values they know, so the lists
-// only grow, and the receiver is updated before a release that adds a value.
+// only grow, and the receiver is updated right after a release that adds a value.
 import { z } from "zod";
 import type { SyncWorkFailureReason } from "../sync/work_failure";
 

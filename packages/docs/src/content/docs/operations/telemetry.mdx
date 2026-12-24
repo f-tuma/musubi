@@ -118,8 +118,10 @@ Names, email addresses, titles and other contents, IDs of accounts or calendars,
 the server's domain, host name or IP address, error messages, stack traces, and
 the time anybody did anything.
 
-Like every request on the internet, the report arrives from an IP address. The
-receiver keeps that address in memory for at most an hour, only to limit how many
+Like every request on the internet, the report arrives from an IP address. It
+passes through Cloudflare, the network in front of musubi.pro, which sees that
+address and the report, as it does with every request to musubi.pro. The receiver
+behind it keeps the address in memory for at most an hour, only to limit how many
 requests one address can make. It does not store the address, write it to its log
 or pass it on.
 
