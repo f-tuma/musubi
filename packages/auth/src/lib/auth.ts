@@ -109,13 +109,13 @@ export const auth = betterAuth({
   // statistics count active people from it. A sign-in still ends 7 days after
   // that moment.
   session: { updateAge: 60 * 60 },
+  // Better Auth adds the server's own origin from BETTER_AUTH_URL; no other
+  // website is trusted.
   trustedOrigins: [
     "musubi://",
     // Apple returns the browser flow as a cross-site POST from its own domain
     // (`response_mode=form_post`), so the origin check has to know it.
     "https://appleid.apple.com",
-    "https://musubi.pro",
-    "https://dev.musubi.pro",
     ...(config.api.environment === "dev"
       ? [
           "http://localhost:3000",

@@ -48,7 +48,9 @@ BETTER_AUTH_URL=https://calendar.example.com
 ```
 
 It affects security-sensitive and user-visible URLs. In production, use the
-same public HTTPS origin users enter in the app.
+same public HTTPS origin users enter in the app. It is also the only website a
+sign-in is accepted from and returns to, besides the phone app and Apple's own
+sign-in page.
 
 <Aside type="caution">
 `ENVIRONMENT=dev` enables extra trusted Expo/browser origins and automatically
