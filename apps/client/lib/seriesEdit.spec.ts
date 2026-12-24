@@ -1,4 +1,4 @@
-import { EventSchema, Event } from "@musubi/types";
+import { editedEvent, EventSchema, Event } from "@musubi/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const SILENT = { minutesBefore: null, allDay: null };
@@ -111,6 +111,18 @@ describe("applySeriesEdit", () => {
     expect(updateEvent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { name: "a plain CalDAV event", provider: "caldav", recurrence: null },
+    { name: "a whole series", provider: undefined, recurrence: "RRULE:FREQ=WEEKLY" },
+  ])("sets only the reminder of $name when nothing else was changed", async ({ provider, recurrence }) => {
+    answer("All events");
+    const source = EventSchema.parse({ ...master, id: "00000000-0000-4000-8000-000000000991", creatorID: "owner", organizer: "", revision: 1, isCanceled: false, recurrence, color: "red", timeModel: { kind: "zoned", timeZone: "UTC", startLocal: "2026-07-06T09:00:00.000", endLocal: "2026-07-06T10:00:00.000" } });
+    const [applyEventScope, remind] = [vi.fn(), vi.fn(async () => {})];
+    expect(await applySeriesEdit({ addEvent, applyEventScope, edited: editedEvent(source, source), master: source, occurrence: source, provider, remind, updateEvent })).toBe(source);
+    expect(remind).toHaveBeenCalledExactlyOnceWith(source);
+    expect([applyEventScope.mock.calls, updateEvent.mock.calls]).toEqual([[], []]);
+  });
+
   it("detaches one occurrence and leaves the series named as it was", async () => {
     answer("This event");
 
@@ -178,12 +190,9 @@ describe("applySeriesEdit", () => {
 
     await applySeriesEdit({ addEvent, edited, master, occurrence, updateEvent });
 
-    const [reminderEvent, rule] = setEventReminderRule.mock.calls[0]! as [
-      Event,
-      unknown,
-    ];
-    expect(reminderEvent.id).not.toBe(master.id);
-    expect(rule).toEqual(override);
+    const [created, options] = addEvent.mock.calls[0]! as unknown as [Event, unknown];
+    expect(created.id).not.toBe(master.id);
+    expect(options).toEqual({ reminder: override });
   });
 
   it("writes nothing when the series only inherits its rule", async () => {
@@ -193,6 +202,7 @@ describe("applySeriesEdit", () => {
 
     // The split event sits in the same calendars, so it inherits the same rule
     // on its own. An override here would freeze it against later changes.
+    expect(addEvent.mock.calls[0]).toEqual([expect.anything(), undefined]);
     expect(setEventReminderRule).not.toHaveBeenCalled();
   });
 });
@@ -213,7 +223,7 @@ it("commits a known series in one request and reuses the operation ID after a fa
   expect(add).not.toHaveBeenCalled(); expect(update).not.toHaveBeenCalled();
 });
 
-it("returns the new scoped definition so the composer targets its reminder", async () => {
+it("sets the chosen reminder on the new scoped definition, after the one of its series", async () => {
   const { EventSchema } = await import("@musubi/types");
   const { resolveEventTimeEdit } = await import("@musubi/calendar");
   const known = EventSchema.parse({ ...master, id: "00000000-0000-4000-8000-000000000171", revision: 2, creatorID: "owner", organizer: "", color: "red", isCanceled: false, ...resolveEventTimeEdit({ kind: "floating", startLocal: "2026-07-06T09:00:00", endLocal: "2026-07-06T10:00:00" }) });
@@ -221,7 +231,9 @@ it("returns the new scoped definition so the composer targets its reminder", asy
   const override = { minutesBefore: 15, allDay: null };
   reminderRules.mockReturnValue({ events: { [known.id]: override } });
   answer("This and following events");
-  const result = await applySeriesEdit({ addEvent: vi.fn(), updateEvent: vi.fn(), applyEventScope: vi.fn().mockResolvedValue(created), master: known, occurrence: known, edited: { ...known, title: "Future" } });
+  const remind = vi.fn(async () => { expect(setEventReminderRule).toHaveBeenCalledOnce(); });
+  const result = await applySeriesEdit({ remind, addEvent: vi.fn(), updateEvent: vi.fn(), applyEventScope: vi.fn().mockResolvedValue(created), master: known, occurrence: known, edited: { ...known, title: "Future" } });
   expect(result).toEqual(created);
   expect(setEventReminderRule).toHaveBeenCalledWith(created, override);
+  expect(remind).toHaveBeenCalledExactlyOnceWith(created);
 });

@@ -7,7 +7,7 @@ import {
   type EventScopeRequest,
   type EventWriteRequest,
 } from "@musubi/types";
-import type { useApi } from "@/services/api";
+import type { useApi, WriteAttempt } from "@/services/api";
 import { create } from "zustand";
 import {
   cancelEventNotification,
@@ -16,6 +16,7 @@ import {
 import { cacheDeleteEvents, cacheUpsertEvents } from "@/services/eventsCache";
 
 import { useCalendarsStore } from "./useCalendarsStore";
+import { answered, keepUnconfirmed, showUnconfirmed, withoutChangesTouching } from "./unconfirmedEvents";
 
 type EventsStore = {
   retiredGoogleEventIDs: Set<string>;
@@ -23,16 +24,17 @@ type EventsStore = {
   events: Event[];
   applyEventScope: (event: Event, request: EventScopeRequest, api: ReturnType<typeof useApi>) => Promise<Event | undefined>;
   resetEvents: () => void;
-  addEvent: (event: Event, api: ReturnType<typeof useApi>) => Promise<void>;
+  addEvent: (event: Event, api: ReturnType<typeof useApi>, attempt?: WriteAttempt) => Promise<void>;
   localAddEvent: (event: Event) => Promise<void>;
   loadEvents: (events: Event[], options?: { reconciled: boolean }) => void;
   removeEvent: (
     event: Event,
     api: ReturnType<typeof useApi>,
     unlinkCalendarID?: string,
+    attempt?: WriteAttempt,
   ) => Promise<void>;
   localRemoveEvent: (event: Event) => Promise<void>;
-  updateEvent: (event: Event, api: ReturnType<typeof useApi>) => Promise<Event>;
+  updateEvent: (event: Event, api: ReturnType<typeof useApi>, attempt?: WriteAttempt) => Promise<Event>;
   localUpdateEvent: (event: Event) => Promise<void>;
   localRemoveCalendarEvents: (calendarID: string) => Promise<void>;
   linkEvent: (
@@ -115,7 +117,7 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
     googleEventOrigins.clear();
     set({ events: [], retiredGoogleEventIDs: new Set(), retiredGoogleEventRevisions: new Map() });
   },
-  addEvent: async (event, api) => {
+  addEvent: async (event, api, attempt) => {
     const fence = captureReceiptFence();
     const request = event;
     const {
@@ -125,13 +127,13 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
       ...snapshot
     } = event as EventWriteRequest;
     event = { ...snapshot, revision: undefined }; // a new identity has no source revision
-    const previous = get().events.find((e) => e.id === event.id);
+    showUnconfirmed(event, get().events.find((e) => e.id === event.id));
     set((state) => ({
       events: [...state.events.filter((e) => e.id !== event.id), event],
     }));
-    void cacheUpsertEvents([event]);
     try {
-      const result = await api.createEvent(request);
+      const result = await api.createEvent(request, attempt);
+      answered(event);
       if (
         result.id !== event.id &&
         get().events.find((e) => e.id === event.id) === event
@@ -145,10 +147,12 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
       }
       await acceptServerEvent(result, fence, api);
     } catch (error) {
+      const saved = answered(event);
       if (
         error instanceof EventMutationError &&
         (error.localCommitted || error.current)
       ) {
+        if (!error.current) await acceptCommitted(event, error);
         if (
           error.current &&
           error.current.id !== event.id &&
@@ -166,12 +170,8 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
       }
       if (get().events.find((e) => e.id === event.id) !== event) throw error;
       set((state) => ({
-        events: previous
-          ? [...state.events.filter((e) => e.id !== event.id), previous]
-          : state.events.filter((e) => e.id !== event.id),
+        events: [...state.events.filter((e) => e.id !== event.id), ...(saved ? [saved] : [])],
       }));
-      if (previous) void cacheUpsertEvents([previous]);
-      else void cacheDeleteEvents([event.id]);
       throw error;
     } finally {
       pendingReceipts.delete(fence);
@@ -253,12 +253,12 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
         if (!next.has(id)) fence.removals.set(id, undefined);
       }
     }
-    set({ events, retiredGoogleEventIDs, retiredGoogleEventRevisions });
+    set({ events: keepUnconfirmed(get().events, events, calendarsByID), retiredGoogleEventIDs, retiredGoogleEventRevisions });
   },
-  removeEvent: async (event, api, unlinkCalendarID) => {
+  removeEvent: async (event, api, unlinkCalendarID, attempt) => {
     const fence = captureReceiptFence();
     try {
-      const result = await api.removeEvent(event, unlinkCalendarID);
+      const result = await api.removeEvent(event, unlinkCalendarID, attempt);
       if (fence.reset) return;
       const current = get().events.find((e) => e.id === event.id);
       if ((current?.revision ?? 0) > (result.revision ?? event.revision ?? 0))
@@ -328,7 +328,7 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
       return target;
     } finally { pendingReceipts.delete(fence); }
   },
-  updateEvent: async (event, api) => {
+  updateEvent: async (event, api, attempt) => {
     requireEventRevision(event);
     const fence = captureReceiptFence();
     const request = event;
@@ -342,27 +342,29 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
     const previous = get().events.find((e) => e.id === event.id);
     // A known newer inbound row is never replaced by this older draft.
     if (previous && (previous.revision ?? 0) <= (event.revision ?? 0)) {
+      showUnconfirmed(event, previous);
       set((state) => ({
         events: [...state.events.filter((e) => e.id !== event.id), event],
       }));
-      void cacheUpsertEvents([event]);
     }
     try {
-      const result = await api.updateEvent(request);
+      const result = await api.updateEvent(request, attempt);
+      answered(event);
       return await acceptServerEvent(result, fence, api);
     } catch (error) {
+      const saved = answered(event);
       if (
         error instanceof EventMutationError &&
         (error.localCommitted || error.current)
       ) {
+        if (!error.current) await acceptCommitted(event, error);
         await acceptMutationFailure(error, fence, api);
         throw error;
       }
-      if (previous && get().events.find((e) => e.id === event.id) === event) {
+      if (get().events.find((e) => e.id === event.id) === event) {
         set((state) => ({
-          events: [...state.events.filter((e) => e.id !== event.id), previous],
+          events: [...state.events.filter((e) => e.id !== event.id), ...(saved ? [saved] : [])],
         }));
-        void cacheUpsertEvents([previous]);
       }
       throw error;
     } finally {
@@ -408,7 +410,13 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
     const kept: Event[] = [],
       dropped: string[] = [],
       changed: Event[] = [];
-    for (const e of get().events) {
+    const known = withoutChangesTouching(get().events, calendarID);
+    const knownIDs = new Set(known.map((e) => e.id));
+    for (const { id } of get().events) if (!knownIDs.has(id)) {
+      recordRemoval(id);
+      dropped.push(id);
+    }
+    for (const e of known) {
       if (!e.calendars?.includes(calendarID)) {
         kept.push(e);
         continue;
@@ -437,6 +445,19 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
       });
   },
 }));
+
+/** Saved before, and no longer available to this account since. */
+const GONE_SINCE = ["event-create-changed", "event-create-no-longer-active", "event-mutation-no-longer-active"];
+
+/** The server saved this row without sending it back, so the shown one is kept
+ * unless the server says that it is gone. The cache, reminders and the widget
+ * take it like any other saved row. */
+async function acceptCommitted(event: Event, { code }: EventMutationError) {
+  const { events, localRemoveEvent, localUpdateEvent } = useEventsStore.getState();
+  if (!events.includes(event)) return;
+  if (code && GONE_SINCE.includes(code)) await localRemoveEvent(event);
+  else await localUpdateEvent(event);
+}
 
 async function reconcileReceipt(api: ReturnType<typeof useApi>) {
   const { refreshEventData } = await import("@/hooks/useRefreshData");

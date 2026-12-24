@@ -1,3 +1,4 @@
+import { useWaits, waitingLabel, WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "@/components/tasks/TaskStatusIcon";
 import { isCalendarTask } from "@musubi/calendar";
 import { Event } from "@musubi/types";
@@ -155,6 +156,7 @@ function TimelinePage({
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollY = useSharedValue(0); // live scroll offset — pinch anchors to it
   const hasToday = days.some(d => isSameDay(d, now));
+  const waits = useWaits();
   const timeFormat = useSettingsStore((s) => s.timeFormat);
 
   // minutes ⇄ pixels at the CURRENT zoom (reads the live hour height)
@@ -499,7 +501,7 @@ function TimelinePage({
               <Tap
                 key={sp.event.id}
                 onPress={() => onPressEvent(sp.event)}
-                accessibilityLabel={`${isCalendarTask(sp.event) ? "Task deadline" : "All-day event"}, ${sp.event.title || "Untitled event"}`}
+                accessibilityLabel={`${isCalendarTask(sp.event) ? "Task deadline" : "All-day event"}, ${sp.event.title || "Untitled event"}${waitingLabel(waits(sp.event))}`}
                 style={{
                 position: "absolute",
                 left: sp.startCol * colW + 1,
@@ -509,7 +511,7 @@ function TimelinePage({
                 backgroundColor: eventColorOf(sp.event),
                 borderRadius: 4, paddingHorizontal: 5, justifyContent: "center",
               }}>
-                <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 9.5, color: INK }}>{isCalendarTask(sp.event) ? <><TaskStatusIcon status={sp.event.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: sp.event.calendarTask.status === "completed" ? "line-through" : "none" }}>{sp.event.title}</Text></> : sp.event.title}</Text>
+                <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 9.5, color: INK }}><WaitingMark color={INK} item={sp.event} size={10} />{isCalendarTask(sp.event) ? <><TaskStatusIcon status={sp.event.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: sp.event.calendarTask.status === "completed" ? "line-through" : "none" }}>{sp.event.title}</Text></> : sp.event.title}</Text>
               </Tap>
             ))}
             {hiddenSpans > 0 && (
@@ -676,6 +678,7 @@ type BlockProps = {
 const TimelineEventBlock = memo(function TimelineEventBlock({
   event, startMin, endMin, left, width, zIndex, hourH, showTime, timeFormat, color, dayIndex, daysCount, colW, movable, onPress, onMove,
 }: BlockProps) {
+  const waits = useWaits();
   const live = useRef({ event, dayIndex, daysCount, colW, onMove });
   live.current = { event, dayIndex, daysCount, colW, onMove };
 
@@ -803,7 +806,7 @@ const TimelineEventBlock = memo(function TimelineEventBlock({
     <Animated.View style={[{ position: "absolute", width, zIndex }, animStyle]}>
       <Tap
         onPress={() => onPress(event)}
-        accessibilityLabel={`${event.title || "Untitled event"}, ${formatTime(new Date(event.start.getTime() + shiftMs), timeFormat)} to ${formatTime(new Date(event.end.getTime() + shiftMs), timeFormat)}`}
+        accessibilityLabel={`${event.title || "Untitled event"}, ${formatTime(new Date(event.start.getTime() + shiftMs), timeFormat)} to ${formatTime(new Date(event.end.getTime() + shiftMs), timeFormat)}${waitingLabel(waits(event))}`}
         style={{
           flex: 1,
           backgroundColor: color,
@@ -814,6 +817,7 @@ const TimelineEventBlock = memo(function TimelineEventBlock({
         }}
       >
         <Text numberOfLines={dur >= 30 ? 2 : 1} style={{ fontFamily: fonts.sansMedium, fontSize: 10.5, color: INK, paddingRight: movable ? 0 : 10 }}>
+          <WaitingMark color={INK} item={event} size={10} />
           {isCalendarTask(event) ? <><TaskStatusIcon status={event.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: event.calendarTask.status === "completed" ? "line-through" : "none" }}>{event.title}</Text></> : event.title}
         </Text>
         {(showTime || preview !== null) && (

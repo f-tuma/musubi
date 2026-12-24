@@ -372,11 +372,12 @@ export function ProviderOrganizerEditor({
             )}
           </ScrollView>
           <View style={[styles.modalButtons, { paddingBottom: spacing[4] + insets.bottom, borderTopWidth: 1, borderTopColor: colors.line }]}>
-            <Btn variant="secondary" label="Close" disabled={busy} onPress={close} />
+            <Btn style={{ flex: 1 }} variant="secondary" label="Close" disabled={busy} onPress={close} />
             {!notice && (
               <>
                 {canSubmit && (
                   <Btn
+                    style={{ flex: 1 }}
                     label={
                       submitted
                         ? "Retry"

@@ -37,7 +37,7 @@ function recorder() {
 }
 
 const request = (body: unknown) =>
-  ({ body, user: { id: "user-1" } }) as unknown as Request;
+  ({ body, sessionID: "session-1", user: { id: "user-1" } }) as unknown as Request;
 
 async function run() {
   {
@@ -58,6 +58,7 @@ async function run() {
       auth: KEYS.auth,
       endpoint: ENDPOINT,
       p256dh: KEYS.p256dh,
+      sessionID: "session-1",
       userID: "user-1",
     });
   }

@@ -9,10 +9,14 @@ import {
   events,
   calendarEvents,
   createCalendar,
+  dispatchCursors,
   getRemindersDocument,
+  pushSubscriptions,
   setEventReminder,
 } from "@musubi/db";
-import { reminderEventsFor } from "./reminder_dispatch";
+import { config } from "@musubi/config";
+import webpush from "web-push";
+import { CURSOR_NAME, dispatchDueReminders, reminderEventsFor } from "./reminder_dispatch";
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
@@ -143,6 +147,28 @@ async function main() {
       occurrenceKey({ seriesId: master.id, originalStart }),
     );
     assert.equal(due[0].dueAt.toISOString(), "2026-03-29T06:30:00.000Z");
+
+    // Whatever kept it there, a subscription left by an ended session gets nothing.
+    const endpoints = { ended: `https://push.example.test/${randomUUID()}`, kept: `https://push.example.test/${randomUUID()}` };
+    await db.insert(pushSubscriptions).values([
+      { userID, endpoint: endpoints.ended, auth: "a", p256dh: "p", sessionID: randomUUID() },
+      { userID, endpoint: endpoints.kept, auth: "a", p256dh: "p" },
+    ]);
+    const { publicKey, privateKey } = webpush.generateVAPIDKeys();
+    Object.assign(config.push, { vapidPublicKey: publicKey, vapidPrivateKey: privateKey, vapidSubject: "mailto:push@example.test" });
+    const sent: string[] = [];
+    webpush.sendNotification = async ({ endpoint }) => {
+      sent.push(endpoint);
+      return { statusCode: 201, body: "", headers: {} };
+    };
+    await db.delete(dispatchCursors).where(eq(dispatchCursors.name, CURSOR_NAME));
+    await dispatchDueReminders(to);
+    await db.delete(dispatchCursors).where(eq(dispatchCursors.name, CURSOR_NAME));
+    assert.deepEqual(sent, [endpoints.kept]);
+    assert.deepEqual(
+      (await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userID, userID))).map(({ endpoint }) => endpoint),
+      [endpoints.kept],
+    );
     await db
       .update(events)
       .set({ isCanceled: true })

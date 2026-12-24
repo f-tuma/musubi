@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ApiError } from "~/api/http";
+import type * as authClientModule from "./auth-client";
 import { authClient, notifyAuthExpired } from "./auth-client";
 import { checkSessionOwner, isSessionOwner } from "./session-owner";
 
@@ -53,9 +55,26 @@ describe("whose session it is", () => {
 
   it("sends nothing and ends nothing when the server did not say", async () => {
     session({ data: null, error: { status: 503 } });
-    expect(await checkSessionOwner("alex")).toBe(false);
+    await expect(checkSessionOwner("alex")).rejects.toMatchObject({ retryAt: undefined, status: 503 });
     vi.mocked(authClient.getSession).mockRejectedValue(new TypeError("Failed to fetch"));
-    expect(await checkSessionOwner("alex")).toBe(false);
+    await expect(checkSessionOwner("alex")).rejects.toThrow("Failed to fetch");
     expect(notifyAuthExpired).not.toHaveBeenCalled();
+  });
+
+  it.each(["Retry-After", "X-Retry-After"])("passes on the time named in %s", async (header) => {
+    // The client keeps the `fetch` that it was made with.
+    const fetched = vi.fn<(url: string) => Promise<Response>>(async () => new Response("{}", { headers: { [header]: "60" }, status: 429 }));
+    vi.stubGlobal("fetch", fetched);
+    vi.resetModules();
+    const actual = await vi.importActual<typeof authClientModule>("./auth-client");
+    // The client is a proxy: a mock may only call it, not `apply` it.
+    vi.mocked(authClient.getSession).mockImplementation((options) => actual.authClient.getSession(options));
+    const before = Date.now();
+    const error = await checkSessionOwner("alex").catch((cause: unknown) => cause) as ApiError;
+    vi.unstubAllGlobals();
+    expect(fetched.mock.calls[0]?.[0].toString()).toMatch(/\/api\/auth\/get-session$/);
+    expect(error).toMatchObject({ status: 429 });
+    expect(error.retryAt).toBeGreaterThanOrEqual(before + 60_000);
+    expect(error.retryAt).toBeLessThanOrEqual(Date.now() + 60_000);
   });
 });

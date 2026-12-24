@@ -1594,7 +1594,8 @@ export const microsoftAdapter: CalendarAdapter = scopeCalendarAdapter({
     assertTaskReadResponse(response);
     const value = await response.json();
     if (value.id !== ref.externalTaskId || typeof value.title !== "string") throw new ProviderTaskWriteError("task-projection-unavailable");
-    return { ref: { externalTaskId: value.id, etag: value["@odata.etag"] ?? null, icalUid: null }, projection: toGraphTask({ ...toNormalizedMicrosoftTask(value), id: value.id, creatorID: userID, calendarID: "" }) };
+    const task = toNormalizedMicrosoftTask(value);
+    return { ref: { externalTaskId: value.id, etag: value["@odata.etag"] ?? null, icalUid: null }, projection: toGraphTask({ ...task, id: value.id, creatorID: userID, calendarID: "" }), task };
   },
 
   async assertTaskWrite(userID, accountId, externalCalendarId, operation) {

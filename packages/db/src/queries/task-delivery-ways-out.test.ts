@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { TaskDeliveryActionSchema, TaskDeliveryTargetSchema } from "@musubi/types";
+import { TASK_DELIVERY_RECORDED_STATES, TASK_OUTBOX_ERROR_CODES } from "./task-delivery-codes";
+import { TASK_DELIVERY_CAPTURES, TASK_DELIVERY_IMPOSSIBLE, taskDeliveryWay, type TaskDeliveryFacts } from "./task-delivery-actions";
+
+// Every stored delivery row, as the product of every value each fact can take
+// (statuses and operations from the types, codes from the writers), ends: it
+// is settled, ends by itself, offers the person at least one action, or is
+// refused by a named rule of the function. The database test
+// (task_delivery_actions.integration.test.ts) runs each offered action.
+const statuses = TaskDeliveryTargetSchema.shape.status.options, operations = TaskDeliveryTargetSchema.shape.action.options;
+const settled: readonly string[] = ["completed", "not-needed", "cancelled"], automatic: readonly string[] = ["pending", "attempting", "retry"];
+const flags = [false, true] as const;
+const counts: Record<string, number> = {};
+const reachable = new Set<string>();
+for (const action of operations) for (const status of statuses) for (const errorCode of [null, ...TASK_OUTBOX_ERROR_CODES]) for (const uncertain of flags)
+  for (const snapshot of flags) for (const address of flags) for (const home of flags) for (const linked of flags) for (const capture of TASK_DELIVERY_CAPTURES) for (const content of flags) for (const unseenDates of flags) for (const addressedByUid of flags) {
+    const facts: TaskDeliveryFacts = { action, status, errorCode, uncertain, snapshot, address, home, linked, capture, content, unseenDates, addressedByUid };
+    const way = taskDeliveryWay(facts), label = JSON.stringify(facts);
+    counts[way.end] = (counts[way.end] ?? 0) + 1;
+    assert.equal(way.end === "settled", settled.includes(status), `${label}: only an ended status is settled`);
+    if (automatic.includes(status) && way.end !== "impossible") assert.equal(way.end, "automatic", `${label}: a queued change runs by itself`);
+    if (way.end === "impossible") assert.ok(Object.hasOwn(TASK_DELIVERY_IMPOSSIBLE, way.rule), `${label}: refused by a named rule`);
+    if (way.end === "person") {
+      assert.ok(way.actions.length > 0 && new Set(way.actions).size === way.actions.length, `${label}: at least one action, each once`);
+      for (const offered of way.actions) assert.ok(TaskDeliveryActionSchema.options.includes(offered), label);
+    }
+    if (way.end !== "impossible") reachable.add(`${status} ${errorCode} ${uncertain}`);
+  }
+// The rules refuse only what no writer stores: every recorded state can occur.
+assert.deepEqual(TASK_DELIVERY_RECORDED_STATES.filter(state => !reachable.has(`${state.status} ${state.errorCode} ${state.uncertain}`)), [], "every recorded state is reachable");
+assert.deepEqual(TASK_OUTBOX_ERROR_CODES.filter(code => !TASK_DELIVERY_RECORDED_STATES.some(state => state.errorCode === code)), [], "every recorded code has a state");
+console.log(`ok delivery rows: ${Object.entries(counts).map(([end, count]) => `${count} ${end}`).join(", ")}`);

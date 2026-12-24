@@ -347,8 +347,8 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
                 )}
               </ScrollView>
               <View style={[styles.modalButtons, { paddingBottom: insets.bottom + 16 }]}>
-                <Btn label="Cancel" variant="secondary" onPress={handleClose} />
-                <Btn label={calendar ? "Save" : importFile ? "Import" : "Create"} onPress={handleCreate} loading={isLoading} />
+                <Btn label="Cancel" style={{ flex: 1 }} variant="secondary" onPress={handleClose} />
+                <Btn style={{ flex: 1 }} label={calendar ? "Save" : importFile ? "Import" : "Create"} onPress={handleCreate} loading={isLoading} />
               </View>
             </Animated.View >
 

@@ -7,6 +7,7 @@ import { db } from "..";
 import { eventOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
 import { ownerIsConverted } from "./federation";
+import { outboxDueAt } from "./provider-wait";
 
 export type EventOutboxIntent = Pick<
   typeof eventOutbox.$inferInsert,
@@ -177,17 +178,19 @@ export function unresolvedEventOutbox() {
   ))`;
 }
 
-/** Ordering eligibility without timing, also reused for future wake hints. */
+/** Ordering eligibility without timing, also reused for future wake hints.
+ * The predecessor is read by primary key so the cost follows the open rows:
+ * an EXISTS under OR may be planned as a hashed subplan over every retained
+ * row of the outbox. */
 export function schedulableEventOutbox() {
   return sql`${eventOutbox.status} in ('pending','retry','unconfirmed','attempting')
-  and (${eventOutbox.predecessorID} is null or exists (
-    select 1 from event_outbox predecessor where predecessor.id = ${eventOutbox.predecessorID}
-    and predecessor.status in ('completed', 'not-needed')
-  )) and ${ownerIsConverted(eventOutbox.userID)}`;
+  and (${eventOutbox.predecessorID} is null or coalesce((
+    select predecessor.status in ('completed', 'not-needed') from event_outbox predecessor where predecessor.id = ${eventOutbox.predecessorID}
+  ), false)) and ${ownerIsConverted(eventOutbox.userID)}`;
 }
 /** Shared by claims and monitoring: waiting predecessors/active leases are not due. */
 export function eligibleEventOutbox() {
-  return sql`${schedulableEventOutbox()} and ${eventOutbox.nextAttemptAt} <= clock_timestamp()
+  return sql`${schedulableEventOutbox()} and ${outboxDueAt("event_outbox")} <= clock_timestamp()
     and (${eventOutbox.status} <> 'attempting' or ${eventOutbox.leaseUntil} is null or ${eventOutbox.leaseUntil} <= clock_timestamp())`;
 }
 
@@ -197,7 +200,7 @@ export async function getDueEventOutboxIDs(limit = 50) {
     .from(eventOutbox)
     .where(eligibleEventOutbox())
     .orderBy(
-      asc(eventOutbox.nextAttemptAt),
+      asc(outboxDueAt("event_outbox")),
       asc(eventOutbox.createdAt),
       asc(eventOutbox.id),
     )
@@ -234,6 +237,8 @@ export async function claimEventOutbox(id: string) {
       .set({
         status: "attempting",
         attempts: sql`${eventOutbox.attempts} + 1`,
+        // A claim spends the wait, so one held to the limit does not outlast this attempt.
+        nextAttemptAt: outboxDueAt("event_outbox"),
         attemptedAt: new Date(),
         updatedAt: new Date(),
         uncertain: true,

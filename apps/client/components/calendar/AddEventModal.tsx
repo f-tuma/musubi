@@ -59,10 +59,8 @@ import { Feather } from "@expo/vector-icons";
 import { ProviderIcon } from "./ProviderIcon";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import {
-  effectiveReminderRule,
   inheritedReminderRule,
   requestEventNotificationPermission,
-  setEventReminderRule,
 } from "@/services/notifications";
 import dayjs from "dayjs";
 import { uuidv7 } from "uuidv7";
@@ -83,8 +81,13 @@ import { Tap } from "@/components/ui/Tap";
 import { Btn } from "@/components/ui/Btn";
 import * as haptics from "@/lib/haptics";
 import { userFacingError } from "@/lib/network";
+import { withFields } from "@musubi/calendar/event-fields";
+import { UnsavedNote } from "@/components/UnsavedNote";
+import { reminderOf } from "@/services/storedChanges";
+import type { Unsaved } from "@/store/useEventDetailStore";
+import { reminderChange, shownReminder, type WithReminder } from "@/services/eventChanges";
 import { showToast } from "@/components/ui/Toast";
-import { tabBarHeight } from "@/constants/layout";
+import { useTabBarInset } from "@/hooks/useTabBarInset";
 import { SettingRowAction } from "@/components/SettingRow";
 import { OptionPicker } from "@/components/ui/OptionPicker";
 
@@ -108,15 +111,25 @@ type Props = {
    *  modal (no tab bar), e.g. the calendar detail view. */
   dockBottomInset?: number;
   onClose: () => void;
-  onSave: (event: Event) => Promise<void>;
+  /** `reminder`: what this form chose; the caller sets it once the event is saved. */
+  onSave: (event: Event, options: WithReminder) => Promise<void>;
   /** Resolving `false` means the save was called off — keep the composer open. */
-  onEdit: (event: Event) => Promise<boolean | void | Event>;
+  onEdit: (event: Event, options: WithReminder) => Promise<boolean | void | Event>;
   calendars: Calendar[];
   seriesMaster?: Event;
   event?: Event;
   privacyEvent?: Event;
+  /** Opens with these values in place of the saved ones; they are compared with `event` when saved. */
+  unsaved?: Unsaved;
   sourceRemoved?: boolean;
 };
+
+const PRIVATE_FIELDS = ["title", "description", "location", "url"] as const;
+type PrivateField = (typeof PRIVATE_FIELDS)[number];
+
+/** What the person entered before counts as entered now: a refresh of the saved event leaves it alone. */
+const enteredPrivateFields = (unsaved: Unsaved | undefined) =>
+  new Set<PrivateField>(PRIVATE_FIELDS.filter((field) => field in (unsaved?.op.patch ?? {})));
 
 const withHours = (base: Date, hours: number): Date => {
   const d = new Date(base);
@@ -179,14 +192,15 @@ export function AddEventModal({
   event,
   seriesMaster,
   privacyEvent,
+  unsaved,
   sourceRemoved,
 }: Props) {
-  const { timeFormat, dateFormat, calendarOrder, tabBarLabels } =
+  const { timeFormat, dateFormat, calendarOrder } =
     useSettingsStore();
 
   const insets = useSafeAreaInsets();
-  const restingBottomInset =
-    dockBottomInset ?? tabBarHeight(insets.bottom, tabBarLabels);
+  const tabBarInset = useTabBarInset();
+  const restingBottomInset = dockBottomInset ?? tabBarInset;
   const { authClient } = useServer();
 
   const [newTitle, setNewTitle] = useState("");
@@ -208,7 +222,7 @@ export function AddEventModal({
   const [newUrl, setNewUrl] = useState("");
   // Ownership survives provider baseline changes, including a draft value that
   // coincides with the next provider value. Only closing/opening resets it.
-  const editedPrivateFields = useRef(new Set<"title" | "description" | "location" | "url">());
+  const editedPrivateFields = useRef(new Set<PrivateField>());
   const recurrenceEdited = useRef(false);
   const [newRecurrence, setNewRecurrence] = useState<RecurrenceOption>("none");
   const [unsupportedRecurrence, setUnsupportedRecurrence] = useState<
@@ -518,14 +532,15 @@ export function AddEventModal({
   const baseline = useRef<Event | undefined>(event);
   const [createID, setCreateID] = useState(() => uuidv7());
   // The close/reset sequence also allocates a new draft identity in docked mode.
-  useEffect(() => { editedPrivateFields.current.clear(); }, [createID]);
+  useEffect(() => { editedPrivateFields.current = enteredPrivateFields(unsaved); }, [createID, unsaved]);
 
   useEffect(() => {
     if (visible) {
-      const event = openingEvent;
-      editedPrivateFields.current.clear();
+      const saved = openingEvent;
+      const event = saved && unsaved ? withFields(saved, unsaved.op.patch ?? {}) : saved;
+      editedPrivateFields.current = enteredPrivateFields(unsaved);
       setCreateID(uuidv7());
-      baseline.current = event && { ...event, calendars: [...event.calendars] };
+      baseline.current = saved && { ...saved, calendars: [...saved.calendars] };
       setTimeDraft(event ? knownEventTimeDraft(event) : null);
       setAllDayToggle(event?.isAllDay ?? false);
       recurrenceEdited.current = false;
@@ -552,13 +567,10 @@ export function AddEventModal({
       // opened on the global default would tell people their birthdays
       // calendar reminds them ten minutes before.
       {
-        const rule = event?.id
-          ? effectiveReminderRule(event)
-          : inheritedReminderRule({
-              id: "",
-              calendars: [...(event?.calendars ?? [])],
-            });
-        setReminderRule(rule);
+        const inherited = () => inheritedReminderRule({ id: event?.id ?? "", calendars: [...(event?.calendars ?? [])] });
+        const chosen = unsaved && reminderOf(unsaved.op);
+        if (chosen !== undefined) setReminderRule(chosen ?? inherited());
+        else setReminderRule(event?.id ? shownReminder(event) : inherited());
       }
       const { rrule, extras } = splitRecurrence(event?.recurrence);
       setUnsupportedRecurrence(rawUnsupportedRecurrence(event?.recurrence));
@@ -765,21 +777,13 @@ export function AddEventModal({
     }
 
     setIsLoading(true);
+    const leave = () => {
+      haptics.success();
+      if (docked) dockedDismiss();
+      else handleClose();
+    };
 
     try {
-      if (event?.id) {
-        // A recurring edit asks which occurrences it belongs to; backing out of
-        // that question must leave the form as it was, not close it empty.
-        const request = timeDraft ? editEventTimeDraft(event, eventConstruct, timeDraft) : editedEvent(event, eventConstruct);
-        const saved = await onEdit(request);
-        if (saved === false) return;
-        eventConstruct = EventSchema.parse(typeof saved === "object" ? saved : request);
-      } else {
-        const request = timeDraft ? createEventTimeDraft(eventConstruct, timeDraft) : eventConstruct;
-        await onSave(request);
-        eventConstruct = EventSchema.parse(request);
-      }
-
       // Permission is requested here, in the context of saving a reminder —
       // never on app launch. A denial is a valid choice and must not block the
       // event itself from being created or edited.
@@ -791,27 +795,18 @@ export function AddEventModal({
           console.warn("Could not check notification permission:", error);
         }
       }
+      const reminder = !reminderEnabled || reminderAllowed
+        ? reminderChange(eventConstruct, reminderRule)
+        : undefined;
 
-      try {
-        if (reminderEnabled ? reminderAllowed : true) {
-          // Only store an override where the answer differs from what the
-          // event would inherit. Writing one every time would make every event
-          // an exception, and a later change to the calendar rule would then
-          // reach none of them.
-          const inherited = inheritedReminderRule(eventConstruct);
-          await setEventReminderRule(
-            eventConstruct,
-            sameRule(reminderRule, inherited) ? null : reminderRule,
-          );
-        }
-      } catch (error) {
-        console.warn(
-          "Event saved, but its reminder could not be updated:",
-          error,
-        );
-        showToast({
-          message: "Event saved, but the reminder could not be scheduled.",
-        });
+      if (event?.id) {
+        // A recurring edit asks which occurrences it belongs to; backing out of
+        // that question must leave the form as it was, not close it empty.
+        const request = timeDraft ? editEventTimeDraft(event, eventConstruct, timeDraft) : editedEvent(event, eventConstruct);
+        if (await onEdit(request, { reminder }) === false) return;
+      } else {
+        const request = timeDraft ? createEventTimeDraft(eventConstruct, timeDraft) : eventConstruct;
+        await onSave(request, { reminder });
       }
 
       if (reminderEnabled && !reminderAllowed) {
@@ -820,12 +815,7 @@ export function AddEventModal({
             "Event saved without a reminder. Allow notifications in system settings to enable it.",
         });
       }
-      haptics.success();
-      if (docked) {
-        dockedDismiss();
-      } else {
-        handleClose();
-      }
+      leave();
     } catch (e: any) {
       haptics.warn();
       Alert.alert("Failed to save", userFacingError(e));
@@ -977,6 +967,7 @@ export function AddEventModal({
               </Text>
             </View>
           )}
+          {unsaved && <UnsavedNote fields={unsaved.fields} />}
         </View>
       </GestureDetector>
       {/* Docked: the pills peek together with the title, so they sit fixed
@@ -1910,9 +1901,10 @@ export function AddEventModal({
         <View
           style={[styles.modalButtons, { paddingBottom: insets.bottom + 16 }]}
         >
-          <Btn label="Cancel" variant="secondary" onPress={handleClose} />
+          <Btn label="Cancel" style={{ flex: 1 }} variant="secondary" onPress={handleClose} />
           <Btn
             label={event ? "Save" : "Create"}
+            style={{ flex: 1 }}
             onPress={handleSave}
             loading={isLoading}
           />

@@ -37,6 +37,9 @@ describe("task recurrence summaries", () => {
   it("does not approximate imported rules or omit their exceptions", () => {
     expect(taskRecurrenceSummary("FREQ=MONTHLY;BYDAY=2MO")).toBe("Custom recurrence");
     expect(taskRecurrenceSummary("RRULE:FREQ=DAILY\nEXDATE:20260912T090000Z")).toBe("Custom recurrence");
+    expect(taskRecurrenceSummary("RDATE:20261025T160000Z")).toBe("On 1 more date");
+    expect(taskRecurrenceSummary("EXDATE:20261101T160000Z\nRDATE:20261025T160000Z\nRDATE:20261108T160000Z")).toBe("On 2 more dates");
+    expect(taskRecurrenceSummary("RDATE:20261025T160000Z,20261108T160000Z\nEXDATE:20261108T160000Z")).toBe("On 1 more date");
   });
 });
 
@@ -338,6 +341,36 @@ describe.each(["Europe/Prague", "America/Los_Angeles"])("date-only task scheduli
     }
   });
 
+  it("turns the task's extra dates into days and back in the zone of the due", () => {
+    const draft = { isAllDay: false, start: null, due: new Date(2026, 9, 19, 18, 0), recurrence: "RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261026T233000Z\nEXDATE:20261020T120000Z" };
+    const allDay = withTaskAllDay(draft, true);
+    expect(allDay.recurrence).toBe(`RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:${timezone === "Europe/Prague" ? "20261027" : "20261026"}T000000Z\nEXDATE:20261020T000000Z`);
+    expect(withTaskAllDay(allDay, false).recurrence).toBe(timezone === "Europe/Prague"
+      ? "RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261026T230000Z\nEXDATE:20261019T220000Z" : "RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261026T070000Z\nEXDATE:20261020T070000Z");
+    const period = { ...draft, recurrence: "RDATE;VALUE=PERIOD:20261025T160000Z/PT1H" };
+    expect(withTaskAllDay(period, true).recurrence).toBe(period.recurrence);
+  });
+
+  it("saves a switch whose extra dates turn and refuses one with dates it cannot turn", async () => {
+    const user = userEvent.setup();
+    const task = TaskSchema.parse({ revision: 1, id: "task", creatorID: "owner", calendarID: fixtureCalendars[0]!.id, title: "Water plants", isAllDay: false,
+      due: new Date("2026-10-19T16:00:00Z"), recurrence: "RDATE:20261025T160000Z" });
+    const props = { ...emptyTaskProps(), tasks: [task, { ...task, id: "period", title: "Pay rent", recurrence: "RDATE;VALUE=PERIOD:20261025T160000Z/PT1H" }], onUpdate: vi.fn(async () => task) };
+    render(<TaskList {...props} />);
+    await user.click(screen.getByRole("button", { name: /Pay rent/ }));
+    await user.click(screen.getByRole("switch", { name: "All day" }));
+    await user.click(screen.getByRole("button", { name: "Save task" }));
+    expect(screen.getByText("Musubi could not move this task's extra dates in your time zone. Switch it back to save your other changes.")).toBeTruthy();
+    expect(props.onUpdate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("switch", { name: "All day" }));
+    await user.click(screen.getByRole("button", { name: "Save task" }));
+    expect(props.onUpdate).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: /Water plants/ }));
+    await user.click(screen.getByRole("switch", { name: "All day" }));
+    await user.click(screen.getByRole("button", { name: "Save task" }));
+    expect(props.onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ id: "task" }), expect.objectContaining({ isAllDay: true, recurrence: "RDATE:20261025T000000Z" }));
+  });
+
   it("keeps a Google date's UTC calendar day in the picker in any timezone", () => {
     expect(taskDateKey(new Date("2026-09-25T00:00:00Z"), true)).toBe("2026-09-25");
   });
@@ -419,4 +452,21 @@ it("retries a lost create response with the same task identity and starts a new 
   await user.type(screen.getByRole("textbox", { name: "Title" }), "Separate workshop");
   await user.click(screen.getByRole("button", { name: "Save task" }));
   expect(props.onCreate.mock.calls[2]![0].id).not.toBe(first);
+});
+
+describe.each(["Europe/London", "Europe/Lisbon", "UTC"])("an all-day switch where local midnight is UTC midnight (%s)", timezone => {
+  beforeEach(() => vi.stubEnv("TZ", timezone));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("sends the extra dates as the turn leaves them", async () => {
+    const user = userEvent.setup();
+    const task = TaskSchema.parse({ revision: 1, id: "task", creatorID: "owner", calendarID: fixtureCalendars[0]!.id, title: "Water plants", isAllDay: true,
+      due: new Date("2026-10-19T00:00:00Z"), recurrence: "RDATE:20261116T000000Z" });
+    const props = { ...emptyTaskProps(), tasks: [task], onUpdate: vi.fn(async () => task) };
+    render(<TaskList {...props} />);
+    await user.click(screen.getByRole("button", { name: /Water plants/ }));
+    await user.click(screen.getByRole("switch", { name: "All day" }));
+    await user.click(screen.getByRole("button", { name: "Save task" }));
+    expect(props.onUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: "task" }), expect.objectContaining({ isAllDay: false, recurrence: "RDATE:20261116T000000Z" }));
+  });
 });

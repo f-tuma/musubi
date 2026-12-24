@@ -1,0 +1,266 @@
+---
+title: Usage statistics
+description: The daily and weekly product numbers Musubi counts, what each one means, what it cannot say, and how to read them in Rustrak.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+After each midnight UTC the API counts how Musubi was used on the finished day
+and, on Mondays, in the finished week. It sets the totals as Prometheus gauges
+and, when `SENTRY_DSN` is set, sends the same values to that Rustrak as metrics.
+Both read one list, `apps/api/src/usage_numbers.ts`; the queries are in
+`usage_day_queries.ts`.
+
+- **Off without a DSN.** Nothing is sent without `SENTRY_DSN`. These
+  numbers go only to the DSN the operator sets, never to the Musubi project. The
+  small [anonymous report](/docs/operations/telemetry/) to the project is separate
+  and holds none of them.
+- **Days and weeks are UTC.** A week runs from Monday to Sunday. Both are
+  counted 5 seconds after midnight UTC.
+- **One period per number.** A number goes out for the day or for the week,
+  never for the last so many days. Only active people have both, because a week
+  counts everybody once and is not the sum of its days.
+  [Small groups](#small-groups) says why.
+- **Only what people do in Musubi.** An event or task that somebody creates in
+  Musubi counts, whichever calendar it goes to. One that only arrived through a sync
+  with Google, Microsoft or CalDAV never does. The numbers under [Sync](#sync)
+  describe the work of the server, not the contents of calendars.
+- **Only totals.** No ID, email, name, title, calendar name or address is sent.
+
+## The numbers
+
+A *person* is an account on this server. Members from other servers, guests and
+accounts still being converted are not people. Deleted accounts disappear from
+every number. Musubi has no mark for demo accounts, so they count as people.
+
+Every name starts with `musubi_usage_`. The cost is the number of the
+[query](#cost) that reads it.
+
+### People
+
+| Name and attributes | Period | Definition | Question | Source | Cost |
+|---|---|---|---|---|---|
+| `active_people` | Day | People whose app or browser made a signed-in request on the day | Is use growing? | `session.updated_at` | 1 |
+| `active_people_by_client` `client`: `web`, `app`, `both`, `unknown` | Day | The same people by what they used. Everybody is in one part | Phone or web first? | Session user agent | 1 |
+| `sharing_people` | Day | People in at least one calendar with another member | Is sharing the reason to stay? | `calendar_members` | 2 |
+| `shared_calendars` `members`: `2`, `3-5`, `6+` | Day | Calendars with at least two members | Couples, families or teams? | `calendar_members` | 2 |
+| `connected_people` `provider` | Day | People with an enabled calendar of the provider | Which provider matters? | `external_calendars` | 2 |
+| `reconnect_people` `provider` | Day | Those of them who have to sign in to the provider again | How many connections are broken? | `account` | 2 |
+| `active_people_week` | Week | People seen in the week. Somebody seen on several days counts once | How many people use Musubi at all? | `session.updated_at` | 9 |
+| `new_people` | Week | Accounts created in the week | Does anybody find us? | `user.created_at` | 7 |
+| `joined_people` `joined_weeks_ago`: `1`, `4`, `12`; `seen`: `yes`, `no` | Week | People who joined in the week that many weeks earlier, and whether they were seen in this week and at least a day after joining | Do new people come back, and do they stay? | `user.created_at`, sessions | 5 |
+| `feature_people` `feature`: `events`, `tasks`, `rsvp`, `reminders` | Week | People who created an event in Musubi, changed a task, answered an invitation or set an event reminder | Which feature to build on? | `events`, `task_mutations`, `event_users`, `event_reminders` | 6 |
+
+What they cannot say:
+
+- **"Seen" is a request, not attention.** An app that refreshes in the
+  background counts.
+- **The last request can be recorded up to an hour late**
+  (`session.updateAge`). Somebody recorded just before midnight whose only
+  requests on the new day fall within that hour is missed for the new day.
+- **Signing out deletes the session**, so that person is not counted as seen. A
+  week can therefore be lower than one of its days.
+- **There is no 30-day active number**, because a session disappears after 7
+  days without use.
+- `joined_people` follows each joining week 1, 4 and 12 weeks later, not on
+  day 1, 7 or 30.
+- Members from other servers count toward the size of a calendar.
+- Reminders set for a whole calendar are not counted. An answer given in a
+  provider's app, or a reminder set there, is not counted.
+- Features are not split by phone and web, because the server does not store
+  which one made a change. Widgets never contact the server.
+
+### Content
+
+| Name and attributes | Period | Definition | Question | Source | Cost |
+|---|---|---|---|---|---|
+| `new_events` | Day | Events created in Musubi on the day. The chart also shows the busiest weekdays | Do people plan in Musubi? | `events`, `event_users` | 3 |
+| `new_tasks` | Day | Tasks created in Musubi on the day | The same for tasks | `tasks`, `task_mutations` | 3 |
+| `created_events_by_hour` `hour`: `00`–`23` | Week | The events of `new_events`, by hour in the creator's time zone | When do people plan? When not to deploy? | `events`, `event_users`, `user_settings.timezone` | 7 |
+| `planned_events_by_hour` `hour` | Week | One-off timed events created in Musubi that started in the week, by local start hour | Work or private life? Which hours should the calendar show first? | `events`, `event_users` | 8 |
+| `planned_events_by_weekday` `weekday`: `mon`–`sun` | Week | The same by weekday, so by date | Which days are busy? | `events`, `event_users` | 8 |
+
+How Musubi knows: creating an event stores the creator's own answer in
+`event_users` at the same moment, and creating a task leaves a record in
+`task_mutations`. A sync does neither.
+
+What they cannot say:
+
+- A series is one new event. Its changed occurrences are not new events, nor is the
+  second half of a series split by "this and following".
+- Events that somebody imports from an `.ics` file count as created in Musubi.
+- An event whose creator removed their own answer is missing.
+- The `planned` numbers leave out series, all-day, canceled and deleted events. They
+  also leave out an event that went to a provider and was changed later, because a
+  sync may have moved it.
+- A planned hour is the event's own local time, or the creator's time zone when
+  the event has none. An unset zone counts as UTC.
+
+### Sync
+
+| Name and attributes | Period | Definition | Question | Source | Cost |
+|---|---|---|---|---|---|
+| `sync_runs` `provider`, `outcome`: `success`, `failed`, `deferred` | Day | Account sync runs that finished on the day | Does sync work, per provider? | Memory of the API | None |
+| `provider_writes` `provider`, `result`: `done`, `conflict`, `failed`, `cancelled`, `open` | Day | Writes of events and tasks to a provider queued on the day, by their result when counted. Includes a change from one provider that Musubi passes on to another | Do changes arrive, and how often do they conflict? | `event_outbox`, `task_outbox` | 4 |
+
+- **`sync_runs` comes from the memory of the one process that publishes the
+  day**, because no table records a run. It is missing for a day on which the API
+  restarted. Musubi refuses a second API process on the same database; if two
+  ever ran, the other one's runs would be missing while `snapshot_complete`
+  still said 1.
+- To know how many people are behind a total, that memory holds the IDs of the
+  people whose accounts synced, until their day is counted. They never leave it.
+- A write still `open` at midnight is not corrected later.
+
+## A missing number
+
+`snapshot_complete` is 1 or 0 for each `part`:
+
+| `part` | Sent | 0 means |
+|---|---|---|
+| `people` | Day | The two *active* numbers were not counted: the API was not running at midnight, or the count failed. Sessions can say who was seen only right after the day |
+| `content` | Day | The count failed. Every other number of the day is missing too |
+| `sync` | Day | The API started during the day, or the count failed |
+| `week_people` | Week | `active_people_week`, `joined_people` and `feature_people` were not counted, for the same reasons as `people` |
+| `week_content` | Week | The count failed. Every number of the week is missing |
+
+The day or week stays empty and is never replaced by zero or counted again. With
+`snapshot_complete` at 1, a missing number was left out because of a
+[small group](#small-groups).
+
+If the API was down for longer, only the last finished day and the last finished
+week are counted. Each is claimed in the database before it is sent, so a
+restart or a second process cannot send it twice. A crash between the two leaves
+a gap.
+
+The Prometheus gauges live in memory: after a restart the daily ones are empty
+until the next midnight and the weekly ones until Monday.
+`musubi_usage_day_start_timestamp_seconds` and
+`musubi_usage_week_start_timestamp_seconds` say which day and week they describe.
+
+## Small groups
+
+A total with 1 to 4 people behind it is left out, because it could point to
+somebody. Zero is sent as zero. Adding and subtracting the totals that are sent
+does not give back one that was left out:
+
+- **Windows never overlap.** With a window of the last 7 days sent every day,
+  two neighbours would differ by one day, which may be a small one. That is why
+  numbers that are often small on a day go out for finished weeks only.
+- **A part is never left out alone.** Where the parts add up to a total that is
+  known, the smallest of the other parts is left out too; with no larger part,
+  none is sent. This holds for `client`, `seen`, `hour` and `weekday`.
+- **Hours respect days.** The hours of a week add up to its seven days of
+  `new_events`. When one of those days is small, an hour is left out
+  as well.
+- **`reconnect_people` is left out** also when all but 1 to 4 of the connected
+  people have a broken connection.
+
+**The week's active people** cannot be added or subtracted, but they give bounds.
+They are at most the sum of the days, and at least the sum of the separate groups
+seen in that week: new people and those who joined 1, 4 and 12 weeks earlier.
+
+- `active_people_week` is left out when it reaches such a bound and so settles a
+  missing number. For example, the days that are sent add up to 42, one day is
+  missing and the week is 46: that day had 4.
+- It is also left out one person before that. Otherwise its absence would say
+  that the bound was reached.
+- When the API restarted during the week it no longer knows the size of every
+  day. It then uses how many people were last seen on each day, and leaves the
+  week out up to three people before the bound.
+- In most weeks people come on several days, so the week is far below the sum
+  and is sent, also when a day is missing.
+
+`usage_privacy.integration.test.ts` plays 60 days and tries to work out every
+missing value by sums, differences and these bounds. `usage_day.test.ts` tries
+every small week, with and without a restart.
+
+What this does not hide:
+
+- A missing number itself says that it stands for 1 to 4 people, or was left out
+  to protect one that does.
+- Two totals that are both sent can differ by one: when `connected_people` goes
+  from 10 to 11, somebody connected.
+- Somebody who also knows the exact number of accounts can narrow a missing
+  number further when nearly all of them were seen in the week.
+- A small server will see many empty charts.
+- The limit covers the `musubi_usage_` numbers on this page. The
+  [other Prometheus metrics](/docs/operations/observability/) are exact, and are
+  never sent to Rustrak.
+
+The API passes to Rustrak only names, attributes and attribute values from the
+list. It drops every other metric, and removes every other attribute except the
+release, environment and SDK version.
+
+## Cost
+
+Measured on a busy machine with made-up data: 1,000 people, 500,000 events of
+which 50,000 were created in Musubi, 450,000 imported event links, 500,000 event
+members, 60,000 writes and 100,000 task changes, in PostgreSQL 17 with 128 MB of
+shared buffers. Lowest and highest of six runs.
+
+| Query | What | Time |
+|---|---|---|
+| 1 | Seen people | 0.02–0.04 s |
+| 2 | Sharing and connections | 0.03–0.07 s |
+| 3 | New events and tasks | 0.04–0.16 s |
+| 4 | Writes | 0.02–0.04 s |
+| 5 | Returning people | 0.05–0.15 s |
+| 6 | Features | 0.10–0.21 s |
+| 7 | New people and hours | 0.07–0.09 s |
+| 8 | Planned events | 0.38–0.73 s |
+| 9 | Seen in the week | 0.02–0.03 s |
+
+A day (1 to 4) takes 0.1 to 0.3 seconds and a week (5 to 9) 0.6 to 1.2 seconds,
+each once, on its own connection and in one read-only snapshot. Each query stops
+after 30 seconds. Query 8 reads `events` from start to end, and PostgreSQL spends
+most of its time compiling it. No index exists only for these numbers.
+
+## Reading them in Rustrak
+
+Tried in Rustrak 0.40.2 with 60 made-up days. Open **Metrics**, choose a number,
+and save the settings under **Views**.
+
+<Aside type="caution" title="Use the 90-day window">
+Rustrak divides a shorter window into steps of less than a day. A 14-day chart
+is then separate dots, and 30-day bars are too thin to see. In the 90-day
+window one step is one day. Weekly numbers are single dots a week apart, about
+12 of them, and a missing week is a gap. **Bars** show them too, but only
+without a group: grouped bars are too thin to see.
+</Aside>
+
+A sample carries the moment it was counted, so **a day appears under the next
+date**: Monday's numbers are on Tuesday, and a week's are on the next Monday.
+
+| Chart | Settings |
+|---|---|
+| Active people | `active_people`, average |
+| Active people per week | `active_people_week`, average, area or bars |
+| Phone and web | `active_people_by_client`, average, group by `client` |
+| Returning people | `joined_people`, average, filter `joined_weeks_ago:4`, group by `seen` |
+| Shared calendars by size | `shared_calendars`, average, group by `members` |
+| Broken connections | `reconnect_people`, average, group by `provider` |
+| New events | `new_events`, sum |
+| Failed syncs | `sync_runs`, sum, filter `outcome:failed`, group by `provider` |
+| Busiest hours | `created_events_by_hour`, average, group by `hour`; read the table under the chart |
+| Missing days | `snapshot_complete`, minimum, filter one `part`, such as `part:people` |
+
+Use *average* for numbers of people: adding days together would count the same
+person again. *Sum* fits `new_people`, `new_events`, `new_tasks`, the hours and
+weekdays, `sync_runs` and `provider_writes`; it draws a missing day as zero, so
+check `snapshot_complete`.
+
+Rustrak cannot:
+
+- draw more than five series in one chart, or let you choose them: it takes those
+  with the most samples, for hours often the empty night. The table below it lists all 24
+  hours, but averages only the weeks in which the hour was not left out;
+- draw hours or weekdays along the axis, or a map of hours by weekdays;
+- divide one number by another, such as `yes` by all of `joined_people`;
+- show several numbers in one chart or on one page.
+
+Rustrak's longest window is 90 days, and Musubi keeps no history of its own.
+
+How long Rustrak keeps the totals is its own setting: **metrics** in the storage
+retention, separate from the one for errors, for all projects or for one. A new
+Rustrak 0.40.2 has no limit, so it keeps them until you set one.

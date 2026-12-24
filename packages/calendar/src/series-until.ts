@@ -1,4 +1,4 @@
-import type { OccurrenceStart } from "@musubi/types";
+import { isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue, type OccurrenceStart } from "@musubi/types";
 import type { ICalendarEventBase } from "./interfaces";
 import { EventExpansionError, expandRecurringEvents } from "./recurrence";
 import { civilToInstant, instantToCivil } from "./time-zone";
@@ -17,11 +17,11 @@ import { civilToInstant, instantToCivil } from "./time-zone";
  * series/until.rs) applies the same rule. */
 export function withMovedUntil<T extends ICalendarEventBase>(before: ICalendarEventBase, after: T): T {
   if (!before.recurrence || after.recurrence !== before.recurrence || !timesChanged(before, after)) return after;
-  const lines = before.recurrence.split(/\r?\n/);
-  const index = lines.findIndex(line => /^(?:RRULE:)?FREQ=/i.test(line.trim()));
+  const lines = recurrenceLines(before.recurrence);
+  const index = lines.findIndex(isRecurrenceRuleLine);
   if (index === -1) return after;
-  const prefix = /^RRULE:/i.test(lines[index]!.trim()) ? "RRULE:" : "";
-  const rule = lines[index]!.trim().replace(/^RRULE:/i, "");
+  const prefix = /^RRULE:/i.test(lines[index]!) ? "RRULE:" : "";
+  const rule = recurrenceRuleValue(lines[index]!)!;
   const end = untilOf(rule);
   if (end === undefined) return after;
   const from = Repeats.of(before, lines, index), to = Repeats.of(after, lines, index);

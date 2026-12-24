@@ -11,7 +11,12 @@ import { createCaldavClient } from "../sync/caldav_client";
 import { syncUser } from "../sync/engine";
 import { withPreconnectionBudgetScope } from "../sync/provider_budget";
 import { syncDeferral } from "../sync/sync_outcome";
-import { initialSyncError } from "../sync/read_access_lost";
+import {
+  ConnectedWithUnreadCalendars,
+  emptyCalendarReadReport,
+  initialSyncError,
+  unreadCalendars,
+} from "../sync/read_access_lost";
 
 export async function handlerConnectCaldav(req: Request, res: Response) {
   // Trim: pasted app-specific passwords routinely carry a trailing space/newline
@@ -43,8 +48,9 @@ export async function handlerConnectCaldav(req: Request, res: Response) {
   // 200 means the initial import finished. Explicit scheduler waits retain the
   // saved connection and durable work, but return 202 rather than claiming an
   // import completed. Genuine native failures must still reject the request.
+  const report = emptyCalendarReadReport();
   try {
-    await syncUser(req.user!.id, { provider: "caldav", accountId: account.id, throwOnError: true });
+    await syncUser(req.user!.id, { provider: "caldav", accountId: account.id, throwOnError: true, report });
   } catch (err) {
     const pending = syncDeferral(err);
     if (pending) {
@@ -58,7 +64,19 @@ export async function handlerConnectCaldav(req: Request, res: Response) {
       serverOrigin: safeOrigin(serverUrl),
       error: err,
     });
-    throw initialSyncError("Credentials were accepted, but the initial calendar sync failed.", err);
+    const answer = initialSyncError("Credentials were accepted, but the initial calendar sync failed.", err);
+    const unread = unreadCalendars(report);
+    // The account stays saved: newer clients show it with what was not read.
+    if (unread.length > 0)
+      throw new ConnectedWithUnreadCalendars(answer, { id: account.id, readCalendars: report.read, unreadCalendars: unread });
+    throw answer;
+  }
+  // Discovery passes over a calendar that Musubi may not read (one shared as
+  // free/busy only). Nothing failed, so the connect succeeded as before; the
+  // answer names those calendars for the clients that read it.
+  if (report.passedOver.length > 0) {
+    res.status(200).json({ connectedAccount: { id: account.id, readCalendars: report.read, unreadCalendars: unreadCalendars(report) } });
+    return;
   }
 
   res.sendStatus(200);

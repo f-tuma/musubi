@@ -28,6 +28,10 @@ export * from './queries/federation';
 export * from './queries/tasks';
 export * from './queries/task-outbox';
 export * from './queries/task-delivery-status';
+export * from './queries/task-discard';
+export * from './queries/task-delivery-codes';
+export * from './queries/task-create-unconfirmed';
+export * from './queries/task-delivery-actions';
 export * from './schema';
 export * as schema from './schema';
 
@@ -81,6 +85,7 @@ export * from "./queries/operation-admission";
 export * from "./queries/sync-read-work";
 export * from "./queries/sync-work-candidates";
 export * from "./queries/provider-budget-cooldowns";
+export * from "./queries/provider-wait";
 
 export type { SyncReadWorkExecution } from "./queries/read-work-transaction";
 export { ackSyncDiscoveryWork } from "./queries/read-work-transaction";

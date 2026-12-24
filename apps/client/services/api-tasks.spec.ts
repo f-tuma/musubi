@@ -3,11 +3,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { useApi } from "./api";
 const h = vi.hoisted(() => ({ fetch: vi.fn(), actor: "owner", url: "https://home.test" }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: h.url, authClient: { $fetch: h.fetch, getSession: async () => ({ data: { user: { id: h.actor } } }) } }) }));
-vi.mock("expo-secure-store", () => ({}));
 vi.mock("@/services/federation", () => ({ setHomeRequester: vi.fn(), remoteForCalendar: () => null }));
 vi.mock("@/services/notifications", () => ({ setReminderWriter: vi.fn() }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: vi.fn() }));
-vi.mock("@/lib/network", () => ({ fetchWithTimeout: vi.fn() }));
+vi.mock("@/lib/network", async (original) => ({ ...await original<object>(), fetchWithTimeout: vi.fn() }));
 const task = TaskSchema.parse({ id: "11111111-1111-4111-8111-111111111111", calendarID: "22222222-2222-4222-8222-222222222222", creatorID: "owner", revision: 4, title: "Share safely", providerReadRetiredGeneration: 2 });
 beforeEach(() => { vi.resetAllMocks(); h.actor = "owner"; h.url = "https://home.test"; });
 it("retains a failed fork attempt across API and modal recreation, then releases it on acknowledgement", async () => {
@@ -40,9 +39,9 @@ it("treats committed access-loss as success without restoring the copied private
 it("uses only revisioned mutation paths, independent of the released product version", async () => {
   h.fetch.mockResolvedValue({ data: { task, localCommitted: true } });
   const api = useApi();
-  await api.createTask(task); await api.updateTask(task, task);
+  await api.createTask(task); await api.patchTask(task, { title: task.title });
   await api.linkTask(task, task.calendarID); await api.forkTask(task, task.calendarID);
-  await api.setTaskPriority(task, 3); await api.setTaskStatus(task, "completed");
+  await api.patchTask(task, { priority: 3 }); await api.setTaskStatus(task, "completed");
   h.fetch.mockResolvedValue({ data: { id: task.id, revision: 5, removed: true, task: null, localCommitted: true } });
   await api.removeTask(task);
   expect(h.fetch.mock.calls.map(([url]) => url)).toEqual([
@@ -97,8 +96,15 @@ it("refuses an unconfirmed production create, update or delete instead of report
   try {
     h.fetch.mockResolvedValue({ data: { task, localCommitted: false } });
     await expect(useApi().createTask(task)).rejects.toThrow("The server did not confirm the change");
-    await expect(useApi().updateTask(task, task)).rejects.toThrow("The server did not confirm the change");
+    await expect(useApi().patchTask(task, { title: task.title })).rejects.toThrow("The server did not confirm the change");
     h.fetch.mockResolvedValue({ data: { task: null, localCommitted: true } });
     await expect(useApi().removeTask(task)).rejects.toThrow("The server did not confirm the change");
   } finally { log.mockRestore(); vi.unstubAllGlobals(); }
+});
+
+it("passes on why the server refused, never the name of the HTTP status", async () => {
+  h.fetch.mockResolvedValueOnce({ error: { status: 403, statusText: "Forbidden", error: "You can only read this calendar." } });
+  await expect(useApi().createTask(task)).rejects.toThrow("403: You can only read this calendar.");
+  h.fetch.mockResolvedValueOnce({ error: { status: 400, statusText: "Bad Request" } });
+  await expect(useApi().createTask(task)).rejects.toThrow("400: The server did not say why.");
 });

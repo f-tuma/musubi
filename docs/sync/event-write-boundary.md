@@ -119,11 +119,16 @@ parallel delivery framework:
   pending) and the bounded attempt deadline `DeliveryAttemptInterrupted("timeout")`
   while the preflight waited. `prepareEventWrites` maps only these two classes
   to `EventWritePending`, keeps the bounded `sync.event.preflight_failed` log,
-  and the HTTP layer answers **503** with `Retry-After` (whole seconds, at least
-  one, rounded up) and body `{ error: "Calendar writing is temporarily
-  unavailable. No changes were saved. Try again shortly.", code: "provider-busy",
-  localCommitted: false, retryAt }`. `retryAt` is the exact deferral eligibility
-  or, for the deadline, now plus five seconds. Nothing was committed and no outbox
+  and the HTTP layer answers **503** with body `{ error: "Calendar writing is
+  temporarily unavailable. No changes were saved. Try again shortly.", code:
+  "provider-busy", localCommitted: false, retryAt }`. `retryAt` is the exact
+  deferral eligibility or, for the deadline, now plus five seconds. The answer
+  has no `Retry-After`: that header asks a client to hold every request to this
+  server, while this wait belongs to one calendar account. The web and the
+  phone keep only the refused change back until `retryAt` and send the others.
+  They measure that wait from the answer's `Date`, so a device clock that is
+  wrong neither holds the change longer nor sends it earlier. Servers before
+  0.2.26 also sent `Retry-After`, which still pauses every change. Nothing was committed and no outbox
   row exists, so a client may retry the same event identity later; it must not
   mint a new identity. Message strings, network codes such as `ETIMEDOUT`,
   `AbortError`/`TimeoutError` names and SQL states are not classified: they stay
@@ -135,8 +140,8 @@ parallel delivery framework:
   provider-wide revocation without a physical account row; only background
   durable pulls are capped at three.
 - Whole-calendar ICS import creates its destination before event preflight.
-  If that preflight is deferred or times out, its 503 retains `provider-busy`,
-  `Retry-After` and `retryAt`, but says the calendar was created and remains empty,
+  If that preflight is deferred or times out, its 503 retains `provider-busy`
+  and `retryAt`, but says the calendar was created and remains empty,
   with `localCommitted: true`, `calendar` and `imported: 0`. No events or event
   outbox rows were admitted. The retry hint describes provider eligibility;
   the whole import is not idempotent and must not be automatically repeated.

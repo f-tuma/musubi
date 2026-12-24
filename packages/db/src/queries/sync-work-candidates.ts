@@ -3,6 +3,8 @@ import { db } from "..";
 import { eventOutbox, taskOutbox } from "../schema";
 import { eligibleEventOutbox, schedulableEventOutbox } from "./event-outbox";
 import { ownerIsConverted } from "./federation";
+import { outboxDueAt, outlookMoveDueAt } from "./provider-wait";
+import { syncReadWorkDueAt } from "./sync-read-work";
 import { eligibleTaskOutbox, schedulableTaskOutbox } from "./task-outbox";
 
 export type SyncWorkFamily = "pull" | "event-delivery" | "task-delivery" | "outlook-move";
@@ -50,21 +52,21 @@ function baseQuery(specific?: SyncWorkReference): SQL {
       ${eventOutbox.userID} as user_id,${eventOutbox.accountID} as account_id,
       ${eventOutbox.externalCalendarLinkID}::text as source_id,'events'::text as stream,
       null::text as physical_id,
-      ${eventOutbox.nextAttemptAt} as due_at,${eventOutbox.createdAt} as created_at
+      ${outboxDueAt("event_outbox")} as due_at,${eventOutbox.createdAt} as created_at
     from ${eventOutbox} where ${where("event-delivery", eligibleEventOutbox(), sql`${eventOutbox.id}`)}
     union all
     select ${taskOutbox.id},'task-delivery',${taskOutbox.provider},${taskOutbox.userID},${taskOutbox.accountID},
       ${taskOutbox.externalCalendarLinkID}::text,'tasks',
       null::text,
-      ${taskOutbox.nextAttemptAt},${taskOutbox.createdAt}
+      ${outboxDueAt("task_outbox")},${taskOutbox.createdAt}
     from ${taskOutbox} where ${where("task-delivery", eligibleTaskOutbox(), sql`${taskOutbox.id}`)}
     union all
     select m.id,'outlook-move','microsoft',m.actor_id,m.journal->'initial'->'identity'->>'oauthAccountID',m.link_id::text,'events',null,
-      m.next_attempt_at,m.created_at from outlook_moves m where ${where("outlook-move", sql`m.status='running' and m.next_attempt_at<=clock_timestamp() and (m.lease_until is null or m.lease_until<=clock_timestamp()) and ${ownerIsConverted(sql`m.actor_id`)}`, sql`m.id`)}
+      ${outlookMoveDueAt("m")},m.created_at from outlook_moves m where ${where("outlook-move", sql`m.status='running' and ${outlookMoveDueAt("m")}<=clock_timestamp() and (m.lease_until is null or m.lease_until<=clock_timestamp()) and ${ownerIsConverted(sql`m.actor_id`)}`, sql`m.id`)}
     union all
     select w.id,'pull',w.provider,w.user_id,w.account_id,w.source_id::text,w.stream,
-      coalesce(w.oauth_account_id,w.caldav_account_id::text),w.not_before,w.created_at
-    from sync_read_work w where ${where("pull", sql`${readScopeEligibility()} and w.not_before<=clock_timestamp()
+      coalesce(w.oauth_account_id,w.caldav_account_id::text),${syncReadWorkDueAt(sql.raw("w"))},w.created_at
+    from sync_read_work w where ${where("pull", sql`${readScopeEligibility()} and ${syncReadWorkDueAt(sql.raw("w"))}<=clock_timestamp()
       and (w.lease_until is null or w.lease_until<=clock_timestamp())
       `, sql`w.id`)}`;
 }
@@ -125,12 +127,12 @@ export async function getNextSyncWorkEligibility(allowedFamilies: readonly SyncW
   if (allowedFamilies.some(family => !families.includes(family))) throw new TypeError("Invalid work family.");
   if (!allowedFamilies.length) return undefined;
   const result = await db.execute<{ next_ms: string | null }>(sql`with timing as (
-    select 'event-delivery'::text as family,greatest(${eventOutbox.nextAttemptAt},case when ${eventOutbox.status}='attempting' then coalesce(${eventOutbox.leaseUntil},${eventOutbox.nextAttemptAt}) else ${eventOutbox.nextAttemptAt} end) as at
+    select 'event-delivery'::text as family,greatest(${outboxDueAt("event_outbox")},case when ${eventOutbox.status}='attempting' then coalesce(${eventOutbox.leaseUntil},${outboxDueAt("event_outbox")}) else ${outboxDueAt("event_outbox")} end) as at
       from ${eventOutbox} where ${schedulableEventOutbox()}
-    union all select 'task-delivery',greatest(${taskOutbox.nextAttemptAt},case when ${taskOutbox.status}='attempting' then coalesce(${taskOutbox.leaseUntil},${taskOutbox.nextAttemptAt}) else ${taskOutbox.nextAttemptAt} end)
+    union all select 'task-delivery',greatest(${outboxDueAt("task_outbox")},case when ${taskOutbox.status}='attempting' then coalesce(${taskOutbox.leaseUntil},${outboxDueAt("task_outbox")}) else ${outboxDueAt("task_outbox")} end)
       from ${taskOutbox} where ${schedulableTaskOutbox()}
-    union all select 'outlook-move',greatest(next_attempt_at,coalesce(lease_until,next_attempt_at)) from outlook_moves where status='running' and ${ownerIsConverted(sql`outlook_moves.actor_id`)}
-    union all select 'pull',greatest(w.not_before,coalesce(w.lease_until,w.not_before)) from sync_read_work w where ${readScopeEligibility()}
+    union all select 'outlook-move',greatest(${outlookMoveDueAt()},coalesce(lease_until,${outlookMoveDueAt()})) from outlook_moves where status='running' and ${ownerIsConverted(sql`outlook_moves.actor_id`)}
+    union all select 'pull',greatest(${syncReadWorkDueAt(sql.raw("w"))},coalesce(w.lease_until,${syncReadWorkDueAt(sql.raw("w"))})) from sync_read_work w where ${readScopeEligibility()}
   ), current_clock as materialized(select clock_timestamp() as now)
   select ceil(extract(epoch from min(at))*1000)::text as next_ms from timing,current_clock
     where family=any(${sql.param(allowedFamilies)}::text[]) and at>current_clock.now`);

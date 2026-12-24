@@ -1,6 +1,9 @@
+import { counted } from "./text";
 // Dependency-free RRULE helpers shared by the web and mobile event editors.
 // The editors deliberately support a small, predictable RFC 5545 subset; raw
 // imported rules outside it must round-trip untouched until explicitly replaced.
+// Its one import is itself dependency-free.
+import { isRecurrenceRuleLine, recurrenceLines, recurrenceRuleValue } from "@musubi/types/recurrence-rule";
 
 export type RecurrenceOption =
 	| "none"
@@ -128,7 +131,9 @@ export function buildRRule(
 
 export function parseRRule(rrule: string | null | undefined): RecurrenceOption {
 	if (!rrule) return "none";
-	const rule = bareRRule(rrule);
+	// The presets compare text; RFC 5545 fixes no order of the parts.
+	const parts = bareRRule(rrule).split(";");
+	const rule = [...parts.filter((part) => part.startsWith("FREQ=")), ...parts.filter((part) => !part.startsWith("FREQ="))].join(";");
 	if (rule === "FREQ=DAILY") return "daily";
 	if (rule === "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR") return "weekdays";
 	if (
@@ -189,7 +194,7 @@ export function describeAdvanced(config: AdvancedRRuleConfig): string {
 			.join(", ")}`;
 	}
 	if (config.endType === "count") {
-		summary += `, ${config.count} time${config.count === 1 ? "" : "s"}`;
+		summary += `, ${counted(config.count, "time")}`;
 	} else if (config.until) {
 		summary += `, until ${config.until.slice(0, 4)}-${config.until.slice(4, 6)}-${config.until.slice(6, 8)}`;
 	}
@@ -202,13 +207,10 @@ export function splitRecurrence(recurrence: string | null | undefined): {
 	extras: string[];
 } {
 	if (!recurrence) return { rrule: "", extras: [] };
-	const lines = recurrence
-		.split("\n")
-		.map((line) => line.trim())
-		.filter(Boolean);
-	const rruleLine = lines.find((line) => /^(RRULE:)?FREQ=/.test(line)) ?? "";
+	const lines = recurrenceLines(recurrence);
+	const rruleLine = lines.find(isRecurrenceRuleLine) ?? "";
 	return {
-		rrule: rruleLine.replace(/^RRULE:/, ""),
+		rrule: recurrenceRuleValue(rruleLine) ?? "",
 		extras: lines.filter((line) => line !== rruleLine),
 	};
 }

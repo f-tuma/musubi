@@ -24,6 +24,8 @@ import {
   type CachedEvent,
 } from "./eventsCache";
 import { useSettingsStore } from "@/store/useSettingsStore";
+import { confirmedEvents } from "@/store/unconfirmedEvents";
+import { useEventsStore } from "@/store/useEventsStore";
 import { deviceTimezone } from "@/lib/timezone";
 
 /**
@@ -172,10 +174,32 @@ export async function loadCachedReminderRules() {
   return rules;
 }
 
-/** The server's answer, from a refresh or an SSE `reminders_updated`. */
-export async function storeReminderRules(document: RemindersDocument) {
+/** The rules this phone set, each with its place in the order they were set in. */
+const ownRules = new Map<
+  string,
+  { at: number; id: string; rule: ReminderRule | null; scope: "calendars" | "events" }
+>();
+let ownRulesSet = 0;
+
+/** Take this before the server is asked for its rules, for `storeReminderRules`. */
+export function beforeReadingRules() {
+  return ownRulesSet;
+}
+
+/**
+ * The server's answer, from a refresh or an SSE `reminders_updated`.
+ *
+ * It may have been read before a rule that this phone set since `readAfter`,
+ * so those rules stay in front of it.
+ */
+export async function storeReminderRules(
+  document: RemindersDocument,
+  readAfter: number,
+) {
   rules = document;
-  await cacheSetReminders(document).catch(() => undefined);
+  for (const { at, id, rule, scope } of ownRules.values())
+    if (at > readAfter) rules = withRule(rules, scope, id, rule);
+  await cacheSetReminders(rules).catch(() => undefined);
 }
 
 export function reminderRules() {
@@ -231,16 +255,26 @@ export function setReminderWriter(writer: ReminderWriter) {
   writeRemoteRule = writer;
 }
 
+function withRule(
+  document: RemindersDocument,
+  scope: "calendars" | "events",
+  id: string,
+  rule: ReminderRule | null,
+): RemindersDocument {
+  const branch = { ...document[scope] };
+  if (rule) branch[id] = rule;
+  else delete branch[id];
+  return { ...document, [scope]: branch };
+}
+
 function applyLocally(
   scope: "calendars" | "events",
   id: string,
   rule: ReminderRule | null,
 ) {
+  ownRules.set(`${scope}/${id}`, { at: ++ownRulesSet, id, rule, scope });
   if (!rules) return;
-  const branch = { ...rules[scope] };
-  if (rule) branch[id] = rule;
-  else delete branch[id];
-  rules = { ...rules, [scope]: branch };
+  rules = withRule(rules, scope, id, rule);
   void cacheSetReminders(rules).catch(() => undefined);
 }
 
@@ -249,6 +283,9 @@ function applyLocally(
  *
  * The server write happens first: it is the copy that roams, and a local
  * schedule the server never heard about would vanish on the next refresh.
+ *
+ * An event that was deleted before the answer came does not ring: its deletion
+ * has already cancelled what was scheduled, and nothing would cancel this.
  */
 export async function setEventReminderRule(
   event: Event,
@@ -260,14 +297,14 @@ export async function setEventReminderRule(
   if (generation !== reminderGeneration) return;
   applyLocally("events", event.id, rule);
 
-  await syncScheduledReminders([event], { onlyEventIDs: [event.id] });
+  const current = useEventsStore.getState().events.find(({ id }) => id === event.id);
+  if (current) await syncScheduledReminders([current], { onlyEventIDs: [current.id] });
 }
 
-/** My rule for a whole calendar. Every event in it may change, so pass them all. */
+/** My rule for a whole calendar. Every event in it may change, so all that are left when the answer comes are rescheduled. */
 export async function setCalendarReminderRule(
   calendarID: string,
   rule: ReminderRule | null,
-  events: Event[],
 ) {
   if (!writeRemoteRule) throw new Error("Reminder writer is not bound yet.");
   const generation = reminderGeneration;
@@ -275,7 +312,7 @@ export async function setCalendarReminderRule(
   if (generation !== reminderGeneration) return;
   applyLocally("calendars", calendarID, rule);
 
-  await syncScheduledReminders(events);
+  await syncScheduledReminders(useEventsStore.getState().events);
 }
 
 function context(): ReminderContext | null {
@@ -398,8 +435,9 @@ export function syncScheduledReminders(
   options?: { onlyEventIDs?: string[] },
 ) {
   const generation = reminderGeneration;
+  // A change the server may still refuse must not decide what rings.
   // Own the queued input: later edits must not mutate a pending snapshot.
-  const snapshot = events.map((event) => ({
+  const snapshot = confirmedEvents(events).map((event) => ({
     ...event,
     start: new Date(event.start),
     end: new Date(event.end),
@@ -585,6 +623,7 @@ export function cancelEventNotification(eventID: string) {
 export function clearAllEventNotifications(options: { requireCancellation?: boolean } = {}) {
   reminderGeneration++;
   rules = null;
+  ownRules.clear();
   return serializeReminders(async () => {
     if (options.requireCancellation) {
       // Auth-storage upgrades must stay closed until the previous account's
