@@ -2,12 +2,13 @@ import { SYNC_OPERATION_BLOCK_CODES } from "@musubi/types";
 
 /** Why a provider write of a task failed. */
 export const TASK_WRITE_FAILURE_CODES = ["task-provider-conflict", "task-version-unavailable", "task-write-failed", "task-conditional-write-unsupported",
-  "task-recurrence-projection-unsupported", "task-source-read-only", "task-create-unconfirmed", "task-projection-unavailable", "task-source-changed"] as const;
+  "task-recurrence-projection-unsupported", "task-source-read-only", "task-create-unconfirmed", "task-projection-unavailable", "task-source-changed", "task-unseen-dates"] as const;
 export type TaskWriteFailureCode = (typeof TASK_WRITE_FAILURE_CODES)[number];
 export function isTaskWriteFailureCode(value: string): value is TaskWriteFailureCode { return (TASK_WRITE_FAILURE_CODES as readonly string[]).includes(value); }
-/** Failed writes that sending the same change again cannot fix. */
+/** Failed writes that are not sent again by themselves: sending the same
+ * change cannot fix them, or (unseen dates) only the person's Apply can. */
 const BLOCKING_WRITE_CODES: readonly TaskWriteFailureCode[] = ["task-source-read-only", "task-conditional-write-unsupported", "task-recurrence-projection-unsupported",
-  "task-projection-unavailable", "task-source-changed"];
+  "task-projection-unavailable", "task-source-changed", "task-unseen-dates"];
 export function blocksTaskWrite(code: TaskWriteFailureCode) { return BLOCKING_WRITE_CODES.includes(code); }
 /** A failed write's state. `uncertain`: it may have landed. `definite`: the
  * calendar refused it, so it is not sent again by itself. */
@@ -33,8 +34,9 @@ export type TaskOutboxErrorCode = (typeof TASK_OUTBOX_ERROR_CODES)[number];
 
 /** Blocked codes the person cannot end by sending the change again: its
  * access or calendar is gone, its stored operation cannot be read, or the
- * calendar cannot store it in any version. */
-const UNRETRYABLE_BLOCK_CODES: readonly string[] = [...TASK_DELIVERY_STOP_CODES, "task-source-changed", "task-conditional-write-unsupported", "task-projection-unavailable"];
+ * calendar cannot store it in any version, or (unseen dates) it is applied
+ * with the dates recorded instead. */
+const UNRETRYABLE_BLOCK_CODES: readonly string[] = [...TASK_DELIVERY_STOP_CODES, "task-source-changed", "task-conditional-write-unsupported", "task-projection-unavailable", "task-unseen-dates"];
 export function retryCannotEndTaskBlock(code: string | null) { return UNRETRYABLE_BLOCK_CODES.includes(code ?? ""); }
 
 type TaskOutboxStatus = "pending" | "attempting" | "completed" | "not-needed" | "conflict" | "not-written" | "unconfirmed" | "retry" | "blocked" | "cancelled";

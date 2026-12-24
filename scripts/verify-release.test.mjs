@@ -21,7 +21,22 @@ const requiredFiles = [
 // same inventory in the fixture as in the repository.
 const requiredDirectories = [".github/workflows"];
 
-function verify({ storedListing, environmentListing, betaListing, edit = {}, write = {}, remove = [] } = {}) {
+const git = (cwd, args) => {
+  const result = spawnSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+};
+const withTurnedSince = (source, value) => value === null
+  ? source.replace(/\n[^\n]*\nexport const TASK_DATES_TURNED_SINCE = "[^"]+";\n/s, "\n")
+  : source.replace(/TASK_DATES_TURNED_SINCE = "[^"]+"/, `TASK_DATES_TURNED_SINCE = "${value}"`);
+
+// The fixture is a git repository whose release tags are the shipped history:
+// by default one earlier release without the constant, and the release under
+// verification declaring itself as TASK_DATES_TURNED_SINCE.
+function verify({
+  storedListing, environmentListing, betaListing, edit = {}, write = {}, remove = [],
+  version, turnedSince, releases = [{ version: "0.0.1", turnedSince: null }], requested = true, repository = true,
+} = {}) {
   const fixture = mkdtempSync(join(tmpdir(), "musubi-release-metadata-"));
   try {
     for (const relative of requiredFiles) {
@@ -34,10 +49,19 @@ function verify({ storedListing, environmentListing, betaListing, edit = {}, wri
     }
     const manifestPath = join(fixture, "package.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    if (version) manifest.version = version;
     writeFileSync(manifestPath, JSON.stringify(manifest));
     const versionsPath = join(fixture, "packages/types/src/version.ts");
-    writeFileSync(versionsPath, readFileSync(versionsPath, "utf8")
-      .replace(/PRODUCT_VERSION = "[^"]+"/, `PRODUCT_VERSION = "${manifest.version}"`));
+    const versions = readFileSync(versionsPath, "utf8")
+      .replace(/PRODUCT_VERSION = "[^"]+"/, `PRODUCT_VERSION = "${manifest.version}"`);
+    if (repository) git(fixture, ["init", "--quiet"]);
+    for (const release of repository ? releases : []) {
+      writeFileSync(versionsPath, withTurnedSince(versions, release.turnedSince));
+      git(fixture, ["add", "--all"]);
+      git(fixture, ["commit", "--quiet", "--allow-empty", "-m", release.version]);
+      git(fixture, ["tag", `v${release.version}`]);
+    }
+    writeFileSync(versionsPath, withTurnedSince(versions, turnedSince ?? manifest.version));
     const easPath = join(fixture, "apps/client/eas.json");
     const eas = JSON.parse(readFileSync(easPath, "utf8"));
     delete eas.build.production.env.EXPO_PUBLIC_IOS_APP_STORE_URL;
@@ -60,7 +84,8 @@ function verify({ storedListing, environmentListing, betaListing, edit = {}, wri
     delete env.EXPO_PUBLIC_IOS_APP_STORE_URL;
     delete env.EXPO_PUBLIC_IOS_TESTFLIGHT_URL;
     if (environmentListing !== undefined) env.EXPO_PUBLIC_IOS_APP_STORE_URL = environmentListing;
-    return spawnSync(process.execPath, [join(fixture, "scripts/verify-release.mjs"), manifest.version], {
+    const args = requested ? [manifest.version] : [];
+    return spawnSync(process.execPath, [join(fixture, "scripts/verify-release.mjs"), ...args], {
       env, encoding: "utf8",
     });
   } finally {
@@ -72,6 +97,35 @@ test("API/web metadata does not require a native App Store listing", () => {
   const result = verify();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Release metadata verified: Musubi \d+\.\d+\.\d+/);
+});
+
+test("TASK_DATES_TURNED_SINCE names the first release with the clients that turn the dates", () => {
+  const before = [{ version: "0.2.24", turnedSince: null }, { version: "0.2.25", turnedSince: null }];
+  assert.equal(verify({ version: "0.2.26", turnedSince: "0.2.26", releases: before }).status, 0);
+  assertRejected(verify({ version: "0.2.26", turnedSince: "0.2.27", releases: before }),
+    /TASK_DATES_TURNED_SINCE 0\.2\.27 must be 0\.2\.26, the first release/);
+  assertRejected(verify({ version: "0.2.26", turnedSince: "0.2.25", releases: before }),
+    /TASK_DATES_TURNED_SINCE 0\.2\.25 names a release up to 0\.2\.25, which shipped without/);
+  assertRejected(verify({ version: "0.2.25", turnedSince: "0.2.26", releases: before.slice(0, 1) }),
+    /TASK_DATES_TURNED_SINCE 0\.2\.26 must be 0\.2\.25/);
+  // `pnpm check` (no requested version) runs in forks and source archives
+  // without tags: it checks the form alone. Publication needs the tags.
+  for (const releases of [before, []]) {
+    assert.equal(verify({ version: "0.2.25", turnedSince: "0.2.25", releases, requested: false }).status, 0);
+    assert.equal(verify({ version: "0.2.25", turnedSince: "0.2.26", releases, requested: false }).status, 0);
+  }
+  assert.equal(verify({ version: "0.2.25", turnedSince: "0.2.26", repository: false, requested: false }).status, 0);
+  assertRejected(verify({ version: "0.2.25", turnedSince: "0.2.x", repository: false, requested: false }),
+    /must declare TASK_DATES_TURNED_SINCE as X\.Y\.Z/);
+  assertRejected(verify({ version: "0.2.26", repository: false }), /cannot read the last release tag/);
+  // Once shipped, it stays.
+  const shipped = [...before, { version: "0.2.26", turnedSince: "0.2.26" }];
+  assert.equal(verify({ version: "0.2.27", turnedSince: "0.2.26", releases: shipped }).status, 0);
+  assertRejected(verify({ version: "0.2.27", turnedSince: "0.2.27", releases: shipped }),
+    /TASK_DATES_TURNED_SINCE is 0\.2\.27, but 0\.2\.26 already shipped it as 0\.2\.26/);
+  assertRejected(verify({ version: "0.2.27", turnedSince: "0.2.25", releases: shipped }),
+    /already shipped it as 0\.2\.26/);
+  assertRejected(verify({ version: "0.2.26", releases: [] }), /cannot read the last release tag/);
 });
 
 test("real validator accepts a direct listing from EAS configuration or build environment", () => {

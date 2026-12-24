@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mock } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { eq } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { Client, Pool } from "pg";
 import { dropOwnedTestDatabase } from "./owned_database_fixture_cleanup";
 import { TaskSchema } from "@musubi/types";
@@ -199,6 +200,49 @@ async function main() {
       const next = await f.run(); assert.deepEqual([next?.status, next?.uncertain, next?.resultRef, next?.remoteSnapshot], ["conflict", false, null, null]);
       assert.deepEqual(await db.transaction(tx => taskDeliveryWayInTransaction(tx, next!, { lock: false })), { end: "person", actions: ["discard"] }); assert.equal(f.counters().writes, 1, "The re-read writes nothing");
       passed++; console.log("Task ACK delivery PG: actual-inbound-mapping-wins-and-the-write-stays-unconfirmed: PASS");
+    }
+    for (const inboundChange of ["title", "another field"] as const) {
+      // Musubi 0.2.24 stored the same order as a conflict that may have
+      // written. Migration 0091 makes exactly such a row unconfirmed, once,
+      // and the next delivery ends it as a conflict the person can discard:
+      // also when the calendar still holds the write's title and changed
+      // another field, which completing would take as seen and the next edit
+      // would undo.
+      const f = await fixture();
+      const inbound = inboundChange === "title" ? { ...f.target, title: "New inbound content" } : { ...f.target, status: "completed" };
+      f.afterWrite(async () => {
+        await upsertExternalTask("google", owner, f.calendarID, f.source.externalCalendarID, f.nativeID, {
+          title: String(inbound.title), description: null, status: inbound.status === "completed" ? "completed" : "needs-action", start: null, due: new Date("2026-10-26T00:00:00Z"),
+          isAllDay: true, completedAt: null, percentComplete: 0, priority: 0, recurrence: null, relatedTo: null, sequence: 0, url: null,
+        }, '"v3"', null, undefined, { sourceID: f.source.id, accountID: owner, providerAccessRevision: f.source.providerAccessRevision }, inbound);
+      });
+      assert.equal((await f.run())?.status, "unconfirmed");
+      await db.update(taskOutbox).set({ status: "conflict" }).where(eq(taskOutbox.id, f.id));
+      const others = await Promise.all(([
+        { status: "conflict" as const, uncertain: false, errorCode: "task-provider-conflict" },
+        { status: "conflict" as const, uncertain: true, errorCode: "task-source-changed" },
+        { status: "blocked" as const, uncertain: true, errorCode: "task-provider-conflict" },
+        { status: "unconfirmed" as const, uncertain: true, errorCode: "task-write-failed" },
+        // Access changed before the retry or before the ACK of a pinned change.
+        { status: "blocked" as const, uncertain: true, errorCode: "delivery-source-changed" },
+        { status: "blocked" as const, uncertain: false, errorCode: "operation-source-changed" },
+      ] as const).map(async state => { const other = await fixture(); await db.update(taskOutbox).set(state).where(eq(taskOutbox.id, other.id)); return other; }));
+      const otherIDs = others.map(other => other.id);
+      const states = async () => (await db.select().from(taskOutbox).where(inArray(taskOutbox.id, otherIDs)).orderBy(asc(taskOutbox.id)));
+      const before = await states();
+      await db.execute(sql.raw(readFileSync(new URL("../../../../packages/db/drizzle/0091_caldav_task_dates_reread.sql", import.meta.url), "utf8")));
+      assert.deepEqual(await states(), before, "no other row changes");
+      for (const other of others.slice(-2)) {
+        const target = (await getTaskDeliveryStatus(owner, other.taskID)).targets.find(candidate => candidate.operationId === other.id)!;
+        assert.deepEqual(target.actions, ["drop"], "a changed access is discarded without a read after 0091");
+      }
+      const migrated = await getTaskOutbox(f.id);
+      assert.deepEqual([migrated?.status, migrated?.uncertain, migrated?.errorCode, migrated?.resultRef], ["unconfirmed", true, "task-provider-conflict", { externalTaskId: f.nativeID, etag: '"v2"' }]);
+      f.setRemote({ ref: { externalTaskId: f.nativeID, etag: '"v3"' }, projection: inbound });
+      await db.update(taskOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(taskOutbox.id, f.id));
+      const next = await f.run(); assert.deepEqual([next?.status, next?.uncertain, next?.resultRef], ["conflict", false, null]);
+      assert.deepEqual(await db.transaction(tx => taskDeliveryWayInTransaction(tx, next!, { lock: false })), { end: "person", actions: ["discard"] }); assert.equal(f.counters().writes, 1);
+      passed++; console.log(`Task ACK delivery PG: a 0.2.24 conflict that may have written is read again after 0091 (${inboundChange}): PASS`);
     }
     {
       const f = await fixture();

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import type { TaskDelivery, TaskDeliveryTarget } from "@musubi/types";
-import { taskDeliveryCanDiscard, taskDeliveryCanRemove, taskDeliveryCanResend, taskDeliveryCanRetry, taskDeliveryCreateDetail, taskDeliveryDiscardDetail, taskDeliveryLabel, taskDeliveryReason, taskDeliveryResendWarning } from "@musubi/calendar";
+import { taskDeliveryCanApply, taskDeliveryCanDiscard, taskDeliveryCanRemove, taskDeliveryCanResend, taskDeliveryCanRetry, taskDeliveryCreateDetail, taskDeliveryDiscardDetail, taskDeliveryLabel, taskDeliveryReason, taskDeliveryResendWarning, taskDeliveryUnseenDetail } from "@musubi/calendar";
 import { useApi } from "@/services/api";
 import { useServer } from "@/contexts/ServerContext";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
@@ -36,7 +36,7 @@ function ScopedTaskDelivery({ taskId, onClose }: { taskId: string; onClose: () =
   function refresh() { setLoading(true); setError(undefined); void read(++request.current); }
   useEffect(() => { const counter = request; void read(++counter.current); return () => { counter.current++; }; }, [read]);
   async function retry(target: TaskDeliveryTarget) {
-    if (pending || !taskDeliveryCanRetry(target)) return;
+    if (pending || !taskDeliveryCanRetry(target) && !taskDeliveryCanApply(target)) return;
     setPending(target.operationId); setError(undefined);
     const generation = ++request.current;
     try { const delivery = await apiRef.current.retryTaskDelivery(taskId, target.operationId); if (generation === request.current) setDelivery(delivery); }
@@ -69,11 +69,15 @@ function ScopedTaskDelivery({ taskId, onClose }: { taskId: string; onClose: () =
       <Btn label="Remove" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onPress={() => void settleCreate(target, "remove-create")} />
       {taskDeliveryCanResend(target) ? <Btn label="Send again" variant="secondary" disabled={!!pending} onPress={() => confirmResend(target)} /> : null}
     </>;
+    if (taskDeliveryCanApply(target)) return <>
+      <Btn label="Apply" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onPress={() => void retry(target)} />
+      {taskDeliveryCanDiscard(target) ? <Btn label="Discard change" variant="secondary" disabled={!!pending} onPress={() => void discard(target)} /> : null}
+    </>;
     if (taskDeliveryCanDiscard(target)) return <Btn label="Discard change" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onPress={() => void discard(target)} />;
     if (taskDeliveryCanRetry(target)) return <Btn label="Retry" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onPress={() => void retry(target)} />;
     return null;
   };
-  const detail = (target: TaskDeliveryTarget) => taskDeliveryCreateDetail(target) ?? (taskDeliveryCanDiscard(target) ? taskDeliveryDiscardDetail(target) : null);
+  const detail = (target: TaskDeliveryTarget) => taskDeliveryCreateDetail(target) ?? (taskDeliveryCanApply(target) ? taskDeliveryUnseenDetail(target) : taskDeliveryCanDiscard(target) ? taskDeliveryDiscardDetail(target) : null);
   return <ModalPortal visible onRequestClose={close}><BottomSheetFrame motion={motion} onClose={close} dismissible={!pending} header={<View style={styles.modalTitleRow}><Text style={styles.modalTitle}>Task delivery</Text><Tap accessibilityLabel="Close task delivery" disabled={!!pending} onPress={close}><Feather name="x" size={20} color={colors.fg3} /></Tap></View>}>
     <ScrollView contentContainerStyle={{ padding: 20, gap: 16 }}>
       {loading ? <ActivityIndicator color={colors.fg3} /> : null}

@@ -1,4 +1,4 @@
-import { taskDeliveryLabel, taskDeliveryCanDiscard, taskDeliveryCanRemove, taskDeliveryCanResend, taskDeliveryCanRetry, taskDeliveryCreateDetail, taskDeliveryDiscardDetail, taskDeliveryReason, taskDeliveryResendWarning } from "@musubi/calendar";
+import { taskDeliveryLabel, taskDeliveryCanApply, taskDeliveryCanDiscard, taskDeliveryCanRemove, taskDeliveryCanResend, taskDeliveryCanRetry, taskDeliveryCreateDetail, taskDeliveryDiscardDetail, taskDeliveryReason, taskDeliveryResendWarning, taskDeliveryUnseenDetail } from "@musubi/calendar";
 import type { TaskDeliveryTarget } from "@musubi/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -13,7 +13,7 @@ import { InlineError } from "~/components/ui/inline-error";
 import { ItemGroup } from "~/components/ui/item";
 import { Row } from "~/components/ui/row";
 
-export { taskDeliveryLabel, taskDeliveryCanDiscard, taskDeliveryCanRemove, taskDeliveryCanResend, taskDeliveryCanRetry } from "@musubi/calendar";
+export { taskDeliveryLabel, taskDeliveryCanApply, taskDeliveryCanDiscard, taskDeliveryCanRemove, taskDeliveryCanResend, taskDeliveryCanRetry } from "@musubi/calendar";
 
 export function TaskDeliveryDialog({ taskId, userId, returnFocus, onClose, onOpenConnections }: {
   taskId: string; userId: string; returnFocus?: HTMLElement | null; onClose: () => void; onOpenConnections?: () => void;
@@ -24,7 +24,7 @@ export function TaskDeliveryDialog({ taskId, userId, returnFocus, onClose, onOpe
   const [pending, setPending] = useState<string>();
   const [error, setError] = useState<string>();
   async function retry(target: TaskDeliveryTarget) {
-    if (pending || !taskDeliveryCanRetry(target)) return;
+    if (pending || !taskDeliveryCanRetry(target) && !taskDeliveryCanApply(target)) return;
     setPending(target.operationId); setError(undefined);
     try { const result = await retryTaskDelivery(taskId, target.operationId); client.setQueryData(key, result); await client.invalidateQueries({ queryKey: queryKeys.delivery(getServerOrigin(), userId) }); }
     catch (error) { setError(error instanceof Error ? error.message : "Could not retry task delivery."); await delivery.refetch(); }
@@ -61,11 +61,13 @@ export function TaskDeliveryDialog({ taskId, userId, returnFocus, onClose, onOpe
       {taskDeliveryCanResend(target) ? <Button size="compact" variant="ghost" disabled={!!pending} onClick={() => setResending(target)}>Send again</Button> : null}
       <Button size="compact" variant="secondary" loading={pending === target.operationId && !resending} disabled={!!pending} onClick={() => void settleCreate(target, "remove")}>Remove</Button>
     </div>;
-    if (taskDeliveryCanDiscard(target)) return <Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void discard(target)}>Discard change</Button>;
+    const discardButton = <Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void discard(target)}>Discard change</Button>;
+    if (taskDeliveryCanApply(target)) return <div className="flex gap-2">{taskDeliveryCanDiscard(target) ? discardButton : null}<Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void retry(target)}>Apply</Button></div>;
+    if (taskDeliveryCanDiscard(target)) return discardButton;
     if (taskDeliveryCanRetry(target)) return <Button size="compact" variant="secondary" loading={pending === target.operationId} disabled={!!pending} onClick={() => void retry(target)}>Retry</Button>;
     return undefined;
   };
-  const detail = (target: TaskDeliveryTarget) => taskDeliveryCreateDetail(target) ?? (taskDeliveryCanDiscard(target) ? taskDeliveryDiscardDetail(target) : target.reason ? taskDeliveryReason[target.reason] : target.provider);
+  const detail = (target: TaskDeliveryTarget) => taskDeliveryCreateDetail(target) ?? (taskDeliveryCanApply(target) ? taskDeliveryUnseenDetail(target) : taskDeliveryCanDiscard(target) ? taskDeliveryDiscardDetail(target) : target.reason ? taskDeliveryReason[target.reason] : target.provider);
   const targets = delivery.isError ? [] : delivery.data?.targets ?? [];
   return <Dialog open onOpenChange={open => { if (!open && !pending) onClose(); }}>
     <DialogContent closeLabel="Close task delivery" size="form" returnFocus={returnFocus} aria-busy={delivery.isFetching || !!pending} dismissOnOutsideInteraction={!pending} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }}>

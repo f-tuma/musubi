@@ -14,8 +14,8 @@ const flags = [false, true] as const;
 const counts: Record<string, number> = {};
 const reachable = new Set<string>();
 for (const action of operations) for (const status of statuses) for (const errorCode of [null, ...TASK_OUTBOX_ERROR_CODES]) for (const uncertain of flags)
-  for (const snapshot of flags) for (const address of flags) for (const home of flags) for (const linked of flags) for (const capture of TASK_DELIVERY_CAPTURES) for (const content of flags) for (const addressedByUid of flags) {
-    const facts: TaskDeliveryFacts = { action, status, errorCode, uncertain, snapshot, address, home, linked, capture, content, addressedByUid };
+  for (const snapshot of flags) for (const address of flags) for (const home of flags) for (const linked of flags) for (const capture of TASK_DELIVERY_CAPTURES) for (const content of flags) for (const unseenDates of flags) for (const addressedByUid of flags) {
+    const facts: TaskDeliveryFacts = { action, status, errorCode, uncertain, snapshot, address, home, linked, capture, content, unseenDates, addressedByUid };
     const way = taskDeliveryWay(facts), label = JSON.stringify(facts);
     counts[way.end] = (counts[way.end] ?? 0) + 1;
     assert.equal(way.end === "settled", settled.includes(status), `${label}: only an ended status is settled`);

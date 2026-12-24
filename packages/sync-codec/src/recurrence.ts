@@ -21,16 +21,28 @@ function recurrenceDate(time: ICAL.Time) {
 
 export function recurrenceFrom(component: ICAL.Component): string | null {
   const property = component.getFirstProperty("rrule"), rrule = property?.getFirstValue() as ICAL.Recur | undefined;
+  const task = component.name === "vtodo";
   if (!rrule) {
-    if (component.name === "vevent" && ["rdate", "exdate"].some(name => component.hasProperty(name))) throw new EventWriteError("recurrence", "unsupported", "Dated recurrence requires a representable recurrence rule.");
-    return null;
+    if (!task && ["rdate", "exdate"].some(name => component.hasProperty(name))) throw new EventWriteError("recurrence", "unsupported", "Dated recurrence requires a representable recurrence rule.");
+    // A task's dates without a rule are its whole repetition (RFC 5545
+    // 3.8.5.2); exclusions alone exclude nothing.
+    if (!task || !component.hasProperty("rdate")) return null;
   }
   // ical.js reads `RRULE: FREQ=DAILY` without its FREQ; the trimmed text keeps it.
-  const lines = new Set<string>([`RRULE:${rrule.freq ? rrule.toString() : recurrenceRuleValue(property!.toICALString()) ?? rrule.toString()}`]);
+  const lines = new Set<string>(rrule ? [`RRULE:${rrule.freq ? rrule.toString() : recurrenceRuleValue(property!.toICALString()) ?? rrule.toString()}`] : []);
   for (const propertyName of ["exdate", "rdate"] as const) {
     for (const property of component.getAllProperties(propertyName)) {
+      // A task line Musubi cannot read as dates (a PERIOD, a malformed value)
+      // is kept as stored: the task still imports, and the writer refuses to
+      // change that line, which is never rewritten.
+      if (task) {
+        const read = taskRecurrenceDates(property, propertyName);
+        if (read) for (const line of read) lines.add(line);
+        else lines.add(property.toICALString());
+        continue;
+      }
       for (const time of property.getValues() as ICAL.Time[]) {
-        if (component.name === "vevent" && time.isDate) {
+        if (time.isDate) {
           if (!(component.getFirstPropertyValue("dtstart") as ICAL.Time)?.isDate) throw new EventWriteError("recurrence", "unsupported", "DATE recurrence requires an all-day event.");
           const line = `${propertyName.toUpperCase()};VALUE=DATE:${time.toICALString()}`;
           recurrenceDateValues(line);
@@ -41,6 +53,41 @@ export function recurrenceFrom(component: ICAL.Component): string | null {
   }
 
   return [...lines].join("\n");
+}
+
+/** The zone a TZID names in the resource itself: its one VTIMEZONE with that
+ * TZID, or undefined when the resource defines none (or several). */
+function definedZone(property: ICAL.Property, tzid: string): ICAL.Timezone | undefined {
+  let calendar = property.parent;
+  while (calendar?.parent) calendar = calendar.parent;
+  const definitions = calendar?.getAllSubcomponents("vtimezone").filter(item => item.getFirstPropertyValue("tzid") === tzid) ?? [];
+  return definitions.length === 1 && definitions[0]!.getAllSubcomponents().some(item => item.name === "standard" || item.name === "daylight")
+    ? new ICAL.Timezone({ component: definitions[0]!, tzid }) : undefined;
+}
+
+/** A task's EXDATE or RDATE values as UTC lines, or null when one of them is
+ * not a date or time this reader understands. A TZID value takes the
+ * resource's own VTIMEZONE definition (RFC 5545 3.2.19), else the platform's
+ * zone data, as the writer does (`recurrenceDateTime`); a floating one is
+ * read as UTC: the server's own zone never decides a date. */
+export function taskRecurrenceDates(property: ICAL.Property, name: "exdate" | "rdate"): string[] | null {
+  try {
+    const values = property.getValues(), tzid = property.getParameter("tzid");
+    if (!values.every(value => value instanceof ICAL.Time)) return null;
+    if (tzid !== undefined && typeof tzid !== "string") return null;
+    const defined = tzid === undefined ? undefined : definedZone(property, tzid);
+    if (tzid !== undefined && !defined && !knownTimeZone(tzid)) return null;
+    return (values as ICAL.Time[]).map(time => {
+      if (time.isDate || time.zone === ICAL.Timezone.utcTimezone) return `${name.toUpperCase()}:${recurrenceDate(time)}`;
+      const wall = Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute, time.second);
+      let instant: Date;
+      if (defined) {
+        const zoned = ICAL.Time.fromData({ year: time.year, month: time.month, day: time.day, hour: time.hour, minute: time.minute, second: time.second }, defined);
+        instant = new Date(zoned.toUnixTime() * 1000);
+      } else instant = tzid === undefined ? new Date(wall) : zonedWallToInstant(wall, tzid);
+      return `${name.toUpperCase()}:${recurrenceDate(ICAL.Time.fromJSDate(instant, true))}`;
+    });
+  } catch { return null; }
 }
 const INVALID_DATE = "Unsupported or invalid recurrence date.";
 const refuse = (detail: string): never => { throw new EventWriteError("recurrence", "unsupported", detail); };

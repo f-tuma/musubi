@@ -12,7 +12,15 @@ export function taskDeliveryCanRetry(target: TaskDeliveryTarget) { return target
 export const taskDeliveryReason: Record<NonNullable<TaskDeliveryTarget["reason"]>, string> = {
   "recurrence-unsupported": "This calendar can't store the new repetition",
   "linked-recurrence-unsupported": "A shared calendar can't repeat this task",
+  "unseen-dates": "The calendar has dates this change would remove",
 };
+/** A repetition change refused for dates the calendar holds that it was made
+ * without: the person applies it, removing exactly those dates. */
+export function taskDeliveryCanApply(target: TaskDeliveryTarget) { return target.actions.includes("apply"); }
+/** The dates applying the change removes, by day. */
+export function taskDeliveryUnseenDetail(target: TaskDeliveryTarget) {
+  return `Apply removes ${[...new Set((target.unseenDates ?? []).map(date => date.slice(0, 10)))].join(", ")} from the calendar`;
+}
 /** Discard: take back the home calendar's version (`discard`), or stop
  * sending the change without a request (`drop`). */
 export function taskDeliveryCanDiscard(target: TaskDeliveryTarget) { return target.actions.includes("discard") || target.actions.includes("drop"); }

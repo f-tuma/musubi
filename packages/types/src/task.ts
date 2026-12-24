@@ -113,7 +113,7 @@ export const TaskDiscardRequestSchema = z.object({ expectedRevision: z.number().
 /** A task field as the delivery status names it to the user. */
 export const TaskDeliveryFieldSchema = z.enum(["title", "notes", "status", "start", "due", "all-day", "priority", "repetition", "related-task", "link"]);
 /** An action that ends a stopped task delivery. */
-export const TaskDeliveryActionSchema = z.enum(["retry", "discard", "drop", "remove", "resend"]);
+export const TaskDeliveryActionSchema = z.enum(["retry", "apply", "discard", "drop", "remove", "resend"]);
 export type TaskDeliveryActionKind = z.infer<typeof TaskDeliveryActionSchema>;
 export const TaskDeliveryTargetSchema = z.object({
   operationId: z.uuid(),
@@ -127,8 +127,13 @@ export const TaskDeliveryTargetSchema = z.object({
   issue: z.enum(["reconnect-required", "write-denied", "write-unsupported", "permission-unknown", "conflict", "unconfirmed", "destination-unavailable", "recovery-unavailable", "delivery-failed"]).nullable(),
   /** Why a blocked delivery was refused, when the user can act on it:
    * the home calendar cannot store the repetition (the change can be
-   * discarded), or a calendar the task is shared with cannot repeat it. */
-  reason: z.enum(["recurrence-unsupported", "linked-recurrence-unsupported"]).nullable().optional(),
+   * discarded), a calendar the task is shared with cannot repeat it, or the
+   * calendar holds dates the edit was made without (`unseenDates`). */
+  reason: z.enum(["recurrence-unsupported", "linked-recurrence-unsupported", "unseen-dates"]).nullable().optional(),
+  /** With reason `unseen-dates`: the dates the calendar holds that the
+   * repetition edit was made without, as ISO dates or date-times. Applying the
+   * edit removes them; discarding it takes them into the task. */
+  unseenDates: z.array(z.string()).optional(),
   /** A refused change to a task the home calendar already holds: the fields
    * the waiting changes set apart from what the calendar confirmed, which a
    * discard gives back to the calendar's version. Null when they cannot be

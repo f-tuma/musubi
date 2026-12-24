@@ -4,7 +4,7 @@ import { CalendarSchema, TaskSchema, EventMutationError, type Task } from "@musu
 import type { Op } from "@musubi/optimistic";
 import { UnsavedNote } from "@/components/UnsavedNote";
 import type { Unsaved } from "@/store/useEventDetailStore";
-import { TaskEditorModal } from "./TaskEditorModal";
+import { TaskEditorModal, withTaskAllDay } from "./TaskEditorModal";
 
 const h = vi.hoisted(() => ({
   slots: [] as unknown[], index: 0, platform: "android", timeFormat: "24h", save: vi.fn(), close: vi.fn(),
@@ -127,6 +127,13 @@ describe.each(["Europe/Prague", "America/Los_Angeles"])("native task dates in %s
     expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ calendarID: personal.id, due: new Date(2026, 8, 25), isAllDay: false }));
   });
 
+  it("turns the task's extra dates into days and back in the device's zone", () => {
+    const draft = { calendarID: "c", title: "t", status: "needs-action" as const, percentComplete: 0, priority: 0, isAllDay: false, due: new Date(2026, 9, 19, 18), recurrence: "RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261026T233000Z" };
+    const allDay = withTaskAllDay(draft, true);
+    expect(allDay.recurrence).toBe(`RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:${timezone === "Europe/Prague" ? "20261027" : "20261026"}T000000Z`);
+    expect(withTaskAllDay(allDay, false).recurrence).toBe(`RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:${timezone === "Europe/Prague" ? "20261026T230000Z" : "20261026T070000Z"}`);
+  });
+
   it("opens an empty all-day date on today in the local zone near UTC midnight", () => {
     vi.useFakeTimers();
     // In Prague this is still the previous UTC day; in Los Angeles it is already the next.
@@ -160,6 +167,24 @@ it("locks the open picker while saving, like the other task controls", () => {
   expect(nodes(render()).some(node => node.type === "DateTimePicker")).toBe(false);
 });
 
+
+describe.each([["Europe/Prague", false], ["Europe/London", true], ["UTC", true]] as const)("an all-day switch of a task with extra dates in %s", (timezone, kept) => {
+  beforeEach(() => vi.stubEnv("TZ", timezone));
+
+  it("sends the dates as this zone turns them, and keeps a draft it cannot turn", async () => {
+    const task = TaskSchema.parse({ revision: 1, id: "task", creatorID: "owner", calendarID: personal.id, title: "Water", isAllDay: true, due: new Date("2026-10-19T00:00:00Z"), recurrence: "RDATE:20261116T000000Z" });
+    control(render(task), "All-day task").onValueChange(false);
+    control(render(task), "Save").onPress(); await settle();
+    expect(h.save).toHaveBeenCalledWith(expect.objectContaining({ isAllDay: false, recurrence: kept ? task.recurrence : "RDATE:20261115T230000Z" }));
+    h.slots = []; h.save.mockClear();
+    const period = TaskSchema.parse({ ...task, recurrence: "RDATE;VALUE=PERIOD:20261116T000000Z/PT1H" });
+    control(render(period), "All-day task").onValueChange(false);
+    control(render(period), "Save").onPress(); await settle();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(nodes(render(period)).find(node => node.props.accessibilityRole === "alert")?.props.children)
+      .toBe("Musubi could not move this task's extra dates in your time zone. Switch it back to save your other changes.");
+  });
+});
 
 it("keeps the title draft open after an explicit 426 upgrade rejection", async () => {
   h.save.mockRejectedValue(EventMutationError.from({
@@ -195,8 +220,8 @@ describe("a refused change of an older version", () => {
     start: new Date("2026-09-25T08:00:00Z"), due: new Date("2026-09-25T09:00:00Z"),
   });
   const refused = (patch: Op["patch"]): Unsaved => ({ fields: [{ label: "Priority", mine: "High", name: "priority" }], op: { patch } as Op });
-  async function savedFrom(unsaved: Unsaved) {
-    const tree = render(saved, personal.id, unsaved);
+  async function savedFrom(unsaved: Unsaved, task = saved) {
+    const tree = render(task, personal.id, unsaved);
     control(tree, "Save").onPress();
     await settle();
     return { draft: h.save.mock.calls[0][0], tree };
@@ -215,5 +240,21 @@ describe("a refused change of an older version", () => {
       time: { due: "2026-09-26T00:00:00.000Z", isAllDay: true, recurrence: "RRULE:FREQ=DAILY", start: null },
     }));
     expect(draft).toMatchObject({ due: new Date("2026-09-26T00:00:00Z"), isAllDay: true, recurrence: saved.recurrence, start: null, title: "Call" });
+  });
+
+  const allDay = { time: { due: "2026-09-25T00:00:00.000Z", isAllDay: true, recurrence: "RDATE:20260928T223000Z", start: null } };
+
+  it("turns the task's extra dates with its all-day switch", async () => {
+    const { draft } = await savedFrom(refused(allDay), TaskSchema.parse({ ...saved, recurrence: "RDATE:20260928T223000Z" }));
+    expect(draft).toMatchObject({ isAllDay: true, recurrence: "RDATE:20260929T000000Z" });
+  });
+
+  it("keeps the form open when the extra dates cannot be turned", async () => {
+    const task = TaskSchema.parse({ ...saved, recurrence: "RDATE;VALUE=PERIOD:20260928T223000Z/PT1H" });
+    control(render(task, personal.id, refused(allDay)), "Save").onPress(); await settle();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.close).not.toHaveBeenCalled();
+    expect(nodes(render(task, personal.id, refused(allDay))).find(node => node.props.accessibilityRole === "alert")?.props.children)
+      .toBe("Musubi could not move this task's extra dates in your time zone. Switch it back to save your other changes.");
   });
 });

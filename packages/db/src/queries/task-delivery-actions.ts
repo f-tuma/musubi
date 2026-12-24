@@ -32,6 +32,10 @@ export type TaskDeliveryFacts = {
    * was not redacted since (`redactGoogleCalendarMirror`) or its home was read again
    * (`taskHomeRehydrated`). Only then is the task written out anew. */
   content: boolean;
+  /** The row holds the dates the calendar has that its change was made
+   * without (a refusal for unseen dates records them; one from before the
+   * record has none). */
+  unseenDates: boolean;
   /** The calendar addresses a task by its UID (CalDAV), so reading that
    * address settles an unconfirmed CREATE without the person. */
   addressedByUid: boolean;
@@ -68,6 +72,8 @@ const impossible = (rule: TaskDeliveryImpossibleRule): TaskDeliveryWay => ({ end
  * - At the home, a certain refusal or conflict takes back the calendar's
  *   copy, read under the access the calendar has now (also after it
  *   changed), while the calendar can still be read.
+ * - An edit refused for dates it was made without is applied with the
+ *   recorded dates, or taken back or dropped as above.
  * - Every other stopped change is dropped without a request; the next read
  *   decides what the task shows. So is every change of a disconnected
  *   calendar, where nothing can be read or written again. */
@@ -90,9 +96,14 @@ export function taskDeliveryWay(facts: TaskDeliveryFacts): TaskDeliveryWay {
   if (sendable && !facts.snapshot && (facts.linked || action === "delete")) return person("retry");
   // A repetition refusal is taken back only for a content change: a discarded
   // refused delete would stay a kept delete (`keptTaskDelete`), so it is dropped.
-  const stopped = !uncertain && (status === "blocked" && errorCode === "task-recurrence-projection-unsupported" && action !== "delete" || status === "conflict" && errorCode === "task-provider-conflict");
-  if (facts.home && stopped && facts.address && capture !== "unavailable" && (facts.linked || action === "delete")) return person("discard");
-  return person("drop");
+  const refusedDates = status === "blocked" && errorCode === "task-unseen-dates";
+  const stopped = !uncertain && (status === "blocked" && (errorCode === "task-recurrence-projection-unsupported" || refusedDates) && action !== "delete"
+    || status === "conflict" && errorCode === "task-provider-conflict");
+  const back = facts.home && stopped && facts.address && capture !== "unavailable" && (facts.linked || action === "delete") ? "discard" : "drop";
+  // An edit refused for dates it was made without is applied with exactly
+  // the dates recorded, as sent under the same access to the same copy.
+  if (refusedDates && action === "update" && !uncertain && facts.unseenDates && capture === "current" && facts.address && facts.linked && !facts.snapshot) return person("apply", back);
+  return person(back);
 }
 export function taskDeliveryOffers(way: TaskDeliveryWay, action: TaskDeliveryActionKind) {
   return way.end === "person" && way.actions.includes(action);
@@ -116,7 +127,7 @@ export async function taskDeliveryFactsInTransaction(tx: DbTransaction, row: Tas
   return { action: row.action, status: row.status, errorCode: row.errorCode, uncertain: row.uncertain, snapshot: row.remoteSnapshot !== null,
     address: row.action === "create" ? Boolean(row.resultRef?.externalTaskId) : Boolean(mapping),
     home: row.calendarID === (task ? task.originCalendarID ?? task.calendarID : payloadHome), linked: Boolean(link), capture,
-    content: Boolean(task?.content), addressedByUid: row.provider === "caldav" };
+    content: Boolean(task?.content), unseenDates: typeof row.payload.unseenDates === "string", addressedByUid: row.provider === "caldav" };
 }
 export async function taskDeliveryWayInTransaction(tx: DbTransaction, row: TaskOutboxRow, options: { lock: boolean }) {
   return taskDeliveryWay(await taskDeliveryFactsInTransaction(tx, row, options));

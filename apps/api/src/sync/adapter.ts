@@ -364,8 +364,9 @@ export type CalendarAdapter = {
   readTask?(userID: string, accountID: string, externalCalendarID: string, ref: ExternalTaskRef, signal?: AbortSignal): Promise<TaskReadEvidence | null>;
   /** Refuses a write no writer can make. `legacyRecurrence`: the native
    * resource has recurrence lines outside the v1 profile that this change must
-   * edit, so only the legacy writer makes it without loss. */
-  assertTaskWrite?(userID: string, accountID: string, externalCalendarID: string, operation: TaskWriteOperation): Promise<{ legacyRecurrence?: true } | void>;
+   * edit, so only the legacy writer makes it without loss. `read`: the
+   * resource as it read it for an update, when it reads one. */
+  assertTaskWrite?(userID: string, accountID: string, externalCalendarID: string, operation: TaskWriteOperation): Promise<{ legacyRecurrence?: true; read?: TaskReadEvidence } | void>;
   pushTaskUpdate?(
     userID: string,
     accountId: string,

@@ -20,9 +20,19 @@ function deliveryIssue(status: TaskDeliveryTarget["status"], code: string | null
   if (code?.includes("reconnect")) return "reconnect-required";
   if (code === "task-source-read-only" || code === "provider-write-denied") return "write-denied";
   if (code === "task-conditional-write-unsupported" || code === "task-recurrence-projection-unsupported") return "write-unsupported";
+  if (code === "task-unseen-dates") return null;
   if (status === "cancelled" || code === "destination-unavailable" || code === "destination-disconnected") return "destination-unavailable";
   if (code === "task-projection-unavailable") return "recovery-unavailable";
   return "delivery-failed";
+}
+
+/** The dates of CalDAV recurrence lines (`RDATE:20261025T160000Z,…`) as ISO
+ * dates or UTC date-times; a value that is neither stays as written. */
+function datesOf(recurrence: string) {
+  return recurrence.split("\n").flatMap(line => line.slice(line.indexOf(":") + 1).split(",")).filter(Boolean).map(value => {
+    const date = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?$/.exec(value);
+    return !date ? value : date[4] === undefined ? `${date[1]}-${date[2]}-${date[3]}` : `${date[1]}-${date[2]}-${date[3]}T${date[4]}:${date[5]}:${date[6]}${date[7]}`;
+  });
 }
 
 /** A provider projection's keys (CalDAV, Google Tasks, Microsoft To Do) as
@@ -34,19 +44,22 @@ const deliveryField: Record<string, TaskDeliveryField[]> = {
 };
 
 /** One delivery row as the status shows it to the person. */
-export type TaskDeliveryRow = Omit<TaskDeliveryTarget, "issue" | "reason" | "discardDrops" | "actions"> & {
+export type TaskDeliveryRow = Omit<TaskDeliveryTarget, "issue" | "reason" | "discardDrops" | "actions" | "unseenDates"> & {
   targetID: string; errorCode: string | null; uncertain: boolean; secondary: boolean;
+  /** The dates a refused repetition edit would remove, as stored. */
+  unseenDates: string | null;
   /** The keys of the row's provider patch, and what every open change of
    * its calendar edited (null when one of them predates the record). */
   patchKeys: string[] | null; editedKeys: string[] | null };
 /** The target the status shows for a calendar: `shown`, its first open
  * change (or its newest one when none is open), `last`, its newest, and
  * `way`, how `shown` ends (`taskDeliveryWay`). Only the connection's owner
- * sends a change again. */
+ * sends a change again or applies it. */
 export function toTaskDeliveryTarget(shown: TaskDeliveryRow, last: TaskDeliveryRow, way: TaskDeliveryWay): TaskDeliveryTarget {
-  const { targetID: _targetID, errorCode, uncertain, secondary, patchKeys: _patchKeys, editedKeys: _editedKeys, ...display } = shown;
-  const refused = display.status === "blocked" && !uncertain && errorCode === "task-recurrence-projection-unsupported";
-  const actions = way.end === "person" ? way.actions.filter(action => action !== "retry" || display.owned) : [];
+  const { targetID: _targetID, errorCode, uncertain, secondary, patchKeys: _patchKeys, editedKeys: _editedKeys, unseenDates, ...display } = shown;
+  const unseen = display.status === "blocked" && !uncertain && errorCode === "task-unseen-dates" && unseenDates !== null;
+  const refused = unseen || display.status === "blocked" && !uncertain && errorCode === "task-recurrence-projection-unsupported";
+  const actions = way.end === "person" ? way.actions.filter(action => action !== "retry" && action !== "apply" || display.owned) : [];
   // The newest waiting change carries the whole task, so its difference
   // from what the calendar confirmed is everything a discard drops; of
   // that, the dialog names what the waiting changes edited, not a
@@ -55,8 +68,8 @@ export function toTaskDeliveryTarget(shown: TaskDeliveryRow, last: TaskDeliveryR
   const keys = (last.patchKeys ?? []).filter(key => !edited || edited.has(key)), known = keys.every(key => Object.prototype.hasOwnProperty.call(deliveryField, key));
   const discardDrops = actions.includes("discard") ? known ? [...new Set(keys.flatMap(key => deliveryField[key]!))] : null : undefined;
   return { ...display, issue: deliveryIssue(display.status, errorCode, uncertain),
-    reason: refused ? secondary ? "linked-recurrence-unsupported" as const : "recurrence-unsupported" as const : null,
-    ...(discardDrops !== undefined ? { discardDrops } : {}), actions };
+    reason: unseen ? "unseen-dates" as const : refused ? secondary ? "linked-recurrence-unsupported" as const : "recurrence-unsupported" as const : null,
+    ...(unseen && unseenDates !== null ? { unseenDates: datesOf(unseenDates) } : {}), ...(discardDrops !== undefined ? { discardDrops } : {}), actions };
 }
 
 /** One authorized snapshot. Only current readable links expose shared receipts;
@@ -90,6 +103,7 @@ export async function getTaskDeliveryStatus(userID: string, taskID: string): Pro
           then waiting.payload->'providerProjection'->'edited' else '[]'::jsonb end) edited(key) on true
         where waiting.task_id = ${taskOutbox.taskID} and waiting.external_calendar_link_id = ${taskOutbox.externalCalendarLinkID}
           and waiting.status not in ('completed', 'not-needed', 'cancelled'))`,
+      unseenDates: sql<string | null>`${taskOutbox.payload}->>'unseenDates'`,
       secondary: sql<boolean>`coalesce(${taskOutbox.payload}->'task'->>'originCalendarID', ${taskOutbox.payload}->'task'->>'calendarID') is distinct from ${taskOutbox.calendarID}::text`,
     }).from(taskOutbox).leftJoin(externalCalendars, currentSource)
       .leftJoin(calendars, eq(calendars.id, externalCalendars.calendarID))
@@ -154,13 +168,18 @@ export async function requestTaskDeliveryRetry(userID: string, taskID: string, o
     const [member] = await tx.select({ id: calendarMembers.userID }).from(calendarMembers)
       .where(and(eq(calendarMembers.calendarID, row.calendarID), eq(calendarMembers.userID, userID),
         inArray(calendarMembers.role, ["owner", "editor"]))).for("share");
-    if (!member || !taskDeliveryOffers(await taskDeliveryWayInTransaction(tx, row, { lock: true }), "retry")) throw new TaskDeliveryRetryError();
+    // Applying an edit refused for dates it was made without replaces exactly
+    // the dates the person was shown.
+    const way = await taskDeliveryWayInTransaction(tx, row, { lock: true }), apply = taskDeliveryOffers(way, "apply");
+    if (!member || !apply && !taskDeliveryOffers(way, "retry")) throw new TaskDeliveryRetryError();
     if (row.predecessorID) {
       const [previous] = await tx.select({ status: taskOutbox.status }).from(taskOutbox).where(eq(taskOutbox.id, row.predecessorID));
       if (!previous || !["completed", "not-needed"].includes(previous.status)) throw new TaskDeliveryRetryError();
     }
+    // A refusal for unseen dates is no provider failure: no backoff holds it.
     await tx.update(taskOutbox).set({ status: "retry", updatedAt: new Date(),
-      nextAttemptAt: sql`greatest(${taskOutbox.nextAttemptAt}, clock_timestamp())` }).where(eq(taskOutbox.id, operationID));
+      ...(apply ? { payload: { ...row.payload, replaceUnseenDates: row.payload.unseenDates }, nextAttemptAt: sql`clock_timestamp()` }
+        : { nextAttemptAt: sql`greatest(${taskOutbox.nextAttemptAt}, clock_timestamp())` }) }).where(eq(taskOutbox.id, operationID));
     return operationID;
   });
 }

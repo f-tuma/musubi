@@ -90,8 +90,8 @@ async function main() {
     const cases: Case[] = [], flags = [false, true] as const;
     for (const action of TaskDeliveryTargetSchema.shape.action.options) for (const status of TaskDeliveryTargetSchema.shape.status.options)
       for (const errorCode of [null, ...TASK_OUTBOX_ERROR_CODES]) for (const uncertain of flags) for (const snapshot of flags) for (const address of flags)
-        for (const home of flags) for (const linked of flags) for (const capture of TASK_DELIVERY_CAPTURES) for (const content of flags) for (const addressedByUid of flags) {
-          const facts: Facts = { action, status, errorCode, uncertain, snapshot, address, home, linked, capture, content, addressedByUid };
+        for (const home of flags) for (const linked of flags) for (const capture of TASK_DELIVERY_CAPTURES) for (const content of flags) for (const unseenDates of flags) for (const addressedByUid of flags) {
+          const facts: Facts = { action, status, errorCode, uncertain, snapshot, address, home, linked, capture, content, unseenDates, addressedByUid };
           const way = taskDeliveryWay(facts);
           if (way.end !== "person") continue;
           // A redacted task's read generation is retired since the row only
@@ -131,7 +131,7 @@ async function main() {
           provider, userID: owner, accountID: owner, externalCalendarID: source.externalCalendarID,
           externalTaskID: facts.action !== "create" && facts.address ? nativeID : null, expectedEtag: facts.action !== "create" && facts.address ? '"v1"' : null,
           providerAccessRevision: source.providerAccessRevision + (change === "revision" ? 1 : 0), retiredGeneration: rowGeneration, action: facts.action,
-          payload: { task: accepted, projectionBaseline: facts.address ? projection : null }, status: facts.status, errorCode: facts.errorCode, uncertain: facts.uncertain,
+          payload: { task: accepted, projectionBaseline: facts.address ? projection : null, ...(facts.unseenDates ? { unseenDates: "RDATE;VALUE=DATE:20261025" } : {}) }, status: facts.status, errorCode: facts.errorCode, uncertain: facts.uncertain,
           remoteSnapshot: facts.snapshot ? projection : null,
           resultRef: facts.action === "create" && facts.address ? { externalTaskId: nativeID, etag: '"v1"', ...(icalUid ? { icalUid } : {}) } : null });
         built.push({ id, taskID, calendarID, revision: task.revision, nativeID, facts, away, change });
@@ -151,6 +151,7 @@ async function main() {
     }
     const handlers: Record<TaskDeliveryActionKind, (row: Built) => ReturnType<typeof call>> = {
       retry: row => call(handlerRetryTaskDelivery as never, { taskId: row.taskID, operationId: row.id }),
+      apply: row => call(handlerRetryTaskDelivery as never, { taskId: row.taskID, operationId: row.id }),
       discard: row => call(handlerDiscardTaskRecurrence as never, { taskId: row.taskID, operationId: row.id }, { expectedRevision: row.revision }),
       drop: row => call(handlerDiscardTaskRecurrence as never, { taskId: row.taskID, operationId: row.id }, { expectedRevision: row.revision }),
       remove: row => call(handlerRemoveTaskCreate as never, { taskId: row.taskID, operationId: row.id }, { expectedRevision: row.revision }),
@@ -158,9 +159,11 @@ async function main() {
     };
 
     // One row per class, each class run with its own copy: every action starts from the row as stored.
-    const namedCodes: readonly (string | null)[] = ["task-recurrence-projection-unsupported", "task-provider-conflict", "destination-disconnected"];
+    // A server path reads only these codes, and the recorded unseen dates only with their code.
+    const namedCodes: readonly (string | null)[] = ["task-recurrence-projection-unsupported", "task-provider-conflict", "destination-disconnected", "task-unseen-dates"];
     const classOf = (entry: Case, action: TaskDeliveryActionKind) => JSON.stringify([action, entry.actions, entry.away, entry.change,
-      { ...entry.facts, errorCode: entry.facts.errorCode === null || namedCodes.includes(entry.facts.errorCode) ? entry.facts.errorCode : "other" }]);
+      { ...entry.facts, errorCode: entry.facts.errorCode === null || namedCodes.includes(entry.facts.errorCode) ? entry.facts.errorCode : "other",
+        unseenDates: entry.facts.errorCode === "task-unseen-dates" && entry.facts.unseenDates }]);
     const classes = new Map<string, Case & { action: TaskDeliveryActionKind }>();
     let productRows = 0;
     for (const entry of cases) for (const action of entry.actions) {

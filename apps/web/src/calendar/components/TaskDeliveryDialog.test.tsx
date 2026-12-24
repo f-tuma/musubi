@@ -82,6 +82,25 @@ it("brings back a deleted task whose delete met a calendar change", async () => 
   client.clear();
 });
 
+it("names the dates a waiting repetition change would remove and applies it", async () => {
+  const refused = { ...target, action: "update" as const, status: "blocked" as const, issue: null, reason: "unseen-dates" as const, unseenDates: ["2026-10-25T16:00:00Z", "2026-10-26"], discardDrops: ["repetition" as const], actions: ["apply" as const, "discard" as const] };
+  let delivery = TaskDeliverySchema.parse({ taskId: "unseen-task", localRevision: 3, targets: [refused] });
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith("/retry")) delivery = { ...delivery, targets: [{ ...refused, status: "completed", reason: null, actions: [] }] };
+    return new Response(JSON.stringify(delivery), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TaskDeliveryDialog taskId={delivery.taskId} userId="me" onClose={vi.fn()} /></QueryClientProvider>);
+  expect(await screen.findByText("Apply removes 2026-10-25, 2026-10-26 from the calendar")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Discard change" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.getByText("Delivered", { exact: true })).toBeTruthy());
+  expect(fetch.mock.calls.some(([url]) => url.endsWith(`/delivery/${refused.operationId}/retry`))).toBe(true);
+  client.clear();
+});
+
 it("lets the person remove or send again a task that may already be in the calendar", async () => {
   const waiting = { ...target, provider: "google", calendarId: "33333333-3333-4333-8333-333333333333", actions: ["remove" as const, "resend" as const] };
   expect(taskDeliveryCanRetry(waiting)).toBe(false);

@@ -29,3 +29,13 @@ export function isRecurrenceRuleLine(line: string): boolean {
 export function withoutUndefinedParts(text: string): string {
   return text.replace(/(^|[;:])=undefined(?=;|$)/gi, "$1");
 }
+
+/** Musubi once read a task's dates without a rule (RDATE) as no repetition,
+ * so a task imported then has none stored while its calendar holds dates. A
+ * read of the unchanged resource heals it once: the heal stores the dates, so
+ * the stored state is no longer empty and this never holds again for it,
+ * whatever a later read returns. */
+export function unreadTaskDates(baseline: Record<string, unknown> | null | undefined, projection: Record<string, unknown> | undefined) {
+  const read = projection?.recurrence;
+  return !!baseline && baseline.recurrence === null && typeof read === "string" && !recurrenceLines(read).some(isRecurrenceRuleLine);
+}

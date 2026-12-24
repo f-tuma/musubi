@@ -10,7 +10,7 @@ import { assertExternalCalendarAccess, type ExternalCalendarAccessContext } from
 import { assertNoPendingGraphSeriesCreate } from "./graph-series-create";
 import { caldavSeriesDesired } from "./caldav-series-scope";
 import { expandRecurringEvents } from "@musubi/calendar";
-import { TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
+import { unreadTaskDates, TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { TaskOutboxErrorCode } from "./task-delivery-codes";
@@ -1604,14 +1604,26 @@ export async function upsertExternalTaskInTransaction(tx: DbTransaction, read: {
       );
 
     if (mapping) {
+      const healing = !read.reread && provider === "caldav" && unreadTaskDates(mapping.projectionBaseline, projection);
       // A change dropped at the home while it may have landed: the task still
       // shows it, so the calendar's version is taken whole, even unchanged,
       // until a read or a later change is accepted past it.
       const [undecided] = mapping.originCalendarID === calendarID ? await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID),
         eq(taskOutbox.calendarID, calendarID), scope ? eq(taskOutbox.externalCalendarLinkID, scope.sourceID) : undefined, eq(taskOutbox.errorCode, "unconfirmed-discarded"),
         gt(taskOutbox.revision, mapping.acceptedRevision))).limit(1) : [];
-      if (!read.reread && !undecided && etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
+      if (!read.reread && !healing && !undecided && etag !== null && mapping.etag === etag && mapping.deletedAt === null && (!scope || mapping.originCalendarID !== calendarID || mapping.providerAccessRevision === scope.providerAccessRevision))
         return false;
+      // A heal waits until no change is open for the task at this calendar:
+      // the open change's delivery treats the unread dates as not known
+      // when it was made, and the next read heals. A repetition change refused
+      // for those dates waits for the person: the heal records the dates for
+      // this calendar and leaves the task's waiting change as it is.
+      if (healing && mapping.etag === etag) {
+        const [open] = await tx.select({ id: taskOutbox.id }).from(taskOutbox).where(and(eq(taskOutbox.taskID, mapping.taskID), eq(taskOutbox.calendarID, calendarID),
+          sql`${taskOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
+          sql`not (${taskOutbox.status} = 'blocked' and ${taskOutbox.errorCode} = 'task-unseen-dates')`)).limit(1);
+        if (open) return false;
+      }
       const [current] = await tx.select().from(tasks).where(eq(tasks.id, mapping.taskID)).for("update");
       const [accepted] = await tx.select().from(externalTasks).where(eq(externalTasks.id, mapping.id)).for("update");
       if (!current || !accepted) return false;
@@ -1953,7 +1965,7 @@ function sameTaskAcknowledgementRef(a: TaskAcknowledgementExpectedRef | null | u
 /** The validated lease, captured source and mapping ACK commit together. A
  * removed attachment can retain delivery proof without resurrecting a mirror. */
 export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: string,
-  evidence: { ref: { externalTaskId: string; etag?: string | null; icalUid?: string | null }; projection: Record<string, unknown> } | null,
+  evidence: { ref: { externalTaskId: string; etag?: string | null; icalUid?: string | null }; projection: Record<string, unknown>; readDates?: string } | null,
   deletionRef?: { externalTaskId: string; etag?: string | null; icalUid?: string | null }, signal?: AbortSignal,
   expectedRef?: TaskAcknowledgementExpectedRef | null, expectedResolution?: TaskOutboxPredecessorResolution) {
   // Copy caller-owned evidence before any pool/lock wait. Only the identifier is
@@ -1963,6 +1975,7 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
     // Match the existing JSONB persistence boundary (Date -> ISO, omitted
     // undefined properties), rather than narrowing trusted legacy projections.
     projection: JSON.parse(JSON.stringify(evidence.projection)) as Record<string, unknown>,
+    readDates: evidence.readDates,
   };
   const deletedRef = deletionRef === undefined ? undefined : structuredClone(deletionRef);
   const suppliedExpected = expectedRef === undefined ? undefined : structuredClone(expectedRef);
@@ -2032,10 +2045,24 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
             Object.prototype.hasOwnProperty.call(row.payload, "projectionBaseline") ? row.payload.projectionBaseline : row.payload.dispatchProjection?.baseline;
           const legacyNullBaseline = !predecessor.hasPredecessorEvidence && mapping?.projectionBaseline == null &&
             row.payload.projectionBaseline == null;
+          // A change applied for dates it was made without: a read healed
+          // the stored state with exactly those dates meanwhile.
+          const healedFor = typeof row.payload.replaceUnseenDates === "string" && expectedBaseline != null
+            ? { ...expectedBaseline, recurrence: row.payload.replaceUnseenDates } : undefined;
           const matchesExpected = !!mapping && sameTaskAcknowledgementRef(mappingRef, mappingExpected) &&
-            (legacyNullBaseline || isDeepStrictEqual(mapping.projectionBaseline ?? null, expectedBaseline ?? null));
+            (legacyNullBaseline || isDeepStrictEqual(mapping.projectionBaseline ?? null, expectedBaseline ?? null)
+              || healedFor !== undefined && isDeepStrictEqual(mapping.projectionBaseline, healedFor));
+          // A CalDAV read gives the acknowledgement dates the change was made
+          // without as none (`readDates` holds them); a pull of the same write
+          // stores them. That pull read this write back as well. The task does
+          // not show those dates yet, so the mapping is stored as any
+          // acknowledgement stores it, and the next read heals both.
+          const observedWithDates = observation?.readDates !== undefined && observation.projection.recurrence === null
+            ? { ...observation.projection, recurrence: observation.readDates } : undefined;
+          const echoWithDates = !!mapping && !!observation && observedWithDates !== undefined && sameTaskAcknowledgementRef(mappingRef, observation.ref) &&
+            isDeepStrictEqual(mapping.projectionBaseline ?? null, observedWithDates);
           const isObservedEcho = !!mapping && !!observation && sameTaskAcknowledgementRef(mappingRef, observation.ref) &&
-            isDeepStrictEqual(mapping.projectionBaseline ?? null, observation.projection);
+            isDeepStrictEqual(mapping.projectionBaseline ?? null, observation.projection) || echoWithDates;
           // An earlier inflight ACK may retain its native result while skipping
           // mapping advancement after detach/delete. A successor can consume
           // that exact source's history without adopting an unrelated pull.
