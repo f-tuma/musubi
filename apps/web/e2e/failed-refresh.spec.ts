@@ -177,6 +177,63 @@ for (const code of [401, 403, 404]) test(`a ${code} replaces the calendar, names
   await expect(errorScreen(page)).toHaveCount(0);
 });
 
+const outdated: [string, Answer][] = [
+  ["426", status(426)],
+  ["data the app cannot read", (route) => route.fulfill({ json: { moved: true } })],
+];
+for (const [name, answer] of outdated) test(`a refresh that ends with ${name} asks for a reload and names what waits`, async ({ page }) => {
+  // The pauses between the attempts to save grow up to half a minute.
+  test.slow();
+  const server = await open(page);
+  server.writes = status(502);
+  await rename(page, "Planning");
+  await expect(news(page)).toHaveText("Waiting for the server. 1 change not saved yet.");
+  server.reads = (route) => events.test(route.request().url()) ? answer(route) : route.fallback();
+  await page.getByRole("button", { name: "Refresh from server" }).click();
+  await expect(news(page)).toHaveText("The calendar could not be refreshed. Reload the page. Not saved yet: “Planning”.");
+  await expect(block(page)).toContainText("Planning");
+  await expect(errorScreen(page)).toHaveCount(0);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+  const asked = page.waitForEvent("dialog");
+  const click = page.getByRole("button", { exact: true, name: "Reload" }).click();
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  await click;
+  await expect(block(page)).toContainText("Planning");
+
+  // Reading by hand still works, and an answer the app understands ends the news.
+  server.reads = server.writes = undefined;
+  await page.getByRole("button", { name: "Refresh from server" }).click();
+  await expect(news(page)).toHaveText("", { timeout: 40_000 });
+  await expect(block(page)).toContainText("Planning");
+  expect(server.saves).toEqual({ event: 1, task: 0 });
+});
+
+test("an account without a calendar page names what waits", async ({ page }) => {
+  const server = await open(page);
+  server.writes = status(502);
+  await rename(page, "Planning");
+  await expect(news(page)).toHaveText("Waiting for the server. 1 change not saved yet.");
+  server.reads = (route) => new URL(route.request().url()).pathname === "/api/v1/pages" ? route.fulfill({ json: [] }) : route.fallback();
+  await page.getByRole("button", { name: "Refresh from server" }).click();
+  await expect(page.getByRole("heading", { name: "No calendar pages available." })).toBeVisible();
+  await expect(page.getByText("Not saved yet: “Planning”.")).toBeVisible();
+  await expectReloadAsks(page);
+});
+
+test("a first load that this version cannot read offers a reload", async ({ page }) => {
+  const server = await start(page);
+  server.reads = (route) => events.test(route.request().url()) ? status(426)(route) : route.fallback();
+  await page.goto(week);
+  await expect(errorScreen(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  server.reads = undefined;
+  await page.getByRole("button", { exact: true, name: "Reload" }).click();
+  await expect(block(page)).toBeVisible();
+});
+
 test("the first load that fails still shows the whole error screen", async ({ page }) => {
   const server = await start(page);
   const session = "/api/auth/get-session";

@@ -1,8 +1,11 @@
 import type { Op } from "@musubi/optimistic";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
-import { useRef } from "react";
+import { useRef, type ComponentProps } from "react";
 import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
+import { readProblem } from "~/api/failed-read";
+import { ApiResponseError } from "~/api/http";
 import type { UnsavedEntry } from "../use-unsaved-changes";
+import { unsavedTitles } from "../unsaved-news";
 import { UnsavedChanges } from "./UnsavedChanges";
 
 const onResume = fn();
@@ -16,11 +19,13 @@ function change(id: string, state: Op["state"], entry: Pick<UnsavedEntry, "field
   return { createAgain: async () => undefined, dismiss: fn(), errorText: () => "Try again.", insist, key: id, op, retry: fn(), ...entry };
 }
 
-function Example({ entries, problem, waiting = [] }: { entries: UnsavedEntry[]; problem?: string; waiting?: Op[] }) {
+type ExampleProps = Pick<ComponentProps<typeof UnsavedChanges>, "problem" | "unsavedNames"> & { entries: UnsavedEntry[]; waiting?: Op[] };
+
+function Example({ entries, problem, unsavedNames, waiting = [] }: ExampleProps) {
   const returnFocus = useRef<HTMLElement>(null);
   return (
     <main className="h-dialog bg-canvas" ref={returnFocus} tabIndex={-1}>
-      <UnsavedChanges entries={entries} onResume={onResume} problem={problem} returnFocus={returnFocus} states={[{ documents: {}, ops: waiting, paused: false }]} />
+      <UnsavedChanges entries={entries} onResume={onResume} problem={problem} returnFocus={returnFocus} states={[{ documents: {}, ops: waiting, paused: false }]} unsavedNames={unsavedNames} />
     </main>
   );
 }
@@ -47,13 +52,34 @@ export const WaitingForServer: Story = {
 };
 
 export const RefreshFailed: Story = {
-  args: { entries: [], problem: "The calendar could not be refreshed.", waiting: [change("1", "unanswered", review).op] },
+  args: { entries: [], problem: readProblem("calendar", new TypeError("Failed to fetch")), waiting: [change("1", "unanswered", review).op] },
   play: async () => {
     const notice = within(screen.getByRole("region", { name: "Notice" }));
     await waitFor(() => expect(notice.getByText("The calendar could not be refreshed. 1 change not saved yet.")).toBeVisible());
     onResume.mockClear();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await expect(onResume).toHaveBeenCalledOnce();
+  },
+};
+
+const reload = readProblem("calendar", new ApiResponseError());
+
+export const ReloadNeeded: Story = {
+  args: { entries: [], problem: reload, unsavedNames: unsavedTitles(["Product review"]), waiting: [change("1", "unanswered", review).op] },
+  play: async () => {
+    const notice = within(screen.getByRole("region", { name: "Notice" }));
+    await waitFor(() => expect(notice.getByText("The calendar could not be refreshed. Reload the page. Not saved yet: “Product review”.")).toBeVisible());
+    await expect(notice.getByRole("button", { name: "Reload" })).toBeVisible();
+  },
+};
+
+export const ReloadNeededWithRefused: Story = {
+  args: { entries: [refused], problem: reload, unsavedNames: unsavedTitles(["Product review", "Release checklist"]) },
+  play: async () => {
+    const notice = within(screen.getByRole("region", { name: "Notice" }));
+    await waitFor(() => expect(notice.getByText(/Not saved yet: “Product review” and “Release checklist”\.$/)).toBeVisible());
+    await userEvent.click(notice.getByRole("button", { name: "Review" }));
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Unsaved changes" })).toBeVisible());
   },
 };
 

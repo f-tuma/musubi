@@ -1,4 +1,5 @@
 import { taskCalendarIDs, uniqueTasks } from "@musubi/calendar";
+import type { ReadProblem } from "~/api/failed-read";
 import { DateFormatContext } from "~/components/ui/date-picker";
 import { applyTheme } from "~/design/theme";
 import { pageItemTypes, eventItemType } from "../page-item-filters";
@@ -121,7 +122,9 @@ type WorkspaceProps = {
   events: Event[];
   isRefreshing: boolean;
   /** Why the data on screen could not be read again; it is tried again by itself. */
-  refreshProblem?: string;
+  refreshProblem?: ReadProblem;
+  /** The changes that the server does not have, in one sentence. */
+  unsavedNames?: string;
   onRefreshServer?: () => Promise<void>;
   /**
    * The server could not be reached, so what is on screen came from the local
@@ -308,6 +311,7 @@ export function Workspace({
   events,
   isRefreshing,
   refreshProblem,
+  unsavedNames,
   onRefreshServer,
   newerServer,
   offline = false,
@@ -1517,6 +1521,7 @@ export function Workspace({
           quiet={notice !== undefined}
           returnFocus={mainRef}
           states={changes.states}
+          unsavedNames={unsavedNames}
         />
       </main>
       {createIntent ? (

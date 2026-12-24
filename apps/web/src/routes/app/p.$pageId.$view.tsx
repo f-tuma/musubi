@@ -9,7 +9,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
-import { keepsLoadedData } from "~/api/failed-read";
+import { keepsLoadedData, needsReload, readProblem } from "~/api/failed-read";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { useNewerServer } from "~/api/use-newer-server";
 import { useReadAgain } from "~/api/use-read-again";
@@ -168,14 +168,11 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
     errorQuery?.error ?? workspace.expansionError ?? reminders?.error;
 
   // The calendar is on screen and reading it again failed.
-  const failedQuery = errorQuery ? undefined : queries.find((query) => query.error);
+  const failedQueries = errorQuery ? [] : queries.filter((query) => query.error);
+  const failedQuery = failedQueries.find((query) => needsReload(query.error)) ?? failedQueries[0];
   const refreshProblem = useReadAgain({
     fetching: queries.some((query) => query.isFetching),
-    problem: !failedQuery
-      ? undefined
-      : workspace.events.data
-        ? "The calendar could not be refreshed."
-        : "These dates could not be loaded.",
+    problem: failedQuery && readProblem(workspace.events.data ? "calendar" : "dates", failedQuery.error),
     read: useCallback(() => {
       // The queries keep the failure, and the next pause starts from it.
       refreshServerData(queryClient, userId).catch(() => undefined);
@@ -212,6 +209,12 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
     });
   }, [activeView, date, taskLayout, editorOpen, fallbackPageId, navigate, pageId, view]);
 
+  const unsaved = [
+    ...(eventStore?.unsavedTitles(eventChanges) ?? []),
+    ...(taskStore?.unsavedTitles(taskChanges) ?? []),
+  ];
+  const unsavedNames = unsaved.length ? unsavedTitles(unsaved) : undefined;
+
   if (pending) {
     return (
       <WorkspaceDataState
@@ -234,14 +237,10 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       error instanceof ApiError || error instanceof ApiResponseError
         ? error.requestId
         : undefined;
-    const unsaved = [
-      ...(eventStore?.unsavedTitles(eventChanges) ?? []),
-      ...(taskStore?.unsavedTitles(taskChanges) ?? []),
-    ];
 
     return (
       <WorkspaceDataState
-        unsaved={unsaved.length ? unsavedTitles(unsaved) : undefined}
+        unsaved={unsavedNames}
         detail={
           offline
             ? "There is no saved copy of this calendar on this device yet. Reconnect and try again."
@@ -257,6 +256,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
             reminders?.retry?.(),
           ]);
         }}
+        reload={!offline && needsReload(error)}
         requestId={requestId}
         title={
           offline
@@ -282,6 +282,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
         kind="error"
         onRetry={() => void workspace.pages.refetch()}
         title="No calendar pages available."
+        unsaved={unsavedNames}
       />
     );
   }
@@ -329,6 +330,7 @@ function CalendarScreen({ editorOpen }: { editorOpen: boolean }) {
       tasksResolved={tasksQuery.isSuccess && !tasksQuery.isFetching && !tasksQuery.isPlaceholderData}
       isRefreshing={queries.some((query) => query.isFetching)}
       refreshProblem={refreshProblem}
+      unsavedNames={unsavedNames}
       onRefreshServer={() => refreshServerData(queryClient, userId)}
       newerServer={newerServer}
       offline={offline}

@@ -1,5 +1,6 @@
 import { unsaved, type State } from "@musubi/optimistic";
 import { useState, type RefObject } from "react";
+import type { ReadProblem } from "~/api/failed-read";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { InlineError } from "~/components/ui/inline-error";
@@ -16,17 +17,30 @@ function reasonOf({ op }: UnsavedEntry) {
   return op.patch ? "Also changed elsewhere." : "Changed elsewhere before it was deleted.";
 }
 
+type Summary = { action: "Reload" | "Review" | "Try again" | "Try now"; message: string };
+
 /** One message for everything that is not saved or not read, or nothing. */
-function summary(entries: readonly UnsavedEntry[], states: readonly State[], problem?: string) {
+function summary(entries: readonly UnsavedEntry[], states: readonly State[], problem?: ReadProblem, unsavedNames?: string): Summary | undefined {
+  // A reload loses what is not saved, so every change is named, and what waits
+  // for a decision can be read first.
+  if (problem?.reload) {
+    return {
+      action: entries.length ? "Review" : "Reload",
+      message: unsavedNames ? `${problem.message} ${unsavedNames}` : problem.message,
+    };
+  }
   if (entries.length === 1) {
     const [entry] = entries;
-    return { message: `“${entry!.title}” was not saved. ${reasonOf(entry!)}`, review: true };
+    return { action: "Review", message: `“${entry!.title}” was not saved. ${reasonOf(entry!)}` };
   }
-  if (entries.length > 1) return { message: `${changeCount(entries.length)} were not saved.`, review: true };
+  if (entries.length > 1) return { action: "Review", message: `${changeCount(entries.length)} were not saved.` };
   const waiting = states.flatMap((state) =>
     unsaved(state).filter((op) => op.state === "unanswered" || op.attempts > QUIET_ATTEMPTS || state.paused));
-  if (waiting.length === 0) return problem ? { message: problem, review: false } : undefined;
-  return { message: `${problem ?? "Waiting for the server."} ${changeCount(waiting.length)} not saved yet.`, review: false };
+  if (waiting.length === 0) return problem ? { action: "Try again", message: problem.message } : undefined;
+  return {
+    action: problem ? "Try again" : "Try now",
+    message: `${problem?.message ?? "Waiting for the server."} ${changeCount(waiting.length)} not saved yet.`,
+  };
 }
 
 function ChangeFields({ entry }: { entry: UnsavedEntry }) {
@@ -95,11 +109,13 @@ type UnsavedChangesProps = {
   entries: readonly UnsavedEntry[];
   onResume: () => void;
   /** Why the calendar on screen could not be read again. */
-  problem?: string;
+  problem?: ReadProblem;
   /** Another notice has the one place on screen. */
   quiet?: boolean;
   returnFocus: RefObject<HTMLElement | null>;
   states: readonly State[];
+  /** The changes that the server does not have, in one sentence. */
+  unsavedNames?: string;
 };
 
 /**
@@ -107,10 +123,11 @@ type UnsavedChangesProps = {
  * there is, it is one notice and one polite announcement; the dialog keeps what
  * the person entered until they decide about it.
  */
-export function UnsavedChanges({ entries, onResume, problem, quiet = false, returnFocus, states }: UnsavedChangesProps) {
+export function UnsavedChanges({ entries, onResume, problem, quiet = false, returnFocus, states, unsavedNames }: UnsavedChangesProps) {
   const [reviewing, setReviewing] = useState(false);
   if (reviewing && entries.length === 0) setReviewing(false);
-  const notice = summary(entries, states, problem);
+  const notice = summary(entries, states, problem, unsavedNames);
+  const act = { Reload: () => window.location.reload(), Review: () => setReviewing(true), "Try again": onResume, "Try now": onResume };
 
   return (
     <>
@@ -121,9 +138,7 @@ export function UnsavedChanges({ entries, onResume, problem, quiet = false, retu
       </p>
       {notice && !quiet && !reviewing ? (
         <Toast
-          action={notice.review
-            ? { label: "Review", onClick: () => setReviewing(true) }
-            : { label: problem ? "Try again" : "Try now", onClick: onResume }}
+          action={{ label: notice.action, onClick: act[notice.action] }}
           announce={false}
           message={notice.message}
           placement="workspace"

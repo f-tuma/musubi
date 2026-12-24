@@ -81,7 +81,9 @@ stejným klíčem. Co se neuložilo, má jedno místo (`UnsavedChanges`): jeden 
 jedna `aria-live="polite"` oblast a dialog, kde rozepsaná hodnota čeká na
 rozhodnutí. Kalendáře, opakování, lidé a čas série dál čekají na server.
 Nepovedené čtení načtený kalendář nikdy neschová: totéž místo řekne, že se
-obnovení nepovedlo, a čte se znovu samo. Nahradí ho jen konec přístupu (401, 403,
+obnovení nepovedlo, a čte se znovu samo. Když server tuhle verzi aplikace odmítne
+(426) nebo pošle data, kterým nerozumí, samo se znovu nečte: místo požádá o načtení
+stránky a vyjmenuje, co není uložené. Nahradí ho jen konec přístupu (401, 403,
 404); obrazovka pak vyjmenuje, co není uložené, a zavření karty se zeptá.
 
 **R9 — Barva nikdy nenese význam sama.** Vždy doplněná textem, ikonou nebo
