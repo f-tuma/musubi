@@ -23,7 +23,7 @@ async function main() {
   const { CLIENT_VERSION_HEADER, PRODUCT_VERSION } = await import("@musubi/types");
 
   const owner = `dav-try-again-${randomUUID()}`, token = issueMemberToken();
-  const state = { origin: "", broken: false, noRead: false, listings: 0 };
+  const state = { origin: "", broken: false, noRead: false, listings: 0, slowMs: 0 };
   let fixtureFailure: unknown;
   const document = (rows: string) => `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${rows}</d:multistatus>`;
   const row = (href: string, props: string) =>
@@ -61,6 +61,7 @@ async function main() {
           : "");
       else {
         if (index === 0) state.listings++;
+        if (state.slowMs) await new Promise((resolve) => setTimeout(resolve, state.slowMs));
         if (index === 0 && state.broken) {
           // The guarded reader refuses a DOCTYPE: the read of this calendar fails.
           res.writeHead(207, { "content-type": "application/xml" }).end("<!DOCTYPE d:multistatus>" + document(row(href, '<d:getetag>"c"</d:getetag>')));
@@ -124,6 +125,17 @@ async function main() {
       assert.equal(broken.body.error, "Connected, but the calendar sync failed. Please retry.", `press ${press}`);
       assert.ok(state.listings > listings, `press ${press} read the calendars`);
     }
+    // A press that overlaps a read that then fails waits for a read of its
+    // own, instead of the pause that failure set.
+    state.slowMs = 600;
+    const listingsBeforeOverlap = state.listings;
+    const first = tryAgain();
+    while (state.listings === listingsBeforeOverlap) await new Promise((resolve) => setTimeout(resolve, 10));
+    const overlapping = await tryAgain();
+    assert.equal((await first).status, 400);
+    assert.equal(overlapping.status, 400);
+    assert.equal(overlapping.body.error, "Connected, but the calendar sync failed. Please retry.", "overlapping press");
+    state.slowMs = 0;
     state.broken = false;
     const repaired = await tryAgain();
     assert.equal(repaired.status, 200, JSON.stringify(repaired.body));
@@ -153,10 +165,10 @@ async function main() {
     assert.equal((await post("sync", {})).status, 200);
     // So does a first connect: the account was never read in full.
     await removeExternalAccountData("caldav", owner, account!.id);
-    const first = await connect();
+    const firstConnect = await connect();
     const [fresh] = await db.select().from(caldavAccounts).where(eq(caldavAccounts.userID, owner));
-    assert.equal(first.status, 200);
-    assert.deepEqual(first.body, { connectedAccount: { ...notAllowed, id: fresh!.id } });
+    assert.equal(firstConnect.status, 200);
+    assert.deepEqual(firstConnect.body, { connectedAccount: { ...notAllowed, id: fresh!.id } });
     accountId = fresh!.id;
     state.noRead = false;
     assert.equal((await tryAgain()).status, 200, "Readable again");
@@ -165,6 +177,16 @@ async function main() {
     // is told when to try.
     const [discovery] = await db.select().from(syncReadWork)
       .where(and(eq(syncReadWork.userID, owner), eq(syncReadWork.accountID, accountId), eq(syncReadWork.stream, "discovery"), isNull(syncReadWork.sourceID)));
+    await db.update(syncReadWork).set({ notBefore: new Date(Date.now() + 10 * 60_000), lastDeferralKind: "budget" })
+      .where(eq(syncReadWork.id, discovery!.id));
+    // A provider wait shorter than the hold is told too, not waited out.
+    await db.update(syncReadWork).set({ notBefore: new Date(Date.now() + 800), lastDeferralKind: "budget" })
+      .where(eq(syncReadWork.id, discovery!.id));
+    const listingsBeforeShortWait = state.listings;
+    const shortWait = await tryAgain();
+    assert.equal(shortWait.status, 400);
+    assert.equal(shortWait.body.error, "Musubi cannot read the calendars right now. Try again in 1 second.");
+    assert.equal(state.listings, listingsBeforeShortWait, "No read in a provider wait");
     await db.update(syncReadWork).set({ notBefore: new Date(Date.now() + 10 * 60_000), lastDeferralKind: "budget" })
       .where(eq(syncReadWork.id, discovery!.id));
     const waiting = await tryAgain();

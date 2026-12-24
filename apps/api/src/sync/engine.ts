@@ -844,22 +844,32 @@ export async function awaitReadGeneration(request: { workID: string; requestedGe
 const FAILED_READ_HOLD_MS = 1_000;
 /** A read a person asked for waits out the coordinator's short hold after a
  * failed read, then answers with the result of the read that follows, instead
- * of "try again in a second" while the calendar is still broken. A longer wait
- * (the provider's, or a read that is running) is answered as before. */
+ * of "try again in a second" while the calendar is still broken. A read that
+ * failed while this request waited for it (it asked for a later generation)
+ * left the pause after a failure again: that pause ends once more, as at the
+ * start of the request. A provider's wait or a running read is answered as
+ * before. At most one more read follows. */
 async function awaitAskedRead(request: { workID: string; requestedGeneration: string }): Promise<ReadReceipt> {
-  try { return await awaitReadGeneration(request); }
-  catch (error) {
-    if (!(error instanceof SyncWorkDeferred)) throw error;
-    const wait = error.retryAtMs - Date.now();
-    if (wait > FAILED_READ_HOLD_MS) throw error;
-    // A reconnect binds the row again, which clears its deferral kind while
-    // the hold stays; a budget wait or a running read is never waited out.
-    const status = await getSyncReadWorkStatus(request.workID);
-    if (!status || (status.lastDeferralKind !== "failure" && status.lastDeferralKind !== null) ||
-      (status.leaseUntilEpochMs ?? 0) > Date.now()) throw error;
-    // The hold ends at a known time; the read after it is the answer.
-    await new Promise(resolve => setTimeout(resolve, Math.max(0, wait)));
-    return awaitReadGeneration(request);
+  let pauseEnded = false;
+  for (;;) {
+    try { return await awaitReadGeneration(request); }
+    catch (error) {
+      if (!(error instanceof SyncWorkDeferred)) throw error;
+      const wait = error.retryAtMs - Date.now();
+      const status = await getSyncReadWorkStatus(request.workID);
+      if (!status || (status.leaseUntilEpochMs ?? 0) > Date.now()) throw error;
+      if (status.lastDeferralKind === "failure" && wait > FAILED_READ_HOLD_MS && !pauseEnded) {
+        pauseEnded = true;
+        await endSyncReadFailurePauses(status.binding);
+        continue;
+      }
+      // A reconnect binds the row again, which clears its deferral kind while
+      // the hold stays; a budget wait is never waited out.
+      if (wait > FAILED_READ_HOLD_MS || (status.lastDeferralKind !== "failure" && status.lastDeferralKind !== null)) throw error;
+      // The hold ends at a known time; the read after it is the answer.
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, wait)));
+      return awaitReadGeneration(request);
+    }
   }
 }
 async function syncProviderQueued(adapter: CalendarAdapter, userID: string, account: { id: string; label: string },
