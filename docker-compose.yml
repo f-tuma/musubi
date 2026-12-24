@@ -125,6 +125,8 @@ services:
       replicas: 1
     # A stopped API finishes the writes and mails it has begun, for up to 20 s.
     stop_grace_period: 30s
+    # Without it a stop in the first moments of the start is ignored.
+    init: true
     restart: unless-stopped
 
   db:

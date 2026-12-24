@@ -95,7 +95,7 @@ async function main() {
     return rows[0].held === 0;
   };
 
-  await check("every Compose file leaves the API more time than it takes", async () => {
+  await check("every Compose file passes a stop on at once and leaves the API more time than it takes", async () => {
     const root = new URL("../../../", import.meta.url);
     const files = readdirSync(root).filter((file) => /^docker-compose.*\.yml$/.test(file));
     assert.ok(files.length >= 4);
@@ -103,6 +103,7 @@ async function main() {
       const api = /^ {2}api:\n((?: {4}.*\n|\n)+)/m.exec(readFileSync(new URL(file, root), "utf8"))?.[1];
       const seconds = Number(/^ {4}stop_grace_period: (\d+)s$/m.exec(api ?? "")?.[1]);
       assert.ok(seconds * 1000 >= SHUTDOWN_LIMIT_MS + 5_000, file);
+      assert.match(api ?? "", /^ {4}init: true$/m, file);
     }
   });
 

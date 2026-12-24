@@ -437,8 +437,9 @@ docker compose up -d
 A stopped API takes no new requests or work, finishes the provider writes and emails
 that are running, and exits after 20 seconds at the latest. The web and phone apps
 repeat what was refused. The Compose files allow 30 seconds with
-`stop_grace_period: 30s`. Without that line Docker kills the API after 10 seconds, so
-copy it into a Compose file of your own.
+`stop_grace_period: 30s`; without that line Docker kills the API after 10 seconds.
+`init: true` lets a stop work in the first moments of a start. Copy both lines into a
+Compose file of your own.
 
 Pin a specific version instead of `latest` by setting `MUSUBI_TAG` to the
 published image tag in `.env` (for example `MUSUBI_TAG=0.2.2`). Building from a
