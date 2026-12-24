@@ -51,6 +51,14 @@ export function achievesGoogleTaskPatch(current: Readonly<Record<string, unknown
   return Object.entries(patch).every(([key, value]) => JSON.stringify(current[key]) === JSON.stringify(value));
 }
 
+/** Every field outside the patch still holds the version the change was made
+ * against: a calendar change there since is no write of ours. */
+export function keepsGoogleTaskBaseline(current: Readonly<Record<string, unknown>>, saved: { patch: GoogleTaskUpdateBody; baseline: Readonly<Record<string, unknown>> | null }): boolean {
+  const baseline = saved.baseline;
+  return !baseline || [...new Set([...Object.keys(baseline), ...Object.keys(current)])].every(key =>
+    Object.prototype.hasOwnProperty.call(saved.patch, key) || JSON.stringify(current[key]) === JSON.stringify(baseline[key]));
+}
+
 function strictJsonData(value: unknown, active: Set<object>, budget: { nodes: number; text: number }, depth = 0): boolean {
   if (++budget.nodes > 10_000 || depth > 32) return false;
   if (value === null || typeof value === "boolean") return true;

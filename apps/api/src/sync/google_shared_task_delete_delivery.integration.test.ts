@@ -236,10 +236,12 @@ async function main() {
         // Deliberate local mapping race; actual inbound deferral is proved above.
         await db.update(externalTasks).set({ etag: '"v3"', projectionBaseline: { ...f.baseline, title: "New mapping" } }).where(eq(externalTasks.id, f.mapping.id)); };
       try {
-        // The DELETE landed, so a newer stored version leaves it unconfirmed, to be read again.
-        const result = await f.run(newAdapter); assert.equal(result?.status, "unconfirmed"); assert.equal(result?.uncertain, true);
-        assert.equal((await f.mapped())?.etag, '"v3"'); assert.equal(result?.resultRef?.etag, '"v1"'); assert.equal((await f.canonical()).title, "Home title");
-        assert.deepEqual(failures, []); passed++; console.log("Google task DELETE PG/HTTP: injected mapping CAS race retains newer local mapping: PASS");
+        // The item is gone from the address the mapping holds, so the version
+        // read there is gone too: the delete ends, and the mapping with it.
+        const result = await f.run(newAdapter); assert.equal(result?.status, "completed");
+        assert.equal(await f.mapped(), undefined); assert.equal((await f.canonical()).title, "Home title");
+        assert.equal(requests.filter(r => r.method === "DELETE").length, 1);
+        assert.deepEqual(failures, []); passed++; console.log("Google task DELETE PG/HTTP: a delete whose item is gone ends although a pull read a newer version: PASS");
       } finally { afterRead = undefined; await f.cleanup(); }
     }
     {

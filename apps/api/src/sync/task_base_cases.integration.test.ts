@@ -9,7 +9,7 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, TaskSchema, type TaskDelivery } from "@musubi/types";
 import { taskDeliveryCanDiscard } from "@musubi/calendar";
 import { db, user, account as authAccount, CALENDAR_SCOPE, TASK_SCOPE, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-  saveCaldavAccount, replaceMemberToken, upsertExternalTask, reconcileCaldavReadAccess } from "@musubi/db";
+  saveCaldavAccount, replaceMemberToken, upsertExternalTask, deleteExternalTask, reconcileCaldavReadAccess } from "@musubi/db";
 import { issueMemberToken } from "../federation_tokens";
 import { registerTaskRoutes } from "../task_routes";
 import { requireAuth } from "../middleware/require_auth";
@@ -39,6 +39,21 @@ async function main() {
   // Native items by path. Every write checks If-Match and mints a new version.
   const items = new Map<string, { body: string; etag: string }>();
   let versions = 0, online = true, loseResponse = false;
+  // A calendar change made, and pulled, right after a write lands, before its
+  // answer. `staleRead`: the delivery's next read of the item still shows its
+  // write, as a read back made before that change would.
+  let duringWrite: { path: string; staleRead: boolean; run: () => Promise<void> } | undefined, staleRead: { path: string; item: { body: string; etag: string } } | undefined;
+  const raceAfterWrite = async (path: string) => {
+    const race = duringWrite;
+    if (race?.path !== path) return;
+    duringWrite = undefined;
+    if (race.staleRead) staleRead = { path, item: items.get(path)! };
+    await race.run();
+  };
+  const readItem = (path: string) => {
+    if (staleRead?.path !== path) return items.get(path);
+    const item = staleRead.item; staleRead = undefined; return item;
+  };
   const xmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const next = (quoted: boolean) => quoted ? `"v${++versions}"` : `W/"v${++versions}"`;
   const server = createServer(async (req, res) => {
@@ -53,12 +68,12 @@ async function main() {
         : body.includes("current-user-privilege-set") ? "<d:current-user-privilege-set><d:privilege><d:all/></d:privilege></d:current-user-privilege-set>"
         : "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>");
       if (method === "REPORT") {
-        const href = new URL(/<(?:\w+:)?href[^>]*>([^<]+)<\/(?:\w+:)?href>/.exec(body)![1]!, "http://fixture.test").pathname, item = items.get(href)!;
+        const href = new URL(/<(?:\w+:)?href[^>]*>([^<]+)<\/(?:\w+:)?href>/.exec(body)![1]!, "http://fixture.test").pathname, item = readItem(href)!;
         return xml(href, `<d:getetag>${xmlEscape(item.etag)}</d:getetag><c:calendar-data>${xmlEscape(item.body)}</c:calendar-data>`);
       }
       const list = /^\/(?:tasks\/v1\/users\/@me\/lists|graph\/me\/todo\/lists)\/([^/]+)$/.exec(url.pathname);
       if (list && method === "GET") return json(200, { id: decodeURIComponent(list[1]!), isOwner: true });
-      const dav = url.pathname.startsWith("/dav/"), item = items.get(url.pathname);
+      const dav = url.pathname.startsWith("/dav/"), item = method === "GET" ? readItem(url.pathname) : items.get(url.pathname);
       if (method === "GET") {
         if (!item) { res.writeHead(404); return res.end(); }
         if (dav) { res.writeHead(200, { "content-type": "text/calendar", etag: item.etag }); return res.end(item.body); }
@@ -71,6 +86,7 @@ async function main() {
       if (method === "DELETE") { items.delete(url.pathname); if (loseResponse) return lost(); res.writeHead(204); return res.end(); }
       if (dav) {
         assert.equal(method, "PUT"); const etag = next(true); items.set(url.pathname, { body, etag });
+        await raceAfterWrite(url.pathname);
         if (loseResponse) return lost();
         res.writeHead(204, { etag }); return res.end();
       }
@@ -78,6 +94,7 @@ async function main() {
       const google = url.pathname.startsWith("/tasks/v1/"), etag = next(google);
       const merged = { ...JSON.parse(item!.body), ...JSON.parse(body), ...(google ? { etag } : { "@odata.etag": etag }) };
       items.set(url.pathname, { body: JSON.stringify(merged), etag });
+      await raceAfterWrite(url.pathname);
       if (loseResponse) return lost();
       return json(200, merged);
     } catch (error) { res.writeHead(500); res.end(String(error)); }
@@ -355,11 +372,12 @@ async function main() {
       result.changes.map(row => `${row.kind === "D" ? "delete" : "edit"} ${row.status === "open" ? "waits" : row.status}`).join(", ");
     const table = orders.map(steps => `| ${steps.join(" ")} | ${describe(model(steps))} |`);
     const docPath = new URL("../../../../docs/testing/task-base-cases.md", import.meta.url);
+    const raceMark = "\n## A calendar change during a write\n";
     const current = readFileSync(docPath, "utf8"), head = current.slice(0, current.indexOf("| Order |"));
-    const written = `${head}| Order | End |\n| --- | --- |\n${table.join("\n")}\n`;
-    if (process.env.MUSUBI_WRITE_CASES === "1") writeFileSync(docPath, written);
+    const written = `${head}| Order | End |\n| --- | --- |\n${table.join("\n")}\n`, raceDoc = current.includes(raceMark) ? current.slice(current.indexOf(raceMark)) : "";
+    if (process.env.MUSUBI_WRITE_CASES === "1") writeFileSync(docPath, written + raceDoc);
     const doc = readFileSync(docPath, "utf8");
-    assert.equal(doc, written, "docs/testing/task-base-cases.md is the table this run checks; regenerate it with MUSUBI_WRITE_CASES=1");
+    assert.equal(doc.includes(raceMark) ? doc.slice(0, doc.indexOf(raceMark)) : doc, written, "docs/testing/task-base-cases.md is the table this run checks; regenerate it with MUSUBI_WRITE_CASES=1");
 
     const failures: string[] = [];
     const only = process.env.MUSUBI_CASES?.split(",");
@@ -598,6 +616,95 @@ async function main() {
         if (!task!.deletedAt) assert.equal(native(home)?.title, task!.title, "the calendar holds the task");
       } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
       finally { online = true; }
+    }
+    // The calendar changes its item (the title, another field, a deletion, a
+    // move to a list Musubi does not hold), and a pull reads that, between a
+    // write of an edit and its read back, or between the read back and its
+    // acknowledgement; at the home or at a linked calendar; then the person
+    // edits, deletes or does nothing. In every row nothing the person has not
+    // seen is written over, and every end is done or has a way out: a later
+    // delivery, a pull, or a discard. A further edit then reaches the calendars.
+    const raceRows: string[] = [];
+    for (const provider of Object.keys(providers) as Provider[])
+      for (const change of ["title", "field", "deletion", "move"] as const) for (const cut of ["write", "read back"] as const)
+        for (const where of ["home", "linked"] as const) for (const then of ["edit", "delete", "nothing"] as const) {
+          const label = `race ${provider}: ${change} after the ${cut} at the ${where}, then ${then}`;
+          if (only && !only.some(filter => label.includes(filter))) continue;
+          const path: string[] = [];
+          try {
+            const home = await seed(provider), linked = await link(home), target = where === "home" ? home : linked;
+            const moved = `${target.path}.moved`;
+            const showsChange = async () => {
+              const [task] = await db.select().from(tasks).where(eq(tasks.id, home.taskID));
+              return change === "title" ? task!.title === "Calendar" : change === "field" ? task!.status === "completed" : !!task!.deletedAt;
+            };
+            duringWrite = { path: target.path, staleRead: cut === "read back", run: async () => {
+              const p = providers[target.provider], item = native(target)!;
+              if (change === "title" || change === "field") {
+                store(target.provider, target.path, p.render(target.taskID, change === "title" ? { title: "Calendar", completed: item.completed } : { title: item.title, completed: true }), next(p.quoted));
+                await pull(target);
+              } else {
+                if (change === "move") items.set(moved, items.get(target.path)!);
+                items.delete(target.path);
+                await deleteExternalTask(target.provider, target.calendarID, target.externalTaskID, undefined, await scopeOf(target));
+              }
+            } };
+            await edit(home.taskID, "First"); await deliver(home.taskID);
+            assert.equal(duringWrite, undefined, "the calendar changed during the write");
+            await noWrittenConflict(home.taskID);
+            // A later edit by a person who saw the calendar's change may write over it.
+            let seenEdit: string | undefined;
+            if (then === "edit") { const seen = await showsChange(); await edit(home.taskID, seen ? "Seen" : "Second"); if (seen) seenEdit = "Seen"; await deliver(home.taskID); }
+            else if (then === "delete") { await remove(home.taskID); await deliver(home.taskID); }
+            const open = async () => (await rows(home.taskID)).filter(row => !settled.includes(row.status));
+            const shown = async () => (await rows(home.taskID)).map(row => `${row.calendarID === home.calendarID ? "home" : "linked"} ${row.action} ${row.status}/${row.errorCode}${row.uncertain ? " uncertain" : ""}${row.resultRef ? " result" : ""}`).join(", ");
+            // Delivery, then a pull of both calendars, then a discard, until nothing waits.
+            const settle = async () => {
+              for (let round = 0; round < 4 && (await open()).length; round++) {
+                await deliver(home.taskID); await noWrittenConflict(home.taskID);
+                if (!(await open()).length) { path.push("delivery"); break; }
+                for (const seeded of [home, linked]) if (items.has(seeded.path)) await pull(seeded); else await deleteExternalTask(seeded.provider, seeded.calendarID, seeded.externalTaskID, undefined, await scopeOf(seeded));
+                await deliver(home.taskID);
+                if (!(await open()).length) { path.push("pull"); break; }
+                const status = await (await fetch(`${apiOrigin}/api/v1/tasks/${home.taskID}/delivery`, { headers })).json() as TaskDelivery;
+                const stopped = status.targets.find(candidate => taskDeliveryCanDiscard(candidate));
+                assert.ok(stopped, `a way out: ${await shown()}`);
+                path.push(`discard at the ${stopped.calendarId === home.calendarID ? "home" : "linked"}`);
+                const before = (await rows(home.taskID)).length;
+                online = true;
+                const discarded = await fetch(`${apiOrigin}/discard/${home.taskID}/${stopped.operationId}`, { method: "POST", headers, body: JSON.stringify({ expectedRevision: status.localRevision }) });
+                assert.equal(discarded.status, 200, `discard: ${await discarded.clone().text()}`);
+                for (let n = (await rows(home.taskID)).length - before; n > 0; n--) await delivered();
+              }
+            };
+            await settle();
+            const ended = (await rows(home.taskID)).map(row => `${row.calendarID === home.calendarID ? "home" : "linked"} ${row.action} ${row.status}`);
+            assert.equal((await open()).length, 0, `every end is done or has a way out: ${ended.join(", ")}`);
+            // Nothing unseen is written over.
+            const at = native(target);
+            if (change === "title") assert.ok(where === "linked" || [ "Calendar", seenEdit ].includes(at?.title ?? "Calendar"), `the calendar's title stays: ${at?.title}`);
+            if (change === "field") assert.ok(where === "linked" || !at || at.completed, "the calendar's completion stays");
+            if (change === "deletion" || change === "move") assert.equal(at, null, "the deleted item is not written again");
+            if (change === "move") assert.ok(items.has(moved), "the moved item is left alone");
+            // A further edit continues from there.
+            const [task] = await db.select().from(tasks).where(eq(tasks.id, home.taskID));
+            if (!task!.deletedAt) {
+              path.push("further edit"); await edit(home.taskID, "Last"); await deliver(home.taskID); await settle();
+              assert.equal((await open()).length, 0, `a further edit ends: ${await shown()}`);
+              const [last] = await db.select().from(tasks).where(eq(tasks.id, home.taskID));
+              for (const seeded of [home, linked]) if (native(seeded)) assert.deepEqual(native(seeded), { title: "Last", completed: last!.status === "completed" }, `the further edit reaches the ${seeded === home ? "home" : "linked"} calendar`);
+              if (change === "field" && where === "home" && native(home)) assert.equal(native(home)!.completed, true, "the further edit keeps the calendar's completion");
+            }
+            const [end] = await db.select().from(tasks).where(eq(tasks.id, home.taskID));
+            raceRows.push(`| ${change} | ${cut} | ${where} | ${then} | ${provider} | ${[...path, ...end!.deletedAt ? ["task deleted"] : []].join(", ") || "nothing"} |`);
+          } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
+          finally { online = true; duringWrite = undefined; staleRead = undefined; }
+        }
+    const raceWritten = `${raceMark}\nGenerated by the same run. The calendar changes its item, and a pull reads that, between a write of an edit and its read back (write), or between the read back and the acknowledgement (read back), at the home or at a linked CalDAV calendar; then the person edits, deletes or does nothing. In every row nothing the person has not seen is written over (at the home; a linked calendar only copies the home), a deleted or moved item is never written again, every end is done or has a way out, and a further edit reaches the calendars. The end lists the ways out the run took, in order.\n\n| Calendar change | After the | At the | Then | Provider | Way out |\n| --- | --- | --- | --- | --- | --- |\n${raceRows.join("\n")}\n`;
+    if (only) console.log(raceRows.join("\n"));
+    if (!only && !failures.length) {
+      if (process.env.MUSUBI_WRITE_CASES === "1") writeFileSync(docPath, written + raceWritten);
+      assert.equal(readFileSync(docPath, "utf8"), written + raceWritten, "docs/testing/task-base-cases.md holds the race table this run gives; regenerate it with MUSUBI_WRITE_CASES=1");
     }
     assert.deepEqual(failures.slice(0, 40), [], `${failures.length} order(s) failed`);
     console.log("task base cases integration test: OK");
