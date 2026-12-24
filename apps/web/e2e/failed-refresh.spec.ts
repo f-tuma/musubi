@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page, Route } from "@playwright/test";
+import { standsStill } from "../src/tests/settled";
 import { pageID, saved, signedInAnswers, stamp, type Saved } from "./changes-calendar";
 import { expect, test } from "./external-brand";
 
@@ -76,9 +77,7 @@ async function addTask(page: Page, title: string) {
 
 /** Judges what is on screen once it stands still: a layer that is still opening is see-through. */
 async function expectAccessible(page: Page) {
-  await page.evaluate(() => Promise.all(document.getAnimations()
-    .filter(({ effect }) => effect?.getComputedTiming().endTime !== Infinity)
-    .map((animation) => animation.finished)));
+  await page.evaluate(standsStill, null);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 }
 
