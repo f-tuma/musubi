@@ -809,7 +809,12 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
       }),
     }));
   } catch (error) {
-    const deferral = providerDeferral(error), retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
+    // A calendar answering 429 with Retry-After asked for that wait: it is kept
+    // like a budget wait, which no press passes, and told as such.
+    const asked = error instanceof ProviderEventWriteError && error.providerStatus === 429 &&
+      error.retryAfterMs !== undefined && Number.isSafeInteger(error.retryAfterMs) && error.retryAfterMs > 0
+      ? { retryAtMs: Math.min(253_402_300_799_999, Date.now() + error.retryAfterMs) } : undefined;
+    const deferral = providerDeferral(error) ?? asked, retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
     // Before the row says "failure", so whoever reads that finds the error.
     if (!deferral) saveBounded(readFailures, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken, error });
     await deferSyncReadWork(capture, retryAtMs, { reason: deferral ? "budget" : "failure" });

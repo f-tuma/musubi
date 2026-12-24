@@ -12,7 +12,7 @@
  * Musubi has no right to read it (such as one shared as free/busy only), which
  * only its sharing at the provider changes. Every other code is a failed read
  * that Try again can repeat. */
-export const CALDAV_UNREAD_CODES = ["not_allowed", "provider_wait", "changed", "credentials", "no_answer", "failed"] as const;
+export const CALDAV_UNREAD_CODES = ["not_allowed", "credentials", "timeout", "busy", "unavailable", "changed", "failed"] as const;
 export type CaldavUnreadCode = (typeof CALDAV_UNREAD_CODES)[number];
 
 /** `reason` is the sentence to show, never to decide by. A code this client

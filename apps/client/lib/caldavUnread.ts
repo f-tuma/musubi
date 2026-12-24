@@ -7,8 +7,8 @@ import { userFacingError } from "@/lib/network";
  * read: names them and offers Try again. `readAgain` reads the account and
  * answers what is still not read; that is named again, and nothing left ends
  * it. Each calendar is judged on its own: when only calendars Musubi may not
- * read are left, they are named without Try again. A failed read offers Try
- * again with its reason.
+ * read are left, also right after the connect, they are named without Try
+ * again. A failed read offers Try again with its reason.
  */
 export function alertUnreadCalendars(
   account: CaldavConnectedAccount,
@@ -22,17 +22,17 @@ export function alertUnreadCalendars(
         onPress: () => {
           readAgain().then(
             (left) => {
-              if (!left) return;
-              if (caldavHasFailedCalendar(left)) name(left);
-              else alertNotAllowedCalendars(left);
+              if (left) name(left);
             },
             (error: unknown) => offer("The calendars could not be read", userFacingError(error)),
           );
         },
       },
     ]);
-  const name = (left: CaldavConnectedAccount) =>
+  const name = (left: CaldavConnectedAccount) => {
+    if (!caldavHasFailedCalendar(left)) return alertNotAllowedCalendars(left);
     offer(caldavUnreadTitle(left), left.unreadCalendars.map((calendar) => `${calendar.name}: ${calendar.reason}`).join("\n"));
+  };
   name(account);
 }
 

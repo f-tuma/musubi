@@ -1,6 +1,7 @@
 import { SyncReadWorkChanged } from "@musubi/db";
 import { BadRequestError, type CaldavConnectedAccount, type CaldavUnreadCalendar, type CaldavUnreadCode } from "@musubi/types";
-import { isTransientSyncError, ProviderAuthError } from "./errors";
+import { DavReadResponseError } from "./caldav_properties";
+import { ProviderEventWriteError } from "./event_write";
 import { syncDeferral } from "./sync_outcome";
 
 /** What one user-triggered sync read, filled in while its accounts finish:
@@ -46,18 +47,40 @@ export function initialSyncError(intro: string, error: unknown): Error {
  * provider's answer or an address, so none of its text reaches the person. */
 const unreadSentence: Record<CaldavUnreadCode, string> = {
   not_allowed: "Musubi is not allowed to read it.",
-  provider_wait: "The server asked Musubi to wait. Try again later.",
-  changed: "It changed while it was being read.",
   credentials: "The server did not accept the password for it.",
-  no_answer: "The server did not answer. Try again later.",
+  timeout: "The server did not answer in time. Try again later.",
+  busy: "The server asked Musubi to wait. Try again later.",
+  unavailable: "The server is unavailable. Try again later.",
+  changed: "It changed while it was being read.",
   failed: "Musubi could not read it.",
 };
 
+// Connection failures under a calendar read, by the code on the error's cause chain.
+const TIMEOUT_CODES = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+const UNAVAILABLE_CODES = new Set(["EAI_AGAIN", "ENOTFOUND", "ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "EPIPE",
+  "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_SOCKET"]);
+
+/** The HTTP status a calendar read failed with: a DAV listing that did not
+ * answer 207, or a request the provider refused. */
+function httpStatus(error: unknown): number | undefined {
+  if (error instanceof DavReadResponseError) return error.cause.httpStatus;
+  if (error instanceof ProviderEventWriteError) return error.providerStatus;
+  return undefined;
+}
+
 function unreadCode(error: unknown): CaldavUnreadCode {
-  if (syncDeferral(error)) return "provider_wait";
+  if (syncDeferral(error)) return "busy";
   if (error instanceof SyncReadWorkChanged) return "changed";
-  if (error instanceof ProviderAuthError) return "credentials";
-  if (isTransientSyncError(error)) return "no_answer";
+  const status = httpStatus(error);
+  if (status === 401) return "credentials";
+  if (status === 408) return "timeout";
+  if (status === 429) return "busy";
+  if (status !== undefined && status >= 500 && status <= 599) return "unavailable";
+  for (let cursor: unknown = error, depth = 0; cursor instanceof Error && depth < 4; cursor = (cursor as { cause?: unknown }).cause, depth++) {
+    const code = (cursor as { code?: unknown }).code;
+    if (typeof code === "string" && TIMEOUT_CODES.has(code)) return "timeout";
+    if (typeof code === "string" && UNAVAILABLE_CODES.has(code)) return "unavailable";
+  }
   return "failed";
 }
 

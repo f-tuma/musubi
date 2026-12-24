@@ -11,7 +11,7 @@ const account = {
   readCalendars: 2,
   unreadCalendars: [
     { name: "Work", code: "not_allowed" as const, reason: "Musubi is not allowed to read it." },
-    { name: "Team", code: "no_answer" as const, reason: "The server did not answer. Try again later." },
+    { name: "Team", code: "unavailable" as const, reason: "The server is unavailable. Try again later." },
   ],
 };
 const tryAgain = () => (alert.mock.lastCall![2] as Button[]).find((button) => button.text === "Try again")!.onPress!();
@@ -27,7 +27,7 @@ it("names each unread calendar and reads the account again until nothing is left
   alertUnreadCalendars(account, readAgain);
   expect(alert).toHaveBeenLastCalledWith(
     "2 calendars could not be read",
-    "Work: Musubi is not allowed to read it.\nTeam: The server did not answer. Try again later.",
+    "Work: Musubi is not allowed to read it.\nTeam: The server is unavailable. Try again later.",
     expect.anything(),
   );
   expect((alert.mock.lastCall![2] as Button[]).map((button) => button.text)).toEqual(["Later", "Try again"]);
@@ -39,7 +39,7 @@ it("names each unread calendar and reads the account again until nothing is left
   // A read that leaves a calendar unread names it again instead of claiming success.
   tryAgain();
   await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(3));
-  expect(alert).toHaveBeenLastCalledWith("1 calendar could not be read", "Team: The server did not answer. Try again later.", expect.anything());
+  expect(alert).toHaveBeenLastCalledWith("1 calendar could not be read", "Team: The server is unavailable. Try again later.", expect.anything());
 
   tryAgain();
   await vi.waitFor(() => expect(readAgain).toHaveBeenCalledTimes(3));
@@ -49,6 +49,11 @@ it("names each unread calendar and reads the account again until nothing is left
 it("tells apart an account none of whose calendars could be read", () => {
   alertUnreadCalendars({ ...account, readCalendars: 0 }, vi.fn());
   expect(alert.mock.lastCall![0]).toBe("No calendar could be read");
+});
+
+it("a failed connect that names only calendars Musubi may not read offers no Try again", () => {
+  alertUnreadCalendars({ ...account, unreadCalendars: [account.unreadCalendars[0]!] }, vi.fn());
+  expect(alert).toHaveBeenLastCalledWith("Musubi may not read 1 calendar", "Work", [{ text: "OK" }]);
 });
 
 it("names calendars Musubi may not read without offering Try again", () => {

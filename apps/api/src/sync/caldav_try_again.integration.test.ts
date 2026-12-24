@@ -23,7 +23,13 @@ async function main() {
   const { CLIENT_VERSION_HEADER, PRODUCT_VERSION } = await import("@musubi/types");
 
   const owner = `dav-try-again-${randomUUID()}`, token = issueMemberToken();
-  const state = { origin: "", broken: false, noRead: false, noReadOne: false, listings: 0, slowMs: 0 };
+  const reasonOf = {
+    credentials: "The server did not accept the password for it.",
+    timeout: "The server did not answer in time. Try again later.",
+    busy: "The server asked Musubi to wait. Try again later.",
+    unavailable: "The server is unavailable. Try again later.",
+  };
+  const state = { origin: "", password: "password", status: 0, retryAfter: "", broken: false, noRead: false, noReadOne: false, listings: 0, slowMs: 0 };
   let fixtureFailure: unknown;
   const document = (rows: string) => `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${rows}</d:multistatus>`;
   const row = (href: string, props: string) =>
@@ -31,7 +37,7 @@ async function main() {
   const fixture = createServer(async (req, res) => {
     try {
       assert.ok(["GET", "PROPFIND", "REPORT"].includes(req.method!), "No native writes");
-      if (req.headers.authorization !== `Basic ${Buffer.from("fixture:password").toString("base64")}`) {
+      if (req.headers.authorization !== `Basic ${Buffer.from(`fixture:${state.password}`).toString("base64")}`) {
         res.writeHead(401).end();
         return;
       }
@@ -62,6 +68,12 @@ async function main() {
       else {
         if (index === 0) state.listings++;
         if (state.slowMs) await new Promise((resolve) => setTimeout(resolve, state.slowMs));
+        if (index === 0 && state.status) {
+          // A dropped connection, or an HTTP status without a body.
+          if (state.status === -1) req.socket.destroy();
+          else res.writeHead(state.status, state.retryAfter ? { "retry-after": state.retryAfter } : {}).end();
+          return;
+        }
         if (index === 0 && state.broken) {
           // The guarded reader refuses a DOCTYPE: the read of this calendar fails.
           res.writeHead(207, { "content-type": "application/xml" }).end("<!DOCTYPE d:multistatus>" + document(row(href, '<d:getetag>"c"</d:getetag>')));
@@ -137,6 +149,39 @@ async function main() {
     assert.equal(overlapping.body.error, "Connected, but the calendar sync failed. Please retry.", "overlapping press");
     state.slowMs = 0;
     state.broken = false;
+    // Each failed calendar is told by the class of its answer.
+    for (const [status, code] of [[401, "credentials"], [408, "timeout"], [429, "busy"], [500, "unavailable"], [503, "unavailable"], [-1, "unavailable"]] as const) {
+      state.status = status;
+      const answer = await tryAgain();
+      assert.equal(answer.status, 400, `${status}`);
+      assert.deepEqual((answer.body.connectedAccount as { unreadCalendars: unknown[] }).unreadCalendars,
+        [{ name: "Calendar 0", code, reason: reasonOf[code] }], `${status}`);
+    }
+    // A calendar that answers 429 with Retry-After is not asked again before
+    // that time, by any press or by the scheduled sync; each press says when.
+    state.status = 429;
+    state.retryAfter = "120";
+    const listingsBeforeWait = state.listings;
+    for (const press of [1, 2, 3]) {
+      const answer = await tryAgain();
+      assert.equal(answer.status, 400, `press ${press}`);
+      assert.equal(answer.body.error, "Musubi cannot read the calendars right now. Try again in 2 minutes.", `press ${press}`);
+    }
+    await syncUser(owner);
+    assert.equal(state.listings, listingsBeforeWait + 1, "Asked once in the provider's wait");
+    state.status = 0;
+    state.retryAfter = "";
+    // The wait is over (the coordinator keeps its own copy of it).
+    await db.update(syncReadWork).set({ notBefore: new Date() }).where(eq(syncReadWork.accountID, account!.id));
+    stopSyncWorkCoordinator();
+    initializeSyncEngine(["pull"]);
+    // Refused credentials, or a server failing before any calendar, name no calendar.
+    state.password = "changed";
+    const refused = await tryAgain();
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.error, "Connected, but the calendar sync failed. Please retry.");
+    assert.equal(refused.body.connectedAccount, undefined, JSON.stringify(refused.body));
+    state.password = "password";
     const repaired = await tryAgain();
     assert.equal(repaired.status, 200, JSON.stringify(repaired.body));
     // Connecting again in that pause reads as well, instead of answering 202.

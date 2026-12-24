@@ -63,4 +63,11 @@ for (const code of ["quota", undefined, 3]) {
   assert.equal(caldavHasFailedCalendar(parsed), true);
 }
 
-console.log("caldav connect: 31 checks passed");
+// The codes a server sends for a calendar's answer are known, and failed.
+for (const code of ["credentials", "timeout", "busy", "unavailable", "changed"]) {
+  const parsed = caldavConnectedAccount(body({ id: "a", readCalendars: 1, unreadCalendars: [{ name: "Team", code, reason: "x" }] }))!;
+  assert.equal(parsed.unreadCalendars[0]!.code, code);
+  assert.equal(caldavHasFailedCalendar(parsed), true);
+}
+
+console.log("caldav connect: 41 checks passed");

@@ -94,15 +94,23 @@ it("a connected CalDAV account names the calendars it could not read, and reads 
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
+  // A failed connect that names only a calendar Musubi may not read offers no Try again.
   connectCaldav.mockReset().mockResolvedValue({
     connectedAccount: { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", code: "not_allowed", reason: "Musubi is not allowed to read it." }] },
+  });
+  await connect();
+  await waitFor(() => expect(screen.getByRole("group", { name: "Calendars of me@icloud.com not read" }).textContent).toContain("Musubi may not read 1 calendar"));
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+  connectCaldav.mockReset().mockResolvedValue({
+    connectedAccount: { id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", code: "failed", reason: "Musubi could not read it." }] },
   });
   await connect();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   const group = screen.getByRole("group", { name: "Calendars of me@icloud.com not read" });
   expect(group.textContent).toContain("1 calendar could not be read");
   expect(group.textContent).toContain("Work");
-  expect(group.textContent).toContain("Musubi is not allowed to read it.");
+  expect(group.textContent).toContain("Musubi could not read it.");
   expect(onNotice).not.toHaveBeenCalledWith("Calendar connected.");
 
   // A failed retry keeps the list, says why and gives focus back to the button.
@@ -122,7 +130,7 @@ it("a connected CalDAV account names the calendars it could not read, and reads 
 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(onNotice).toHaveBeenCalledWith("All calendars read."));
-  expect(checkCaldavUnread).toHaveBeenLastCalledWith({ id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", code: "not_allowed", reason: "Musubi is not allowed to read it." }] });
+  expect(checkCaldavUnread).toHaveBeenLastCalledWith({ id: "account-1", readCalendars: 1, unreadCalendars: [{ name: "Work", code: "failed", reason: "Musubi could not read it." }] });
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refresh connected calendars" })));
   expect(screen.queryByRole("group", { name: "Calendars of me@icloud.com not read" })).toBeNull();
 });

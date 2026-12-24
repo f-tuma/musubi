@@ -1,4 +1,5 @@
 import {
+  caldavHasFailedCalendar,
   parseInviteLink,
   providerAccessLeft,
   providerDisplayName,
@@ -523,7 +524,10 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
             setAccessLeft(undefined);
             // Only an answer that names the account says what was read; a
             // list of another account, or one kept while reading waits, stays.
-            if (connectedAccount) setCaldavUnread(userId, connectedAccount.id, { account: connectedAccount, failed: true });
+            // Try again is offered only while a calendar failed; one Musubi may
+            // not read is information, also in a failed connect.
+            if (connectedAccount)
+              setCaldavUnread(userId, connectedAccount.id, { account: connectedAccount, failed: caldavHasFailedCalendar(connectedAccount) });
             else {
               if (notAllowed) setCaldavUnread(userId, notAllowed.id, { account: notAllowed, failed: false });
               onNotice("Calendar connected.");
