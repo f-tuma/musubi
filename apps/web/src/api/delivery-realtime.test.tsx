@@ -3,6 +3,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { USER_CHECKED_HEADER } from "@musubi/types";
 import { afterEach, expect, it, vi } from "vitest";
+import { authClient, notifyAuthExpired } from "~/auth/auth-client";
 import { refreshServerData, useServerStream } from "./realtime";
 import { getServerOrigin, queryKeys } from "./query-keys";
 import { expectUserCheck, serverChecksUser } from "./user-check";
@@ -90,6 +91,35 @@ it("a lost stream may mean another server, which has to say again that it checks
   expect(serverChecksUser()).toBe(false);
   unmount();
   client.clear();
+});
+
+it.each([
+  ["the check fails", { data: null, error: { status: 502 } }, 2],
+  ["nobody is signed in", { data: null, error: null }, 1],
+  ["the session is refused", { data: null, error: { status: 401 } }, 1],
+])("a lost stream when %s", async (_, answer, opened) => {
+  vi.useFakeTimers();
+  vi.mocked(notifyAuthExpired).mockClear();
+  vi.mocked(authClient.getSession).mockResolvedValueOnce(answer as never);
+  const streams: { onerror?: () => void }[] = [];
+  vi.stubGlobal("EventSource", class {
+    onerror?: () => void;
+    close = vi.fn();
+    constructor() { streams.push(this); }
+  });
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { unmount } = renderHook(() => useServerStream("owner"), { wrapper });
+  try {
+    act(() => streams[0].onerror?.());
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(streams).toHaveLength(opened);
+    expect(notifyAuthExpired).toHaveBeenCalledTimes(opened === 1 ? 1 : 0);
+  } finally {
+    unmount();
+    client.clear();
+    vi.useRealTimers();
+  }
 });
 
 it("manual refresh waits for every source on failure and retains other accounts and cached data", async () => {

@@ -1,14 +1,14 @@
 import { useEffect } from "react";
 
-/** Asks before the tab closes while something in it exists nowhere else. */
-export function useLeaveWarning(active: boolean) {
+/** Asks before the tab closes when something in it exists nowhere else at that moment. */
+export function useLeaveWarning(isUnsaved: () => boolean) {
   useEffect(() => {
-    if (!active) return;
     const warn = (event: BeforeUnloadEvent) => {
+      if (!isUnsaved()) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [active]);
+  }, [isUnsaved]);
 }

@@ -1,8 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
-import { expect, fn, screen, waitFor } from "storybook/test";
+import { expect, fn, screen } from "storybook/test";
 import { fixtureEvents } from "~/calendar/fixtures";
 import { DESKTOP_MODES } from "../../.storybook/modes";
 import { NotificationEventDialog } from "./NotificationEventDialog";
+import { settled } from "~/tests/settled";
 
 const meta = {
   title: "Patterns/Notifications/Event detail",
@@ -11,7 +12,7 @@ const meta = {
   args: { event: fixtureEvents[0], returnFocus: null, onClose: fn(), onRetry: fn() },
   play: async () => {
     const dialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(dialog).toBeVisible());
+    expect(await settled(dialog)).toBeVisible();
   },
 } satisfies Meta<typeof NotificationEventDialog>;
 export default meta;

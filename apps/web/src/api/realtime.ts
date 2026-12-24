@@ -207,7 +207,8 @@ export function useServerStream(userId: string) {
           .getSession()
           .then((result) => {
             if (closed) return;
-            if (result.data) {
+            // A failed check does not say that nobody is signed in.
+            if (result.data || (result.error && result.error.status !== 401)) {
               retry = setTimeout(open, reconnectDelay(attempt));
               return;
             }
