@@ -1,6 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Smartphone } from "lucide-react";
+import { useCallback } from "react";
 import { SessionGate } from "~/auth/SessionGate";
+import { countUnsaved } from "~/calendar/change-stores";
+import { useLeaveWarning } from "~/calendar/use-leave-warning";
 import { useNarrowViewport } from "~/design/use-narrow-viewport";
 import { SnapshotProvider } from "~/offline/SnapshotProvider";
 import { Button } from "~/components/ui/button";
@@ -19,6 +23,9 @@ function AppRoute() {
   const testBypass =
     typeof sessionStorage !== "undefined" &&
     sessionStorage.getItem(MOBILE_WEB_TEST_BYPASS) === "true";
+  // Here because the changes outlive every screen below, the calendar included.
+  const queryClient = useQueryClient();
+  useLeaveWarning(useCallback(() => countUnsaved(queryClient) > 0, [queryClient]));
 
   // Above the gate on purpose: the restore has to be in flight while the gate
   // decides, or an offline start redirects to login before the snapshot is read.

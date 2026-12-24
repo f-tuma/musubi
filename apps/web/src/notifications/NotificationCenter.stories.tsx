@@ -4,6 +4,7 @@ import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../.storybook/modes";
 import { NotificationCenter } from "./NotificationCenter";
 import type { AppNotification } from "./model";
+import { settled } from "~/tests/settled";
 
 const items: AppNotification[] = [
   { id: "delivery:home:meeting", title: "Studio planning", detail: "Delivery needs attention", needsAttention: true, action: { kind: "delivery", eventId: "meeting" } },
@@ -29,7 +30,7 @@ type Story = StoryObj<typeof meta>;
 const open: NonNullable<Story["play"]> = async ({ canvasElement }) => {
   await userEvent.click(within(canvasElement).getByRole("button", { name: /^Notifications/ }));
   const panel = await screen.findByRole("dialog", { name: "Notifications" });
-  await waitFor(() => expect(panel).toBeVisible());
+  expect(await settled(panel)).toBeVisible();
 };
 export const Overview: Story = { play: open };
 export const Empty: Story = { args: { items: [] }, play: open };
@@ -44,11 +45,16 @@ export const ReadAndFocus: Story = {
     // Reading news does not clear an unresolved delivery.
     await expect(screen.getByText("1 need attention")).toBeVisible();
     await expect(screen.queryByText("New", { exact: true })).not.toBeInTheDocument();
+    const panel = screen.getByRole("dialog", { name: "Notifications" });
     await userEvent.keyboard("{Escape}");
+    await settled(panel);
     const trigger = within(context.canvasElement).getByRole("button", { name: /Notifications · 1/ });
     await waitFor(() => expect(trigger).toHaveFocus());
     await userEvent.click(trigger);
-    await userEvent.click(await screen.findByRole("button", { name: /Studio planning/ }));
+    const item = await screen.findByRole("button", { name: /Studio planning/ });
+    const reopened = screen.getByRole("dialog", { name: "Notifications" });
+    await userEvent.click(item);
+    await settled(reopened);
     await waitFor(() => expect(context.args.onActivate).toHaveBeenCalledWith(items[0], trigger));
   },
 };

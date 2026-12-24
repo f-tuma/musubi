@@ -1,11 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import type { Calendar } from "@musubi/types";
 import { useState } from "react";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../../.storybook/modes";
 import { Button } from "~/components/ui/button";
 import { fixtureCalendars } from "../fixtures";
 import { QuickCreate } from "./QuickCreate";
+import { settled } from "~/tests/settled";
 
 const connectedCalendars: Calendar[] = [
   fixtureCalendars[0]!,
@@ -37,7 +38,7 @@ const meta = {
   play: async ({ canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole("button", { name: "New event" }));
     const body = within(document.body);
-    await waitFor(() => expect(body.getByRole("dialog", { name: "Create event" })).toBeVisible());
+    expect(await settled(await body.findByRole("dialog", { name: "Create event" }))).toBeVisible();
     await expect(body.getByRole("textbox", { name: "Event title" })).toHaveFocus();
     await expect(body.getByPlaceholderText("Add notes")).toBeInTheDocument();
   },
