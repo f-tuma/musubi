@@ -8,7 +8,7 @@
     "./logger": "./src/logger.ts"
   },
   "scripts": {
-    "test": "tsx src/index.test.ts && tsx src/logger.test.ts && tsx src/provider-budget.test.ts"
+    "test": "tsx src/index.test.ts && tsx src/strict-values.test.ts && tsx src/logger.test.ts && tsx src/provider-budget.test.ts"
   },
   "keywords": [],
   "author": "Filip Tůma (https://f-tuma.dev)",
