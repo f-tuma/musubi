@@ -35,7 +35,7 @@ const withTurnedSince = (source, value) => value === null
 // verification declaring itself as TASK_DATES_TURNED_SINCE.
 function verify({
   storedListing, environmentListing, betaListing, edit = {}, write = {}, remove = [],
-  version, turnedSince, releases = [{ version: "0.0.1", turnedSince: null }], requested = true,
+  version, turnedSince, releases = [{ version: "0.0.1", turnedSince: null }], requested = true, repository = true,
 } = {}) {
   const fixture = mkdtempSync(join(tmpdir(), "musubi-release-metadata-"));
   try {
@@ -54,8 +54,8 @@ function verify({
     const versionsPath = join(fixture, "packages/types/src/version.ts");
     const versions = readFileSync(versionsPath, "utf8")
       .replace(/PRODUCT_VERSION = "[^"]+"/, `PRODUCT_VERSION = "${manifest.version}"`);
-    git(fixture, ["init", "--quiet"]);
-    for (const release of releases) {
+    if (repository) git(fixture, ["init", "--quiet"]);
+    for (const release of repository ? releases : []) {
       writeFileSync(versionsPath, withTurnedSince(versions, release.turnedSince));
       git(fixture, ["add", "--all"]);
       git(fixture, ["commit", "--quiet", "--allow-empty", "-m", release.version]);
@@ -108,16 +108,22 @@ test("TASK_DATES_TURNED_SINCE names the first release with the clients that turn
     /TASK_DATES_TURNED_SINCE 0\.2\.25 names a release up to 0\.2\.25, which shipped without/);
   assertRejected(verify({ version: "0.2.25", turnedSince: "0.2.26", releases: before.slice(0, 1) }),
     /TASK_DATES_TURNED_SINCE 0\.2\.26 must be 0\.2\.25/);
-  // Between releases the constant names the next one.
-  assert.equal(verify({ version: "0.2.25", turnedSince: "0.2.26", releases: before, requested: false }).status, 0);
-  assertRejected(verify({ version: "0.2.25", turnedSince: "0.2.25", releases: before, requested: false }),
-    /names a release up to 0\.2\.25/);
+  // `pnpm check` (no requested version) runs in forks and source archives
+  // without tags: it checks the form alone. Publication needs the tags.
+  for (const releases of [before, []]) {
+    assert.equal(verify({ version: "0.2.25", turnedSince: "0.2.25", releases, requested: false }).status, 0);
+    assert.equal(verify({ version: "0.2.25", turnedSince: "0.2.26", releases, requested: false }).status, 0);
+  }
+  assert.equal(verify({ version: "0.2.25", turnedSince: "0.2.26", repository: false, requested: false }).status, 0);
+  assertRejected(verify({ version: "0.2.25", turnedSince: "0.2.x", repository: false, requested: false }),
+    /must declare TASK_DATES_TURNED_SINCE as X\.Y\.Z/);
+  assertRejected(verify({ version: "0.2.26", repository: false }), /cannot read the last release tag/);
   // Once shipped, it stays.
   const shipped = [...before, { version: "0.2.26", turnedSince: "0.2.26" }];
   assert.equal(verify({ version: "0.2.27", turnedSince: "0.2.26", releases: shipped }).status, 0);
   assertRejected(verify({ version: "0.2.27", turnedSince: "0.2.27", releases: shipped }),
     /TASK_DATES_TURNED_SINCE is 0\.2\.27, but 0\.2\.26 already shipped it as 0\.2\.26/);
-  assertRejected(verify({ version: "0.2.27", turnedSince: "0.2.25", releases: shipped, requested: false }),
+  assertRejected(verify({ version: "0.2.27", turnedSince: "0.2.25", releases: shipped }),
     /already shipped it as 0\.2\.26/);
   assertRejected(verify({ version: "0.2.26", releases: [] }), /cannot read the last release tag/);
 });

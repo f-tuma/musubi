@@ -156,7 +156,9 @@ if (!minClientVersion || !/^\d+\.\d+\.\d+$/.test(minClientVersion)) {
 // too old, an older client's dates are trusted. The release tags are the
 // record of what shipped: once a release declares the constant it is frozen,
 // and until then it must name a release after the last one, and exactly the
-// release being verified when one is requested.
+// release being published. Only publication (a requested version) reads the
+// tags, and it fails without them; `pnpm check` runs in forks and source
+// archives that have none, so there it checks the form alone.
 const turnedSince = declared("TASK_DATES_TURNED_SINCE");
 const rootPath = fileURLToPath(root);
 const git = (args) =>
@@ -169,7 +171,7 @@ const releaseTags = () => {
 };
 if (!turnedSince || !/^\d+\.\d+\.\d+$/.test(turnedSince)) {
   fail("packages/types/src/version.ts must declare TASK_DATES_TURNED_SINCE as X.Y.Z");
-} else {
+} else if (expectedVersion) {
   let tags = releaseTags();
   // A CI checkout is shallow and carries no tags; fetch them once.
   if (tags?.length === 0) {
@@ -193,7 +195,7 @@ if (!turnedSince || !/^\d+\.\d+\.\d+$/.test(turnedSince)) {
         `TASK_DATES_TURNED_SINCE ${turnedSince} names a release up to ${last}, ` +
           "which shipped without the clients that turn the dates",
       );
-    } else if (!frozen && expectedVersion && turnedSince !== expectedVersion) {
+    } else if (!frozen && turnedSince !== expectedVersion) {
       fail(
         `TASK_DATES_TURNED_SINCE ${turnedSince} must be ${expectedVersion}, ` +
           "the first release with the clients that turn the dates",
