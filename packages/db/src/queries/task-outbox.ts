@@ -278,9 +278,15 @@ type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextA
 export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
   errorCode: string | null = null, details: TaskOutboxFinishDetails = {}) {
+  const uncertain = details.uncertain ?? status === "unconfirmed";
+  // A settled conflict holds nothing of this change at the calendar: it was
+  // never written, or written and then overwritten there. Its result is no
+  // base for anything, and keeping it would hold back the discard, the next
+  // change and the linked resend, which all wait on a written result.
+  const settledConflict = status === "conflict" && !uncertain;
   const rows = await tx.update(taskOutbox).set({
     status, errorCode, updatedAt: new Date(), leaseToken: null, leaseUntil: null,
-    uncertain: status === "unconfirmed", ...details,
+    ...details, uncertain, ...(settledConflict ? { resultRef: null, remoteSnapshot: null } : {}),
   }).where(taskOutboxLeaseGuard(id, leaseToken)).returning({ id: taskOutbox.id });
   return rows.length === 1;
 }

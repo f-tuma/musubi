@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { mock } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 import express from "express";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION, TaskSchema, type TaskDelivery } from "@musubi/types";
@@ -19,7 +21,8 @@ import { toGoogleTask, toNormalizedGoogleTask } from "./adapters/google";
 import { toGraphTask, toNormalizedMicrosoftTask } from "./adapters/microsoft";
 import { canonicalTaskProjection } from "./task_write";
 import { encryptSecret } from "./crypto";
-import { deliverTaskOutbox } from "./engine";
+import { deliverTaskOutbox, getAdapter } from "./engine";
+import { deliverTaskOutbox as attemptTaskOutbox } from "./task_delivery";
 
 // Every order of the steps that decide what a task change is written
 // against, for a CalDAV, a Google Tasks and a Microsoft To Do home, over HTTP
@@ -491,6 +494,108 @@ async function main() {
         if (!task!.deletedAt) assert.deepEqual([native(home)?.title, native(linked)?.title], [task!.title, task!.title], "both calendars hold the task");
         await pull(linked);
         assert.equal((await db.select().from(externalTasks).where(eq(externalTasks.calendarID, linked.calendarID)))[0]?.etag ?? null, items.get(linked.path)?.etag ?? null, "the linked copy is read");
+      } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
+      finally { online = true; }
+    }
+    // A change written and answered whose acknowledgement is never stored:
+    // the acknowledgement waits on the stored version, which another session holds,
+    // and the attempt's deadline ends it. The change keeps the reference of
+    // its write and is read again on its next attempt.
+    const deadlineMs = 123_457;
+    const deliverCuttingAck = async (target: Seeded) => {
+      const first = (await rows(target.taskID)).find(row => row.calendarID === target.calendarID && (row.status === "pending" || row.status === "retry"));
+      assert.ok(first, "a change waits to be written");
+      await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(eq(taskOutbox.id, first.id));
+      let expire: (() => void) | undefined;
+      const originalTimer = globalThis.setTimeout;
+      const timer = mock.method(globalThis, "setTimeout", (callback: (...args: any[]) => void, delay?: number, ...args: any[]) => {
+        if (delay === deadlineMs) { expire = () => callback(...args); return originalTimer(callback, 60_000, ...args); }
+        return originalTimer(callback, delay, ...args);
+      });
+      const lock = await db.$client.connect();
+      let attempt: ReturnType<typeof attemptTaskOutbox> | undefined;
+      online = true;
+      try {
+        await lock.query("BEGIN"); await lock.query("SELECT id FROM external_tasks WHERE task_id=$1 AND calendar_id=$2 FOR UPDATE", [target.taskID, target.calendarID]);
+        attempt = attemptTaskOutbox(first.id, getAdapter, { timeoutMs: deadlineMs });
+        let waiting = false;
+        for (let i = 0; i < 1000 && !waiting; i++) {
+          waiting = !!(await db.execute(sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query ilike '%"external_tasks"%'`)).rows.length;
+          if (!waiting) await pause(10);
+        }
+        assert.ok(waiting && expire, "the acknowledgement waits on the stored version");
+        expire!(); await lock.query("COMMIT");
+        const ended = await attempt;
+        assert.deepEqual([ended?.status, !!ended?.resultRef], ["unconfirmed", true], "the write landed without its acknowledgement");
+      } finally { await lock.query("ROLLBACK").catch(() => undefined); lock.release(); timer.mock.restore(); await attempt?.catch(() => undefined); online = false; }
+    };
+    const discard = async (seeded: Seeded) => {
+      const status = await (await fetch(`${apiOrigin}/api/v1/tasks/${seeded.taskID}/delivery`, { headers })).json() as TaskDelivery;
+      const target = status.targets.find(candidate => candidate.calendarId === seeded.calendarID);
+      assert.ok(target && taskDeliveryCanDiscard(target), "the conflict can be discarded");
+      online = true;
+      const discarded = await fetch(`${apiOrigin}/discard/${seeded.taskID}/${target.operationId}`, { method: "POST", headers, body: JSON.stringify({ expectedRevision: status.localRevision }) });
+      assert.equal(discarded.status, 200, `discard: ${await discarded.clone().text()}`);
+    };
+    const remove = async (taskID: string) => local(taskID, "DELETE", `/api/v1/task-mutations/${taskID}`, { expectedRevision: await revision(taskID) });
+    // No conflict keeps the reference of a write: the calendar holds nothing
+    // of it any more, and the discard, the next change and a linked resend
+    // all wait on such a reference.
+    const noWrittenConflict = async (taskID: string) => assert.deepEqual((await rows(taskID)).filter(row => row.status === "conflict" && !row.uncertain && (row.resultRef || row.remoteSnapshot)).map(row => row.action), [],
+      "a conflict keeps no written result");
+    const ackCases: [string, (home: Seeded) => Promise<void>][] = [
+      // The reviewer's order: written, overwritten in the calendar and
+      // pulled before the acknowledgement, then edited again.
+      ["edit written without its acknowledgement, calendar change, pull, edit", async home => {
+        await edit(home.taskID, "First"); await deliverCuttingAck(home);
+        changeRemotely(home, "Calendar"); await pull(home);
+        await edit(home.taskID, "Second"); await deliver(home.taskID); await noWrittenConflict(home.taskID);
+        assert.deepEqual((await rows(home.taskID)).map(row => `${row.action} ${row.status}`), ["update conflict", "update pending"]);
+        await discard(home);
+        assert.equal((await db.select().from(tasks).where(eq(tasks.id, home.taskID)))[0]!.title, "Calendar", "the discard takes the calendar's version");
+        await edit(home.taskID, "Third"); await deliver(home.taskID);
+        assert.deepEqual(native(home), { title: "Third", completed: false });
+      }],
+      ["edit written without its acknowledgement, calendar change, pull, delete", async home => {
+        await edit(home.taskID, "First"); await deliverCuttingAck(home);
+        changeRemotely(home, "Calendar"); await pull(home);
+        await remove(home.taskID); await deliver(home.taskID); await noWrittenConflict(home.taskID);
+        if ((await rows(home.taskID)).some(row => row.status === "conflict")) { await discard(home); await remove(home.taskID); await deliver(home.taskID); }
+        assert.equal(native(home), null, "the delete reaches the calendar");
+      }],
+      // A delete written without its acknowledgement, while the calendar
+      // creates the item again: the read finds a version nobody saw.
+      ["delete written without its acknowledgement, calendar recreates it, pull", async home => {
+        await remove(home.taskID); await deliverCuttingAck(home);
+        changeRemotely(home, "Calendar"); await pull(home);
+        await deliver(home.taskID); await noWrittenConflict(home.taskID);
+        assert.deepEqual((await rows(home.taskID)).map(row => `${row.action} ${row.status}`), ["delete conflict"]);
+        await discard(home);
+        const [task] = await db.select().from(tasks).where(eq(tasks.id, home.taskID));
+        assert.deepEqual([task!.title, task!.deletedAt], ["Calendar", null], "the discard brings the task back as the calendar holds it");
+      }],
+    ];
+    // The same at a linked calendar: its conflict is sent again after the
+    // next pull of the linked copy.
+    ackCases.push(["linked edit written without its acknowledgement, linked change, pull", async home => {
+      const linked = await link(home);
+      await edit(home.taskID, "First"); await deliverCuttingAck(linked);
+      changeRemotely(linked, "Linked"); await pull(linked);
+      await deliver(home.taskID); await noWrittenConflict(home.taskID);
+      assert.deepEqual(await linkedEnd(home, linked), ["update completed", "update conflict"]);
+      await pull(linked); await deliver(home.taskID);
+      assert.deepEqual([native(home)?.title, native(linked)?.title], ["First", "First"], "both calendars hold the task");
+    }]);
+    for (const provider of Object.keys(providers) as Provider[]) for (const [name, run] of ackCases) {
+      const label = `ack ${provider}: ${name}`;
+      if (only && !only.some(filter => label.includes(filter))) continue;
+      try {
+        const home = await seed(provider);
+        await run(home);
+        await deliver(home.taskID);
+        const [task] = await db.select().from(tasks).where(eq(tasks.id, home.taskID));
+        assert.equal((await rows(home.taskID)).filter(row => !settled.includes(row.status)).length, 0, "nothing waits");
+        if (!task!.deletedAt) assert.equal(native(home)?.title, task!.title, "the calendar holds the task");
       } catch (error) { failures.push(`${label}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}${error instanceof assert.AssertionError ? ` ${JSON.stringify(error.actual)} != ${JSON.stringify(error.expected)}` : ""}`); }
       finally { online = true; }
     }
