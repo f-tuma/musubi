@@ -9637,6 +9637,7 @@ test("returns focus to the day of an event deleted while its editor was open", a
   announceDeletion();
   const gone = page.getByRole("dialog", { name: "Event not found", exact: true });
   await expect(gone).toBeVisible();
+  await expect(gone).toContainText("or you no longer have access to it.");
   await page.keyboard.press("Escape");
   await expect(gone).toHaveCount(0);
   await expect(opened).toHaveCount(0);

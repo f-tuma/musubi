@@ -1,3 +1,4 @@
+import { counted } from "@musubi/calendar/text";
 import {
   can,
   DEFAULT_CALENDAR_COLOR,
@@ -285,7 +286,7 @@ export function ImportCalendarDialog({
         name: name.trim(),
         provider: destination?.provider,
       });
-      onNotice(`Imported ${calendar.imported} event${calendar.imported === 1 ? "" : "s"} into ${calendar.name}.`);
+      onNotice(`Imported ${counted(calendar.imported, "event")} into ${calendar.name}.`);
       onOpenChange(false);
     } catch (importError) {
       setError(transferError(importError, "Could not import this calendar."));

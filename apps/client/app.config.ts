@@ -164,7 +164,8 @@ const expoConfig: ExpoConfig = {
         }
       }
     ],
-    "expo-secure-store",
+    // Our own rules leave the secure store out as well.
+    ["expo-secure-store", { "configureAndroidBackup": false }],
     "@react-native-community/datetimepicker",
     googleSignInPlugin,
     "expo-font",
@@ -195,6 +196,7 @@ const expoConfig: ExpoConfig = {
     ],
     "./plugins/withCalendarAppCategory",
     "./plugins/withExactAlarms",
+    "./plugins/withoutBackup",
     "./plugins/withIosWidgets",
     "expo-sharing",
     // Uploads JS source maps and native debug files to Rustrak/Sentry during the

@@ -8,7 +8,7 @@ import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
 import { serverChecksUser } from "~/api/user-check";
 import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
-import { movedEvent, timeEditOf } from "./event-fields";
+import { movedEvent, timeEditOf } from "@musubi/calendar/event-fields";
 import { getEventStore, stopEventStore, type EventStore } from "./event-store";
 import { isWaiting, useEventStore, useWaiting } from "./use-change-store";
 
@@ -225,6 +225,12 @@ describe("deleting", () => {
     await settle();
     expect(seen()).toHaveLength(1);
     expect(failed()[0]!.op).toMatchObject({ patch: null, state: "refused" });
+  });
+
+  it("says that the event is no longer available to who changes or deletes it again", () => {
+    store.remove(saved);
+    expect(() => store.update(rename("Planning"))).toThrow("This event is no longer available. Refresh the calendar.");
+    expect(() => store.remove(saved)).toThrow("This event is no longer available.");
   });
 
   it("waits for the server when the event stays in someone else's calendar", () => {

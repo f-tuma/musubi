@@ -338,7 +338,7 @@ these two right:
 
 ## 4. Point the mobile app at your server
 
-When users open Musubi for the first time, they can enter a custom server URL on the welcome screen. Give them your server's address — e.g. `https://musubi.yourdomain.com`.
+When users open Musubi for the first time, they can enter a custom server URL on the welcome screen. Give them your server's address — e.g. `https://musubi.yourdomain.com`. Until they do, the app uses `https://musubi.pro` and contacts it when it first opens, to read the server information and to check for a session.
 
 The welcome screen adapts to your server: it asks `GET /api/v1/server` which social logins are configured and shows only those buttons. If you didn't set `GOOGLE_WEB_CLIENT_ID`, the "Continue with Google" button simply won't appear — email/password still works.
 
