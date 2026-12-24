@@ -2,6 +2,11 @@
   "schemaVersion": 1,
   "items": [
     {
+      "id": "2026-12-24-2",
+      "title": "Musubi 0.2.26: Clearer calendar connections, and an anonymous report",
+      "body": "When a CalDAV or iCloud calendar cannot be read, Musubi now names it, says why and lets you try again. Tasks that repeat on listed dates keep those dates.\n\nThe next version of the phone app will show changes at once and keep them without a connection. Existing mobile apps keep working.\n\nIf you run a server: from this version it sends the Musubi project one small anonymous report a day. It holds no names, addresses or content. To send none, set MUSUBI_TELEMETRY=off. This update also changes the database, and the setup on Dokploy. Make a backup and read the release notes first.\n\nhttps://github.com/f-tuma/musubi/releases/tag/v0.2.26"
+    },
+    {
       "id": "2026-12-24",
       "title": "Musubi 0.2.25: Most changes show at once",
       "body": "In the web app, most changes to events and tasks now show at once. Musubi saves them in the background. If something cannot be saved, it tells you why and keeps what you entered while the tab is open.\n\nIf you run a server: this update changes the database. Make a backup and read the release notes first.\n\nThis server and web update works with existing mobile apps.\n\nhttps://github.com/f-tuma/musubi/releases/tag/v0.2.25"
