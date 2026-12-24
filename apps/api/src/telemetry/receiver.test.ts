@@ -159,8 +159,43 @@ async function addressLimits() {
   });
 }
 
+/** Reports the proxy refused are counted for their day, also after a restart and without any other report. */
+async function refusedReports() {
+  const DAY = 24 * 3600_000;
+  let now = Date.parse("2027-01-04T10:00:00Z");
+  const samples: (number | undefined)[][] = [];
+  const forward = async (_dayStart: number, totals: Total[]) => { samples.push([servers(totals), totals.find(({ name }) => name === "musubi_refused_reports")?.value]); };
+  await withReceiver({ now: () => now, forward, limits: { ...LIMITS, perDay: 5 } }, async (receiver, send, directory, logged) => {
+    const refuse = async (from: typeof receiver, times: number) => {
+      const server = from.app.listen(0, "127.0.0.1");
+      await new Promise(resolve => server.once("listening", resolve));
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/refused`;
+      const answers = await Promise.all(Array.from({ length: times }, async () => (await fetch(url)).status));
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+      assert.deepEqual(answers, Array(times).fill(403));
+    };
+    await refuse(receiver, 2);
+    assert.equal(await send(report()), 204);
+    const quiet = { info() {}, warn() {}, error(message: string) { logged.push(message); } };
+    const restarted = await createReceiver({ directory, logger: quiet, forward, now: () => now, limits: { ...LIMITS, perDay: 5 } });
+    await refuse(restarted, 2);
+    assert.deepEqual(readFileSync(join(directory, "2027-01-04.jsonl"), "utf8").split("\n").filter(line => line && !line.startsWith("{")), Array(4).fill("refused"));
+    now += DAY;
+    // A flood stops being written at the limit of a day.
+    await refuse(restarted, 40);
+    now += DAY;
+    assert.equal(await send(report()), 204);
+    now += DAY;
+    await restarted.forwardFinishedDays();
+    assert.deepEqual(samples, [[1, 4], [0, 5], [1, 0]], "a day with nothing refused says zero");
+    assert.deepEqual(logged, []);
+  });
+}
+
 async function main() {
   await addressLimits();
+  await refusedReports();
   await midnight();
   await slowWrite();
   await storm();

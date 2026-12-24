@@ -1,5 +1,6 @@
 // The project's own small receiver of the anonymous daily reports. It takes
 // only the closed form, stores no address and logs none, and passes on totals.
+// It also counts the reports that the proxy in front of it refused.
 import { appendFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import express, { type ErrorRequestHandler } from "express";
@@ -18,9 +19,12 @@ export const LIMITS = {
   storedPerAddress: 4,
   /** Addresses remembered at once. A flood from more of them is refused. */
   addresses: 50_000,
-  /** Reports kept for one day. */
+  /** Reports kept for one day, and refused ones counted for it. */
   perDay: 50_000,
 };
+
+/** The line in a day's file for one report that the proxy refused. */
+const REFUSED = "refused";
 
 /** What is remembered for an address until `forgetAddresses`. */
 type Sender = { requests: number; stored: number };
@@ -46,22 +50,24 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
   const fileOf = (day: string) => join(directory, `${day}.jsonl`);
 
   /** A line that cannot be read was cut by a crash or changed from outside: it is reported and not counted. */
-  async function readDay(day: string): Promise<TelemetryReport[]> {
+  async function readDay(day: string): Promise<{ reports: TelemetryReport[]; refused: number }> {
     const text = await readFile(fileOf(day), "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return "";
       throw error;
     });
-    const lines = text.split("\n").filter(Boolean);
+    const all = text.split("\n").filter(Boolean), lines = all.filter(line => line !== REFUSED);
     const reports = lines.flatMap((line) => {
       try { return parseReport(JSON.parse(line)) ?? []; } catch { return []; }
     });
     if (reports.length < lines.length) logger.error("telemetry.receiver.unreadable_reports", { day, count: lines.length - reports.length });
-    return reports;
+    return { reports, refused: all.length - lines.length };
   }
 
-  const idsOf = async (day: string) => new Set((await readDay(day)).map(({ id }) => id));
-  let today = dayName(now());
-  let seen = await idsOf(today);
+  const openDay = async (day: string) => {
+    const { reports, refused } = await readDay(day);
+    return { day, seen: new Set(reports.map(({ id }) => id)), refused };
+  };
+  let today = await openDay(dayName(now()));
   /** The last day that was added up. No report is written into it or an earlier one. */
   let closed = "";
   /** One at a time: no report is still on its way into a day that is being closed. */
@@ -71,20 +77,33 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
     turn = result.catch(() => {});
     return result;
   }
-  /** Writes the report into the day that runs at the moment of writing, and returns the answer. */
-  async function store(report: TelemetryReport, sender: Sender): Promise<204 | 429> {
+  /** The day that runs at the moment of writing. */
+  async function runningDay() {
     const running = dayName(now());
     // Only a clock that was set back still shows a closed day.
     const day = running > closed ? running : dayName(Date.parse(closed) + DAY_MS);
-    if (day !== today) [today, seen] = [day, await idsOf(day)];
+    if (day !== today.day) today = await openDay(day);
+    return today;
+  }
+  /** The first line break ends a line that a crash cut off. */
+  const write = (day: string, line: string) => appendFile(fileOf(day), `\n${line}\n`);
+  /** Writes the report into the running day and returns the answer. */
+  async function store(report: TelemetryReport, sender: Sender): Promise<204 | 429> {
+    const { day, seen } = await runningDay();
     // The same report arrived before.
     if (seen.has(report.id)) return 204;
     if (sender.stored >= limits.storedPerAddress || seen.size >= limits.perDay) return 429;
-    // The first line break ends a line that a crash cut off.
-    await appendFile(fileOf(day), `\n${JSON.stringify(report)}\n`);
+    await write(day, JSON.stringify(report));
     seen.add(report.id);
     sender.stored++;
     return 204;
+  }
+  /** Nothing about the request is known here, only that there was one. */
+  async function countRefused() {
+    const running = await runningDay();
+    if (running.refused >= limits.perDay) return;
+    await write(running.day, REFUSED);
+    running.refused++;
   }
   const senders = new Map<string, Sender>();
 
@@ -104,6 +123,11 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
     const report = parseReport(request.body);
     if (!report) return void response.sendStatus(400);
     response.sendStatus(await inTurn(() => store(report, response.locals.sender as Sender)));
+  });
+  // Only the proxy calls this, for a report that did not come through Cloudflare.
+  app.get("/refused", async (_request, response) => {
+    await inTurn(countRefused);
+    response.sendStatus(403);
   });
   app.use((_request, response) => { response.sendStatus(404); });
   // The answer and the log say nothing about the request: its body, address and headers may hold anything.
@@ -126,10 +150,10 @@ export async function createReceiver({ directory, logger, forward, now = Date.no
         return finished;
       });
       for (const day of days) {
-        const reports = await readDay(day);
-        await forward(Date.parse(day), dayTotals(reports));
+        const { reports, refused } = await readDay(day);
+        await forward(Date.parse(day), [...dayTotals(reports), { name: "musubi_refused_reports", value: refused, attributes: {} }]);
         await rm(fileOf(day));
-        logger.info("telemetry.receiver.day_forwarded", { day, servers: reports.length });
+        logger.info("telemetry.receiver.day_forwarded", { day, servers: reports.length, refused });
       }
     },
   };
