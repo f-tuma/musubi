@@ -217,15 +217,17 @@ export async function appendTaskOutbox(tx: DbTransaction, task: Task, intents: r
   }
 }
 
-/** Ordering eligibility without timing, also reused for future wake hints. */
 /** The states delivery picks up again by itself. */
 export const SCHEDULABLE_TASK_OUTBOX_STATUSES = ["pending", "retry", "unconfirmed", "attempting"] as const satisfies readonly TaskOutboxRow["status"][];
+/** Ordering eligibility without timing, also reused for future wake hints.
+ * The predecessor is read by primary key so the cost follows the open rows:
+ * an EXISTS under OR may be planned as a hashed subplan over every retained
+ * row of the outbox. */
 export function schedulableTaskOutbox() {
   return sql`${inArray(taskOutbox.status, [...SCHEDULABLE_TASK_OUTBOX_STATUSES])}
-  and (${taskOutbox.predecessorID} is null or exists (
-    select 1 from task_outbox predecessor where predecessor.id = ${taskOutbox.predecessorID}
-      and predecessor.status in ('completed', 'not-needed')
-  )) and ${ownerIsConverted(taskOutbox.userID)}`;
+  and (${taskOutbox.predecessorID} is null or coalesce((
+    select predecessor.status in ('completed', 'not-needed') from task_outbox predecessor where predecessor.id = ${taskOutbox.predecessorID}
+  ), false)) and ${ownerIsConverted(taskOutbox.userID)}`;
 }
 /** Shared by claims and monitoring: waiting predecessors/active leases are not due. */
 export function eligibleTaskOutbox() {
