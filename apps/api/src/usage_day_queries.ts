@@ -141,7 +141,7 @@ own as (
 /**
  * Planned time is the clock on the wall: the event's own, else that of whoever
  * created it. A sync may have moved an event that reached a provider and was
- * changed since, so only its first version counts.
+ * changed since, so it is left out.
  */
 const planned = (start: number, end: number) => sql`with ${people()},
 nearby as materialized (
