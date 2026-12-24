@@ -12,13 +12,14 @@ import {
 } from "@musubi/optimistic";
 import { EventMutationError, SESSION_USER_CHANGED_CODE } from "@musubi/types";
 import type { QueryClient } from "@tanstack/react-query";
+import { needsReload } from "~/api/failed-read";
 import { ApiError, ApiResponseError } from "~/api/http";
 import { getServerOrigin } from "~/api/query-keys";
 import type { WriteAttempt } from "~/api/resources";
 import { serverChecksUser } from "~/api/user-check";
 import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
 import { onSessionConfirmed } from "~/auth/session-signal";
-import { unsavedNews } from "./unsaved-news";
+import { unsavedNews, type UnsavedTitle } from "./unsaved-news";
 
 /** Did a request fail without a word on whether its change was saved? */
 export function isUnanswered(error: unknown) {
@@ -42,16 +43,28 @@ export type ChangeSnapshot = Readonly<{
   news: Readonly<{ message: string }> | undefined;
   /** Shown even where a cached answer does not list them yet. */
   held: ReadonlySet<string>;
+  /** The last decision of the server was about this version of the app. */
+  outdated: boolean;
   state: State;
+  /** Ids of refused changes that an earlier attempt may have saved. */
+  unsure: ReadonlySet<string>;
 }>;
 
-export const idleSnapshot: ChangeSnapshot = { news: undefined, held: new Set(), state: { documents: {}, ops: [], paused: false, reconnectedAt: null } };
+export const idleSnapshot: ChangeSnapshot = {
+  news: undefined, held: new Set(), outdated: false, state: { documents: {}, ops: [], paused: false, reconnectedAt: null }, unsure: new Set(),
+};
 
 /** What can be changed here: an event or a task. */
 export type Item = Readonly<{ id: string; revision?: number; title: string }>;
 
 /** A change that the server did not take, with what is needed to explain it. */
-export type Failed<K extends string, T extends Item> = Readonly<{ item: T; kind: K; op: Op }>;
+export type Failed<K extends string, T extends Item> = Readonly<{
+  item: T;
+  kind: K;
+  /** Only a newer version of the app can find out. Until then it is not sent again. */
+  maybeSaved: boolean;
+  op: Op;
+}>;
 
 export type Accepted = Extract<Answer, { type: "accepted" }>;
 
@@ -221,13 +234,19 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     try {
       const answer = await attempt.save();
       if (answer.rev > request.baseRev) written.set(`${request.entity}@${request.baseRev}`, answer.rev);
+      tellOutdated(false);
       kind.refresh();
       return answer;
     } catch (error) {
+      const outdated = needsReload(error);
+      if (!outdated && !isUnanswered(error)) tellOutdated(false);
       const duplicate = error instanceof EventMutationError && error.code === kind.duplicate;
       let answer = await failure(error, op, attempt);
-      if (answer.type === "refused" && (op.attempts > 1 || duplicate)) answer = await readAgain(item, request, answer);
-      if (answer.type === "refused" && kind.refused) answer = await kind.refused(op, answer.reason).then(
+      if (answer.type === "refused" && (op.attempts > 1 || duplicate)) answer = await readAgain(item, op, request, answer);
+      // Told only now: until the item was read, nobody knows whether it was saved.
+      if (outdated) tellOutdated(true);
+      // Nothing may be put back for a change that may be there.
+      if (answer.type === "refused" && kind.refused && !snapshot.unsure.has(op.id)) answer = await kind.refused(op, answer.reason).then(
         (reason): Answer => ({ reason, type: "refused" }),
         lost,
       );
@@ -240,19 +259,27 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
 
   /**
    * An earlier attempt may have been saved although this one is refused: not
-   * every server remembers what it saved under a key. The item itself tells.
+   * every server remembers what it saved under a key. The item itself tells,
+   * unless the server refuses this version of the app: every repeat would end
+   * the same way, so the change is left to the person as one that may be saved.
    */
-  async function readAgain(item: T, request: Request, refused: Answer): Promise<Answer> {
+  async function readAgain(item: T, op: Op, request: Request, refused: Answer): Promise<Answer> {
     let current: T | null | undefined;
     try {
       current = await kind.find(item, request);
     } catch (error) {
-      return lost(error);
+      if (isUnanswered(error) || !needsReload(error)) return lost(error);
+      publish({ outdated: true, unsure: new Set([...snapshot.unsure, op.id]) });
+      return { reason: "It may have been saved. Reload the page to find out.", type: "refused" };
     }
     if (!current) return request.patch ? refused : { current: { fields: null, rev: request.baseRev }, type: "conflicted" };
     if (revisionOf(current) <= request.baseRev) return refused;
     items.set(current.id, current);
     return { current: kind.document(current, revisionOf(current)), type: "conflicted" };
+  }
+
+  function tellOutdated(outdated: boolean) {
+    if (snapshot.outdated !== outdated) publish({ outdated });
   }
 
   /** It was gone before the person's own delete and last edits. */
@@ -453,8 +480,8 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
     core: { create, edit, items, overlay, publish, ready, remove, saved: savedItem },
     shared: {
       dismiss: (op: Op) => queue.dispatch({ id: op.id, type: "dismiss" }),
-      failed: ({ state }: ChangeSnapshot): Failed<K, T>[] =>
-        state.ops.filter((op) => !isActive(op)).map((op) => ({ item: items.get(op.entity)!, kind: kind.name, op })),
+      failed: ({ state, unsure }: ChangeSnapshot): Failed<K, T>[] =>
+        state.ops.filter((op) => !isActive(op)).map((op) => ({ item: items.get(op.entity)!, kind: kind.name, maybeSaved: unsure.has(op.id), op })),
       getSnapshot: () => snapshot,
       insist: (op: Op) => queue.dispatch({ id: op.id, type: "insist" }),
       resume: () => queue.dispatch({ type: "resume" }),
@@ -465,11 +492,16 @@ export function createChangeStore<K extends string, T extends Item>(queryClient:
       settled,
       stop,
       /** The titles of what has unsaved changes, as the person sees them. */
-      unsavedTitles: ({ state }: ChangeSnapshot): string[] =>
-        [...new Set(unsavedOps(state).map((op) => op.entity))].map((id) => {
+      unsavedTitles({ state, unsure }: ChangeSnapshot): UnsavedTitle[] {
+        const ops = unsavedOps(state);
+        return [...new Set(ops.map((op) => op.entity))].map((id) => {
           const item = items.get(id)!;
-          return (overlayOne(item, state) ?? item).title;
-        }),
+          return {
+            maybeSaved: ops.some((op) => op.entity === id && unsure.has(op.id)),
+            title: (overlayOne(item, state) ?? item).title,
+          };
+        });
+      },
       unsavedCount: () => unsavedOps(queue.getState()).length,
       subscribe(listener: () => void) {
         listeners.add(listener);

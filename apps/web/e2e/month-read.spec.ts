@@ -7,6 +7,7 @@ import {
 	type Page,
 	type Route,
 } from "@playwright/test";
+import { standsStill } from "../src/tests/settled";
 import { expect, installExternalBrandFixture, test } from "./external-brand";
 
 async function chooseTimeZone(control: Locator, zone: string) {
@@ -18,9 +19,7 @@ async function chooseTimeZone(control: Locator, zone: string) {
 // Geometry assertions and synthetic pointer coordinates require the final layout.
 // Keep real motion enabled; wait only for finite transitions already in flight.
 async function settleLayout(page: Page) {
-  await page.evaluate(async () => {
-    await Promise.all(document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined)));
-  });
+  await page.evaluate(standsStill, null);
 }
 
 async function expectOrganizerPaintedAbovePopover(editor: Locator) {
@@ -310,36 +309,15 @@ async function expectCalendarVisibility(
 }
 
 /**
- * Wait for anything moving to stop.
+ * Judges the page once nothing on it moves.
  *
  * A colour-contrast check on a half-faded element is a coin toss: axe reads the
  * computed background through it and flags not just that element but everything
  * visible underneath. One toast caught mid-fade produced sixty-four violations
  * across a dialog that was fine.
- *
- * Looping animations (spinners) are skipped — they never finish, and waiting on
- * one would hang the suite. A stuck animation degrades to scanning anyway
- * rather than failing, because this is a guard, not an assertion.
  */
-async function settleAnimations(page: Page) {
-	await page
-		.waitForFunction(
-			() =>
-				document
-					.getAnimations()
-					.filter(
-						(animation) =>
-							animation.effect?.getComputedTiming().iterations !== Infinity,
-					)
-					.every((animation) => animation.playState !== "running"),
-			undefined,
-			{ timeout: 2_000 },
-		)
-		.catch(() => undefined);
-}
-
 async function expectNoAccessibilityViolations(page: Page) {
-	await settleAnimations(page);
+	await settleLayout(page);
 	let results;
 	try {
 		results = await new AxeBuilder({ page }).analyze();
@@ -872,13 +850,7 @@ test("keeps a compact Month fixed and folds excess events into More", async ({
 	});
 	await expect(overflowDialog).toBeVisible();
 	await expect(overflowDialog.locator("[data-event-id]")).toHaveCount(5);
-	await overflowDialog.evaluate(async (element) => {
-		await Promise.all(
-			element
-				.getAnimations({ subtree: true })
-				.map((animation) => animation.finished),
-		);
-	});
+	await settleLayout(page);
 	await expectNoAccessibilityViolations(page);
 	await overflowDialog.getByRole("button", { name: /Crowded event 1/ }).click();
 	await expect(
@@ -1105,13 +1077,7 @@ test("overlays Day event details without resizing the calendar", async ({
 	await trigger.click();
 
 	const details = page.getByRole("dialog", { name: "Project check-in" });
-	await details.evaluate((element) =>
-		Promise.all(
-			element
-				.getAnimations({ subtree: true })
-				.map((animation) => animation.finished),
-		),
-	);
+	await settleLayout(page);
 	const detailsBox = (await details.boundingBox())!;
 
 	expect(detailsBox.x).toBe(740);
@@ -1238,16 +1204,11 @@ test("chooses an event date from the calendar picker", async ({ page }) => {
 	await page.getByRole("button", { name: /^Date:/ }).click();
 	const picker = page.getByRole("dialog", { name: "Choose date" });
 	await expect(picker).toBeVisible();
-	await picker.evaluate(async (element) => {
+	await page.evaluate(async () => {
 		// Radix mounts the portal before the CSS animation is registered. Wait two
 		// frames so Axe measures the settled UI rather than a translucent frame.
 		await new Promise<void>((resolve) =>
 			requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-		);
-		await Promise.all(
-			element
-				.getAnimations({ subtree: true })
-				.map((animation) => animation.finished),
 		);
 	});
 	await expectNoAccessibilityViolations(page);
@@ -1521,9 +1482,7 @@ test("removes a recurring occurrence and restores it with Undo", async ({
 		name: "Delete recurring event",
 	});
 	await expect(deleteDialog).toBeVisible();
-	await deleteDialog.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await deleteDialog.evaluate(standsStill);
 	await expect(
 		deleteDialog.getByRole("button", { name: "This event", exact: true }),
 	).toBeVisible();
@@ -1733,9 +1692,7 @@ test("keeps settings usable as a mobile sheet", async ({ page }) => {
 	await page.getByRole("button", { name: "Open navigation" }).click();
 	await page.getByRole("button", { name: "Settings" }).click();
 	const sheet = page.getByRole("dialog", { name: "Settings" });
-	await sheet.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await sheet.evaluate(standsStill);
 
 	const box = (await sheet.boundingBox())!;
 	expect(box.x).toBe(0);
@@ -2079,9 +2036,7 @@ test("keeps the event preview open while its text is being selected", async ({
 		.click();
 	const preview = page.locator('[data-event-preview]');
 	await expect(preview).toBeVisible();
-	await preview.evaluate((el) =>
-		Promise.all(el.getAnimations().map((animation) => animation.finished)),
-	);
+	await preview.evaluate(standsStill);
 
 	// Dragging across the title is how you copy it. Focus leaves the text as the
 	// drag starts, which Radix reports as an interaction outside the layer — the
@@ -2899,9 +2854,7 @@ test("keeps the settings window one size across sections", async ({ page }) => {
 	await page.goto(`/app/p/${DEFAULT_PAGE_ID}/month?date=2026-07-26`);
 	await page.getByRole("button", { name: "Calendars" }).click();
 	const dialog = page.getByRole("dialog", { name: "Settings" });
-	await dialog.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await dialog.evaluate(standsStill);
 	const first = (await dialog.boundingBox())!;
 	for (const section of ["General", "Connections", "Account", "About", "Calendars"]) {
 		await dialog.getByRole("tab", { exact: true, name: section }).click();
@@ -3244,9 +3197,7 @@ test("manages members and invite links for a calendar", async ({ page }) => {
 	await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
 	await expect(page.getByText("Sam Rivers", { exact: true })).toBeVisible();
 	const sharingDialog = page.getByRole("dialog", { name: "Share Studio" });
-	await sharingDialog.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await sharingDialog.evaluate(standsStill);
 	const accessibility = await new AxeBuilder({ page })
 		.include('[role="dialog"]')
 		.analyze();
@@ -3322,9 +3273,7 @@ test("keeps calendar sharing usable as a mobile sheet", async ({ page }) => {
 	await page.getByRole("button", { name: "Share Studio" }).click();
 
 	const sheet = page.getByRole("dialog", { name: "Share Studio" });
-	await sheet.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await sheet.evaluate(standsStill);
 	const box = (await sheet.boundingBox())!;
 	expect(box.x).toBe(0);
 	expect(Math.round(box.width)).toBe(390);
@@ -3391,9 +3340,7 @@ test("transfers calendar ownership", async ({ page }) => {
 			"Sam Rivers takes over members, invite links and settings of Studio. You become an editor.",
 		),
 	).toBeVisible();
-	await transferDialog.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await transferDialog.evaluate(standsStill);
 	const accessibility = await new AxeBuilder({ page })
 		.include('[role="dialog"]')
 		.analyze();
@@ -3464,9 +3411,7 @@ test("connects and disconnects calendar providers", async ({ page }) => {
 	const connectionsDialog = page.getByRole("dialog", {
 		name: "Settings",
 	});
-	await connectionsDialog.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await connectionsDialog.evaluate(standsStill);
 	await expect(connectionsDialog.locator("footer")).toHaveCount(0);
 	await expect(
 		connectionsDialog.getByRole("button", { name: "Done" }),
@@ -3555,9 +3500,7 @@ test("keeps connections usable as a mobile sheet", async ({ page }) => {
 	await page.getByRole("button", { name: "Connections" }).click();
 
 	const sheet = page.getByRole("dialog", { name: "Settings" });
-	await sheet.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await sheet.evaluate(standsStill);
 	const box = (await sheet.boundingBox())!;
 	expect(box.x).toBe(0);
 	expect(Math.round(box.width)).toBe(390);
@@ -4062,9 +4005,7 @@ test("manages account identity and gates account deletion", async ({
 	const accountDialog = page.getByRole("dialog", { name: "Settings" });
 	await expect(accountDialog).toBeVisible();
 	await expect(accountDialog).toContainText("web-qa@example.invalid");
-	await accountDialog.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await accountDialog.evaluate(standsStill);
 
 	await expect(
 		accountDialog.getByRole("tab", { name: "Account" }),
@@ -4114,9 +4055,7 @@ test("manages account identity and gates account deletion", async ({
 	await accountDialog.getByRole("button", { name: /Delete account/ }).click();
 	const deleteDialog = page.getByRole("dialog", { name: "Delete account?" });
 	await expect(deleteDialog).toBeVisible();
-	await deleteDialog.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await deleteDialog.evaluate(standsStill);
 	await expectNoAccessibilityViolations(page);
 
 	// Deletion needs the exact display name typed to confirm, including spacing.
@@ -4152,9 +4091,7 @@ test("keeps account management usable as nested mobile sheets", async ({
 	await page.getByRole("button", { name: "User menu for Web QA" }).click();
 	await page.getByRole("menuitem", { name: "Manage account" }).click();
 	const accountSheet = page.getByRole("dialog", { name: "Settings" });
-	await accountSheet.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await accountSheet.evaluate(standsStill);
 
 	const accountBox = (await accountSheet.boundingBox())!;
 	expect(accountBox.x).toBe(0);
@@ -4168,9 +4105,7 @@ test("keeps account management usable as nested mobile sheets", async ({
 	await deleteAction.click();
 
 	const deleteSheet = page.getByRole("dialog", { name: "Delete account?" });
-	await deleteSheet.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await deleteSheet.evaluate(standsStill);
 	const deleteBox = (await deleteSheet.boundingBox())!;
 	expect(deleteBox.x).toBe(0);
 	expect(Math.round(deleteBox.width)).toBe(390);
@@ -4609,9 +4544,7 @@ test("opens creation in a full-height Inspector on a narrow viewport", async ({
 	await openCreateEvent(page);
 	// The shared Inspector fills the narrow viewport with a fixed action footer.
 	const sheet = page.getByRole("dialog", { name: "Create event" });
-	await sheet.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await sheet.evaluate(standsStill);
 	const box = (await sheet.boundingBox())!;
 	expect(Math.round(box.width)).toBe(390);
 	expect(Math.round(box.y + box.height)).toBeLessThanOrEqual(721);
@@ -4675,13 +4608,7 @@ test("keeps desktop event details beside the calendar with toolbar controls acce
 	const calendarBox = (await calendarGrid.boundingBox())!;
 	await leftTrigger.click();
 	const leftDetails = page.getByRole("dialog", { name: "Studio retreat" });
-	await leftDetails.evaluate((element) =>
-		Promise.all(
-			element
-				.getAnimations({ subtree: true })
-				.map((animation) => animation.finished),
-		),
-	);
+	await settleLayout(page);
 	const leftDetailsBox = (await leftDetails.boundingBox())!;
 	expect(leftDetailsBox).toMatchObject({ x: 740, y: 0, width: 540, height: 800 });
 	expect(await calendarGrid.boundingBox()).toMatchObject({ x: calendarBox.x, width: calendarBox.width });
@@ -4700,13 +4627,7 @@ test("keeps desktop event details beside the calendar with toolbar controls acce
 	});
 	await rightTrigger.click();
 	const rightDetails = page.getByRole("dialog", { name: "Theatre night" });
-	await rightDetails.evaluate((element) =>
-		Promise.all(
-			element
-				.getAnimations({ subtree: true })
-				.map((animation) => animation.finished),
-		),
-	);
+	await settleLayout(page);
 	const rightDetailsBox = (await rightDetails.boundingBox())!;
 	expect(rightDetailsBox).toMatchObject({ x: 740, y: 0, width: 540, height: 800 });
 	expect(
@@ -4771,9 +4692,7 @@ test("opens the calendar color picker as the top mobile sheet", async ({
 	await trigger.click();
 
 	const sheet = page.getByRole("dialog", { name: "Choose color" });
-	await sheet.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await sheet.evaluate(standsStill);
 	const box = (await sheet.boundingBox())!;
 	expect(box.x).toBe(0);
 	expect(Math.round(box.width)).toBe(390);
@@ -4816,9 +4735,7 @@ test("opens an event's details as a full-height panel on a narrow viewport", asy
 	const eventButton = dayEvents.getByRole("button", { name: /Client presentation/ });
 	await eventButton.click();
 	const sheet = page.getByRole("dialog", { name: "Client presentation", exact: true });
-	await sheet.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await sheet.evaluate(standsStill);
 	const box = (await sheet.boundingBox())!;
 	expect(box.x).toBe(0);
 	expect(Math.round(box.width)).toBe(390);
@@ -4952,9 +4869,7 @@ test("moves focus through the mobile navigation drawer", async ({ page }) => {
 	await expect(userMenu).toBeFocused();
 	await page.keyboard.press("Tab");
 	await expect(close).toBeFocused();
-	await navigation.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await navigation.evaluate(standsStill);
 	// Touch targets in the drawer: filters live in each Page's settings, so the
 	// drawer only carries the Page rows.
 	const pageRow = navigation.getByRole("button", {
@@ -5167,9 +5082,7 @@ test("creation Inspector exposes the complete form and submits from the keyboard
 	await expect(
 		bubble.getByRole("button", { name: /^Choose calendars/ }),
 	).toBeVisible();
-	await bubble.evaluate((element) =>
-		Promise.all(element.getAnimations().map((animation) => animation.finished)),
-	);
+	await bubble.evaluate(standsStill);
 	expect(
 		await bubble.evaluate((element) => ({
 			horizontal: element.scrollWidth - element.clientWidth,
@@ -5231,7 +5144,7 @@ for (const reload of [false, true]) {
 				page.getByRole("heading", { name: "Edit event" }),
 			).toBeVisible();
 			const fullEditor = page.getByRole("dialog", { name: "Edit event", exact: true });
-			await fullEditor.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+			await fullEditor.evaluate(standsStill);
 			const bounds = await fullEditor.boundingBox();
 			expect(bounds?.width).toBeGreaterThan(720);
 			expect(bounds?.x).toBeGreaterThan(0);
@@ -5324,7 +5237,7 @@ test("expands the creation draft in place and returns to its floating position",
   await editor.getByPlaceholder("Add notes").fill("Bring the roadmap.");
   await editor.getByRole("button", { name: "Collapse event editor" }).click();
   await expect(editor).toHaveAttribute("data-presentation", "floating");
-  await editor.evaluate(async node => { await Promise.all(node.getAnimations().map(animation => animation.finished)); });
+  await editor.evaluate(standsStill);
   const restoredBox = (await editor.boundingBox())!;
   expect(restoredBox.x).toBeCloseTo(originalBox.x, 0);
   expect(restoredBox.y).toBeCloseTo(originalBox.y, 0);
@@ -5364,7 +5277,7 @@ test("uses the desktop event editor as a fixed multi-column workspace", async ({
 	const details = form.locator('[data-editor-section="details"]');
 	const calendarSection = form.locator('[data-editor-section="calendars"]');
 	// Measure the settled layer, not a frame of its entrance zoom.
-	await form.evaluate(async node => { await Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished)); void node; });
+	await settleLayout(page);
 	const [whenBox, detailsBox, calendarBox] = await Promise.all([
 		when.boundingBox(),
 		details.boundingBox(),
@@ -7423,7 +7336,7 @@ test("stays inside its box with twenty calendars", async ({ page }) => {
 	const dialogBox = (await dialog.boundingBox())!;
 	expect(dialogBox.height).toBeLessThanOrEqual(page.viewportSize()!.height);
 	await expectNoSidewaysScroll("calendars dialog");
-	await settleAnimations(page);
+	await settleLayout(page);
 	const calendarAccessibility = await new AxeBuilder({ page })
 		.include('[role="dialog"]')
 		.analyze();
@@ -7717,7 +7630,7 @@ test("scrolls the calendar list inside the editor layer, not the layer", async (
 
 	// The column heading stays put while the calendar list scrolls.
 	const heading = form.getByRole("heading", { name: "Calendars", exact: true });
-	await dialog.evaluate(async node => { await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)); });
+	await settleLayout(page);
 	const before = (await heading.boundingBox())!;
 	await placement.evaluate(element => { element.scrollTop = element.scrollHeight; });
 	expect((await heading.boundingBox())!.y).toBeCloseTo(before.y, 0);
@@ -7768,7 +7681,7 @@ for (const { provider, width, theme } of [
 				? "https://www.googleapis.com/auth/calendar.events"
 				: "Calendars.ReadWrite",
 		);
-		await settleAnimations(page);
+		await settleLayout(page);
 		const accessibility = await new AxeBuilder({ page })
 			.include('[role="dialog"]')
 			.analyze();
@@ -7975,7 +7888,9 @@ for (const code of ["provider-conflict", "committed-fallback", "401", "426", "ne
 			patch: { title: "Keep delivery draft" },
 		};
 		if (code === "426") {
-			await expect(unsavedNews(page)).toContainText("“Delivery draft” was not saved.");
+			await expect(unsavedNews(page)).toHaveText(
+				"Your changes could not be saved. Reload the page. Not saved yet: “Delivery draft”.",
+			);
 			await expect(entered).toHaveCount(0);
 			await page.getByRole("button", { exact: true, name: "Review" }).click();
 			const review = page.getByRole("dialog", { name: "Unsaved changes" });
@@ -8736,7 +8651,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     expect(writes).toHaveLength(0);
     await expect(delivery.getByRole("button", { name: "Review changes" })).toBeFocused();
     await delivery.getByRole("button", { name: "Review changes" }).press("Enter");
-    await comparison.evaluate(async node => { await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)); });
+    await settleLayout(page);
     await expectNoAccessibilityViolations(page);
     expect(await comparison.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.locator("vite-error-overlay")).toHaveCount(0);
@@ -8792,7 +8707,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     expect(writes).toHaveLength(0);
     await expect(delivery.getByRole("button", { name: "Review changes" })).toBeFocused();
     await delivery.getByRole("button", { name: "Review changes" }).press("Enter");
-    await comparison.evaluate(async node => { await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)); });
+    await settleLayout(page);
     await expectNoAccessibilityViolations(page);
     expect(await comparison.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.locator("vite-error-overlay")).toHaveCount(0);
@@ -8850,7 +8765,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     expect(writes).toHaveLength(0);
     await expect(delivery.getByRole("button", { name: "Review changes" })).toBeFocused();
     await delivery.getByRole("button", { name: "Review changes" }).press("Enter");
-    await comparison.evaluate(async node => { await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)); });
+    await settleLayout(page);
     await expectNoAccessibilityViolations(page);
     expect(await comparison.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.locator("vite-error-overlay")).toHaveCount(0);
@@ -8909,7 +8824,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     expect(writes).toHaveLength(0);
     await expect(delivery.getByRole("button", { name: "Review changes" })).toBeFocused();
     await delivery.getByRole("button", { name: "Review changes" }).press("Enter");
-    await comparison.evaluate(async node => { await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)); });
+    await settleLayout(page);
     await expectNoAccessibilityViolations(page);
     expect(await comparison.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.locator("vite-error-overlay")).toHaveCount(0);
@@ -9407,7 +9322,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     await expect(dialog.getByText("2026-10-25T00:30:00Z – 2026-10-25T02:30:00Z")).toBeVisible();
     expect(requests[0]).toEqual({ start: "2026-10-25T00:00:00Z", end: "2026-10-26T00:00:00Z", sourceIds: [source.id] });
     await expect(dialog.getByRole("button", { name: /Edit|RSVP|Reminder/ })).toHaveCount(0);
-    await dialog.evaluate(async node => { await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)); });
+    await settleLayout(page);
     await expectNoAccessibilityViolations(page);
     expect(await dialog.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await dialog.screenshot({ path: `/tmp/musubi-availability-${theme}.png` });
@@ -10436,7 +10351,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     const avatar = account.getByRole("button", { name: "Change photo", exact: true });
     await expect(avatar).toBeVisible();
     await expect(avatar).not.toContainText("Change photo");
-    await account.evaluate(element => Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished)));
+    await settleLayout(page);
     const box = await avatar.boundingBox();
     expect(box!.width).toBeGreaterThanOrEqual(64);
     expect(Math.abs(box!.width - box!.height)).toBeLessThanOrEqual(2);

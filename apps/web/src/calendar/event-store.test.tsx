@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import { EventMutationError, SESSION_USER_CHANGED_CODE, editedEvent, type Calendar, type Event, type EventWriteRequest } from "@musubi/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "~/api/http";
+import { ApiError, ApiResponseError } from "~/api/http";
 import type * as keys from "~/api/query-keys";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
 import { applyEventScope, getEvents, removeEvent, updateEvent } from "~/api/resources";
@@ -10,6 +10,7 @@ import { serverChecksUser } from "~/api/user-check";
 import { checkSessionOwner, isSessionOwner } from "~/auth/session-owner";
 import { movedEvent, timeEditOf } from "@musubi/calendar/event-fields";
 import { getEventStore, stopEventStore, type EventStore } from "./event-store";
+import { createSeriesSplit } from "./series-split";
 import { isWaiting, useEventStore, useWaiting } from "./use-change-store";
 
 vi.mock("~/api/query-keys", async (original) => {
@@ -788,6 +789,95 @@ describe("a series after a change of all of it", () => {
     store.remove(daily);
     expect(applyEventScope).toHaveBeenCalledTimes(1);
     expect(removeEvent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a server that refuses this version of the app", () => {
+  const outdated = () => store.getSnapshot().outdated;
+  const upgrade = new ApiError("Update Musubi.", 426);
+
+  it.each([
+    ["saves the change", (call: Call) => call.resolve({ ...rename("Planning"), revision: 2 })],
+    ["refuses the person", (call: Call) => call.reject(notAllowed)],
+  ])("is remembered until the server %s", async (_name, decide) => {
+    store.update(rename("Planning"));
+    calls[0]!.reject(upgrade);
+    await settle();
+    expect(outdated()).toBe(true);
+    expect(failed()[0]!.op).toMatchObject({ patch: { title: "Planning" }, state: "refused" });
+    store.retry(failed()[0]!);
+    expect(outdated()).toBe(true);
+    decide(calls[1]!);
+    await settle();
+    expect(outdated()).toBe(false);
+  });
+
+  it("is not forgotten when the connection fails", async () => {
+    store.update(rename("Planning"));
+    calls[0]!.reject(upgrade);
+    await settle();
+    store.retry(failed()[0]!);
+    calls[1]!.reject(lost);
+    await settle();
+    expect(outdated()).toBe(true);
+  });
+
+  it("is also one whose answer the app cannot read, and not one that was not reached", async () => {
+    store.update(rename("Planning"));
+    calls[0]!.reject(lost);
+    await settle();
+    expect(outdated()).toBe(false);
+    comeBack();
+    calls[1]!.reject(new ApiResponseError());
+    await settle();
+    expect(outdated()).toBe(true);
+    expect(failed()).toEqual([]);
+  });
+
+  it("leaves a change that an earlier attempt may have saved to the person, and does not send it again", async () => {
+    const told: string[][] = [];
+    store.subscribe(() => {
+      if (outdated()) told.push(store.unsavedTitles(store.getSnapshot()).map(({ maybeSaved }) => (maybeSaved ? "maybe" : "not saved")));
+    });
+    vi.mocked(getEvents).mockRejectedValue(upgrade);
+    store.update(rename("Planning"));
+    calls[0]!.reject(lost);
+    await settle();
+    calls[1]!.reject(upgrade);
+    await settle();
+    expect(failed()).toMatchObject([{ maybeSaved: true, op: { attempts: 2, patch: { title: "Planning" }, state: "refused" } }]);
+    expect(new Set(told.flat())).toEqual(new Set(["maybe"]));
+    comeBack();
+    window.dispatchEvent(new window.Event("online"));
+    await read([saved]);
+    expect(calls).toHaveLength(2);
+    expect(store.unsavedCount()).toBe(1);
+  });
+
+  it("does not put a series back whose new part may have been saved", async () => {
+    const master = { ...saved, recurrence: "RRULE:FREQ=WEEKLY" };
+    const part = { ...saved, id: "part", revision: undefined } as EventWriteRequest;
+    const split = createSeriesSplit({ master, part, rule: "RRULE:FREQ=WEEKLY\nEXDATE:20260309T090000Z" }, pending);
+    vi.mocked(getEvents).mockRejectedValue(upgrade);
+    store.createPart(part, split);
+    calls[0]!.reject(lost);
+    await settle();
+    comeBack();
+    calls[1]!.reject(upgrade);
+    await settle();
+    expect(failed()).toMatchObject([{ maybeSaved: true, op: { creates: true, state: "refused" } }]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("says that a change is not saved when the event itself tells so", async () => {
+    vi.mocked(getEvents).mockResolvedValue({ deletedIds: [], events: [saved], serverTime: "now" });
+    store.update(rename("Planning"));
+    calls[0]!.reject(lost);
+    await settle();
+    calls[1]!.reject(upgrade);
+    await settle();
+    expect(failed()).toMatchObject([{ maybeSaved: false, op: { state: "refused" } }]);
+    expect(outdated()).toBe(true);
   });
 });
 
