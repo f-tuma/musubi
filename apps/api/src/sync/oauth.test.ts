@@ -9,9 +9,9 @@ process.env.BETTER_AUTH_URL ??= "http://localhost:7531";
 
 async function main() {
   const { formatEnvelope, symmetricEncrypt } = await import("better-auth/crypto");
-  const { auth } = await import("@musubi/auth");
-  const { decryptToken, encryptToken, isEncryptedToken, UnreadableStoredTokenError } = await import("../tokenCrypto");
-  const { assertStoredTokensReadable } = await import("../stored_token_key");
+  const { auth, isEncryptedToken, UnreadableStoredTokenError } = await import("@musubi/auth");
+  const { decryptToken, encryptToken } = await import("../tokenCrypto");
+  const { checkStoredSignIns } = await import("../stored_token_key");
   const { isTransientSyncError, ProviderAuthError, STORED_CREDENTIALS_UNREADABLE } = await import("./errors");
   const context = await auth.$context;
   const secret = "test-secret-0123456789abcdefABCDEF"; // gitleaks:allow -- deterministic test secret
@@ -40,17 +40,20 @@ async function main() {
   assert.equal(await decryptToken(stored), plain);
   context.secretConfig = secret;
 
-  // --- the check at start ---
-  const pages = (...rows: { refreshToken: string | null; accessToken: string | null }[]) => async (after?: string) => {
+  // --- the check at start: what refuses it (what it stores: oauth.integration.test.ts) ---
+  // Not a calendar provider, so nothing here is written.
+  const pages = (...rows: { refreshToken: string | null; accessToken: string | null; asked?: boolean }[]) => async (after?: string) => {
     const next = after === undefined ? 0 : Number(after) + 1;
-    return rows.slice(next, next + 1).map((row) => ({ id: String(next), ...row }));
+    return rows.slice(next, next + 1).map(({ asked, ...row }) => ({ id: String(next), userID: "u", provider: "apple", accountID: "a", ...row,
+      syncStatus: asked ? "reconnect_required" : "active", syncErrorCode: asked ? STORED_CREDENTIALS_UNREADABLE : null }));
   };
-  await assertStoredTokensReadable(pages());
-  await assertStoredTokensReadable(pages({ refreshToken: plain, accessToken: null }));
-  await assertStoredTokensReadable(pages(
-    { refreshToken: foreign, accessToken: foreign }, { refreshToken: null, accessToken: stored }));
-  await assert.rejects(assertStoredTokensReadable(pages(
-    { refreshToken: plain, accessToken: null }, { refreshToken: foreign, accessToken: null })), /BETTER_AUTH_SECRET/);
+  const lost = { refreshToken: foreign, accessToken: foreign };
+  await checkStoredSignIns(pages());
+  await checkStoredSignIns(pages({ refreshToken: plain, accessToken: null }));
+  await checkStoredSignIns(pages(lost, { refreshToken: null, accessToken: stored }));
+  await checkStoredSignIns(pages({ ...lost, asked: true }));
+  for (const rows of [[{ refreshToken: plain, accessToken: null }, lost], [{ ...lost, asked: true }, lost]])
+    await assert.rejects(checkStoredSignIns(pages(...rows)), /BETTER_AUTH_SECRET/);
 
   // A changed secret needs a person: it is reported as an error, not as provider noise.
   assert.equal(isTransientSyncError(new ProviderAuthError("google", STORED_CREDENTIALS_UNREADABLE, undefined, false)), false);

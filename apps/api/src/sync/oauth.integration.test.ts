@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
-import { account, db, user, getOAuthCredentials, updateOAuthTokens, markOAuthAccountReconnectRequired } from "@musubi/db";
+import { eq, inArray } from "drizzle-orm";
+import { symmetricEncrypt } from "better-auth/crypto";
+import { account, db, user, getOAuthAccountIDs, getOAuthCredentials, getExternalSyncUserIDs, updateOAuthTokens, markOAuthAccountReconnectRequired } from "@musubi/db";
 import { auth } from "@musubi/auth";
 import { decryptToken, encryptToken } from "../tokenCrypto";
-import { assertStoredTokensReadable } from "../stored_token_key";
+import { checkStoredSignIns } from "../stored_token_key";
 import { ProviderAuthError } from "./errors";
 import { getOAuthAccessToken } from "./oauth";
 
@@ -69,10 +70,10 @@ async function changedSecretKeepsStoredSignIns() {
       assert.deepEqual(received, [], "No provider request leaves while the stored tokens cannot be read");
       assert.deepEqual(await stored(), before, "The stored sign-ins are unchanged");
       for (const result of results) assert.ok(result.status === "rejected" && unreadable(result.reason));
-      await assert.rejects(assertStoredTokensReadable(), /^Error: BETTER_AUTH_SECRET does not open any provider sign-in/);
+      await assert.rejects(checkStoredSignIns(), /^Error: BETTER_AUTH_SECRET does not open any provider sign-in/);
       assert.deepEqual(await stored(), before, "The refused start changes nothing");
     });
-    await assertStoredTokensReadable();
+    await checkStoredSignIns();
 
     assert.equal(await getOAuthAccessToken("google", userID, "live", config), "ya29.live");
     assert.equal(await getOAuthAccessToken("google", userID, "expired", config), "ya29.renewed", "Restoring the secret resumes sync");
@@ -84,11 +85,87 @@ async function changedSecretKeepsStoredSignIns() {
   }
 }
 
+/** Sign-ins left from an older secret, on a server whose secret opens the others. */
+async function olderSecretAsksToConnectAgain() {
+  const suffix = randomUUID(), userID = `older-secret-${suffix}`, otherID = `older-secret-other-${suffix}`;
+  const scope = "https://www.googleapis.com/auth/calendar.events";
+  const config = { tokenEndpoint: "http://127.0.0.1:9/never-asked", clientId: "test-client", clientSecret: "test-secret" };
+  const read = async (id: string) => (await db.select().from(account).where(eq(account.id, `${id}-${suffix}`)))[0];
+  const tokens = ({ accessToken, refreshToken, accessTokenExpiresAt, scope }: typeof account.$inferSelect) =>
+    ({ accessToken, refreshToken, accessTokenExpiresAt, scope });
+  const update = async (id: string, values: Record<string, unknown>) =>
+    (await auth.$context).internalAdapter.updateAccount(`${id}-${suffix}`, values);
+  const older = <T>(work: () => Promise<T>) => withChangedSecret(work);
+  const later = new Date(Date.now() + 3_600_000);
+  try {
+    await db.insert(user).values([userID, otherID].map((id) => ({ id, name: "Older secret test", email: `${id}@example.test` })));
+    const row = async (id: string, owner = userID) => ({ id: `${id}-${suffix}`, accountId: id, providerId: "google", userId: owner, scope,
+      accessToken: await encryptToken(`ya29.${id}`), refreshToken: await encryptToken(`1//${id}`), accessTokenExpiresAt: later });
+    await db.insert(account).values([
+      await row("current"), await older(() => row("left")), await older(() => row("alone", otherID)),
+      // Its refresh token replaces the access token, so nobody has to sign in.
+      { ...await row("access-left"), accessToken: await older(() => encryptToken("ya29.old")) },
+      { ...await older(() => row("apple")), providerId: "apple", scope: "email name" },
+    ]);
+    const before = await Promise.all(["current", "left", "alone", "access-left", "apple"].map(read));
+
+    await checkStoredSignIns();
+    const marked = await Promise.all(["current", "left", "alone", "access-left", "apple"].map(read));
+    assert.deepEqual(marked.map((each) => each.syncStatus), ["active", "reconnect_required", "reconnect_required", "active", "active"]);
+    assert.deepEqual(marked.map((each) => each.syncErrorCode), [null, "stored_credentials_unreadable", "stored_credentials_unreadable", null, null]);
+    assert.ok(marked[1].syncDisabledAt);
+    assert.deepEqual(marked.map(tokens), before.map(tokens), "No stored token is changed");
+
+    // No pull is planned for them, by account or by person.
+    assert.deepEqual((await getOAuthAccountIDs(userID, "google")).sort(), ["access-left", "current"]);
+    const people = await getExternalSyncUserIDs();
+    assert.ok(people.includes(userID) && !people.includes(otherID));
+    await assert.rejects(getOAuthAccessToken("google", userID, "left", config), (error: unknown) =>
+      error instanceof ProviderAuthError && error.code === "stored_credentials_unreadable" && error.reconnectRequired);
+
+    await checkStoredSignIns();
+    assert.deepEqual(await read("left"), marked[1], "A second start changes nothing");
+
+    // A sign-in without a new refresh token leaves the unreadable one in place.
+    await update("left", { accessToken: await encryptToken("ya29.signed-in") });
+    assert.equal((await read("left")).syncStatus, "reconnect_required");
+    // Connecting again brings a new one.
+    await update("left", { accessToken: await encryptToken("ya29.new"), refreshToken: await encryptToken("1//new") });
+    const connected = await read("left");
+    assert.deepEqual([connected.syncStatus, connected.syncErrorCode, connected.syncDisabledAt], ["active", null, null]);
+    assert.equal(await getOAuthAccessToken("google", userID, "left", config), "ya29.new");
+
+    // The older secret is back: its account goes on by itself, the newer ones now ask.
+    await older(async () => {
+      await checkStoredSignIns();
+      assert.deepEqual(await getOAuthAccountIDs(otherID, "google"), ["alone"]);
+      assert.equal(await getOAuthAccessToken("google", otherID, "alone", config), "ya29.alone");
+      assert.deepEqual(tokens(await read("alone")), tokens(before[2]));
+      assert.equal((await read("current")).syncStatus, "reconnect_required");
+    });
+    // With both secrets configured, every account goes on.
+    const context = await auth.$context, single = context.secretConfig;
+    if (typeof single !== "string") throw new Error("The test server has one secret.");
+    const versioned = await older(async () => symmetricEncrypt({ key: { keys: new Map([[1, context.secretConfig as string]]), currentVersion: 1 }, data: "1//alone" }));
+    await db.update(account).set({ refreshToken: versioned }).where(eq(account.id, `alone-${suffix}`));
+    context.secretConfig = { keys: new Map([[2, single], [1, "a-different-secret-0123456789-abcdef" /* gitleaks:allow -- test secret */]]), currentVersion: 2, legacySecret: single };
+    try {
+      await checkStoredSignIns();
+      assert.deepEqual(await Promise.all(["current", "left", "alone", "access-left"].map(async (id) => (await read(id)).syncStatus)), Array(4).fill("active"));
+    } finally {
+      context.secretConfig = single;
+    }
+  } finally {
+    await db.delete(user).where(inArray(user.id, [userID, otherID]));
+  }
+}
+
 async function main() {
   if (process.env.ENVIRONMENT !== "test") {
     throw new Error("Refusing to run provider DB integration test unless ENVIRONMENT=test");
   }
   await changedSecretKeepsStoredSignIns();
+  await olderSecretAsksToConnectAgain();
 
   const suffix = randomUUID();
   const userID = `provider-oauth-${suffix}`;

@@ -4,7 +4,8 @@ import {
   updateOAuthTokens,
 } from "@musubi/db";
 import { ProviderAuthError, STORED_CREDENTIALS_UNREADABLE } from "./errors";
-import { decryptToken, encryptToken, UnreadableStoredTokenError } from "../tokenCrypto";
+import { UnreadableStoredTokenError } from "@musubi/auth";
+import { decryptToken, encryptToken } from "../tokenCrypto";
 import { createHash } from "node:crypto";
 import { observedProviderFetch, captureProviderCallMetrics } from "./provider_http_metrics";
 import { withOAuthRefreshBudgetScope, providerDeferral } from "./provider_budget";

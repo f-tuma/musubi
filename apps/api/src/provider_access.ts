@@ -4,7 +4,8 @@ import type { ProviderAccessOutcome } from "@musubi/types";
 import { getCaldavAccountsByUser, getProviderGrantRows, providerAccountHasGrant, providerAccountLinked } from "@musubi/db";
 import { withProviderRevokeBudgetScope } from "./sync/provider_budget";
 import { observedProviderFetch } from "./sync/provider_http_metrics";
-import { decryptToken, UnreadableStoredTokenError } from "./tokenCrypto";
+import { UnreadableStoredTokenError } from "@musubi/auth";
+import { decryptToken } from "./tokenCrypto";
 
 /**
  * Withdrawing Musubi's access at the providers when a person deletes their
