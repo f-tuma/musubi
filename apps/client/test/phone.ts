@@ -22,7 +22,24 @@ function phone(): Phone {
   return holder[KEY];
 }
 
+const SQLITE_NOTADB = 26;
 const fileOf = (name: string) => path.join(phone().directory, name);
+
+/**
+ * A process that ends loses nothing it wrote, so no test here needs the file to
+ * outlive the machine too. Without this, every commit waits for the real disk,
+ * for as long as whatever else runs on the machine keeps it busy.
+ */
+function openFile(name: string) {
+  const database = new DatabaseSync(fileOf(name));
+  try {
+    database.exec("PRAGMA synchronous = OFF");
+  } catch (error) {
+    // Opening a file that is no database succeeds on a phone; the first statement of the app finds out.
+    if ((error as { errcode?: number }).errcode !== SQLITE_NOTADB) { database.close(); throw error; }
+  }
+  return database;
+}
 
 export const disk = {
   /** The process is gone; whatever it had not written is too. */
@@ -44,7 +61,7 @@ export const disk = {
   lose: (name: string) => unlinkSync(fileOf(name)),
   /** Runs a whole script behind the app's back. */
   run(name: string, script: string) {
-    const database = new DatabaseSync(fileOf(name));
+    const database = openFile(name);
     try {
       database.exec(script);
     } finally {
@@ -53,7 +70,7 @@ export const disk = {
   },
   /** Reads or changes a file behind the app's back. */
   sql(name: string, statement: string, ...params: SQLInputValue[]) {
-    const database = new DatabaseSync(fileOf(name));
+    const database = openFile(name);
     try {
       return database.prepare(statement).all(...params);
     } finally {
@@ -108,7 +125,7 @@ export function sqliteFilesPlatform() {
       unlinkSync(fileOf(name));
     },
     openDatabaseSync(name: string) {
-      const database = new DatabaseSync(fileOf(name));
+      const database = openFile(name);
       phone().handles.add(database);
       return {
         closeSync() { database.close(); phone().handles.delete(database); },
