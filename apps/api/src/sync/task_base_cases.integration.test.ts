@@ -130,34 +130,32 @@ async function main() {
   const stream = await fetch(`${apiOrigin}/stream`, { headers });
   const reader = stream.body!.getReader(), decoder = new TextDecoder();
   let buffered = "";
-  // The handler's delivery ends with an external_sync event to the owner,
-  // naming the calendar. One reader takes the events in order: a wait for a
-  // calendar takes the first event that names it, a wait without one the
-  // first event of any.
-  const backlog: string[][] = [], waiters: { calendarID?: string; resolve: () => void; reject: (error: Error) => void }[] = [];
-  let closed: Error | undefined;
-  const takes = (calendarID: string | undefined, calendars: string[]) => calendarID === undefined || calendars.includes(calendarID);
+  // The handler's delivery ends with an external_sync event to the owner. It
+  // does not say which change it was, so a wait asks for its own change again
+  // after every event; it listens before it asks, so it misses none.
+  let event!: Promise<void>, arrived!: () => void, streamEnded!: (error: unknown) => void;
+  const listen = () => { event = new Promise<void>((resolve, reject) => { arrived = resolve; streamEnded = reject; }); event.catch(() => undefined); };
+  listen();
   void (async () => {
     for (;;) {
       const end = buffered.indexOf("\n\n");
       if (end >= 0) {
         const data = /^data: (.*)$/m.exec(buffered.slice(0, end))?.[1]; buffered = buffered.slice(end + 2);
-        const event = data ? JSON.parse(data) as { type: string; payload?: { calendars?: string[] } } : undefined;
-        if (event?.type !== "external_sync") continue;
-        const calendars = event.payload?.calendars ?? [], waiter = waiters.findIndex(entry => takes(entry.calendarID, calendars));
-        if (waiter >= 0) waiters.splice(waiter, 1)[0]!.resolve(); else backlog.push(calendars);
+        if (data && JSON.parse(data).type === "external_sync") { arrived(); listen(); }
         continue;
       }
       const { value, done } = await reader.read();
-      if (done) { closed = new Error("The event stream closed."); for (const waiter of waiters.splice(0)) waiter.reject(closed); return; }
+      if (done) throw new Error("The event stream closed.");
       buffered += decoder.decode(value, { stream: true });
     }
-  })();
-  const delivered = (calendarID?: string) => {
-    const known = backlog.findIndex(calendars => takes(calendarID, calendars));
-    if (known >= 0) { backlog.splice(known, 1); return Promise.resolve(); }
-    if (closed) return Promise.reject(closed);
-    return new Promise<void>((resolve, reject) => waiters.push({ calendarID, resolve, reject }));
+  })().catch(error => streamEnded(error));
+  const delivered = async (changeID: string) => {
+    for (;;) {
+      const next = event;
+      const [row] = await db.select({ status: taskOutbox.status }).from(taskOutbox).where(eq(taskOutbox.id, changeID));
+      if (row!.status !== "pending" && row!.status !== "attempting") return;
+      await next;
+    }
   };
   try {
     const dav = await saveCaldavAccount(owner, `${origin}/dav/`, "fixture", encryptSecret("fixture"));
@@ -276,7 +274,7 @@ async function main() {
       const after = await rows(taskID);
       for (const row of after.filter(row => !before.has(row.id))) {
         const predecessor = after.find(previous => previous.id === row.predecessorID);
-        if (!predecessor || ["completed", "not-needed"].includes(predecessor.status)) await delivered(lane);
+        if (!predecessor || ["completed", "not-needed"].includes(predecessor.status)) await delivered(row.id);
       }
     };
     // Delivery with the calendar in reach, until no waiting change can run.
@@ -287,7 +285,7 @@ async function main() {
         if (!open.length) break;
         await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(inArray(taskOutbox.id, open.map(row => row.id)));
         let ran = false;
-        for (const row of open) if (await deliverTaskOutbox(row.id)) { ran = true; await delivered(lane); }
+        for (const row of open) if (await deliverTaskOutbox(row.id)) ran = true;
         if (!ran) break;
       }
       reach(lane, false);
@@ -299,7 +297,7 @@ async function main() {
       if (!first) return;
       reach(lane, true); losing.add(lane);
       await db.update(taskOutbox).set({ nextAttemptAt: sql`clock_timestamp()` }).where(eq(taskOutbox.id, first.id));
-      try { if (await deliverTaskOutbox(first.id)) await delivered(lane); } finally { reach(lane, false); losing.delete(lane); }
+      try { await deliverTaskOutbox(first.id); } finally { reach(lane, false); losing.delete(lane); }
     };
 
     // The rule as the person sees it. Each change is sent against the version
@@ -494,11 +492,11 @@ async function main() {
         const status = await (await fetch(`${apiOrigin}/api/v1/tasks/${home.taskID}/delivery`, { headers })).json() as TaskDelivery;
         const target = status.targets.find(candidate => candidate.calendarId === home.calendarID)!;
         online = true;
-        const before = (await rows(home.taskID)).length;
+        const before = new Set((await rows(home.taskID)).map(row => row.id));
         const discarded = await fetch(`${apiOrigin}/discard/${home.taskID}/${target.operationId}`, { method: "POST", headers, body: JSON.stringify({ expectedRevision: status.localRevision }) });
         assert.equal(discarded.status, 200, `discard: ${await discarded.clone().text()}`);
         // The discard delivers what it queued for the linked calendar.
-        for (let n = (await rows(home.taskID)).length - before; n > 0; n--) await delivered();
+        for (const row of await rows(home.taskID)) if (!before.has(row.id)) await delivered(row.id);
         assert.deepEqual(native(linked), { title: "Calendar", completed: false }, "the linked copy comes back as the home has it");
         changeRemotely(linked, "Linked");
         await pull(linked);
@@ -699,11 +697,11 @@ async function main() {
                 const stopped = status.targets.find(candidate => taskDeliveryCanDiscard(candidate));
                 assert.ok(stopped, `a way out: ${await shown()}`);
                 path.push(`discard at the ${stopped.calendarId === home.calendarID ? "home" : "linked"}`);
-                const before = (await rows(home.taskID)).length;
+                const before = new Set((await rows(home.taskID)).map(row => row.id));
                 online = true;
                 const discarded = await fetch(`${apiOrigin}/discard/${home.taskID}/${stopped.operationId}`, { method: "POST", headers, body: JSON.stringify({ expectedRevision: status.localRevision }) });
                 assert.equal(discarded.status, 200, `discard: ${await discarded.clone().text()}`);
-                for (let n = (await rows(home.taskID)).length - before; n > 0; n--) await delivered();
+                for (const row of await rows(home.taskID)) if (!before.has(row.id)) await delivered(row.id);
               }
             };
             await settle();
