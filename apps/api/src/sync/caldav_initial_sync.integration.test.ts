@@ -45,6 +45,7 @@ async function main() {
     token = issueMemberToken();
   let origin = "",
     invalidResource = false,
+    unreadableListings = false,
     fixtureFailure: unknown;
   const nativeMethods: string[] = [];
   const batches: { calendar: number; size: number }[] = [];
@@ -143,6 +144,11 @@ async function main() {
                 ),
               ).join("")
             : "");
+      } else if (unreadableListings) {
+        // The same document behind a DOCTYPE, which the guarded reader refuses.
+        res.writeHead(207, { "content-type": "application/xml" });
+        res.end("<!DOCTYPE d:multistatus>" + document(row(href, '<d:getetag>"collection"</d:getetag>')));
+        return;
       } else
         rows =
           row(href, '<d:getetag>"collection"</d:getetag>') +
@@ -206,7 +212,11 @@ async function main() {
   try {
     assert.equal((await connect("password", false)).status, 401);
     assert.equal(nativeMethods.length, 0);
-    assert.equal((await connect("wrong-password")).status, 400);
+    const wrong = await connect("wrong-password");
+    assert.equal(wrong.status, 400);
+    const wrongBody = (await wrong.json()) as Record<string, unknown>;
+    assert.match(String(wrongBody.error), /^Could not connect to CalDAV server/);
+    assert.equal("connectedAccount" in wrongBody, false, "Wrong credentials connect nothing");
     assert.equal(
       (
         await db
@@ -283,6 +293,23 @@ async function main() {
       400,
       "Real native rejection must not become pending or success",
     );
+    const accounts = await db
+      .select()
+      .from(caldavAccounts)
+      .where(eq(caldavAccounts.userID, owner));
+    assert.equal(accounts.length, 1, "Connecting again keeps one account");
+    const accountId = accounts[0]!.id;
+    // Older clients show `error` as before; newer ones read the account.
+    const failedBody = (await failed.json()) as Record<string, unknown>;
+    assert.match(
+      String(failedBody.error),
+      /^Credentials were accepted, but the initial calendar sync failed\./,
+    );
+    assert.deepEqual(failedBody.connectedAccount, {
+      id: accountId,
+      readCalendars: 8,
+      unreadCalendars: [{ name: "Calendar 0", reason: "Musubi could not read it." }],
+    });
     const brokenSource = sources.find((item) =>
       item.externalCalendarID.endsWith("calendar-0/"),
     )!;
@@ -506,17 +533,24 @@ async function main() {
         assert.ok(item.completedGeneration > before.get(item.id)!);
       }
     };
-    const answers = (request: () => Promise<Response>, error: string) => async () => {
+    const answers = (request: () => Promise<Response>, error: string, connectedAccount?: unknown) => async () => {
       const response = await request();
       assert.equal(response.status, 400);
-      assert.equal(((await response.json()) as { error: string }).error, error);
+      const body = (await response.json()) as { error: string; connectedAccount?: unknown };
+      assert.equal(body.error, error);
+      assert.deepEqual(body.connectedAccount, connectedAccount);
     };
-    const tellsThePerson = (request: () => Promise<Response>) =>
-      answers(
-        request,
-        "Musubi can no longer read the calendar “Calendar 0”. Your other calendars are connected. Check the sharing settings at your calendar provider.",
-      );
-    await passesOver(loseRead, tellsThePerson(() => connect()));
+    const lostCalendar0 = {
+      id: accountId,
+      readCalendars: 8,
+      unreadCalendars: [{ name: "Calendar 0", reason: "Musubi is not allowed to read it." }],
+    };
+    const lostNotice =
+      "Musubi can no longer read the calendar “Calendar 0”. Your other calendars are connected. Check the sharing settings at your calendar provider.";
+    // Only a connect answers with the account; a refresh has one already.
+    const tellsThePerson = (request: () => Promise<Response>, connectedAccount?: unknown) =>
+      answers(request, lostNotice, connectedAccount);
+    await passesOver(loseRead, tellsThePerson(() => connect(), lostCalendar0));
     await passesOver(loseRead, tellsThePerson(refresh));
     await passesOver(loseRead, async () => {
       await syncUser(owner);
@@ -528,12 +562,42 @@ async function main() {
       answers(
         () => connect(),
         "Credentials were accepted, but the initial calendar sync failed. Please try again.",
+        {
+          id: accountId,
+          readCalendars: 8,
+          unreadCalendars: [{ name: "Calendar 0", reason: "It changed while it was being read." }],
+        },
       ),
       requested,
     );
     await passesOver(
       "disabled = true, calendar_id = null",
-      tellsThePerson(() => connect()),
+      tellsThePerson(() => connect(), lostCalendar0),
+    );
+
+    // No calendar can be read: the account is still the one connected.
+    stopSyncWorkCoordinator();
+    initializeSyncEngine([]);
+    unreadableListings = true;
+    const none = await connect();
+    unreadableListings = false;
+    assert.equal(none.status, 400);
+    const noneBody = (await none.json()) as {
+      error: string;
+      connectedAccount: { id: string; readCalendars: number; unreadCalendars: { name: string; reason: string }[] };
+    };
+    assert.match(noneBody.error, /^Credentials were accepted/);
+    assert.equal(noneBody.connectedAccount.id, accountId);
+    assert.equal(noneBody.connectedAccount.readCalendars, 0);
+    assert.deepEqual(
+      noneBody.connectedAccount.unreadCalendars.map((calendar) => calendar.name).sort(),
+      Array.from({ length: 9 }, (_, n) => `Calendar ${n}`).filter((name) => name !== "Calendar 0"),
+    );
+    assert.ok(noneBody.connectedAccount.unreadCalendars.every((calendar) => calendar.reason === "Musubi could not read it."));
+    assert.ok(!JSON.stringify(noneBody.connectedAccount).includes(origin), "No server address in the answer");
+    assert.equal(
+      (await db.select().from(caldavAccounts).where(eq(caldavAccounts.userID, owner))).length,
+      1,
     );
     assert.equal(fixtureFailure, undefined);
     console.log(

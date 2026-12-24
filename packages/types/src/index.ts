@@ -37,6 +37,7 @@ export * from "./availability";
 
 export * from "./provider-organizer";
 export * from "./outlook-move";
+export * from "./caldav-connect";
 export * from "./provider-access";
 export * from "./sign-ins-ended";
 export { scrubBreadcrumb, scrubTelemetry, scrubTelemetryString, TELEMETRY_DATA_COLLECTION } from "./telemetry";

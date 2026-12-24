@@ -66,7 +66,7 @@ import {
 import { recordExternalSyncFailure, recordSyncRun, recordSyncObjects, recordSyncDeferral } from "../metrics";
 import { SyncWorkDeferred, observeSyncRun, observeSyncFailure } from "./sync_outcome";
 import { awaitCollectionReads } from "./collection_reads";
-import { CalendarReadAccessLost, type CalendarReadReport } from "./read_access_lost";
+import { CalendarReadAccessLost, emptyCalendarReadReport, type CalendarReadReport } from "./read_access_lost";
 export { SyncWorkDeferred } from "./sync_outcome";
 import { ProviderEventWriteError, requireEventPatch } from "./event_write";
 import { withDeliveryDeadline, type DeliveryAttemptOptions } from "./delivery_policy";
@@ -854,9 +854,10 @@ async function syncProviderQueued(adapter: CalendarAdapter, userID: string, acco
     } catch (error) {
       // Discovery passes over a calendar that it cannot read. One that became
       // unreadable or was removed since then is passed over as well.
-      if (!(error instanceof SyncReadWorkChanged)) throw error;
+      const failed = () => { report?.failed.push({ name: collection.name, error }); return error; };
+      if (!(error instanceof SyncReadWorkChanged)) throw failed();
       const link = (await getUserExternalCalendars(provider, userID, account.id)).find(value => value.sourceID === collection.sourceID);
-      if (link && caldavHasRead(link.providerAccessRole) !== false) throw error;
+      if (link && caldavHasRead(link.providerAccessRole) !== false) throw failed();
       logger.info("sync.calendar.access_lost", { provider, userId: userID, accountId: account.id, sourceId: collection.sourceID });
       report?.lost.push(collection.name);
       return { changedCalendarIDs: [] };
@@ -891,7 +892,13 @@ async function syncProviderImpl(
   const discovery = await discoverProviderAccount(adapter, userID, account);
   const changedCalendarIDs = [...discovery.changedCalendarIDs];
   for (const link of discovery.links) {
-    const result = await syncProviderCollection(adapter, userID, account, link);
+    let result;
+    try { result = await syncProviderCollection(adapter, userID, account, link); }
+    catch (error) {
+      report?.failed.push({ name: link.name, error });
+      throw error;
+    }
+    if (report && result.kind !== "read-unavailable") report.read++;
     changedCalendarIDs.push(...result.changedCalendarIDs);
   }
   // Tasks can commit independently, including their direct SSE invalidations,
@@ -919,9 +926,12 @@ export async function syncProvider(...args: Parameters<typeof syncProviderImpl>)
 // what makes provider changes land in the app without a manual pull-to-refresh.
 export async function syncUser(
   userID: string,
-  options: ProviderSyncOptions = {},
+  options: ProviderSyncOptions & {
+    /** Filled in for a caller that tells the person what was read. */
+    report?: CalendarReadReport;
+  } = {},
 ) {
-  const report: CalendarReadReport = { read: 0, lost: [] };
+  const report = options.report ?? emptyCalendarReadReport();
   const changedCalendarIDs = await runProviderSyncs(
     Object.values(adapters),
     userID,
