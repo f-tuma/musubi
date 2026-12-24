@@ -105,6 +105,8 @@ pnpm dev            # API + native client + web + docs
 
 The client uses custom native modules, so it needs a development build rather than Expo Go. Testing on a real device? Set `BETTER_AUTH_URL` and the app's server URL (welcome screen) to your machine's LAN IP (`http://192.168.x.x:7531`), not `localhost`. `docker-compose.yml` runs the whole stack — web client, API, Postgres and a Caddy gateway that puts the first two on one origin (which the browser client requires); `docker-compose.api.yml` runs the API and Postgres alone, for mobile-only servers. Dokploy has its own `docker-compose.dokploy.yml`; add one UI Domain for `gateway` port 80, and Caddy keeps routing identical. Follow the [local development guide](https://musubi.pro/docs/guides/running-locally/) or the [self-hosting runbook](https://musubi.pro/docs/guides/self-hosting/).
 
+The published API image sends the project one small anonymous report a day: version, rough sizes, features in use and error codes, never names, addresses or contents. `MUSUBI_TELEMETRY=off` switches it off. [Every field is listed here](https://musubi.pro/docs/operations/telemetry/).
+
 ## How it's built
 
 | Layer | Tech |

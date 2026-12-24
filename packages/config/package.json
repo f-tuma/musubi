@@ -4,7 +4,8 @@
   "description": "Shared environment loading and runtime config.",
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./logger": "./src/logger.ts"
   },
   "scripts": {
     "test": "tsx src/index.test.ts && tsx src/logger.test.ts && tsx src/provider-budget.test.ts"

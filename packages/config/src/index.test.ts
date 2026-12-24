@@ -17,6 +17,7 @@ async function main() {
     parseExternalDeliveryRecoveryMode,
     parseMediaConfig,
     parseSentryConfig,
+    parseTelemetrySetting,
     parseSignUpAllowlist,
     parseSyncOperationV1EncoderEnabled,
     validateAuthSecret,
@@ -176,6 +177,19 @@ async function main() {
   for (const rate of ["-0.1", "1.5", "all"]) {
     assert.throws(() => sentry({ SENTRY_TRACES_SAMPLE_RATE: rate }), /Invalid SENTRY_TRACES_SAMPLE_RATE/);
   }
+
+  // The anonymous report: on unless switched off, and a typo never leaves it on.
+  const telemetry = (MUSUBI_TELEMETRY?: string, DO_NOT_TRACK?: string) => parseTelemetrySetting({ MUSUBI_TELEMETRY, DO_NOT_TRACK });
+  for (const on of [telemetry(), telemetry(""), telemetry("on"), telemetry(" ON "), telemetry("on", "0"), telemetry(undefined, ""), telemetry(undefined, "false")]) {
+    assert.deepEqual(on, { on: true });
+  }
+  for (const off of [telemetry("off"), telemetry(" Off "), telemetry("off", "0"), telemetry("off", "what"), telemetry(undefined, "1"), telemetry("on", "1"), telemetry("on", "true")]) {
+    assert.deepEqual(off, { on: false });
+  }
+  for (const value of ["of", "0", "1", "false", "true", "no", "disabled", "\"off\""]) {
+    assert.deepEqual(telemetry(value), { on: false, invalid: "MUSUBI_TELEMETRY" }, value);
+  }
+  for (const value of ["yes", "2", "off"]) assert.deepEqual(telemetry("on", value), { on: false, invalid: "DO_NOT_TRACK" }, value);
 
   console.log("config security self-check: OK");
 }

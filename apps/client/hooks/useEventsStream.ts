@@ -11,6 +11,7 @@ import { useAttendeesStore } from "@/store/useAttendeesStore";
 import { useServer } from "@/contexts/ServerContext";
 import { useRefreshData } from "@/hooks/useRefreshData";
 import { serializeEventRefresh } from "@/lib/eventSync";
+import { notifySessionExpired } from "@/lib/signOut";
 import { reconnectChanges } from "@/services/changes";
 
 /** How long after a lost stream it is opened again. */
@@ -178,48 +179,71 @@ export function useConnectToEventStream() {
       }
     };
 
+    let sse: EventSource;
+    const subscribe = (bearer: string) => {
+      const source = new EventSource(`${apiUrl}/api/stream`, {
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
+        },
+        pollingInterval: REOPEN_MS,
+      });
+      sse = source;
+      // Every open after the first, or after a failed one, catches up lost frames.
+      // A new session token replaces the stream, and the first open of the new one
+      // comes after whatever was sent in between.
+      // ponytail: full home snapshot; add link tombstones if this becomes costly.
+      let opened = streamedLifecycle.current === lifecycle;
+      streamedLifecycle.current = lifecycle;
+      let disconnected = false;
+      let asking = false;
+      // Written into the same ring buffer the request log reads. A stream that
+      // opens and never delivers looks exactly like a quiet calendar, and the
+      // diagnostics screen had no way to tell those apart.
+      source.addEventListener("error", (event) => {
+        if (!isCurrent()) return;
+        if (!disconnected) recordServerDiagnostic("× SSE /api/stream");
+        disconnected = true;
+        if (event.type !== "error") return;
+        // The library opens again after an answer, never after a request that got
+        // none: the network or the server is gone.
+        if (event.xhrStatus === 0) {
+          clearTimeout(reopening);
+          reopening = setTimeout(() => { if (isCurrent()) source.open(); }, REOPEN_MS);
+        }
+        if (event.xhrStatus === 401 && !asking) {
+          asking = true;
+          void followSession().finally(() => { asking = false; });
+        }
+      });
+      // The server refuses this token, and the library would offer it forever.
+      const followSession = async () => {
+        const { data, error } = await authClient.getSession();
+        // Without an answer the library's next try asks again.
+        if (!isCurrent() || error) return;
+        if (!data) return notifySessionExpired();
+        if (data.session.token === bearer) return;
+        source.close();
+        clearTimeout(reopening);
+        subscribe(data.session.token);
+      };
+      source.addEventListener("open", () => {
+        if (!isCurrent()) return;
+        recordServerDiagnostic("← SSE /api/stream");
+        if (opened || disconnected) silentRefresh(true);
+        opened = true;
+        disconnected = false;
+      });
+      source.addEventListener("message", handleMessage);
+    };
+
     // One stream, to the home server. Federated servers used to get a stream
     // each (member token as bearer); since ADR-005 the home server subscribes to
     // them on our behalf and relays their events as `federated_sync`, so remote
     // calendars stay live without this device holding a credential — and a
     // freshly accepted server starts streaming immediately instead of on the
     // next app start.
-    const sse = new EventSource(`${apiUrl}/api/stream`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
-      },
-      pollingInterval: REOPEN_MS,
-    });
-    // Every open after the first, or after a failed one, catches up lost frames.
-    // A new session token replaces the stream, and the first open of the new one
-    // comes after whatever was sent in between.
-    // ponytail: full home snapshot; add link tombstones if this becomes costly.
-    let opened = streamedLifecycle.current === lifecycle;
-    streamedLifecycle.current = lifecycle;
-    let disconnected = false;
-    // Written into the same ring buffer the request log reads. A stream that
-    // opens and never delivers looks exactly like a quiet calendar, and the
-    // diagnostics screen had no way to tell those apart.
-    sse.addEventListener("error", (event) => {
-      if (!isCurrent()) return;
-      if (!disconnected) recordServerDiagnostic("× SSE /api/stream");
-      disconnected = true;
-      // The library opens again after an answer, never after a request that got
-      // none: the network or the server is gone.
-      if (event.type === "error" && event.xhrStatus === 0) {
-        clearTimeout(reopening);
-        reopening = setTimeout(() => { if (isCurrent()) sse.open(); }, REOPEN_MS);
-      }
-    });
-    sse.addEventListener("open", () => {
-      if (!isCurrent()) return;
-      recordServerDiagnostic("← SSE /api/stream");
-      if (opened || disconnected) silentRefresh(true);
-      opened = true;
-      disconnected = false;
-    });
-    sse.addEventListener("message", handleMessage);
+    subscribe(token);
     return () => {
       cancelled = true;
       clearTimeout(reopening);

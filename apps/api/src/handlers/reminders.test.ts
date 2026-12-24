@@ -61,7 +61,7 @@ async function run() {
     assert.ok(ended(), "a stored rule answers 204");
     assert.deepEqual(writes[0], ["user-1", CALENDAR, RULE]);
     // Only the caller: nobody else needs to know when this person's phone rings.
-    assert.deepEqual(notifications[0]?.[0], ["user-1"]);
+    assert.equal(notifications[0]?.[0], "user-1");
     assert.equal(notifications[0]?.[1], "reminders_updated");
   }
 

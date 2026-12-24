@@ -21,6 +21,9 @@ import type { CalendarDiscoveryResult } from "./adapter";
 import { GraphTaskListDiscoveryHttpError } from "./adapters/microsoft_task_list_discovery_error";
 import { GraphCalendarDiscoveryHttpError, isMicrosoftEventMailboxUnavailable } from "./adapters/microsoft_calendar_discovery_error";
 
+/** The whole message: it reaches members of different calendars, so it names none. */
+const READ_AGAIN = 'data: {"type":"external_sync","payload":{}}\n\n';
+
 const graph = "https://graph.microsoft.com/v1.0";
 const label = "Resource isolation fixture";
 type Mode = "mailbox" | "inner-mailbox" | "unsupported-mailbox" | "no-scope" | "unknown404" | "bare404"
@@ -201,7 +204,7 @@ async function scenario(mode: Mode) {
         const accepted = after.sources.find(row => row.id === taskSource.id)!;
         assert.equal(accepted.cursor, taskTerminal);
         assert.equal(accepted.checkpointRevision, taskSource.checkpointRevision + 1);
-        for (const output of emitted.values()) assert.ok(output.some(frame => frame.includes("external_sync") && frame.includes(taskCalendarID) && frame.includes(linkedCalendarID)), "Both source-only and linked-only readers receive committed Tasks despite deferred account failure");
+        for (const output of emitted.values()) assert.ok(output.some(frame => frame === READ_AGAIN), "Both source-only and linked-only readers receive committed Tasks despite deferred account failure");
         const failedCount = async () => (await metricsRegistry.getSingleMetric("musubi_sync_runs_total")!.get()).values.filter(row => row.labels.outcome === "failed").reduce((sum, row) => sum + row.value, 0);
         const failedBefore = await failedCount();
         await syncUser(owner, { provider: "microsoft", accountId: accountID, throwOnError: true }).then(() => assert.fail("Strict manual sync must still fail"), () => {});

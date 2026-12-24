@@ -1,7 +1,7 @@
 import { reserveProviderMutation } from "./provider_budget";
 import { randomUUID } from "node:crypto";
 import { assertPinnedOutboxSource, assertTaskOutboxDeliverySource, getTaskOutboxPredecessorEvidence, setTaskOutboxProjection,
-  renewTaskOutboxLease, acceptTaskOutboxDelivery, finishTaskOutbox, getTaskOutbox, prepareTaskOutboxPredecessorResolution,
+  renewTaskOutboxLease, acceptTaskOutboxDelivery, finishTaskOutbox, getTaskOutbox, isTaskWriteFailureCode, blocksTaskWrite, taskWriteFailureStatus, prepareTaskOutboxPredecessorResolution,
   assertTaskOutboxPredecessorResolution, setTaskOutboxCausalProjection, TaskOutboxPredecessorError, type TaskOutboxRow } from "@musubi/db";
 import { TaskSchema, SyncOperationCaptureSchema, type SyncOperationEnvelope } from "@musubi/types";
 import { diffGoogleTaskProjection, type GoogleTaskProjection, type GoogleTaskUpdateBody } from "@musubi/provider-google";
@@ -57,15 +57,19 @@ export async function deliverSharedGoogleTaskDelete(row: TaskOutboxRow & { recon
     }
     const code = info.code === "runtime-ack-authority-changed" || info.code === "runtime-attempt-aborted" ? "task-write-failed" :
       info.code === "account-session-changed" ? "task-source-read-only" : info.code.startsWith("operation-") || info.code === "runtime-task-plan-unavailable" ? "task-projection-unavailable" :
-      ["task-provider-conflict", "task-version-unavailable", "task-write-failed", "task-conditional-write-unsupported", "task-recurrence-projection-unsupported",
-        "task-source-read-only", "task-create-unconfirmed", "task-projection-unavailable", "task-source-changed"].includes(info.code) ? info.code : "task-write-failed";
-    const blocked = ["task-source-read-only", "task-conditional-write-unsupported", "task-recurrence-projection-unsupported", "task-projection-unavailable", "task-source-changed"].includes(code);
+      isTaskWriteFailureCode(info.code) ? info.code : "task-write-failed";
+    const blocked = blocksTaskWrite(code);
     const retryableStatus = info.providerStatus === 429 || info.providerStatus === 408 || (info.providerStatus ?? 0) >= 500;
     const resourceAuthFailure = info.providerStatus === 401 && !outcome.facts.possibleDispatch;
     const definite = !retryableStatus && !resourceAuthFailure && (info.providerStatus != null && info.providerStatus < 500 || blocked || code === "task-provider-conflict");
     const definiteRejection = !deleteReturned && info.outcome === "not-written" && info.providerStatus != null && info.providerStatus < 500;
-    const uncertain = row.reconciling || deleteReturned || outcome.facts.possibleDispatch && !definiteRejection;
-    await finishTaskOutbox(row.id, token, uncertain ? "unconfirmed" : code === "task-provider-conflict" ? "conflict" : blocked ? "blocked" : definite ? "not-written" : "retry", code,
+    // A read after a lost response that finds the task still there in another
+    // version proves the delete never landed (Google never reuses a task id),
+    // so it is a conflict the person can discard, as for an update.
+    const readConflict = row.reconciling && !deleteReturned && code === "task-provider-conflict" && info.outcome === "not-written"
+      && outcome.facts.remote.kind === "conflict";
+    const uncertain = !readConflict && (row.reconciling || deleteReturned || outcome.facts.possibleDispatch && !definiteRejection);
+    await finishTaskOutbox(row.id, token, taskWriteFailureStatus(code, uncertain, definite), code,
       { uncertain, resultRef: resultRef ?? row.resultRef, nextAttemptAt: deliveryNextAttemptAt(row.attempts, info.retryAfterMs) });
   };
   await withProviderCallMetrics(row.provider, "task", () => runClaimedGoogleTaskDelete({

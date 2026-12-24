@@ -28,6 +28,14 @@ groups:
           summary: Musubi external calendar sync is failing
           description: "Provider {{ $labels.provider }} failed during {{ $labels.stage }} synchronization."
 
+      - alert: MusubiMemberNoticeFailure
+        expr: sum(increase(musubi_member_notice_failures_total{outcome="gave_up"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Musubi could not tell calendar members about a saved change
+          description: The member list could not be read in any of the tries, so every connected client was asked to read again. The API log event realtime.members.notice_failed has the reason.
+
       - alert: MusubiScheduledTaskOverlap
         expr: sum by (task) (increase(musubi_scheduled_task_skips_total[15m])) > 0
         labels:

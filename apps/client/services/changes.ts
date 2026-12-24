@@ -3,7 +3,7 @@ import {
   contains, createQueue, isActive, isEmpty,
   type Answer, type Document, type Event as Change, type Fields, type Op, type Request, type State,
 } from "@musubi/optimistic";
-import { EventMutationError, PRODUCT_VERSION, SESSION_USER_CHANGED_CODE } from "@musubi/types";
+import { EventMutationError, PRODUCT_VERSION, SESSION_USER_CHANGED_CODE, type TaskDatesNeedUpdateError } from "@musubi/types";
 import { uuidv7 } from "uuidv7";
 import { createStore } from "zustand/vanilla";
 import { isUnanswered, retryAtOf, statusOf, userFacingError } from "@/lib/network";
@@ -82,7 +82,7 @@ export const isReminderOnly = ({ patch }: Op) => patch !== null && isEmpty(patch
 export const isFromAnotherVersion = ({ madeBy }: Op) => madeBy !== PRODUCT_VERSION;
 
 /** The code of the server for dates of a task that it cannot read as an older version meant them. */
-const DATES_OF_ANOTHER_VERSION = "task-dates-need-update";
+const DATES_OF_ANOTHER_VERSION: TaskDatesNeedUpdateError["code"] = "task-dates-need-update";
 
 /** What a refusal without words of its own means. */
 function refusalOf(op: Op) {

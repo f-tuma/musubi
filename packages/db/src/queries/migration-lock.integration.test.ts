@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
+import { dropIdleDatabase } from "../../../../apps/sync-reference/conformance/sessions.mjs";
 import { migrateUpTo } from "./migration.fixture";
 
 /** What a busy machine may add to a wait. Less than a second full limit would. */
@@ -20,6 +21,7 @@ const READ = 'select count(*) from "user"';
 
 async function scenes(url: string, pool: pg.Pool, limitMs: number) {
   const clients: pg.Client[] = [];
+  const migrators: Promise<unknown>[] = [];
   const open = async (application: string, statement: string) => {
     const client = new pg.Client({ connectionString: url, application_name: application });
     clients.push(client);
@@ -34,7 +36,9 @@ async function scenes(url: string, pool: pg.Pool, limitMs: number) {
       { env: { ...process.env, DATABASE_URL: url }, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     for (const stream of [migrator.stdout, migrator.stderr]) stream.setEncoding("utf8").on("data", (text: string) => { output += text; });
-    return once(migrator, "close").then(([code]) => ({ code, output }));
+    const ended = once(migrator, "close").then(([code]) => ({ code, output }));
+    migrators.push(ended);
+    return ended;
   };
   const waiting = async () => {
     const giveUp = performance.now() + 30_000;
@@ -101,6 +105,8 @@ async function scenes(url: string, pool: pg.Pool, limitMs: number) {
     console.log(`readers waited ${Math.round(waited)} ms and ${Math.round(waitedForBoth)} ms; limit ${limitMs} ms`);
   } finally {
     for (const client of clients) await client.end();
+    // After a failed check one may still run; without the readers it ends by itself.
+    await Promise.all(migrators);
   }
 }
 
@@ -120,10 +126,8 @@ async function main() {
       await migrateUpTo(pool, "0087_project_news");
       await scenes(url.toString(), pool, MIGRATION_LOCK_LIMIT_MS);
     } finally {
-      // The drop may cut connections that are still closing; that must not hide a failed check.
-      pool.on("error", () => {});
       await pool.end();
-      await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+      await dropIdleDatabase((text, values) => admin.query(text, values), name);
     }
   } finally {
     await admin.end();

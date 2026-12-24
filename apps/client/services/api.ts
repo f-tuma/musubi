@@ -121,6 +121,17 @@ function throwOnError(
   }
 }
 
+/** Names one attempt of a write, the same at every repeat, whose it is, and the app version that made it. */
+export type WriteAttempt = Readonly<{ clientVersion: string; key: string; userId: string | undefined }>;
+
+function attemptHeaders(attempt: WriteAttempt | undefined): Record<string, string> {
+  if (!attempt) return {};
+  return {
+    [CLIENT_VERSION_HEADER]: attempt.clientVersion, "Idempotency-Key": attempt.key,
+    ...(attempt.userId ? { [EXPECTED_USER_HEADER]: attempt.userId } : {}),
+  };
+}
+
 /** A plain 400 of a connection request carries the server's sentence (wrong
  * credentials, a calendar Musubi may not read, when to try again); without
  * one the error stays as it was. */
@@ -137,17 +148,6 @@ export class CaldavUnreadError extends Error {
     super(message);
     this.name = "CaldavUnreadError";
   }
-}
-
-/** Names one attempt of a write, the same at every repeat, whose it is, and the app version that made it. */
-export type WriteAttempt = Readonly<{ clientVersion: string; key: string; userId: string | undefined }>;
-
-function attemptHeaders(attempt: WriteAttempt | undefined): Record<string, string> {
-  if (!attempt) return {};
-  return {
-    [CLIENT_VERSION_HEADER]: attempt.clientVersion, "Idempotency-Key": attempt.key,
-    ...(attempt.userId ? { [EXPECTED_USER_HEADER]: attempt.userId } : {}),
-  };
 }
 
 export class EventDeliveryRequestError extends Error {
@@ -341,6 +341,30 @@ export function useApi() {
       const result = readWire(TaskDeleteResponseSchema, data, "DELETE /task-mutations", { requireValid: true });
       useTaskRefreshStore.getState().refresh();
       return result.task;
+    },
+
+    /** Drops the changes waiting for the home calendar and takes its version
+     * back, if the task is still at `expectedRevision`; returns the new delivery state. */
+    async discardTaskRecurrence(taskId: string, operationId: string, expectedRevision: number) {
+      const { error, data } = await authClient.$fetch(`${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/discard-recurrence`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision }) });
+      throwOnError(error);
+      const result = readWire(TaskMutationResponseSchema, data, "POST /task-mutations/discard-recurrence", { requireValid: true });
+      useTaskRefreshStore.getState().refresh();
+      return result.delivery;
+    },
+
+    /** Ends a CREATE that may already be in the calendar: `remove-create`
+     * deletes it there when its address is known and takes it out of Musubi;
+     * `resend-create` sends it again. Returns the new delivery state. */
+    async settleTaskCreate(taskId: string, operationId: string, expectedRevision: number, choice: "remove-create" | "resend-create") {
+      const address = choice === "remove-create"
+        ? `${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/remove-create`
+        : `${apiUrl}/api/${apiVersion}/task-mutations/${encodeURIComponent(taskId)}/delivery/${encodeURIComponent(operationId)}/resend-create`;
+      const { error, data } = await authClient.$fetch(address, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision }) });
+      throwOnError(error);
+      const result = readWire(TaskMutationResponseSchema, data, `POST /task-mutations/${choice}`, { requireValid: true });
+      useTaskRefreshStore.getState().refresh();
+      return result.delivery;
     },
 
     async linkTask(task: Task, calendarID: string): Promise<Task | null> {

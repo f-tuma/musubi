@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { dropIdleDatabase } from "../../../../apps/sync-reference/conformance/sessions.mjs";
 import { migrateUpTo } from "./migration.fixture";
 
 const CONVERT_ONLY = "--convert-only";
@@ -340,11 +341,9 @@ async function main() {
     const { migrateDatabase } = await import("../migrate");
     try { await upgrade(pool, migrateDatabase); }
     finally {
-      // The drop may cut connections that are still closing; that must not hide a failed check.
-      for (const closing of [db.$client, pool]) closing.on("error", () => {});
       await db.$client.end();
       await pool.end();
-      await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+      await dropIdleDatabase((text, values) => admin.query(text, values), name);
     }
     console.log("shadow e-mail migration self-check: OK");
   } finally {
