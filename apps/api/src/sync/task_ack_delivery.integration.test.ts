@@ -135,14 +135,18 @@ async function main() {
       assert.equal(discardableTaskChange(next!), true); assert.equal(f.counters().writes, 1, "The re-read writes nothing");
       passed++; console.log("Task ACK delivery PG: actual-inbound-mapping-wins-and-the-write-stays-unconfirmed: PASS");
     }
-    {
+    for (const inboundChange of ["title", "another field"] as const) {
       // Musubi 0.2.24 stored the same order as a conflict that may have
       // written. Migration 0091 makes exactly such a row unconfirmed, once,
-      // and the next delivery ends it as a conflict the person can discard.
-      const f = await fixture(), inbound = { ...f.target, title: "New inbound content" };
+      // and the next delivery ends it as a conflict the person can discard:
+      // also when the calendar still holds the write's title and changed
+      // another field, which completing would take as seen and the next edit
+      // would undo.
+      const f = await fixture();
+      const inbound = inboundChange === "title" ? { ...f.target, title: "New inbound content" } : { ...f.target, status: "completed" };
       f.afterWrite(async () => {
         await upsertExternalTask("google", owner, f.calendarID, f.source.externalCalendarID, f.nativeID, {
-          title: "New inbound content", description: null, status: "needs-action", start: null, due: new Date("2026-10-26T00:00:00Z"),
+          title: String(inbound.title), description: null, status: inbound.status === "completed" ? "completed" : "needs-action", start: null, due: new Date("2026-10-26T00:00:00Z"),
           isAllDay: true, completedAt: null, percentComplete: 0, priority: 0, recurrence: null, relatedTo: null, sequence: 0, url: null,
         }, '"v3"', null, undefined, { sourceID: f.source.id, accountID: owner, providerAccessRevision: f.source.providerAccessRevision }, inbound);
       });
@@ -164,7 +168,7 @@ async function main() {
       await db.update(taskOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(taskOutbox.id, f.id));
       const next = await f.run(); assert.deepEqual([next?.status, next?.uncertain, next?.resultRef], ["conflict", false, null]);
       assert.equal(discardableTaskChange(next!), true); assert.equal(f.counters().writes, 1);
-      passed++; console.log("Task ACK delivery PG: a 0.2.24 conflict that may have written is read again after 0091: PASS");
+      passed++; console.log(`Task ACK delivery PG: a 0.2.24 conflict that may have written is read again after 0091 (${inboundChange}): PASS`);
     }
     {
       const f = await fixture();

@@ -1935,7 +1935,7 @@ function sameTaskAcknowledgementRef(a: TaskAcknowledgementExpectedRef | null | u
 /** The validated lease, captured source and mapping ACK commit together. A
  * removed attachment can retain delivery proof without resurrecting a mirror. */
 export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: string,
-  evidence: { ref: { externalTaskId: string; etag?: string | null; icalUid?: string | null }; projection: Record<string, unknown> } | null,
+  evidence: { ref: { externalTaskId: string; etag?: string | null; icalUid?: string | null }; projection: Record<string, unknown>; readDates?: string } | null,
   deletionRef?: { externalTaskId: string; etag?: string | null; icalUid?: string | null }, signal?: AbortSignal,
   expectedRef?: TaskAcknowledgementExpectedRef | null, expectedResolution?: TaskOutboxPredecessorResolution) {
   // Copy caller-owned evidence before any pool/lock wait. Only the identifier is
@@ -1945,6 +1945,7 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
     // Match the existing JSONB persistence boundary (Date -> ISO, omitted
     // undefined properties), rather than narrowing trusted legacy projections.
     projection: JSON.parse(JSON.stringify(evidence.projection)) as Record<string, unknown>,
+    readDates: evidence.readDates,
   };
   const deletedRef = deletionRef === undefined ? undefined : structuredClone(deletionRef);
   const suppliedExpected = expectedRef === undefined ? undefined : structuredClone(expectedRef);
@@ -2021,8 +2022,17 @@ export async function acceptTaskOutboxDelivery(row: TaskOutboxRow, leaseToken: s
           const matchesExpected = !!mapping && sameTaskAcknowledgementRef(mappingRef, mappingExpected) &&
             (legacyNullBaseline || isDeepStrictEqual(mapping.projectionBaseline ?? null, expectedBaseline ?? null)
               || healedFor !== undefined && isDeepStrictEqual(mapping.projectionBaseline, healedFor));
+          // A CalDAV read gives the acknowledgement dates the change was made
+          // without as none (`readDates` holds them); a pull of the same write
+          // stores them. That pull read this write back as well. The task does
+          // not show those dates yet, so the mapping is stored as any
+          // acknowledgement stores it, and the next read heals both.
+          const observedWithDates = observation?.readDates !== undefined && observation.projection.recurrence === null
+            ? { ...observation.projection, recurrence: observation.readDates } : undefined;
+          const echoWithDates = !!mapping && !!observation && observedWithDates !== undefined && sameTaskAcknowledgementRef(mappingRef, observation.ref) &&
+            isDeepStrictEqual(mapping.projectionBaseline ?? null, observedWithDates);
           const isObservedEcho = !!mapping && !!observation && sameTaskAcknowledgementRef(mappingRef, observation.ref) &&
-            isDeepStrictEqual(mapping.projectionBaseline ?? null, observation.projection);
+            isDeepStrictEqual(mapping.projectionBaseline ?? null, observation.projection) || echoWithDates;
           // An earlier inflight ACK may retain its native result while skipping
           // mapping advancement after detach/delete. A successor can consume
           // that exact source's history without adopting an unrelated pull.
