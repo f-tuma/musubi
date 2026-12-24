@@ -6,7 +6,6 @@
 // Loaded by instrument.ts before anything else, so it imports no code.
 import type { Metric } from "@sentry/node";
 
-const ORIGINS = ["musubi", "provider"] as const;
 const PROVIDERS = ["google", "microsoft", "caldav"] as const;
 const HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
@@ -51,20 +50,14 @@ export const USAGE_NUMBERS = {
     help: "Those of the connected people whose connection waits for them to sign in again.",
     period: "day", labels: { provider: PROVIDERS },
   },
-  musubi_usage_new_events: {
-    help: "Events created on the finished day, by where they were created.",
-    period: "day", labels: { origin: ORIGINS },
-  },
-  musubi_usage_new_tasks: {
-    help: "Tasks created on the finished day, by where they were created.",
-    period: "day", labels: { origin: ORIGINS },
-  },
+  musubi_usage_new_events: { help: "Events people created in Musubi on the finished day.", period: "day", labels: {} },
+  musubi_usage_new_tasks: { help: "Tasks people created in Musubi on the finished day.", period: "day", labels: {} },
   musubi_usage_sync_runs: {
     help: "Account sync runs on the finished day.",
     period: "day", labels: { provider: PROVIDERS, outcome: ["success", "failed", "deferred"] },
   },
   musubi_usage_provider_writes: {
-    help: "Changes to events and tasks made on the finished day for a provider, by their result when they were counted.",
+    help: "Writes of events and tasks to a provider queued on the finished day, by their result when they were counted.",
     period: "day", labels: { provider: PROVIDERS, result: ["done", "conflict", "failed", "cancelled", "open"] },
   },
   musubi_usage_active_people_week: {
@@ -84,11 +77,11 @@ export const USAGE_NUMBERS = {
     period: "week", labels: { hour: HOURS }, partsOf: "hour",
   },
   musubi_usage_planned_events_by_hour: {
-    help: "One-off timed events that started in the finished week, by their local hour.",
+    help: "One-off timed events planned in Musubi that started in the finished week, by their local hour.",
     period: "week", labels: { hour: HOURS }, partsOf: "hour",
   },
   musubi_usage_planned_events_by_weekday: {
-    help: "One-off timed events that started in the finished week, by their local weekday.",
+    help: "One-off timed events planned in Musubi that started in the finished week, by their local weekday.",
     period: "week", labels: { weekday: WEEKDAYS }, partsOf: "weekday",
   },
   musubi_usage_snapshot_complete: {

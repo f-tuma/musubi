@@ -11,14 +11,20 @@ and, when `SENTRY_DSN` is set, sends the same values to that Rustrak as metrics.
 Both read one list, `apps/api/src/usage_numbers.ts`; the queries are in
 `usage_day_queries.ts`.
 
-- **Off without a DSN.** Nothing is sent without `SENTRY_DSN`. A self-hosted
-  server sends only to the DSN its operator sets, never to the Musubi project.
+- **Off without a DSN.** Nothing is sent without `SENTRY_DSN`. These
+  numbers go only to the DSN the operator sets, never to the Musubi project. The
+  small [anonymous report](/docs/operations/telemetry/) to the project is separate
+  and holds none of them.
 - **Days and weeks are UTC.** A week runs from Monday to Sunday. Both are
   counted 5 seconds after midnight UTC.
 - **One period per number.** A number goes out for the day or for the week,
   never for the last so many days. Only active people have both, because a week
   counts everybody once and is not the sum of its days.
   [Small groups](#small-groups) says why.
+- **Only what people do in Musubi.** An event or task that somebody creates in
+  Musubi counts, whichever calendar it goes to. One that only arrived through a sync
+  with Google, Microsoft or CalDAV never does. The numbers under [Sync](#sync)
+  describe the work of the server, not the contents of calendars.
 - **Only totals.** No ID, email, name, title, calendar name or address is sent.
 
 ## The numbers
@@ -60,7 +66,7 @@ What they cannot say:
   day 1, 7 or 30.
 - Members from other servers count toward the size of a calendar.
 - Reminders set for a whole calendar are not counted. An answer given in a
-  provider's app may be missing from `rsvp`.
+  provider's app, or a reminder set there, is not counted.
 - Features are not split by phone and web, because the server does not store
   which one made a change. Widgets never contact the server.
 
@@ -68,19 +74,25 @@ What they cannot say:
 
 | Name and attributes | Period | Definition | Question | Source | Cost |
 |---|---|---|---|---|---|
-| `new_events` `origin`: `musubi`, `provider` | Day | Events created on the day. `provider` means it was imported. The chart also shows the busiest weekdays | Is Musubi where people plan, or a view of another calendar? | `events`, `external_events`, `event_outbox` | 3 |
-| `new_tasks` `origin` | Day | The same for tasks | The same for tasks | `tasks`, `external_tasks`, `task_outbox` | 3 |
-| `created_events_by_hour` `hour`: `00`–`23` | Week | Events created in Musubi, by hour in the creator's time zone | When do people plan? When not to deploy? | `events`, `user_settings.timezone` | 7 |
-| `planned_events_by_hour` `hour` | Week | One-off timed events that started in the week, by local start hour | Work or private life? Which hours should the calendar show first? | `events` | 8 |
-| `planned_events_by_weekday` `weekday`: `mon`–`sun` | Week | The same by weekday, so by date | Which days are busy? | `events` | 8 |
+| `new_events` | Day | Events created in Musubi on the day. The chart also shows the busiest weekdays | Do people plan in Musubi? | `events`, `event_users` | 3 |
+| `new_tasks` | Day | Tasks created in Musubi on the day | The same for tasks | `tasks`, `task_mutations` | 3 |
+| `created_events_by_hour` `hour`: `00`–`23` | Week | The events of `new_events`, by hour in the creator's time zone | When do people plan? When not to deploy? | `events`, `event_users`, `user_settings.timezone` | 7 |
+| `planned_events_by_hour` `hour` | Week | One-off timed events created in Musubi that started in the week, by local start hour | Work or private life? Which hours should the calendar show first? | `events`, `event_users` | 8 |
+| `planned_events_by_weekday` `weekday`: `mon`–`sun` | Week | The same by weekday, so by date | Which days are busy? | `events`, `event_users` | 8 |
+
+How Musubi knows: creating an event stores the creator's own answer in
+`event_users` at the same moment, and creating a task leaves a record in
+`task_mutations`. A sync does neither.
 
 What they cannot say:
 
-- The first import of a connected calendar counts as new provider events on
-  that day, and makes a peak.
-- A series is one new event. Its changed occurrences are not new events.
-- The `planned` numbers leave out series, all-day, canceled and deleted events.
-- The same meeting imported by two people counts twice.
+- A series is one new event. Its changed occurrences are not new events, nor is the
+  second half of a series split by "this and following".
+- Events that somebody imports from an `.ics` file count as created in Musubi.
+- An event whose creator removed their own answer is missing.
+- The `planned` numbers leave out series, all-day, canceled and deleted events. They
+  also leave out an event that went to a provider and was changed later, because a
+  sync may have moved it.
 - A planned hour is the event's own local time, or the creator's time zone when
   the event has none. An unset zone counts as UTC.
 
@@ -89,7 +101,7 @@ What they cannot say:
 | Name and attributes | Period | Definition | Question | Source | Cost |
 |---|---|---|---|---|---|
 | `sync_runs` `provider`, `outcome`: `success`, `failed`, `deferred` | Day | Account sync runs that finished on the day | Does sync work, per provider? | Memory of the API | None |
-| `provider_writes` `provider`, `result`: `done`, `conflict`, `failed`, `cancelled`, `open` | Day | Event and task changes made on the day for a provider, by their result when counted | Do changes arrive, and how often do they conflict? | `event_outbox`, `task_outbox` | 4 |
+| `provider_writes` `provider`, `result`: `done`, `conflict`, `failed`, `cancelled`, `open` | Day | Writes of events and tasks to a provider queued on the day, by their result when counted. Includes a change from one provider that Musubi passes on to another | Do changes arrive, and how often do they conflict? | `event_outbox`, `task_outbox` | 4 |
 
 - **`sync_runs` comes from the memory of the one process that publishes the
   day**, because no table records a run. It is missing for a day on which the API
@@ -139,7 +151,7 @@ does not give back one that was left out:
   known, the smallest of the other parts is left out too; with no larger part,
   none is sent. This holds for `client`, `seen`, `hour` and `weekday`.
 - **Hours respect days.** The hours of a week add up to its seven days of
-  `new_events` from Musubi. When one of those days is small, an hour is left out
+  `new_events`. When one of those days is small, an hour is left out
   as well.
 - **`reconnect_people` is left out** also when all but 1 to 4 of the connected
   people have a broken connection.
@@ -182,26 +194,27 @@ release, environment and SDK version.
 
 ## Cost
 
-Measured on made-up data: 1,000 people, 500,000 events, 450,000 imported event
-links, 500,000 event members, 60,000 writes and 100,000 task changes, in
-PostgreSQL 17 with 128 MB of shared buffers, on a busy machine.
+Measured on a busy machine with made-up data: 1,000 people, 500,000 events of
+which 50,000 were created in Musubi, 450,000 imported event links, 500,000 event
+members, 60,000 writes and 100,000 task changes, in PostgreSQL 17 with 128 MB of
+shared buffers. Lowest and highest of six runs.
 
 | Query | What | Time |
 |---|---|---|
-| 1 | Seen people | 0.01–0.02 s |
-| 2 | Sharing and connections | 0.01–0.05 s |
-| 3 | New events and tasks | 0.8–1.1 s |
-| 4 | Writes | 0.03–0.04 s |
-| 5 | Returning people | 0.04–0.05 s |
-| 6 | Features | 0.8–1.1 s |
-| 7 | New people and hours | 0.6–0.7 s |
-| 8 | Planned events | 0.08–0.10 s |
+| 1 | Seen people | 0.02–0.04 s |
+| 2 | Sharing and connections | 0.03–0.07 s |
+| 3 | New events and tasks | 0.04–0.16 s |
+| 4 | Writes | 0.02–0.04 s |
+| 5 | Returning people | 0.05–0.15 s |
+| 6 | Features | 0.10–0.21 s |
+| 7 | New people and hours | 0.07–0.09 s |
+| 8 | Planned events | 0.38–0.73 s |
 | 9 | Seen in the week | 0.02–0.03 s |
 
-A day (1 to 4) takes 0.1 to 1.3 seconds and a week (5 to 9) 0.4 to 2.3 seconds,
+A day (1 to 4) takes 0.1 to 0.3 seconds and a week (5 to 9) 0.6 to 1.2 seconds,
 each once, on its own connection and in one read-only snapshot. Each query stops
-after 30 seconds. The larger ones read `events` from start to end; no index
-exists only for these numbers.
+after 30 seconds. Query 8 reads `events` from start to end, and PostgreSQL spends
+most of its time compiling it. No index exists only for these numbers.
 
 ## Reading them in Rustrak
 
@@ -227,7 +240,7 @@ date**: Monday's numbers are on Tuesday, and a week's are on the next Monday.
 | Returning people | `joined_people`, average, filter `joined_weeks_ago:4`, group by `seen` |
 | Shared calendars by size | `shared_calendars`, average, group by `members` |
 | Broken connections | `reconnect_people`, average, group by `provider` |
-| Where events come from | `new_events`, sum, group by `origin` |
+| New events | `new_events`, sum |
 | Failed syncs | `sync_runs`, sum, filter `outcome:failed`, group by `provider` |
 | Busiest hours | `created_events_by_hour`, average, group by `hour`; read the table under the chart |
 | Missing days | `snapshot_complete`, minimum, filter one `part`, such as `part:people` |
@@ -247,3 +260,7 @@ Rustrak cannot:
 - show several numbers in one chart or on one page.
 
 Rustrak's longest window is 90 days, and Musubi keeps no history of its own.
+
+How long Rustrak keeps the totals is its own setting: **metrics** in the storage
+retention, separate from the one for errors, for all projects or for one. A new
+Rustrak 0.40.2 has no limit, so it keeps them until you set one.

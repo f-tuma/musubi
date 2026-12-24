@@ -138,6 +138,7 @@ jobs:
           platforms: ${{ matrix.platform.name }}
           outputs: type=image,name=${{ matrix.image.name }},push-by-digest=true,name-canonical=true,push=true
           labels: org.opencontainers.image.revision=${{ github.sha }}
+          build-args: ${{ matrix.image.scope == 'api' && 'MUSUBI_PUBLISHED_IMAGE=true' || '' }}
           cache-from: type=gha,scope=${{ matrix.image.scope }}-${{ matrix.platform.arch }}
           cache-to: type=gha,scope=${{ matrix.image.scope }}-${{ matrix.platform.arch }},mode=max
       - name: Record image digest

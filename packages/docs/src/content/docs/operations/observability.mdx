@@ -193,6 +193,10 @@ member tokens and reset links in URL paths are replaced with `[redacted]`
 (`packages/types/src/telemetry.ts`). Log fields go through the same redaction
 as stdout. 4xx responses are logged but are not issues.
 
+All of this goes to the DSN you set and to nobody else. The API also sends the
+Musubi project one [anonymous report](/docs/operations/telemetry/) a day, which
+does not use these DSNs; `MUSUBI_TELEMETRY=off` switches it off.
+
 Rustrak's own alerts (new issue, regression, cron failure) complement the
 Prometheus alert rules below; they do not replace them.
 
