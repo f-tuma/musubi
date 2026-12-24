@@ -178,13 +178,15 @@ export function unresolvedEventOutbox() {
   ))`;
 }
 
-/** Ordering eligibility without timing, also reused for future wake hints. */
+/** Ordering eligibility without timing, also reused for future wake hints.
+ * The predecessor is read by primary key so the cost follows the open rows:
+ * an EXISTS under OR may be planned as a hashed subplan over every retained
+ * row of the outbox. */
 export function schedulableEventOutbox() {
   return sql`${eventOutbox.status} in ('pending','retry','unconfirmed','attempting')
-  and (${eventOutbox.predecessorID} is null or exists (
-    select 1 from event_outbox predecessor where predecessor.id = ${eventOutbox.predecessorID}
-    and predecessor.status in ('completed', 'not-needed')
-  )) and ${ownerIsConverted(eventOutbox.userID)}`;
+  and (${eventOutbox.predecessorID} is null or coalesce((
+    select predecessor.status in ('completed', 'not-needed') from event_outbox predecessor where predecessor.id = ${eventOutbox.predecessorID}
+  ), false)) and ${ownerIsConverted(eventOutbox.userID)}`;
 }
 /** Shared by claims and monitoring: waiting predecessors/active leases are not due. */
 export function eligibleEventOutbox() {

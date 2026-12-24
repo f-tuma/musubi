@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { setTimeout as pause } from "node:timers/promises";
 import { Pool } from "pg";
-import { eq, sql } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { EventSchema, TaskSchema } from "@musubi/types";
 
 async function child() {
@@ -536,6 +536,89 @@ async function main() {
             assert((await s.getSyncWorkCandidates({ limit: 50, families: [family] })).candidates.some(row => row.hostRef.id === old.id), `${kind}: an old wait is over`);
             assert(await claim(kind, old.id), `${kind}: claimed after the limit`);
             assert((await stored(kind, old.id)).getTime() <= Date.now(), `${kind}: the claim spends the wait`);
+          }
+        }
+      } finally { await f.cleanup(); }
+    });
+    await run("outbox-history-is-not-read", async () => {
+      // Finished history must not enter the cost of candidates or the next wake.
+      // A waiting row with a predecessor once made the planner hash every
+      // retained outbox row; the plan is checked by rows read, not by time.
+      const f = await fixture(), history = 60_000, open = 2_000; try {
+        const calendar = await s.importExternalCalendar("microsoft", f.userID, f.accountID, "Fixture", { externalId: "native-history", name: "Fixture", color: "red" });
+        const [source] = await s.db.select().from(s.externalCalendars).where(eq(s.externalCalendars.calendarID, calendar.id)); assert(source);
+        for (const [table, object] of [["event_outbox", "event_id"], ["task_outbox", "task_id,provider_access_revision"]] as const) {
+          const objectValue = table === "event_outbox" ? sql`gen_random_uuid()` : sql`gen_random_uuid(),0`;
+          const insert = (count: number, status: SQL, due: SQL) => s.db.execute(sql`insert into ${sql.raw(table)}(id,actor_id,user_id,mutation_id,position,${sql.raw(object)},revision,calendar_id,
+            external_calendar_link_id,provider,account_id,external_calendar_id,action,payload,status,next_attempt_at)
+            select gen_random_uuid(),${f.userID},${f.userID},gen_random_uuid(),0,${objectValue},1,gen_random_uuid(),gen_random_uuid(),'google',${f.accountID},'retained','update','{}'::jsonb,
+              ${status},${due} from generate_series(1,${count}) i`);
+          await insert(history, sql`(array['completed','not-needed','cancelled'])[1+i%3]`, sql`clock_timestamp()-interval '1 day'`);
+          await insert(open, sql`(array['pending','retry'])[1+i%2]`, sql`clock_timestamp()+(i%3-1)*interval '1 hour'`);
+          await insert(2, sql`(array['conflict','pending'])[i]`, sql`clock_timestamp()`);
+          await s.db.execute(sql`update ${sql.raw(table)} set predecessor_id=(select id from ${sql.raw(table)} where user_id=${f.userID} and status='conflict')
+            where user_id=${f.userID} and status='pending' and predecessor_id is null and next_attempt_at=(select max(next_attempt_at) from ${sql.raw(table)} where user_id=${f.userID} and status='pending')`);
+          // A due row with a finished predecessor, so the candidates query evaluates the check too.
+          await s.db.execute(sql`update ${sql.raw(table)} set predecessor_id=(select id from ${sql.raw(table)} where user_id=${f.userID} and status='completed' limit 1)
+            where id=(select id from ${sql.raw(table)} where user_id=${f.userID} and status='pending' and predecessor_id is null and next_attempt_at<clock_timestamp()-interval '30 minutes' limit 1)`);
+        }
+        await s.db.execute(sql`insert into outlook_moves(id,actor_id,calendar_id,link_id,event_id,master_id,status,journal,expires_at,next_attempt_at)
+          select gen_random_uuid(),${f.userID},${calendar.id},${source.id},gen_random_uuid(),'history-'||i,(array['completed','stopped','preview'])[1+i%3],'{}'::jsonb,
+            clock_timestamp(),clock_timestamp()-interval '1 day' from generate_series(1,${history}) i`);
+        await s.db.execute(sql`insert into outlook_moves(id,actor_id,calendar_id,link_id,event_id,master_id,status,journal,expires_at,next_attempt_at)
+          values(gen_random_uuid(),${f.userID},${calendar.id},${source.id},gen_random_uuid(),'open','running','{}'::jsonb,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '1 hour')`);
+        await s.db.execute(sql`analyze event_outbox`); await s.db.execute(sql`analyze task_outbox`); await s.db.execute(sql`analyze outlook_moves`);
+        const client = s.db.$client as unknown as { query: (...args: any[]) => Promise<any> }, query = client.query;
+        const plans: any[] = [];
+        // Test-only hook: explain each statement the production functions send.
+        client.query = async (...args: any[]) => {
+          const text = typeof args[0] === "string" ? args[0] : args[0].text, values = typeof args[0] === "string" ? args[1] : args[0].values ?? args[1];
+          const explained = await query.call(client, { text: `explain (analyze, format json) ${text}`, values });
+          plans.push(explained.rows[0]["QUERY PLAN"][0].Plan);
+          return query.apply(client, args);
+        };
+        let page; try { page = await s.getSyncWorkCandidates({ limit: 1000, families: ["event-delivery", "task-delivery", "outlook-move"] }); }
+        finally { client.query = query; }
+        assert.equal(plans.length, 2, "candidates and the next wake");
+        assert.equal(page.candidates.length, 1000, "a full page of due deliveries");
+        assert(page.nextWakeAtMs! > Date.now());
+        for (const [index, plan] of plans.entries()) {
+          const read = new Map<string, number>();
+          const walk = (node: any) => {
+            if (["event_outbox", "task_outbox", "outlook_moves"].includes(node["Relation Name"]))
+              read.set(node["Relation Name"], (read.get(node["Relation Name"]) ?? 0) + (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0) + (node["Rows Removed by Index Recheck"] ?? 0)) * node["Actual Loops"]);
+            for (const child of node.Plans ?? []) walk(child);
+          };
+          walk(plan);
+          assert.deepEqual([...read.keys()].sort(), ["event_outbox", "outlook_moves", "task_outbox"], `${index ? "next wake" : "candidates"} reads all three tables`);
+          for (const [relation, rows] of read) assert(rows <= open + 10, `${index ? "next wake" : "candidates"} read ${rows} rows of ${relation}, not only its open ones`);
+        }
+      } finally { await f.cleanup(); }
+    });
+    await run("outbox-predecessor-check-matches-exists", async () => {
+      // The primary-key predecessor check selects exactly the rows the former
+      // EXISTS form did, negated as well, on generated outbox states.
+      const statuses = ["pending", "attempting", "completed", "not-needed", "conflict", "not-written", "unconfirmed", "retry", "blocked", "cancelled"];
+      const f = await fixture(); try {
+        for (let seed = 1; seed <= 6; seed++) {
+          let state = seed; const next = (n: number) => { state = state * 48271 % 2147483647; return Math.floor(state / 2147483647 * n); };
+          for (const [table, object, schedulable] of [["event_outbox", "event_id", s.schedulableEventOutbox], ["task_outbox", "task_id,provider_access_revision", s.schedulableTaskOutbox]] as const) {
+            const ids = Array.from({ length: 300 }, () => randomUUID());
+            const rows = ids.map((id, i) => {
+              const choice = next(4), predecessor = choice === 0 || i === 0 ? null : choice === 3 ? randomUUID() : ids[next(i)]!;
+              return sql`(${id}::uuid,${f.userID},${f.userID},gen_random_uuid(),0,${sql.raw(table === "event_outbox" ? "gen_random_uuid()" : "gen_random_uuid(),0")},1,gen_random_uuid(),gen_random_uuid(),
+                'google',${f.accountID},'retained','update','{}'::jsonb,${statuses[next(statuses.length)]!},${predecessor}::uuid)`;
+            });
+            await s.db.execute(sql`insert into ${sql.raw(table)}(id,actor_id,user_id,mutation_id,position,${sql.raw(object)},revision,calendar_id,external_calendar_link_id,
+              provider,account_id,external_calendar_id,action,payload,status,predecessor_id) values ${sql.join(rows, sql`,`)}`);
+            const former = sql.raw(`${table}.status in ('pending','retry','unconfirmed','attempting') and (${table}.predecessor_id is null or exists (
+              select 1 from ${table} predecessor where predecessor.id = ${table}.predecessor_id and predecessor.status in ('completed', 'not-needed')))`);
+            const select = async (where: SQL) => (await s.db.execute<{ id: string }>(sql`select id from ${sql.raw(table)} where user_id=${f.userID} and ${where} order by id`)).rows.map(row => row.id);
+            const selected = await select(schedulable());
+            assert.deepEqual(selected, await select(former), `${table} seed ${seed}`);
+            assert.deepEqual(await select(sql`not (${schedulable()})`), await select(sql`not (${former})`), `${table} seed ${seed}, negated`);
+            assert(selected.length > 0 && selected.length < ids.length);
+            await s.db.execute(sql`delete from ${sql.raw(table)} where user_id=${f.userID}`);
           }
         }
       } finally { await f.cleanup(); }
