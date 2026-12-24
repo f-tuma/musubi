@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { Client, Pool } from "pg";
 import { dropOwnedTestDatabase } from "./owned_database_fixture_cleanup";
 import { TaskSchema } from "@musubi/types";
+import { taskDeliveryCanDiscard, taskDeliveryDiscardDetail } from "@musubi/calendar";
 import type { CalendarAdapter, TaskReadEvidence } from "./adapter";
 
 async function main() {
@@ -24,9 +25,10 @@ async function main() {
   });
   try {
   const { db, user, calendars, calendarMembers, calendarTasks, tasks, externalCalendars, externalTasks, taskOutbox,
-    getTaskOutbox, upsertExternalTask, discardableTaskChange } = await import("@musubi/db");
+    getTaskOutbox, upsertExternalTask, discardableTaskChange, getTaskDeliveryStatus } = await import("@musubi/db");
   const { migrateDatabase } = await import("../../../../packages/db/src/migrate");
   const { deliverTaskOutbox } = await import("./task_delivery");
+  const { handlerDiscardTaskRecurrence } = await import("../handlers/tasks");
   const { toGoogleTask } = await import("./adapters/google");
   const observer = new Pool({ connectionString: databaseUrl.href, max: 3 });
   const owner = `task-ack-delivery:${randomUUID()}`;
@@ -37,16 +39,20 @@ async function main() {
     if (delay === deadlineMs) { expire = () => callback(...args); return realSetTimeout(callback, 30_000, ...args); }
     return realSetTimeout(callback, delay, ...args);
   });
-  async function fixture() {
-    const calendarID = randomUUID(), taskID = randomUUID(), id = randomUUID(), nativeID = `native-${randomUUID()}`;
-    await db.insert(calendars).values({ id: calendarID, creatorID: owner, name: "Task ACK delivery fixture", color: "#112233" });
-    await db.insert(calendarMembers).values({ calendarID, userID: owner, role: "owner" });
+  // `linked`: the change is for a calendar the task is linked to; its home is another.
+  async function fixture(linked = false) {
+    const calendarID = randomUUID(), taskID = randomUUID(), id = randomUUID(), nativeID = `native-${randomUUID()}`, homeID = linked ? randomUUID() : calendarID;
+    for (const ownID of new Set([calendarID, homeID])) {
+      await db.insert(calendars).values({ id: ownID, creatorID: owner, name: "Task ACK delivery fixture", color: "#112233" });
+      await db.insert(calendarMembers).values({ calendarID: ownID, userID: owner, role: "owner" });
+    }
     const [source] = await db.insert(externalCalendars).values({ calendarID, provider: "google", userID: owner,
       accountID: owner, externalCalendarID: `fixture-list:${calendarID}`, supportsEvents: false, supportsTasks: true }).returning();
-    const [task] = await db.insert(tasks).values({ id: taskID, creatorID: owner, calendarID, originCalendarID: calendarID,
+    const [task] = await db.insert(tasks).values({ id: taskID, creatorID: owner, calendarID: homeID, originCalendarID: homeID,
+      revision: 2,
       title: "Accepted title", status: "in-process", due: new Date("2026-10-26T14:45:00Z"), priority: 2 }).returning();
-    await db.insert(calendarTasks).values({ taskID, calendarID });
-    const accepted = TaskSchema.parse({ ...task, calendarIDs: [calendarID] });
+    for (const ownID of new Set([calendarID, homeID])) await db.insert(calendarTasks).values({ taskID, calendarID: ownID });
+    const accepted = TaskSchema.parse({ ...task, calendarIDs: [...new Set([homeID, calendarID])] });
     const target = toGoogleTask(accepted), baseline = { ...target, title: "Previous title" };
     const [mapping] = await db.insert(externalTasks).values({ taskID, calendarID, provider: "google", externalCalendarID: source.externalCalendarID,
       externalTaskID: nativeID, etag: '"v1"', accountID: owner, externalCalendarLinkID: source.id, projectionBaseline: baseline }).returning();
@@ -108,6 +114,49 @@ async function main() {
         assert.equal((await f.run())?.status, "completed"); assert.equal(f.counters().writes, 1, "Recovery must observe the achieved patch without another write");
         passed++; console.log("Task ACK delivery PG: deadline-during-ACK-lock-rolls-back-and-recovers-read-only: PASS");
       } finally { await lock.query("ROLLBACK").catch(() => {}); lock.release(); await delivery?.catch(() => {}); }
+    }
+    // Identity fences: between the write and its acknowledgement the stored
+    // state moved to another item, to another calendar, or to a read under
+    // changed access. The write may be in the calendar, and reading it again
+    // would find the same mismatch, so the change stops as an uncertain
+    // conflict, or blocked once the access changed. Discard drops it without a request to the calendar and says
+    // the change may already be there; the task keeps what it shows, and at
+    // the home the next pull takes the calendar's version whole.
+    for (const linked of [false, true]) for (const fence of ["another item", "another calendar", "changed access"] as const) {
+      const f = await fixture(linked), label = `${fence} at the ${linked ? "linked calendar" : "home"}`;
+      f.afterWrite(async () => {
+        if (fence === "changed access") await db.update(externalCalendars).set({ providerAccessRevision: f.source.providerAccessRevision + 1 }).where(eq(externalCalendars.id, f.source.id));
+        await db.update(externalTasks).set(fence === "another item" ? { externalTaskID: `other-${f.nativeID}` } : fence === "another calendar" ? { externalCalendarID: `moved:${f.calendarID}` }
+          : { providerAccessRevision: f.source.providerAccessRevision + 1 }).where(eq(externalTasks.id, f.mapping.id));
+      });
+      const result = await f.run();
+      assert.deepEqual([result?.status, result?.errorCode, !!result?.resultRef], fence === "changed access" ? ["blocked", "task-source-changed", true] : ["conflict", "task-provider-conflict", true], label);
+      if (fence !== "changed access") assert.equal(result?.uncertain, true, label);
+      const target = (await getTaskDeliveryStatus(owner, f.taskID)).targets.find(candidate => candidate.calendarId === f.calendarID)!;
+      assert.equal(taskDeliveryCanDiscard(target), true, `${label}: Discard is offered`);
+      assert.match(taskDeliveryDiscardDetail(target) ?? "", /may already be in the calendar/, label);
+      const before = (await db.select().from(tasks).where(eq(tasks.id, f.taskID)))[0]!, calls = f.counters();
+      const answer = { code: 200, body: undefined as unknown };
+      const res = { status(code: number) { answer.code = code; return res; }, json(body: unknown) { answer.body = body; return res; } };
+      await handlerDiscardTaskRecurrence({ user: { id: owner }, params: { taskId: f.taskID, operationId: f.id }, body: { expectedRevision: before.revision }, headers: {} } as never, res as never);
+      assert.equal(answer.code, 200, `${label}: ${JSON.stringify(answer.body)}`);
+      const dropped = await getTaskOutbox(f.id);
+      assert.deepEqual([dropped?.status, dropped?.errorCode], ["not-needed", "unconfirmed-discarded"], label);
+      assert.deepEqual(f.counters(), calls, `${label}: the discard sends nothing`);
+      const after = (await db.select().from(tasks).where(eq(tasks.id, f.taskID)))[0]!;
+      assert.deepEqual([after.title, after.revision], [before.title, before.revision], `${label}: the task keeps what it shows`);
+      if (!linked) {
+        const mapping = await mappingFor(f.mapping.id), [source] = await db.select().from(externalCalendars).where(eq(externalCalendars.id, f.source.id));
+        const calendarVersion = { ...f.target, title: "Calendar version" };
+        await upsertExternalTask("google", owner, f.calendarID, f.source.externalCalendarID, mapping.externalTaskID, {
+          title: "Calendar version", description: null, status: "needs-action", start: null, due: new Date("2026-10-26T00:00:00Z"),
+          isAllDay: true, completedAt: null, percentComplete: 0, priority: 0, recurrence: null, relatedTo: null, sequence: 0, url: null,
+        }, mapping.etag, null, undefined, { sourceID: f.source.id, accountID: owner, providerAccessRevision: source!.providerAccessRevision }, calendarVersion);
+        const pulled = (await db.select().from(tasks).where(eq(tasks.id, f.taskID)))[0]!;
+        assert.deepEqual([pulled.title, pulled.status], ["Calendar version", "needs-action"], `${label}: the next pull decides what the task shows`);
+        assert.deepEqual((await mappingFor(f.mapping.id)).projectionBaseline, calendarVersion, `${label}: a later change is sent against the version pulled`);
+      }
+      passed++; console.log(`Task ACK delivery PG: identity fence, ${label}: discarded without a request: PASS`);
     }
     {
       const f = await fixture(), inbound = { ...f.target, title: "New inbound content" };

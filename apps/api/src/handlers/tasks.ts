@@ -9,7 +9,7 @@ import {
 import {
   createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getCalendarMembers, getExternalLinkForCalendar, getTaskDeliveryStatus,
   getTaskMutationOutboxIDs, getTaskMutationReceipt, getTaskSnapshot, getUserTask, getUserTasks, linkTask, rejectTaskFork, removeTask,
-  taskOutboxSnapshot, TaskDiscardError, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
+  taskOutboxSnapshot, TaskDiscardError, discardUnconfirmedTaskChange, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
 } from "@musubi/db";
 import { taskDeliveryCanDiscard } from "@musubi/calendar";
 import { assertCan } from "../permissions";
@@ -234,6 +234,13 @@ export async function handlerDiscardTaskRecurrence(req: Request, res: Response) 
   const target = (await getTaskDeliveryStatus(req.user!.id, taskID)).targets.find(item => item.operationId === operationID);
   const unavailable = (error: string) => res.status(409).json({ error, code: "task-recurrence-discard-unavailable", localCommitted: false });
   if (!target || !taskDeliveryCanDiscard(target) && !(target.reason === "recurrence-unsupported" && target.action === "create")) return unavailable("This change can no longer be discarded. Refresh its status.");
+  if (target.discardUnconfirmed) {
+    // The change may already be in the calendar: nothing is read or written
+    // there, and the next read of the calendar decides what the task shows.
+    try { await discardUnconfirmedTaskChange(taskID, operationID, snapshot.revision); }
+    catch (error) { if (error instanceof TaskDiscardError) return changed(req, res, taskID); throw error; }
+    return res.json(await mutationResponse(req, { ...snapshot, id: taskID }));
+  }
   // Nothing in the calendar to go back to: the user edits the task instead,
   // and that edit replaces the refused CREATE.
   const nothing = "The calendar never received this task, so there is nothing to go back to. Change or remove the repetition, or delete the task.";
@@ -243,7 +250,6 @@ export async function handlerDiscardTaskRecurrence(req: Request, res: Response) 
   catch (error) {
     if (!(error instanceof TaskDiscardError)) throw error;
     if (error.code === "no-calendar-version") return unavailable(nothing);
-    if (error.code === "gone") return unavailable("The calendar no longer has this task, so there is nothing to go back to. Delete the task to end this; the edits waiting behind this change go with it.");
     if (error.code === "unavailable") return res.status(503).json({ error: "The calendar could not be reached. Nothing was changed; try again.", code: "task-calendar-unavailable", localCommitted: false });
     return changed(req, res, taskID);
   }

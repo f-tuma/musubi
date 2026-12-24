@@ -161,7 +161,8 @@ export async function discardTaskChangeFromCalendar(local: Task, operationID: st
   // A failed read changes nothing; the user can try again.
   try { read = await withDeliveryDeadline(signal => adapter.readTask!(source.userID, source.accountID, source.externalCalendarID, external, signal)); }
   catch (error) { logger.warn("tasks.discard.read_failed", { taskID, calendarID, error }); throw new TaskDiscardError("unavailable"); }
-  if (!read) throw new TaskDiscardError("gone");
+  if (!read) return discardRefusedTaskChange(taskID, operationID, { revision: expectedRevision, etag: external.etag ?? null },
+    { provider: source.provider, calendarID, externalTaskID: external.externalTaskId, scope, gone: true });
   if (!read.task) throw new Error(`${source.provider} task read has no task to apply.`);
   if (read.ref.externalTaskId !== external.externalTaskId) throw new TaskDiscardError("stale");
   const values = toTaskValues(read.task);

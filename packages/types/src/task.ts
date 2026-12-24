@@ -132,6 +132,12 @@ export const TaskDeliveryTargetSchema = z.object({
    * named; absent when nothing can be discarded (the calendar never received
    * the task). */
   discardDrops: z.array(TaskDeliveryFieldSchema).nullable().optional(),
+  /** A change whose write landed but which Musubi could not match to the
+   * item it holds for this calendar (another item, another calendar, or
+   * another access), or one stopped because the calendar access changed. It
+   * may already be in the calendar. A discard stops sending it and changes
+   * nothing there; the next read of the calendar decides what the task shows. */
+  discardUnconfirmed: z.literal(true).optional(),
   updatedAt: z.coerce.date(),
 });
 export const TaskDeliverySchema = z.object({
