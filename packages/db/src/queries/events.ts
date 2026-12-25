@@ -278,7 +278,7 @@ export async function purgeDeletedEvents(before: Date) {
 		.where(and(isNotNull(events.deletedAt), lt(events.deletedAt, before), sql`not exists (
       select 1 from ${eventOutbox}
       where ${eventOutbox.eventID} = coalesce(${events.seriesID}, ${events.id})
-        and (${eventOutbox.payload}->'caldavSplit' is not null or ${eventOutbox.payload}->'caldavSeriesDeletion' is not null or ${eventOutbox.payload}->'caldavSeries' is not null)
+        and (${eventOutbox.payload}->'caldavSplit' is not null or ${eventOutbox.payload}->'caldavSeriesDeletion' is not null or ${eventOutbox.payload}->'caldavSeries' is not null or ${eventOutbox.payload}->'graphSeriesDeletion' is not null)
         and ${eventOutbox.status} not in ('completed', 'not-needed')
     )`, notExists(db.select({ id: occurrence.id }).from(occurrence).where(and(
 			eq(occurrence.seriesID, events.id),

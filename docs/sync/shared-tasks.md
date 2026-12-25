@@ -110,7 +110,15 @@ projection. Comparison of provider-supported fields against its accepted baselin
 preserves richer canonical fields through lossy serialization. Home changes fan
 out to secondary providers; a secondary deletion never globally deletes the task.
 Retained delete addresses prevent late source reads from importing deleted copies
-as new logical tasks.
+as new logical tasks. The hourly cleanup deletes a task's delivery rows 30 days
+after they finished, and the deleted task itself once none is left. A task keeps
+all its rows while one is unfinished, while its home still shows a change that
+ended without being written, or while a cancelled delete left its copy in a
+connected calendar. While a younger row of a calendar stays, so does the last
+written row before it: the next change takes its address and base from there, and
+the walk over predecessors ends below it. A change stopped by a disconnect stays
+until the person drops it. Rows that stay lose the text of the task 30 days after
+it was deleted, not before, and a waiting delete still goes out without it.
 
 | Provider | Destination and current boundary |
 | --- | --- |

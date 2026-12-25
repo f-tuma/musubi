@@ -190,6 +190,7 @@ export async function runClaimedEventCompatibility(claim: { readonly reconciling
           if (observed) {
             remoteSnapshot = stamp(observed.ref, observed); if (!matches("delivered", observed, generic.expected)) failure("provider-conflict"); resultRef = own(observed.ref); remoteSnapshot = null; recovered = true;
           } else if (p.provider !== "google" && p.provider !== "caldav") { await finish({ status: "blocked", code: "create-outcome-unknown", uncertain: true, retry: "none" }); return; }
+          else if (generic.observeOnly) { await finish({ status: "not-needed", code: null, uncertain: false, retry: "none" }); return; }
         } else if (expectedRef) {
           const observed = await read({ family: "generic", ref: expectedRef, acceptedUpdate: acceptedNative() }); remoteSnapshot = stamp(expectedRef, observed);
           const firstExplicit = p.attempts === 1 && generic.firstExplicitResolution?.expectedRemoteExists === true && generic.firstExplicitResolution.expectedRemoteEtag === expectedRef.etag;

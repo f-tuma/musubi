@@ -1,7 +1,7 @@
 import { observedProviderFetch as fetch } from "../provider_http_metrics";
 import { z } from "zod";
 import { EventSchema, EventScopeRequestSchema } from "@musubi/types";
-import { sameCaldavScopeContext as same, type GraphFamilyContext, type GraphFamilyObservation, type GraphSeriesDeletionPrepared } from "@musubi/db";
+import { sameCaldavDeletionContext, sameCaldavScopeContext as same, type GraphFamilyContext, type GraphFamilyObservation, type GraphSeriesDeletionPrepared } from "@musubi/db";
 import { ProviderEventWriteError } from "../event_write";
 import { assertCompleteEventReadResponse } from "../event_create_identity";
 import { readGraphSeriesFamilyOrMissing, type GraphSeriesFamily } from "./microsoft_series_family";
@@ -76,26 +76,29 @@ export async function prepareGraphSeriesDeletion(token: string, context: GraphFa
   return { version: 1, context, request, baseline, targetID: target.externalID };
 }
 
-function deletionObserved(saved: GraphSeriesDeletionPrepared, observed: GraphFamilyObservation | null) {
+function deletionObserved(saved: GraphSeriesDeletionPrepared, observed: GraphFamilyObservation | null, sameFamily: typeof same) {
   if (saved.request.scope === "series") return observed === null;
   if (!observed) return false;
   const target = saved.baseline.instances.find(value => value.externalID === saved.targetID)!;
   const content = ({ etag: _etag, ...value }: GraphFamilyObservation["master"]) => value;
-  return same(content(observed.master), content(saved.baseline.master)) &&
-    same(observed.instances.map(content), saved.baseline.instances.filter(value => value.externalID !== saved.targetID).map(content)) &&
+  return sameFamily(content(observed.master), content(saved.baseline.master)) &&
+    sameFamily(observed.instances.map(content), saved.baseline.instances.filter(value => value.externalID !== saved.targetID).map(content)) &&
     observed.cancelled.length === saved.baseline.cancelled.length + 1 &&
     observed.cancelled.some(value => same(value.originalStart, target.originalStart)) &&
     saved.baseline.cancelled.every(value => observed.cancelled.some(item => same(value, item)));
 }
 
 /** Graph ignores If-Match on DELETE. Fresh family/target reads are a guarded
- * preflight, not CAS. Every ambiguous attempt can only reconcile, never resend. */
-export async function deleteGraphSeries(token: string, saved: GraphSeriesDeletionPrepared, reconciling: boolean, beforeWrite: () => Promise<void>, signal?: AbortSignal) {
+ * preflight, not CAS. Every ambiguous attempt can only reconcile, never resend.
+ * A saved family without its text is compared by everything else, its versions
+ * included. */
+export async function deleteGraphSeries(token: string, saved: GraphSeriesDeletionPrepared, reconciling: boolean, beforeWrite: () => Promise<void>, signal?: AbortSignal, contentRemoved?: true) {
+  const sameFamily = sameCaldavDeletionContext(contentRemoved);
   const transport = await session(token, saved.context, signal);
   const current = await transport.read();
-  if (deletionObserved(saved, current)) return current;
+  if (deletionObserved(saved, current, sameFamily)) return current;
   if (reconciling) unknown();
-  if (!same(current, saved.baseline)) conflict();
+  if (!sameFamily(current, saved.baseline)) conflict();
   const target = [saved.baseline.master, ...saved.baseline.instances].find(value => value.externalID === saved.targetID);
   if (!target?.etag) conflict();
   await beforeWrite();
@@ -105,7 +108,7 @@ export async function deleteGraphSeries(token: string, saved: GraphSeriesDeletio
     const response = await transport.remove(target.externalID, target.etag);
     if (response.status !== 204) unknown();
     const after = await transport.read();
-    if (!deletionObserved(saved, after)) unknown();
+    if (!deletionObserved(saved, after, sameFamily)) unknown();
     return after;
   } catch (error) {
     if (error instanceof ProviderEventWriteError && (error.providerStatus === 429 ||

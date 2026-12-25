@@ -91,8 +91,8 @@ What they cannot say:
 - Events that somebody imports from an `.ics` file count as created in Musubi.
 - An event whose creator removed their own answer is missing.
 - The `planned` numbers leave out series, all-day, canceled and deleted events. They
-  also leave out an event that went to a provider and was changed later, because a
-  sync may have moved it.
+  also leave out every event changed since it was created: a sync may have moved
+  it, and no lasting record tells that change from the person's own.
 - A planned hour is the event's own local time, or the creator's time zone when
   the event has none. An unset zone counts as UTC.
 
