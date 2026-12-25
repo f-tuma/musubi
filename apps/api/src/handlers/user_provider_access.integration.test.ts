@@ -285,6 +285,33 @@ async function main() {
       assert.deepEqual(await db.select().from(user).where(eq(user.id, silent)), []);
     }
 
+    // ── 2b. Tokens the configured secret does not open are never sent ─────
+    {
+      const person = await makeUser();
+      watch = person;
+      const underOldSecret = async (value: string) => {
+        const restored = ctx.secretConfig;
+        ctx.secretConfig = "an-older-secret-0123456789-abcdefgh"; // gitleaks:allow -- test secret
+        try {
+          return await encryptToken(secret(value));
+        } finally {
+          ctx.secretConfig = restored;
+        }
+      };
+      await link(person, "google", "google-unread", { refresh: await underOldSecret("1//refresh-unread") });
+      await link(person, "google", "google-part", { refresh: await underOldSecret("1//refresh-part"), access: await encryptToken(secret("ya29.part")) });
+      await link(person, "apple", "apple-unread", { refresh: await underOldSecret("apple-unread") });
+      await link(person, "google", "google-read", { refresh: await encryptToken(secret("1//refresh-read")) });
+      reply = () => new Response(null, { status: 200 });
+      calls.length = 0;
+      const response = await confirm(await deletionToken(person));
+      assert.equal(response.status, 200);
+      assert.deepEqual(outcomes((await response.json()).providers),
+        ["apple:failed", "google:failed", "google:withdrawn", "google:withdrawn"]);
+      assert.deepEqual(tokensSent().sort(), ["oauth2.googleapis.com 1//refresh-read", "oauth2.googleapis.com ya29.part"]);
+      assert.deepEqual(await db.select().from(user).where(eq(user.id, person)), []);
+    }
+
     // ── 3. A Google account that another user here also uses stays ─────────
     {
       const leaving = await makeUser();

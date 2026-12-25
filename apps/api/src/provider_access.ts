@@ -4,6 +4,7 @@ import type { ProviderAccessOutcome } from "@musubi/types";
 import { getCaldavAccountsByUser, getProviderGrantRows, providerAccountHasGrant, providerAccountLinked } from "@musubi/db";
 import { withProviderRevokeBudgetScope } from "./sync/provider_budget";
 import { observedProviderFetch } from "./sync/provider_http_metrics";
+import { UnreadableStoredTokenError } from "@musubi/auth";
 import { decryptToken } from "./tokenCrypto";
 
 /**
@@ -44,7 +45,8 @@ import { decryptToken } from "./tokenCrypto";
  * - `withdrawn`: the provider confirmed that the access is gone.
  * - `already_invalid`: the provider said the token was already invalid;
  *   nothing was left to withdraw.
- * - `failed`: the provider could not be reached in time, or refused.
+ * - `failed`: the provider could not be reached in time, or refused, or the
+ *   stored token cannot be read with the configured secret.
  * - `shared`: another user on this server uses the same provider account;
  *   left in place.
  * - `reconnected`: the same provider account was connected again before the
@@ -64,6 +66,8 @@ export type ProviderGrant = {
   /** The provider's id of the account; never logged or returned. */
   accountID: string;
   tokens: string[];
+  /** A stored token could not be read; it is never sent to the provider. */
+  unreadable: boolean;
   shared: boolean;
 };
 
@@ -74,6 +78,20 @@ const APPLE_REVOKE_URL = "https://appleid.apple.com/auth/revoke";
 
 const isWithdrawalProvider = (value: string): value is "google" | "apple" | "microsoft" =>
   value === "google" || value === "apple" || value === "microsoft";
+
+/** The row's readable tokens; one that cannot be read marks the grant instead. */
+async function readGrantTokens(row: Pick<RemovedProviderAccount, "refreshToken" | "accessToken">, grant: ProviderGrant) {
+  const read = async (token: string | null | undefined) => {
+    try {
+      return await decryptToken(token);
+    } catch (error) {
+      if (!(error instanceof UnreadableStoredTokenError)) throw error;
+      grant.unreadable = true;
+      return null;
+    }
+  };
+  return { refreshToken: await read(row.refreshToken), accessToken: await read(row.accessToken) };
+}
 
 /**
  * Everything needed to withdraw access later, read while the rows still exist.
@@ -94,10 +112,10 @@ export async function collectProviderGrants(
       accountID: row.accountID,
       tokens: [],
       accessTokens: [],
+      unreadable: false,
       shared: false,
     };
-    const refreshToken = await decryptToken(row.refreshToken);
-    const accessToken = await decryptToken(row.accessToken);
+    const { refreshToken, accessToken } = await readGrantTokens(row, grant);
     if (refreshToken) grant.tokens.push(refreshToken);
     if (accessToken) grant.accessTokens.push(accessToken);
     grant.shared ||= row.usedByAnotherUser;
@@ -111,7 +129,7 @@ export async function collectProviderGrants(
   if (!only || only.provider === "caldav") {
     const caldav = await getCaldavAccountsByUser(userID);
     const matching = only?.accountID ? caldav.filter((account) => account.id === only.accountID) : caldav;
-    for (const account of matching) collected.push({ provider: "caldav", accountID: account.id, tokens: [], shared: false });
+    for (const account of matching) collected.push({ provider: "caldav", accountID: account.id, tokens: [], unreadable: false, shared: false });
   }
   return collected;
 }
@@ -193,7 +211,9 @@ async function withdrawApple(grant: ProviderGrant, deadline: AbortSignal): Promi
 async function withdrawOne(grant: ProviderGrant, deadline: AbortSignal): Promise<WithdrawalOutcome> {
   if (grant.provider === "microsoft" || grant.provider === "caldav") return "not_supported";
   if (grant.shared) return "shared";
-  return grant.provider === "google" ? withdrawGoogle(grant, deadline) : withdrawApple(grant, deadline);
+  const outcome = await (grant.provider === "google" ? withdrawGoogle(grant, deadline) : withdrawApple(grant, deadline));
+  // The unread token may still hold the access, so nothing else ends it.
+  return grant.unreadable && (outcome === "no_token" || outcome === "already_invalid") ? "failed" : outcome;
 }
 
 /**
@@ -292,11 +312,11 @@ async function withdrawRemovedAccounts(accounts: RemovedGrantRow[]) {
         provider: row.providerId,
         accountID: row.accountId,
         tokens: [],
+        unreadable: false,
         shared: await providerAccountLinked(row.providerId, row.accountId),
       };
       // A refresh token first: it withdraws the whole grant.
-      const refreshToken = await decryptToken(row.refreshToken);
-      const accessToken = await decryptToken(row.accessToken);
+      const { refreshToken, accessToken } = await readGrantTokens(row, grant);
       if (refreshToken) grant.tokens.unshift(refreshToken);
       if (accessToken) grant.tokens.push(accessToken);
       grants.set(key, grant);
