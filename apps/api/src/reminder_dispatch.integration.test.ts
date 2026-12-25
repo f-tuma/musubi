@@ -19,6 +19,7 @@ import {
 import { config } from "@musubi/config";
 import webpush from "web-push";
 import { CURSOR_NAME, dispatchDueReminders, reminderEventsFor } from "./reminder_dispatch";
+import { nonOverlapping } from "./scheduling";
 import { stopHere } from "./stop_signal.fixture";
 
 async function main() {
@@ -214,7 +215,7 @@ async function main() {
 }
 
 /** The signal comes while the first of two people is notified. This process stays a server that stops. */
-async function stopBetweenRecipients() {
+async function finishesAPassAfterTheSignal() {
   const people = [0, 1].map(() => `reminder-stop-${randomUUID()}`);
   const savedPush = config.push, sendNotification = webpush.sendNotification;
   const savedCursor = await getDispatchCursor(CURSOR_NAME);
@@ -240,9 +241,12 @@ async function stopBetweenRecipients() {
       if (reached.length === 1) stopHere();
       return { statusCode: 201, body: "", headers: {} };
     };
-    await dispatchDueReminders(now);
-    assert.equal(reached.length, 1, "nobody else is notified after the signal");
-    assert.deepEqual(await getDispatchCursor(CURSOR_NAME), before, "the next server repeats the window");
+    const pass = nonOverlapping(async () => { await dispatchDueReminders(now); }, () => {});
+    assert.equal(await pass(), "completed");
+    // One cursor covers everybody, so half a pass would notify the first person again.
+    assert.deepEqual(reached.sort(), people.map(id => `https://push.example.test/${id}`).sort(), "everybody is reached once");
+    assert.deepEqual(await getDispatchCursor(CURSOR_NAME), now, "the next server goes on after this window");
+    assert.equal(await pass(), "skipped", "no pass begins after the signal");
   } finally {
     webpush.sendNotification = sendNotification;
     config.push = savedPush;
@@ -250,6 +254,6 @@ async function stopBetweenRecipients() {
     if (savedCursor) await setDispatchCursor(CURSOR_NAME, savedCursor);
     else await db.delete(dispatchCursors).where(eq(dispatchCursors.name, CURSOR_NAME));
   }
-  console.log("Server reminders stop between recipients: OK");
+  console.log("A reminder pass that has begun is finished after the signal: OK");
 }
-main().then(stopBetweenRecipients).finally(() => db.$client.end());
+main().then(finishesAPassAfterTheSignal).finally(() => db.$client.end());

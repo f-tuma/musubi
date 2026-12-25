@@ -14,7 +14,6 @@ import {
 } from "@musubi/db";
 import webpush from "web-push";
 import { recordReminderPush } from "./metrics";
-import { isStopping } from "./shutdown";
 
 /**
  * Send event reminders to browsers that are not open.
@@ -119,8 +118,8 @@ function ensureVapid() {
 /**
  * One pass: work out the window, then push whatever falls inside it.
  *
- * The cursor advances only after the sends, so a crash or a stop mid-pass
- * repeats a window rather than losing it. Push is at-least-once by nature — the payload
+ * The cursor advances only after the sends, so a crash mid-pass repeats a
+ * window rather than losing it. Push is at-least-once by nature — the payload
  * carries the occurrence id as a notification tag, so a repeat replaces the
  * banner instead of stacking a second one.
  */
@@ -142,14 +141,8 @@ export async function dispatchDueReminders(now = new Date()) {
   let sent = 0;
   const gone: string[] = [];
   const delivered: string[] = [];
-  let everybodyReached = true;
 
   for (const [userID, endpoints] of subscriptions) {
-    // The next server repeats the window for everybody not reached yet.
-    if (isStopping()) {
-      everybodyReached = false;
-      break;
-    }
     let due;
     let timezone = "UTC";
     try {
@@ -231,7 +224,7 @@ export async function dispatchDueReminders(now = new Date()) {
   recordReminderPush("sent", sent);
   await deletePushSubscriptionsByEndpoint([...new Set(gone)]);
   await markPushSubscriptionsSeen([...new Set(delivered)]);
-  if (everybodyReached) await setDispatchCursor(CURSOR_NAME, window.to);
+  await setDispatchCursor(CURSOR_NAME, window.to);
 
   return { sent, users: subscriptions.size };
 }
