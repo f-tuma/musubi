@@ -104,7 +104,7 @@ export async function queueProviderOrganizer(actorID: string, input: unknown) {
     let desired;
     try { desired = context.request.action === "delete" ? null : context.request.action === "update" ? microsoftMeetingContentBody(context.request) : microsoftOrganizerBody(context.request, transport.email); }
     catch { throw new OrganizerAdmissionRejectedError(context.request.action === "update" ? "Choose a title, notes or location change for this Outlook meeting." : "Choose external guests and explicit UTC or all-day time."); }
-    const saved = await prepareProviderOrganizer(actorID, context.request, { context, baseline, desired, graphIdentity: transport.identity });
+    const saved = await prepareProviderOrganizer(actorID, parsed.data, { context, baseline, desired, graphIdentity: transport.identity });
     if (saved.kind !== "saved") throw new Error("Organizer intent was not committed");
     return saved.receipt;
   }
@@ -152,7 +152,7 @@ export async function queueProviderOrganizer(actorID: string, input: unknown) {
         );
       throw error;
     }
-    const saved = await prepareProviderOrganizer(actorID, context.request, {
+    const saved = await prepareProviderOrganizer(actorID, parsed.data, {
       context,
       baseline,
       desired,
@@ -192,7 +192,7 @@ export async function queueProviderOrganizer(actorID: string, input: unknown) {
       );
     throw error;
   }
-  const result = await prepareProviderOrganizer(actorID, context.request, {
+  const result = await prepareProviderOrganizer(actorID, parsed.data, {
     context,
     baseline,
     desired,
@@ -303,7 +303,7 @@ export async function observeProviderOrganizer(
       if (outlookOrganizer === "series" || outlookOrganizer === "content") {
         try {
           const content = await transport.read(ctx.mapping!.externalEventID, true);
-          if (content?.etag === ctx.mapping!.etag && matchesRsvpEventProjection("microsoft", event, microsoftMeetingContentProjection(content, transport.email))) actions.unshift("update");
+          if (content?.etag === ctx.mapping!.etag && matchesRsvpEventProjection("microsoft", ctx.event!, microsoftMeetingContentProjection(content, transport.email))) actions.unshift("update");
         } catch { /* Cancellation can remain available without content proof. */ }
       }
       return { ...observation, organizerEdit: { provider: "microsoft" as const, calendarID: ctx.request.calendarID, expectedRevision: event.revision, actions } };

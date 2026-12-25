@@ -25,7 +25,7 @@ export async function getEventDeliveryInbox(
       eventId: eventOutbox.eventID,
       // Explicit outer qualification survives Drizzle's single-table SELECT
       // normalization; bare column interpolation would bind inside EXISTS.
-      savedTitle: sql<string>`case
+      savedTitle: sql<string>`coalesce(nullif(case
         when event_outbox.provider not in ('google', 'microsoft', 'caldav') or exists (
           select 1 from external_calendars source
           inner join calendar_members member
@@ -69,7 +69,7 @@ export async function getEventDeliveryInbox(
         )) then case when event_outbox.provider = 'caldav'
           then (select event.name from events event where event.id = event_outbox.event_id)
           else event_outbox.payload->'event'->>'title' end
-        else 'Calendar event' end`,
+        else 'Calendar event' end, ''), 'Calendar event')`,
     })
     .from(eventOutbox)
     .where(

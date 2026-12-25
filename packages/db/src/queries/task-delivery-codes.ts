@@ -23,6 +23,10 @@ export function taskWriteFailureStatus(code: TaskWriteFailureCode, uncertain: bo
  * its acknowledgement; `task-source-changed` for an unpinned change), or its
  * calendar was disconnected (then `cancelled` when it was never sent). */
 export const TASK_DELIVERY_STOP_CODES = [...SYNC_OPERATION_BLOCK_CODES, "delivery-source-changed", "operation-source-changed", "destination-disconnected"] as const;
+/** Stops for want of a working sign-in: the next sign-in of the account sends
+ * the change again by itself (`resumeOutboxAfterSignIn`). */
+export const TASK_SIGN_IN_STOP_CODES = ["delivery-source-changed", "operation-source-changed", "task-source-read-only"] as const;
+export function stoppedTaskForSignIn(code: string | null) { return (TASK_SIGN_IN_STOP_CODES as readonly (string | null)[]).includes(code); }
 /** The provider budget held the write back; it runs again by itself. */
 export const TASK_DELIVERY_DEFERRED_CODE = "provider-budget-deferred";
 /** Why a change ended without being written. */
@@ -60,10 +64,12 @@ export const TASK_DELIVERY_RECORDED_STATES: readonly TaskDeliveryRecordedState[]
   }
   // A disconnect keeps the uncertainty of a change being sent (`removeCalendarTasksInTransaction`).
   for (const code of TASK_DELIVERY_STOP_CODES) for (const uncertain of [false, true]) add("blocked", code, uncertain);
+  // A new sign-in queues what stopped for want of one and may have been written.
+  for (const code of TASK_SIGN_IN_STOP_CODES) add("unconfirmed", code, true);
   add("retry", TASK_DELIVERY_DEFERRED_CODE, false); add("unconfirmed", TASK_DELIVERY_DEFERRED_CODE, true);
   for (const code of TASK_OUTBOX_SETTLED_CODES) { add("not-needed", code, false); add("cancelled", code, false); }
-  // The person's Retry queues a certain stop again and keeps its code
-  // (`requestTaskDeliveryRetry`); claiming a queued row keeps its code and
+  // The person's Retry or a new sign-in queues a certain stop again and
+  // keeps its code (`requestTaskDeliveryRetry`, `resumeOutboxAfterSignIn`); claiming a queued row keeps its code and
   // marks the attempt uncertain (`claimTaskOutbox`, over SCHEDULABLE_TASK_OUTBOX_STATUSES).
   for (const state of [...states]) if (!state.uncertain && (state.status === "not-written" || state.status === "blocked")) add("retry", state.errorCode, false);
   for (const state of [...states]) if (["pending", "retry", "unconfirmed", "attempting"].includes(state.status)) add("attempting", state.errorCode, true);

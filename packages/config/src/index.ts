@@ -41,7 +41,7 @@ export type Environment = (typeof ENVIRONMENTS)[number];
 export function parseEnvironment(value: string | undefined): Environment {
   if (!ENVIRONMENTS.includes(value as Environment)) {
     throw new Error(
-      `Invalid ENVIRONMENT "${value ?? ""}". Expected dev, test, or prod.`,
+      "Invalid ENVIRONMENT. Expected dev, test, or prod.",
     );
   }
   return value as Environment;
@@ -86,13 +86,60 @@ export function parseDevAuthCookiePrefix(
   return prefix;
 }
 
+/** A switch that is off unless set to true. An empty value counts as unset. The
+ * error names the variable and never repeats its value, like every error here. */
+export function parseFlag(name: string, value: string | undefined): boolean {
+  if (!value || value === "false") return false;
+  if (value === "true") return true;
+  throw new Error(`Invalid ${name}. Expected true or false.`);
+}
+
+/** The port to use, or `unset` when the variable is unset or empty. */
+export function parsePort(name: string, value: string | undefined, unset: number): number {
+  const text = value?.trim();
+  if (!text) return unset;
+  const port = /^\d+$/.test(text) ? Number(text) : 0;
+  if (port < 1 || port > 65_535) {
+    throw new Error(`Invalid ${name}. Expected an integer from 1 to 65535.`);
+  }
+  return port;
+}
+
+// Timers hold at most 2^31-1 ms; a longer interval would fire without a pause.
+const MAX_SYNC_INTERVAL_MIN = Math.floor((2 ** 31 - 1) / 60_000);
+
+/** Minutes between scheduled pulls; 0 disables them. Set but empty is refused:
+ * it used to disable pulls, which nobody can tell from a forgotten value. */
+export function parseExternalSyncInterval(value: string | undefined): number {
+  if (value === undefined) return 5;
+  const text = value.trim();
+  const minutes = /^\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
+  if (!(minutes <= MAX_SYNC_INTERVAL_MIN)) {
+    throw new Error(
+      `Invalid EXTERNAL_SYNC_INTERVAL_MIN. Expected minutes from 0 to ${MAX_SYNC_INTERVAL_MIN}, such as 5; 0 disables scheduled pulls. Remove the line for the default of 5.`,
+    );
+  }
+  return minutes;
+}
+
+/** The key as 64 hexadecimal characters, or empty when no key is set. */
+export function parseCaldavEncKey(value: string | undefined): string {
+  const key = value?.trim() ?? "";
+  if (key && !/^[0-9a-f]{64}$/i.test(key)) {
+    throw new Error(
+      "Invalid CALDAV_ENC_KEY. Expected 64 hexadecimal characters; generate them with: openssl rand -hex 32. If a longer value has worked until now, keep only its first 64 characters, because a new key cannot read the stored passwords.",
+    );
+  }
+  return key;
+}
+
 function parseMetricsPort(value: string | undefined) {
   if (value === undefined) return 9464;
 
   const port = Number(value);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
     throw new Error(
-      `Invalid METRICS_PORT "${value}". Expected an integer from 0 to 65535.`,
+      "Invalid METRICS_PORT. Expected an integer from 0 to 65535.",
     );
   }
   return port;
@@ -154,7 +201,7 @@ export function parseSentryConfig(
   const rate = env.SENTRY_TRACES_SAMPLE_RATE?.trim();
   const tracesSampleRate = rate ? Number(rate) : 0.2;
   if (!Number.isFinite(tracesSampleRate) || tracesSampleRate < 0 || tracesSampleRate > 1) {
-    throw new Error(`Invalid SENTRY_TRACES_SAMPLE_RATE "${rate}". Expected a number from 0 to 1.`);
+    throw new Error("Invalid SENTRY_TRACES_SAMPLE_RATE. Expected a number from 0 to 1.");
   }
   return {
     dsn: parseDsn("SENTRY_DSN", env.SENTRY_DSN),
@@ -354,7 +401,7 @@ export function parseMediaConfig(
       endpoint,
       accessKeyId,
       secretAccessKey,
-      forcePathStyle: env.S3_FORCE_PATH_STYLE === "true",
+      forcePathStyle: parseFlag("S3_FORCE_PATH_STYLE", env.S3_FORCE_PATH_STYLE),
     },
   };
 }
@@ -365,23 +412,20 @@ const apiConfig: APIConfig = {
   androidAppLinksSha256: parseAndroidAppLinksSha256(process.env.ANDROID_APP_LINKS_SHA256),
   // Upgrade every deployed consumer before accepting the new v1 format.
   syncOperationV1EncoderEnabled: parseSyncOperationV1EncoderEnabled(process.env.SYNC_OPERATION_V1_ENCODER_ENABLED),
-  eventTimeEditsEnabled: process.env.EVENT_TIME_EDITS_ENABLED === "true",
-  icloudPersonalContentWritesEnabled: process.env.ICLOUD_PERSONAL_CONTENT_WRITES_ENABLED === "true",
-  providerReminderEditsEnabled: process.env.PROVIDER_REMINDER_EDITS_ENABLED === "true",
-  caldavAlarmEditsEnabled: process.env.CALDAV_ALARM_EDITS_ENABLED === "true",
-  googleAvailabilityEnabled: process.env.GOOGLE_AVAILABILITY_ENABLED === "true",
-  providerRsvpEditsEnabled: process.env.PROVIDER_RSVP_EDITS_ENABLED === "true",
-  icloudRsvpEditsEnabled: process.env.ICLOUD_RSVP_EDITS_ENABLED === "true",
-  icloudOrganizerCreateEnabled: process.env.ICLOUD_ORGANIZER_CREATE_ENABLED === "true",
-  providerOrganizerEditsEnabled: process.env.PROVIDER_ORGANIZER_EDITS_ENABLED === "true",
-    caldavOrganizerEditsEnabled: process.env.CALDAV_ORGANIZER_EDITS_ENABLED === "true",
-  port: Number(process.env.API_SERVER_PORT) || 7531,
+  eventTimeEditsEnabled: parseFlag("EVENT_TIME_EDITS_ENABLED", process.env.EVENT_TIME_EDITS_ENABLED),
+  icloudPersonalContentWritesEnabled: parseFlag("ICLOUD_PERSONAL_CONTENT_WRITES_ENABLED", process.env.ICLOUD_PERSONAL_CONTENT_WRITES_ENABLED),
+  providerReminderEditsEnabled: parseFlag("PROVIDER_REMINDER_EDITS_ENABLED", process.env.PROVIDER_REMINDER_EDITS_ENABLED),
+  caldavAlarmEditsEnabled: parseFlag("CALDAV_ALARM_EDITS_ENABLED", process.env.CALDAV_ALARM_EDITS_ENABLED),
+  googleAvailabilityEnabled: parseFlag("GOOGLE_AVAILABILITY_ENABLED", process.env.GOOGLE_AVAILABILITY_ENABLED),
+  providerRsvpEditsEnabled: parseFlag("PROVIDER_RSVP_EDITS_ENABLED", process.env.PROVIDER_RSVP_EDITS_ENABLED),
+  icloudRsvpEditsEnabled: parseFlag("ICLOUD_RSVP_EDITS_ENABLED", process.env.ICLOUD_RSVP_EDITS_ENABLED),
+  icloudOrganizerCreateEnabled: parseFlag("ICLOUD_ORGANIZER_CREATE_ENABLED", process.env.ICLOUD_ORGANIZER_CREATE_ENABLED),
+  providerOrganizerEditsEnabled: parseFlag("PROVIDER_ORGANIZER_EDITS_ENABLED", process.env.PROVIDER_ORGANIZER_EDITS_ENABLED),
+  caldavOrganizerEditsEnabled: parseFlag("CALDAV_ORGANIZER_EDITS_ENABLED", process.env.CALDAV_ORGANIZER_EDITS_ENABLED),
+  port: parsePort("API_SERVER_PORT", process.env.API_SERVER_PORT, 7531),
   environment,
   url: envOrThrow("BETTER_AUTH_URL"),
-  externalSyncIntervalMin:
-    process.env.EXTERNAL_SYNC_INTERVAL_MIN === undefined
-      ? 5
-      : Number(process.env.EXTERNAL_SYNC_INTERVAL_MIN) || 0, // unparsable/0 → disabled
+  externalSyncIntervalMin: parseExternalSyncInterval(process.env.EXTERNAL_SYNC_INTERVAL_MIN),
   externalDeliveryRecoveryMode: parseExternalDeliveryRecoveryMode(
     process.env.EXTERNAL_DELIVERY_RECOVERY_MODE,
   ),
@@ -422,7 +466,7 @@ const pushConfig = readPushConfig();
 // (password-reset send, Google sign-in & Calendar sync) rather than at boot.
 const smtpConfig: SMTPConfig = {
   host: process.env.SMTP_HOST ?? "",
-  port: Number(process.env.SMTP_PORT) || 0,
+  port: parsePort("SMTP_PORT", process.env.SMTP_PORT, 0), // 0: the mail client picks its default
   user: process.env.SMTP_USER ?? "",
   pass: process.env.SMTP_PASS ?? "",
   from: process.env.FROM_EMAIL ?? "",
@@ -443,7 +487,7 @@ const socialConfig: SocialConfig = {
 };
 
 function parseRequireEmailVerification() {
-  const required = process.env.REQUIRE_EMAIL_VERIFICATION === "true";
+  const required = parseFlag("REQUIRE_EMAIL_VERIFICATION", process.env.REQUIRE_EMAIL_VERIFICATION);
   // Fail at boot rather than at the first sign-up. This combination cannot serve
   // anyone: the account is created, the confirmation never arrives, and the
   // person can never sign in — a state no error message at the door explains.
@@ -463,16 +507,16 @@ function parseRequireEmailVerification() {
  * every address. */
 export function parseTrustedProxies(value: string | undefined): string[] {
   const entries = (value ?? "").split(/[\s,]+/).filter(Boolean);
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
     const [address, prefix, ...rest] = entry.split("/");
     const family = isIP(address ?? "");
     const bits = family === 4 ? 32 : 128;
     const narrowest = family === 4 ? 8 : 16;
     const valid = family !== 0 && rest.length === 0
       && (prefix === undefined || (/^\d+$/.test(prefix) && Number(prefix) <= bits));
-    if (!valid) throw new Error(`Invalid TRUSTED_PROXIES entry "${entry}". Expected an IP address or a CIDR range.`);
+    if (!valid) throw new Error(`Invalid TRUSTED_PROXIES entry ${index + 1}. Expected an IP address or a CIDR range.`);
     if (prefix !== undefined && Number(prefix) < narrowest) {
-      throw new Error(`TRUSTED_PROXIES entry "${entry}" is wider than /${narrowest}. Name the proxies, not the internet.`);
+      throw new Error(`TRUSTED_PROXIES entry ${index + 1} is wider than /${narrowest}. Name the proxies, not the internet.`);
     }
   }
   return entries;
@@ -485,19 +529,17 @@ export function parseSignUpAllowlist(
   disabled: string | undefined,
   allowed: string | undefined,
 ): string[] | null {
-  if (disabled && disabled !== "true" && disabled !== "false") {
-    throw new Error("Invalid DISABLE_SIGNUPS. Expected true or false.");
-  }
+  const closed = parseFlag("DISABLE_SIGNUPS", disabled);
   const entries = (allowed ?? "")
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean);
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
     if (!/^[^\s@]*@[^\s@]+$/.test(entry)) {
-      throw new Error(`Invalid SIGNUP_ALLOWED_EMAILS entry "${entry}". Expected name@domain or @domain.`);
+      throw new Error(`Invalid SIGNUP_ALLOWED_EMAILS entry ${index + 1}. Expected name@domain or @domain.`);
     }
   }
-  if (disabled !== "true") {
+  if (!closed) {
     if (entries.length) {
       throw new Error("SIGNUP_ALLOWED_EMAILS only applies with DISABLE_SIGNUPS=true.");
     }
@@ -527,14 +569,14 @@ export function isFederatedAddress(email: string): boolean {
 
 const securityConfig: SecurityConfig = {
   devAuthCookiePrefix: parseDevAuthCookiePrefix(environment, process.env.DEV_AUTH_COOKIE_PREFIX),
-  caldavEncKey: process.env.CALDAV_ENC_KEY ?? "", // validated at use in the crypto helper
+  caldavEncKey: parseCaldavEncKey(process.env.CALDAV_ENC_KEY),
   requireEmailVerification: parseRequireEmailVerification(),
   signUpAllowlist: parseSignUpAllowlist(
     process.env.DISABLE_SIGNUPS,
     process.env.SIGNUP_ALLOWED_EMAILS,
   ),
   federationAllowPrivateHosts:
-    process.env.FEDERATION_ALLOW_PRIVATE_HOSTS === "true" ||
+    parseFlag("FEDERATION_ALLOW_PRIVATE_HOSTS", process.env.FEDERATION_ALLOW_PRIVATE_HOSTS) ||
     environment === "dev",
 };
 

@@ -250,7 +250,7 @@ async function main() {
         const [reconnected] = await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, f.credential.id)).returning();
         assert.equal(reconnected.syncReadGeneration, f.credential.syncReadGeneration + 2); };
       try {
-        const result = await f.run(newAdapter); assert.equal(result?.status, "blocked"); assert.equal(requests.filter(r => r.method === "POST").length, 0);
+        const result = await f.run(newAdapter); assert.equal(result?.status, "retry"); assert.equal(requests.filter(r => r.method === "POST").length, 0);
         assert.equal(await f.mapped(), undefined); assert.deepEqual(failures, []); passed++; console.log("Google task CREATE PG/HTTP: credential generation change prevents POST: PASS");
       } finally { afterRead = undefined; await f.cleanup(); }
     }

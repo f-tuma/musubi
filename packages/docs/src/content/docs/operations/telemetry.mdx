@@ -101,13 +101,15 @@ counts as `other`.
   `auth.member_conversion.unavailable`, `auth.signup.default_page_failed`,
   `auth.signup.personal_calendar_failed`, `auth.signup.settings_failed`,
   `auth.user.release_contact_failed`, `email.send_failed`
-- Server: `cleanup.failed`, `http.request.failed`, `media.avatar_delete_failed`,
-  `metrics.scrape.failed`, `metrics.server.failed`, `realtime.members.notice_failed`,
+- Server: `cleanup.failed`, `cleanup.row_unreadable`, `cleanup.step_failed`,
+  `http.request.failed`, `media.avatar_delete_failed`, `metrics.scrape.failed`,
+  `metrics.server.failed`, `realtime.members.notice_failed`,
   `server.singleton_lock_lost`, `usage.failed`, `other`
 - Notifications: `notifications.drain_failed`, `notifications.drop_failed`,
   `notifications.email_failed`, `notifications.queue_failed`,
   `reminders.dispatch.failed`, `reminders.dispatch.user_failed`
-- Sync: `sync.account.failed`, `sync.event_outbox.persistence_failed`,
+- Sync: `oauth.stored_sign_ins_unreadable`, `sync.account.failed`,
+  `sync.event_outbox.persistence_failed`,
   `sync.event_outbox.scheduler_failed`, `sync.provider.failed`,
   `sync.push.failed`, `sync.scheduler.failed`,
   `sync.task_outbox.persistence_failed`, `sync.task.push.failed`

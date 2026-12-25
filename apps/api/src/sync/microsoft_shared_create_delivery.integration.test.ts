@@ -16,6 +16,7 @@ import { EventSchema, SyncOperationEnvelopeSchema } from "@musubi/types";
 import { microsoftAdapter } from "./adapters/microsoft";
 import type { CalendarAdapter } from "./adapter";
 import { deliverEventOutbox } from "./event_delivery";
+import { removeEventContent } from "./removed_content.fixture";
 import { deliverSharedMicrosoftCreate } from "./microsoft_shared_create_delivery";
 import { providerHttpMetricsRegistry } from "./provider_http_metrics";
 
@@ -251,6 +252,31 @@ async function main() {
         }, operationID);
       }
     }
+    for (const adapter of [oldAdapter, newAdapter]) for (const pinned of [true, false]) {
+      const label = `${pinned ? "pinned" : "legacy"} ${adapter === oldAdapter ? "original" : "shared"}`;
+      const seeded = async (f: Fixture) => {
+        if (pinned) return;
+        const { operationCapture, operationEnvelope, ...payload } = (await f.row()).payload;
+        await db.update(eventOutbox).set({ payload }).where(eq(eventOutbox.id, f.operationID));
+      };
+      const writes = () => requests.filter(value => value.method === "POST").length;
+      await fixture(`text removed before the create was sent, ${label}`, async f => {
+        await seeded(f); await removeEventContent(f.event.id);
+        const ended = await deliverEventOutbox(f.operationID, () => adapter);
+        assert.equal(ended?.status, "not-needed", `${ended?.status} ${ended?.errorCode}`); assert.equal(requests.length, 0); assert.equal(await f.mapped(), undefined);
+      });
+      for (const found of [true, false]) await fixture(`text removed after the create was sent, remote copy ${found ? "found" : "absent"}, ${label}`, async f => {
+        await seeded(f); mode = "lost"; await deliverEventOutbox(f.operationID, () => adapter); assert.equal(writes(), 1);
+        await removeEventContent(f.event.id);
+        if (!found) { remote = null; mode = "absent"; } else mode = "success";
+        await retry(f);
+        const ended = await deliverEventOutbox(f.operationID, () => adapter);
+        // Graph cannot prove that a create never arrived; the person decides.
+        if (!found) { assert.equal(ended?.status, "blocked"); assert.equal(ended?.errorCode, "create-outcome-unknown"); }
+        else { assert.equal(ended?.status, "conflict", `${ended?.status} ${ended?.errorCode}`); assert.equal(ended?.errorCode, "provider-conflict"); }
+        assert.equal(writes(), 1, "An event without its text is never created");
+      });
+    }
     for (const adapter of [oldAdapter, newAdapter]) await fixture(`inherited possible acceptance stays observe-only ${adapter === oldAdapter ? "original" : "shared"}`, async f => {
       mode = "lost"; await deliverEventOutbox(f.operationID, () => adapter);
       mode = "list-status-429"; await retry(f);
@@ -303,12 +329,13 @@ async function main() {
         await db.update(account).set({ syncStatus: "blocked" }).where(eq(account.id, f.grantID));
         await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, f.grantID));
       };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry");
       assert.equal(requests.filter(value => value.method === "POST").length, 0);
     });
     await fixture("narrowed scope after preflight cannot dispatch", async f => {
       onCalendar = async () => { await db.update(account).set({ scope: "openid" }).where(eq(account.id, f.grantID)); };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry", "tried once more under the changed grant");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked", "which does not allow the write either");
       assert.equal(requests.filter(value => value.method === "POST").length, 0);
     });
     const secondSessionAudit: { variant: string; original?: unknown; shared?: unknown }[] = [];
@@ -335,7 +362,7 @@ async function main() {
         assert.deepEqual(audit.shared, audit.original, "Second credential failures preserve legacy outcomes and coarse uncertainty");
       } else {
         const original = audit.original as Record<string, unknown>, shared = audit.shared as Record<string, unknown>;
-        assert.equal(original.status, "blocked"); assert.equal(original.uncertain, true); assert.equal(original.errorCode, "operation-source-changed");
+        assert.equal(original.status, "unconfirmed", "a changed grant is answered by a look at the calendar, never a second write"); assert.equal(original.uncertain, true); assert.equal(original.errorCode, "operation-source-changed");
         assert.equal(original.nativePosts, 1); assert.equal(original.requests, 3); assert(original.resultRef);
         // The shared owned-session fence deliberately stops the old unsafe POST
         // while retaining the legacy host's conservative uncertainty boundary.
@@ -350,7 +377,7 @@ async function main() {
         await db.update(account).set({ syncStatus: "active", accessTokenExpiresAt: new Date(Date.now() + 3_600_000) }).where(eq(account.id, f.grantID));
       };
       const result = await deliverEventOutbox(f.operationID, () => newAdapter);
-      assert.equal(result?.status, "blocked"); assert.equal(await f.mapped(), undefined);
+      assert.equal(result?.status, "retry"); assert.equal(await f.mapped(), undefined);
       assert.equal(requests.length, 1); assert(requests[0]!.path.endsWith("/oauth2/v2.0/token"));
     });
     await fixture("lost lease during preflight fences the selected POST", async f => {

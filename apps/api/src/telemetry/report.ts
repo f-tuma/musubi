@@ -34,9 +34,10 @@ const WORK_REASONS = Object.keys({
 export const ERROR_CODES = [
   "auth.member_conversion.failed", "auth.member_conversion.unavailable",
   "auth.signup.default_page_failed", "auth.signup.personal_calendar_failed", "auth.signup.settings_failed", "auth.user.release_contact_failed",
-  "cleanup.failed", "email.send_failed", "http.request.failed",
+  "cleanup.failed", "cleanup.row_unreadable", "cleanup.step_failed", "email.send_failed", "http.request.failed",
   "media.avatar_delete_failed", "metrics.scrape.failed", "metrics.server.failed",
   "notifications.drain_failed", "notifications.drop_failed", "notifications.email_failed", "notifications.queue_failed",
+  "oauth.stored_sign_ins_unreadable",
   "realtime.members.notice_failed",
   "reminders.dispatch.failed", "reminders.dispatch.user_failed", "server.singleton_lock_lost",
   "sync.account.failed", "sync.event_outbox.persistence_failed", "sync.event_outbox.scheduler_failed",

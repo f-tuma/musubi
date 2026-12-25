@@ -17,6 +17,7 @@ import {
 import { googleAdapter } from "./adapters/google";
 import type { CalendarAdapter } from "./adapter";
 import { deliverEventOutbox } from "./event_delivery";
+import { removeEventContent } from "./removed_content.fixture";
 import { deliverSharedGoogleDelete } from "./google_shared_delete_delivery";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
@@ -206,7 +207,7 @@ async function main() {
         await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, f.grantID));
       };
       const result = await deliverEventOutbox(f.operationID, () => newAdapter);
-      assert.equal(result?.status, "blocked"); assert.equal(requests.filter(r => r.method === "DELETE").length, 0); assert(await f.mapped());
+      assert.equal(result?.status, "retry"); assert.equal(requests.filter(r => r.method === "DELETE").length, 0); assert(await f.mapped());
     });
     await fixture("unknown envelope precedes all adapter and credential factories", async f => {
       const saved = await f.row(); let adapters = 0;
@@ -224,6 +225,30 @@ async function main() {
       await db.update(eventOutbox).set({ payload }).where(eq(eventOutbox.id, f.operationID));
       assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "completed");
       assert.equal(factoryCalls, 0); assert(legacyCalls > 0);
+    });
+    for (const pinned of [true, false]) for (const adapter of [oldAdapter, newAdapter]) for (const remoteChange of ["unchanged", "changed", "gone"] as const)
+      await fixture(`text removed, ${pinned ? "pinned" : "legacy"} ${adapter === oldAdapter ? "original" : "shared"}, remote ${remoteChange}`, async f => {
+        if (!pinned) { const { operationCapture, operationEnvelope, ...payload } = (await f.row()).payload; await db.update(eventOutbox).set({ payload }).where(eq(eventOutbox.id, f.operationID)); }
+        await removeEventContent(f.event.id);
+        if (remoteChange === "changed") { remote.etag = '"changed"'; }
+        if (remoteChange === "gone") absent = true;
+        const result = await deliverEventOutbox(f.operationID, () => adapter);
+        const deletes = requests.filter(value => value.method === "DELETE");
+        assert.equal(deletes.length, remoteChange === "unchanged" ? 1 : 0, "the delete goes to the version it was accepted for, and to no other");
+        if (remoteChange === "unchanged") assert.equal(deletes[0]!.ifMatch, '"accepted"');
+        assert.equal(result?.status, remoteChange === "changed" ? "conflict" : "completed", `${result?.status} ${result?.errorCode}`);
+      });
+    for (const sent of [false, true]) await fixture(`text removed, delete behind an update that was ${sent ? "perhaps" : "never"} sent`, async f => {
+      const { operationCapture, operationEnvelope, ...payload } = (await f.row()).payload, before = randomUUID();
+      await db.insert(eventOutbox).values({ ...await f.row(), id: before, mutationID: randomUUID(), action: "update", createdAt: new Date(0), attempts: sent ? 1 : 0, uncertain: sent,
+        status: sent ? "unconfirmed" : "pending", payload: { ...payload, patch: { title: "Never written" } } });
+      await db.update(eventOutbox).set({ predecessorID: before, payload }).where(eq(eventOutbox.id, f.operationID));
+      await removeEventContent(f.event.id);
+      const update = await deliverEventOutbox(before, () => newAdapter);
+      assert.equal(update?.status, "not-needed", `${update?.status} ${update?.errorCode}`); assert.equal(requests.length, 0);
+      const removed = await deliverEventOutbox(f.operationID, () => newAdapter);
+      assert.equal(removed?.status, "completed", `${removed?.status} ${removed?.errorCode}`);
+      assert.deepEqual(requests.filter(value => value.method !== "GET").map(value => value.method), ["DELETE"]);
     });
     await fixture("known time remains its pinned family guard", async f => {
       const saved = await f.row();

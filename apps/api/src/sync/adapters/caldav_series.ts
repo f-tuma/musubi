@@ -80,6 +80,19 @@ export function caldavSeriesResolutionEvidence(data: string, intent: CaldavSerie
   return { baseline, evidence: caldavSeriesEvidence(data, baseline) };
 }
 
+/** The same comparison for a series whose text was removed: the text comes from
+ * the resource, everything else must still be the series that was deleted. */
+export function caldavStrippedSeriesEvidence(data: string, intent: CaldavSeriesIntent, ref: ExternalEventRef): CaldavSeriesResolutionEvidence {
+  const observed = normalizeCaldavResource({ url: ref.externalEventId, etag: requireEventEtag(ref.etag), data });
+  const withText = (event: Event) => {
+    const [found, ...others] = observed.filter(item => JSON.stringify(item.originalStart ?? null) === JSON.stringify(event.originalStart ?? null));
+    if (!found || others.length) throw new ProviderEventWriteError("provider-conflict");
+    return EventSchema.parse({ ...event, title: found.title, description: found.description ?? null, location: found.location ?? null });
+  };
+  const baseline = { ...intent, ref, master: withText(intent.master), children: intent.children.map(withText) };
+  return { baseline, evidence: caldavSeriesEvidence(data, baseline) };
+}
+
 /** Durable server-only input for one scope-validated resource replacement. The
  * accepted validator never advances merely because a newer GET was observed. */
 export type CaldavSeriesWrite = import("@musubi/db").CaldavSeriesWriteIntent;

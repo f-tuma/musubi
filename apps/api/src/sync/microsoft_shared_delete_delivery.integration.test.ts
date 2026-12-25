@@ -16,6 +16,7 @@ import { EventSchema, SyncOperationEnvelopeSchema } from "@musubi/types";
 import { microsoftAdapter } from "./adapters/microsoft";
 import type { CalendarAdapter } from "./adapter";
 import { deliverEventOutbox } from "./event_delivery";
+import { removeEventContent } from "./removed_content.fixture";
 import { prepareEventDeliveryResolution } from "./event_resolution";
 import { deliverSharedMicrosoftDelete } from "./microsoft_shared_delete_delivery";
 import { retainPendingEventPull } from "../../../../packages/db/src/queries/event-outbox-pull";
@@ -306,7 +307,8 @@ async function main() {
     });
     await fixture("scope narrowing after final preflight blocks dispatch", async f => {
       onCalendar = async () => { if (calendars === 2) await db.update(account).set({ scope: "Calendars.Read" }).where(eq(account.id, f.grantID)); };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry", "tried once more under the changed grant");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked", "which does not allow the write either");
       assert.equal(requests.filter(value => value.method === "DELETE").length, 0);
     });
     await fixture("grant reconnect ABA after final preflight blocks dispatch", async f => {
@@ -314,7 +316,7 @@ async function main() {
         await db.update(account).set({ syncStatus: "blocked" }).where(eq(account.id, f.grantID));
         await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, f.grantID));
       } };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry");
       assert.equal(requests.filter(value => value.method === "DELETE").length, 0);
     });
     await fixture("source retired after accepted DELETE prevents stale ACK", async f => {
@@ -404,6 +406,32 @@ async function main() {
     }
     await fixture("unregistered adapter retains its prior executor", async f => {
       assert.equal((await deliverEventOutbox(f.operationID, () => oldAdapter))?.status, "completed"); assert.equal(factoryCalls, 0); assert.equal(requests.length, 9);
+    });
+    for (const pinned of [true, false]) for (const adapter of [oldAdapter, newAdapter]) for (const remoteChange of ["unchanged", "changed", "gone"] as const)
+      await fixture(`text removed, ${pinned ? "pinned" : "legacy"} ${adapter === oldAdapter ? "original" : "shared"}, remote ${remoteChange}`, async f => {
+        if (!pinned) { const { operationCapture, operationEnvelope, ...payload } = (await f.row()).payload; await db.update(eventOutbox).set({ payload }).where(eq(eventOutbox.id, f.operationID)); }
+        await removeEventContent(f.event.id);
+        if (remoteChange === "changed") { remote["@odata.etag"] = 'W/"changed"'; }
+        if (remoteChange === "gone") absent = true;
+        const result = await deliverEventOutbox(f.operationID, () => adapter);
+        const deletes = requests.filter(value => value.method === "DELETE");
+        assert.equal(deletes.length, remoteChange === "unchanged" ? 1 : 0, "the delete goes to the version it was accepted for, and to no other");
+        if (remoteChange === "unchanged") assert.equal(deletes[0]!.ifMatch, acceptedEtag);
+        assert.equal(result?.status, remoteChange === "changed" ? "conflict" : "completed", `${result?.status} ${result?.errorCode}`);
+      });
+    for (const pinned of [true, false]) await fixture(`text removed while the ${pinned ? "pinned" : "legacy"} delete waits for its account`, async f => {
+      if (!pinned) { const { operationCapture, operationEnvelope, ...payload } = (await f.row()).payload; await db.update(eventOutbox).set({ payload }).where(eq(eventOutbox.id, f.operationID)); }
+      await db.update(account).set({ syncStatus: "reconnect_required" }).where(eq(account.id, f.grantID));
+      const refused = await deliverEventOutbox(f.operationID, () => newAdapter);
+      assert.equal(refused?.status, "blocked"); assert.equal(refused?.errorCode, pinned ? "delivery-source-changed" : "provider-reconnect-required");
+      await removeEventContent(f.event.id);
+      await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, f.grantID));
+      // A pinned operation belongs to one connection; the person confirms it for the new one.
+      const id = pinned ? (await resolve(f)).id : f.operationID;
+      if (!pinned) { await requestEventDeliveryRetry(f.owner, f.event.id, id); await due(id); }
+      const sent = await deliverEventOutbox(id, () => newAdapter);
+      assert.equal(sent?.status, "completed", `${sent?.status} ${sent?.errorCode}`); assert.equal(await f.mapped(), undefined);
+      assert.deepEqual(requests.filter(value => value.method === "DELETE").map(value => value.ifMatch), [acceptedEtag]);
     });
     await fixture("legacy payload retains its prior executor", async f => {
       const saved = await f.row(), { operationEnvelope, operationCapture, ...payload } = saved.payload;

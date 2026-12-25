@@ -1,10 +1,11 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { account, db, externalCalendars } from "../index";
 import type { GoogleCheck } from "@musubi/types";
 import type { DbTransaction } from "./calendars";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { retireExternalSourceReads } from "./source-read-lifecycle";
 import { refreshedOAuthScope } from "./oauth-scopes";
+import { resumeOutboxAfterSignIn } from "./outbox-sign-in";
 
 // OAuth calendar-provider account status/tokens — operates on the Better Auth
 // `account` table, not the sync tables. (Sync lives in queries/external.ts.)
@@ -237,6 +238,7 @@ export async function markOAuthAccountReconnectRequired(
 }
 
 // Better Auth calls this after a successful OAuth relink updates the account.
+// The changes that waited for the sign-in go out again with it.
 export async function markOAuthAccountActive(userID: string, provider: string, accountID: string) {
   await withOAuthReadLifecycle(userID, provider, accountID, async tx => {
   const [before] = await tx.select({ status: account.syncStatus }).from(account).where(and(eq(account.userId, userID), eq(account.providerId, provider), eq(account.accountId, accountID))).for("update");
@@ -248,6 +250,7 @@ export async function markOAuthAccountActive(userID: string, provider: string, a
       eq(account.accountId, accountID),
     ));
   if (before && before.status !== "active") await retireExternalSourceReads(tx, oauthSourcePredicate(userID, provider, accountID));
+  await resumeOutboxAfterSignIn(tx, { userID, provider, accountID });
   });
 }
 
@@ -301,6 +304,41 @@ export async function cleanOAuthAccountTokens(
     ));
   await retireExternalSourceReads(tx, oauthSourcePredicate(userID, provider, accountID));
   });
+}
+
+export type StoredSignIn = Awaited<ReturnType<typeof getStoredTokenPage>>[number];
+
+/**
+ * Asks the person to connect the account again and stops its sync, like
+ * `markOAuthAccountReconnectRequired`, but keeps the stored tokens: the secret
+ * that opens them may come back.
+ */
+export async function markOAuthAccountUnreadable(signIn: StoredSignIn, errorCode: string) {
+  const { userID, provider, accountID } = signIn;
+  return withOAuthReadLifecycle(userID, provider, accountID, async tx => {
+    const rows = await tx.update(account)
+      .set({ syncStatus: "reconnect_required", syncErrorCode: errorCode, syncErrorSubtype: null, syncDisabledAt: new Date() })
+      .where(and(eq(account.id, signIn.id), eq(account.syncStatus, "active"), eq(account.refreshToken, signIn.refreshToken!)))
+      .returning({ id: account.id });
+    if (rows.length) await retireExternalSourceReads(tx, oauthSourcePredicate(userID, provider, accountID));
+    return rows.length > 0;
+  });
+}
+
+/** Stored token material of all users, a page at a time in id order; empty after the last page. */
+export async function getStoredTokenPage(afterID?: string) {
+  return db.select({
+    id: account.id, userID: account.userId, provider: account.providerId, accountID: account.accountId,
+    refreshToken: account.refreshToken, accessToken: account.accessToken,
+    syncStatus: account.syncStatus, syncErrorCode: account.syncErrorCode,
+  })
+    .from(account)
+    .where(and(
+      or(isNotNull(account.refreshToken), isNotNull(account.accessToken)),
+      afterID === undefined ? undefined : gt(account.id, afterID),
+    ))
+    .orderBy(asc(account.id))
+    .limit(500);
 }
 
 /**

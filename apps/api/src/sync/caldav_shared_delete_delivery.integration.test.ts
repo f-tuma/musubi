@@ -16,6 +16,7 @@ import { EventSchema, SyncOperationEnvelopeSchema } from "@musubi/types";
 import { caldavAdapter } from "./adapters/caldav";
 import type { CalendarAdapter } from "./adapter";
 import { deliverEventOutbox } from "./event_delivery";
+import { removeEventContent } from "./removed_content.fixture";
 import { deliverSharedCaldavDelete } from "./caldav_shared_delete_delivery";
 import { encryptSecret } from "./crypto";
 import { providerHttpMetricsRegistry } from "./provider_http_metrics";
@@ -277,7 +278,7 @@ async function main() {
     await fixture("account timestamp revision changes before DELETE reject dispatch", async f => {
       const before = await getOwnedCaldavAccountById(f.owner, f.accountID); assert(before);
       onPreflight = async () => { await db.update(caldavAccounts).set({ updatedAt: new Date(before.updatedAt.getTime() + 1) }).where(eq(caldavAccounts.id, f.accountID)); };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry");
       assert.equal(requests.filter(value => value.method === "DELETE").length, 0);
     });
     await fixture("source generation changes after native preflight reject dispatch", async f => {
@@ -348,6 +349,18 @@ async function main() {
       await db.update(eventOutbox).set({ payload }).where(eq(eventOutbox.id, f.operationID));
       assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "completed"); assert.equal(factoryCalls, 0); assert(legacyCalls > 0);
     });
+    for (const pinned of [true, false]) for (const adapter of [oldAdapter, newAdapter]) for (const remoteChange of ["unchanged", "changed", "gone"] as const)
+      await fixture(`text removed, ${pinned ? "pinned" : "legacy"} ${adapter === oldAdapter ? "original" : "shared"}, remote ${remoteChange}`, async f => {
+        if (!pinned) { const { operationCapture, operationEnvelope, ...payload } = (await f.row()).payload; await db.update(eventOutbox).set({ payload }).where(eq(eventOutbox.id, f.operationID)); }
+        await removeEventContent(f.event.id);
+        if (remoteChange === "changed") { etag = '"changed"'; }
+        if (remoteChange === "gone") absent = true;
+        const result = await deliverEventOutbox(f.operationID, () => adapter);
+        const deletes = requests.filter(value => value.method === "DELETE");
+        assert.equal(deletes.length, remoteChange === "unchanged" ? 1 : 0, "the delete goes to the version it was accepted for, and to no other");
+        if (remoteChange === "unchanged") assert.equal(deletes[0]!.ifMatch, acceptedEtag);
+        assert.equal(result?.status, remoteChange === "changed" ? "conflict" : "completed", `${result?.status} ${result?.errorCode}`);
+      });
     await fixture("ACK waiting on the canonical lock rolls back mapping removal after timeout", async f => {
       const claimed = await claimEventOutbox(f.operationID); assert(claimed);
       const blocker = await pool.connect(); let transaction = false;

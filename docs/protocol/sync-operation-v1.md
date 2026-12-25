@@ -173,7 +173,10 @@ native preflight/ETag guard; tento slice netvrdí plnou grant ABA evidence pro D
 Admission smí zachytit i neaktivní sekundární OAuth grant, aby výpadek cílové
 kopie nevrátil zpět authoritative source import. Capture není write authority:
 dispatch/ACK stále vyžaduje active grant s refresh tokenem a přesně stejnou
-generaci. Reconnect neprohlásí starý captured intent za nově povolený.
+generaci. Nové přihlášení téhož účtu změní v capture při claimu jen generaci
+connection. Source, její access revision, privacy i očekávaná verze zůstávají
+z admission a před každým zápisem se ověří znovu; jiný účet ani změněný přístup
+starý intent nepovolí.
 
 Host ověří exact source/account/privacy capture před adapter factory, znovu před
 mutací a uvnitř mapping/ACK transakce pod lifecycle/canonical/source/account

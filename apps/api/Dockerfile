@@ -52,4 +52,5 @@ HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=5 \
 USER node
 
 # The API acquires its singleton lock before applying migrations, then holds it.
-CMD ["node_modules/.bin/tsx", "src/index.ts"]
+# node itself, not the tsx command: that one ends a busy server on the first signal.
+CMD ["node", "--import", "tsx", "src/index.ts"]

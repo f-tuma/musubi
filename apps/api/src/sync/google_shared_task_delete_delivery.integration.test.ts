@@ -165,6 +165,39 @@ async function main() {
         } finally { await fixture.cleanup(); }
       }
     }
+    const { removeTaskContent } = await import("./removed_content.fixture");
+    for (const adapter of [oldAdapter, newAdapter]) for (const pinned of [true, false]) for (const change of ["none", "changed", "lost", "lost-before"]) {
+      reset(change.startsWith("lost") ? "lost-applied" : "success"); const f = await seed();
+      try {
+        if (!pinned) { const { operationCapture, operationEnvelope, ...payload } = (await getTaskOutbox(f.id))!.payload; await db.update(taskOutbox).set({ payload }).where(eq(taskOutbox.id, f.id)); }
+        if (change === "lost-before") {
+          assert.equal((await f.run(adapter))?.status, "unconfirmed"); assert((await getTaskOutbox(f.id))!.payload.dispatchProjection?.baseline); await f.due();
+        }
+        await removeTaskContent(f.taskID);
+        if (change === "changed") remote = { ...before(), etag: '"v2"', title: "Changed elsewhere" };
+        let result = await f.run(adapter);
+        if (change === "lost") { assert.equal(result?.status, "unconfirmed"); await f.due(); result = await f.run(adapter); }
+        const deletes = requests.filter(r => r.method === "DELETE").length, saved = result?.payload.dispatchProjection;
+        assert.equal(saved?.projection.title ?? "", ""); assert.equal(saved?.patch.title ?? "", ""); assert.equal(saved?.baseline?.title ?? "", "", "the text just read is not stored");
+        if (change === "changed") { assert.equal(result?.status, "conflict"); assert.equal(deletes, 0); }
+        else { assert.equal(result?.status, "completed", `${result?.status} ${result?.errorCode}`); assert.equal(deletes, 1); }
+        assert.deepEqual(failures, []); passed++; console.log(`Google task DELETE PG/HTTP: text removed, ${pinned ? "pinned" : "legacy"}, ${adapter === oldAdapter ? "original" : "shared"}, remote ${change}: PASS`);
+      } finally { await f.cleanup(); }
+    }
+    for (const sent of [false, true]) {
+      reset("success"); const f = await seed();
+      try {
+        const row = (await getTaskOutbox(f.id))!, { operationCapture, operationEnvelope, ...payload } = row.payload, before = randomUUID();
+        await db.insert(taskOutbox).values({ ...row, id: before, mutationID: randomUUID(), action: "update", createdAt: new Date(0), attempts: sent ? 1 : 0, uncertain: sent, status: sent ? "unconfirmed" : "pending", payload });
+        await db.update(taskOutbox).set({ predecessorID: before, payload }).where(eq(taskOutbox.id, f.id));
+        await removeTaskContent(f.taskID);
+        const update = await deliverTaskOutbox(before, () => newAdapter);
+        assert.equal(update?.status, "not-needed", `${update?.status} ${update?.errorCode}`); assert.equal(requests.length, 0);
+        const result = await f.run(newAdapter); assert.equal(result?.status, "completed", `${result?.status} ${result?.errorCode}`);
+        assert.deepEqual(requests.filter(r => r.method !== "GET").map(r => r.method), ["DELETE"]);
+        assert.deepEqual(failures, []); passed++; console.log(`Google task DELETE PG/HTTP: text removed, delete behind an update that was ${sent ? "perhaps" : "never"} sent: PASS`);
+      } finally { await f.cleanup(); }
+    }
     for (const deferredAddress of [true, false]) {
       reset("success"); const f = await seed();
       try {

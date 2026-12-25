@@ -201,7 +201,8 @@ async function main() {
       await db.update(account).set({ syncStatus: "disabled", syncReadGeneration: 1 }).where(eq(account.id, oauth.id));
       await db.update(account).set({ syncStatus: "active", syncReadGeneration: 2 }).where(eq(account.id, oauth.id));
       assert.equal(await acceptTaskOutboxDelivery(f.claim, f.claim.leaseToken!, f.evidence), false);
-      assert.equal((await mapping(f)).etag, '\"v1\"'); const row = await receipt(f.claim.id); assert.equal(row.status, "blocked"); assert.equal(row.errorCode, "operation-source-changed"); assert.deepEqual(row.resultRef, f.evidence.ref); assert.deepEqual(row.remoteSnapshot, f.evidence.projection);
+      assert.equal((await mapping(f)).etag, '\"v1\"'); // The account was signed in again while the attempt ran: the landed write is read again under that sign-in, not stopped.
+      const row = await receipt(f.claim.id); assert.equal(row.status, "unconfirmed"); assert.equal(row.uncertain, true); assert.equal(row.errorCode, "operation-source-changed"); assert.deepEqual(row.resultRef, f.evidence.ref); assert.deepEqual(row.remoteSnapshot, f.evidence.projection);
     });
     assert(selected === "all" || inventory.includes(selected), `Unknown task ACK fixture case: ${selected}`);
     console.log(`Task ACK PostgreSQL: ${passed} cases passed`);

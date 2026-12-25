@@ -1,5 +1,5 @@
 import { decodeSyncOperationPayload, SyncOperationCaptureSchema, type SyncOperationEnvelope } from "@musubi/types";
-import { parseNativeWritePlanV1, matchesPinnedProjectionV1 } from "@musubi/sync-codec";
+import { EVENT_PROJECTION_FIELDS, parseNativeWritePlanV1, matchesPinnedProjectionV1 } from "@musubi/sync-codec";
 import type { EventOutboxRow } from "./event-outbox";
 import type { TaskOutboxRow } from "./task-outbox";
 
@@ -33,7 +33,7 @@ function supports(envelope: SyncOperationEnvelope, row: EventOutboxRow | TaskOut
   }
   const projection = envelope.admittedProjection.data;
   if ("eventID" in row) {
-    const keys = ["title", "start", "end", "isAllDay", "description", "location", "recurrence"];
+    const keys: readonly string[] = EVENT_PROJECTION_FIELDS;
     if (Object.keys(projection).some(key => !keys.includes(key)) || typeof projection.title !== "string" ||
         typeof projection.start !== "string" || !Number.isFinite(Date.parse(projection.start)) ||
         typeof projection.end !== "string" || !Number.isFinite(Date.parse(projection.end)) ||

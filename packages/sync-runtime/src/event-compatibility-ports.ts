@@ -26,6 +26,8 @@ export interface EventCompatibilityPreparation {
     readonly patch?: EventCompatibilityPatch;
     readonly predecessor: boolean;
     readonly findCreated: boolean;
+    /** The create may be looked up and must not be sent again. */
+    readonly observeOnly?: true;
     readonly firstExplicitResolution?: { readonly expectedRemoteExists: boolean; readonly expectedRemoteEtag: string | null };
   };
 }
@@ -67,8 +69,9 @@ export interface EventCompatibilityFacts {
   readonly remoteSnapshot: EventCompatibilitySnapshot | null;
 }
 export interface EventCompatibilityFinish {
-  readonly status: "blocked" | "cancelled" | "unconfirmed";
-  readonly code: string;
+  readonly status: "blocked" | "cancelled" | "unconfirmed" | "not-needed";
+  /** Null only for `not-needed`. */
+  readonly code: string | null;
   readonly uncertain: boolean;
   readonly retry: "none" | "organizer" | "hour";
   readonly remoteSnapshot?: EventCompatibilitySnapshot;

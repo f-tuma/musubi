@@ -32,7 +32,8 @@ async function main() {
   const { metricsRegistry } = await import("./metrics");
   const { countUsage } = await import("./usage_day_queries");
   const { recordUsageSyncRun, watchSyncRuns } = await import("./usage_sync");
-  const { recordUsage, ON_TIME_MS } = await import("./usage_day");
+  const { recordUsage, startUsage, ON_TIME_MS } = await import("./usage_day");
+  const { stopHere } = await import("./stop_signal.fixture");
 
   const HOUR = 3600_000, DAY = 24 * HOUR;
   // Sunday 25 March 2001, and the week from Monday the 19th that ends with it.
@@ -166,12 +167,13 @@ async function main() {
     await event(ann, { start: before(5 * HOUR), isAllDay: true });
     await event(ann, { start: before(5 * HOUR), isCanceled: true });
     await event(ann, { start: before(5 * HOUR), deletedAt: before(1) });
-    // A sync may have moved what reached a provider and was changed since. What never reached one, only people move.
+    // A sync may have moved what was changed since; what nobody changed counts, also when it reached a provider.
     await synced(ann, { start: before(5 * HOUR) });
     await imported(await event(ann, { start: new Date("2001-03-25T08:00:00Z") }), pair); // 10:00 Sunday
     await imported(await event(ann, { start: before(5 * HOUR), revision: 2 }), pair);
     await outbox(ann, await event(ann, { start: before(5 * HOUR), revision: 2 }), { createdAt: before(2 * DAY) });
-    await event(ann, { start: new Date("2001-03-25T09:00:00Z"), revision: 3 });          // 11:00 Sunday
+    // Changed since, without a provider row: a sync may have moved it and its rows are gone since.
+    await event(ann, { start: new Date("2001-03-25T09:00:00Z"), revision: 2 });          // 11:00 Sunday
 
     // --- Writes, tasks and features -------------------------------------------
     for (const status of ["not-needed", "conflict", "blocked", "not-written", "cancelled", "retry"] as const) await outbox(bob, series, { action: "update", status });
@@ -204,8 +206,8 @@ async function main() {
     assert.deepEqual(pick(counts, "musubi_usage_new_tasks"), { "": [1, 1] });
     assert.deepEqual(pick(week, "musubi_usage_created_events_by_hour"), { "01": [3, 1], "03": [1, 1], 17: [1, 1] }, "the skipped hour stays empty");
     assert.ok(week.filter(count => count.name === "musubi_usage_created_events_by_hour").every(count => count.leftOutBeside), "one of the week's days is small");
-    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_hour"), { "00": [1, 1], "01": [1, 1], 10: [1, 1], 11: [1, 1], 19: [1, 1], 23: [1, 1] });
-    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_weekday"), { mon: [1, 1], sun: [5, 2] });
+    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_hour"), { "00": [1, 1], "01": [1, 1], 10: [1, 1], 19: [1, 1], 23: [1, 1] });
+    assert.deepEqual(pick(week, "musubi_usage_planned_events_by_weekday"), { mon: [1, 1], sun: [4, 2] });
     assert.deepEqual(pick(counts, "musubi_usage_provider_writes"), {
       "google cancelled": [1, 1], "google conflict": [1, 1], "google done": [3, 2], "google failed": [2, 1], "google open": [1, 1] });
     assert.deepEqual(pick(week, "musubi_usage_feature_people"), { events: [2, 2], rsvp: [1, 1], tasks: [1, 1] });
@@ -314,6 +316,21 @@ async function main() {
     rustrak.closeAllConnections();
     await new Promise(resolve => rustrak.close(resolve));
     assert.equal((await record(end.getTime() + 4 * DAY + 5_000)).result, "recorded");
+
+    // --- A server that stops leaves the day to the next one ---------------------
+    await clearCursors();
+    stopHere();
+    const { setTimeout: wait } = globalThis;
+    const planned = new Promise<void>(resolve => {
+      globalThis.setTimeout = ((run: () => void, ms?: number) => {
+        if ((ms ?? 0) < HOUR) return wait(run, ms);
+        resolve();
+      }) as typeof setTimeout;
+    });
+    startUsage();
+    await planned;
+    globalThis.setTimeout = wait;
+    assert.deepEqual(await Promise.all(CURSORS.map(name => t.getDispatchCursor(name))), [null, null]);
     console.log("usage statistics PostgreSQL integration: definitions, one sample per period, gaps and privacy passed");
   } finally {
     await clearCursors();

@@ -4,10 +4,11 @@ import { config } from "@musubi/config";
 // AES-256-GCM for CalDAV app-passwords at rest. GCM is authenticated — the auth
 // tag detects tampering on decrypt. Key = 32 bytes as hex (64 chars) in
 // CALDAV_ENC_KEY. Generate one with:  openssl rand -hex 32
+// The configuration refuses a malformed key at start; a server may have none.
 function getKey(): Buffer {
   const key = Buffer.from(config.security.caldavEncKey, "hex");
   if (key.length !== 32) {
-    throw new Error("CALDAV_ENC_KEY must be 32 bytes as hex (64 hex chars). Generate: openssl rand -hex 32");
+    throw new Error("CALDAV_ENC_KEY is not set. It must be 32 bytes as hex (64 hex chars). Generate: openssl rand -hex 32");
   }
   return key;
 }

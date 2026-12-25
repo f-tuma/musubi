@@ -134,8 +134,9 @@ reconnect s novou zachycenou generací a jedním skutečným zápisem. Popis o d
 projde v1. Existing DAV collection o délce 2 105 i planned URL o délce 2 049
 zachovají legacy; planned URL o délce přesně 2 048 je v1 positive control.
 Dedicated causal recovery corpus nyní ověřuje 38 skutečných DB scénářů pro event/task:
-nová operace po reconnectu se claimne, old no-write CREATE dostane poctivý nový
-CREATE, unknown/uncertain/response/observation/expired-attempting/saved-dispatch
+nová operace po reconnectu se claimne, old no-write CREATE po novém přihlášení
+odejde sám a po změně přístupu dostane poctivý nový CREATE,
+unknown/uncertain/response/observation/expired-attempting/saved-dispatch
 history zůstane překážkou. Source/private epoch, DAV timestamp a OAuth sibling
 scope mají positive/negative controls; hash původního payloadu zůstává stejný.
 Pure semantic fixtures odmítnou DATE/dateTime UPDATE rozpor a all-day target

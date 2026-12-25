@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { config, logger, type TelemetrySetting } from "@musubi/config";
 import { getDispatchCursor, setDispatchCursor } from "@musubi/db";
 import { PRODUCT_VERSION } from "@musubi/types";
+import { unlessStopping } from "../scheduling";
 import { countErrors } from "./errors";
 import { readFacts } from "./facts";
 import { ARCHITECTURES, parseReport, type TelemetryReport } from "./report";
@@ -145,7 +146,7 @@ export async function startTelemetry({
         lastReport = woken;
         holdUntil((Math.floor((uptime() - begun) / DAY_MS) + 1) * DAY_MS);
         plan();
-        await quietly(report);
+        await unlessStopping(() => quietly(report));
       });
     };
     plan();

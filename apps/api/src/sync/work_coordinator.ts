@@ -45,6 +45,8 @@ export function initializeSyncWorkCoordinator(options: {
 export const syncWorkCoordinatorEnabled = () => coordinator !== undefined;
 export const currentSyncWorkSignal = () => currentController.getStore();
 export function kickSyncWork() { coordinator?.kick(); }
+/** Begins no more work and resolves when what runs has ended. */
+export async function finishSyncWork(waitsUntilMs: number) { await coordinator?.drain(waitsUntilMs); }
 export function stopSyncWorkCoordinator() { coordinator?.close(); coordinator = undefined; auxiliary.clear(); }
 
 /** Ephemeral pool capability only. The caller must separately retain/revalidate
