@@ -1,7 +1,10 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ColorPicker, normalizeHexColor } from "~/components/ui/color-picker";
+import { holdFrames } from "~/tests/held-frames";
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("normalizeHexColor", () => {
   it("normalizes valid six-digit colors", () => {
@@ -114,5 +117,29 @@ describe("ColorPicker", () => {
         .getAttribute("aria-selected"),
     ).toBe("true");
     expect(screen.queryByRole("option", { name: "Custom color" })).toBeNull();
+  });
+});
+
+describe("ColorPicker with keys faster than a frame", () => {
+  it("chooses the color the arrow reached", async () => {
+    const onChange = vi.fn(), user = userEvent.setup();
+    renderPicker(onChange);
+    const drawFrame = holdFrames();
+    await user.tab();
+    await user.keyboard("{Enter}{ArrowRight}");
+    drawFrame();
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("#C8553D");
+  });
+
+  it("types a custom color at once, over the old one", async () => {
+    const onChange = vi.fn(), user = userEvent.setup();
+    renderPicker(onChange);
+    const drawFrame = holdFrames();
+    await user.tab();
+    // The old color is selected, so one key clears it.
+    await user.keyboard("{Enter}{End}{Enter}{Backspace}336699");
+    drawFrame();
+    expect(onChange).toHaveBeenLastCalledWith("#336699");
   });
 });

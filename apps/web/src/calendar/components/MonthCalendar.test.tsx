@@ -1,20 +1,22 @@
-import { cleanup, render, within } from "@testing-library/react";
+import { act, cleanup, render, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { Event } from "@musubi/types";
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MonthCalendar } from "./MonthCalendar";
 import { fixtureCalendars, fixtureEvents } from "../fixtures";
+import { holdFrames } from "~/tests/held-frames";
 
 // The details surface is not under test here; the chip it wraps is.
 vi.mock("./EventDetailsPopover", () => ({ EventDetailsPopover: ({ children }: { children: ReactNode }) => children }));
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function timed(id: string, start: string, end: string): Event {
   return { ...fixtureEvents[0]!, calendars: ["personal"], end: new Date(end), id, isAllDay: false, originCalendarID: "personal", recurrence: null, start: new Date(start), title: `Multi-day event ${id}` };
 }
 
-function renderMonth(events: Event[], anchor = "2026-11-15", weekStartsOn: "monday" | "sunday" = "monday") {
-  const props: ComponentProps<typeof MonthCalendar> = { anchor: new Date(`${anchor}T12:00:00`), calendars: fixtureCalendars, events, timeFormat: "24h", weekStartsOn, getEventMaster: event => event, onForkEvent: vi.fn(), onLinkEvent: vi.fn(), onMonthChange: vi.fn(), onNotice: vi.fn(), onRemoveEvent: vi.fn(), onSetAttendance: vi.fn(), onUpdateEvent: vi.fn(), user: { id: "alex", name: "Alex" } };
+function renderMonth(events: Event[], anchor = "2026-11-15", weekStartsOn: "monday" | "sunday" = "monday", overrides: Partial<ComponentProps<typeof MonthCalendar>> = {}) {
+  const props: ComponentProps<typeof MonthCalendar> = { anchor: new Date(`${anchor}T12:00:00`), calendars: fixtureCalendars, events, timeFormat: "24h", weekStartsOn, getEventMaster: event => event, onForkEvent: vi.fn(), onLinkEvent: vi.fn(), onMonthChange: vi.fn(), onNotice: vi.fn(), onRemoveEvent: vi.fn(), onSetAttendance: vi.fn(), onUpdateEvent: vi.fn(), user: { id: "alex", name: "Alex" }, ...overrides };
   return render(<MonthCalendar {...props} />);
 }
 
@@ -76,4 +78,14 @@ it("clips a long timed event to the visible grid and folds it into More with the
   const crowded = view.container.querySelector<HTMLElement>('[data-day-key="2026-11-12"]')!;
   expect(crowded.getAttribute("aria-label")).toMatch(/, 4 calendar items$/);
   expect(within(crowded).getByRole("button", { name: "+2 more" })).toBeTruthy();
+});
+
+it("creates on the day the arrows reached, also when the keys come within one frame", async () => {
+  const onCreateAtDate = vi.fn(), user = userEvent.setup();
+  const view = renderMonth([], "2026-11-15", "monday", { onCreateAtDate });
+  const drawFrame = holdFrames();
+  act(() => view.container.querySelector<HTMLElement>('[data-day-key="2026-11-11"]')!.focus());
+  await user.keyboard("{ArrowRight}{ArrowDown}{Enter}");
+  drawFrame();
+  expect(onCreateAtDate).toHaveBeenCalledExactlyOnceWith("2026-11-19", view.container.querySelector('[data-day-key="2026-11-19"]'));
 });

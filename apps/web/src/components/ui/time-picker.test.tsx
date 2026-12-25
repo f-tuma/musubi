@@ -6,12 +6,15 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   formatTimeValue,
   parseTimeInput,
   TimePicker,
 } from "~/components/ui/time-picker";
+import { holdFrames } from "~/tests/held-frames";
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("parseTimeInput", () => {
   it.each([
@@ -240,4 +243,20 @@ it("desktop dial confirms once, restores focus without reopening, and cancels wi
   } finally {
     Object.defineProperty(window, "matchMedia", { configurable: true, value: original });
   }
+});
+
+it("leaves focus where the person went right after choosing a time", async () => {
+  const onChange = vi.fn(), user = userEvent.setup();
+  render(<>
+    <TimePicker label="Start time" onChange={onChange} timeFormat="24h" value="09:00" />
+    <input aria-label="Title" />
+  </>);
+  const drawFrame = holdFrames();
+  await user.tab();
+  await user.keyboard("{ArrowDown}{Enter}");
+  await user.tab();
+  drawFrame();
+  await user.keyboard("Lunch");
+  expect(onChange).toHaveBeenCalledExactlyOnceWith("10:00");
+  expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Lunch");
 });
