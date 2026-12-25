@@ -186,7 +186,8 @@ async function main() {
           await db.update(eventOutbox).set({ payload: { ...saved.payload,
             providerProjection: { ...event, title: "Unaccepted mapper B" } } }).where(eq(eventOutbox.id, operationID));
         }
-        const dispatchHash = hash((await readRow()).payload);
+        const dispatched = (await readRow()).payload;
+        let dispatchHash = hash(dispatched);
         let result = await deliverEventOutbox(operationID, () => googleAdapter);
         assert.ok(result);
         const mutations = () => requests.filter(value => value.method === "PATCH");
@@ -203,11 +204,22 @@ async function main() {
           assert.equal((await mapped()).etag, '"accepted"');
           assert.deepEqual(remote, nativeBefore);
         } else if (scenario.startsWith("after-")) {
-          assert.equal(result.status, "blocked"); assert.equal(result.uncertain, true);
+          // A new sign-in of the account queues the landed write to be read again; a changed calendar or privacy stops it.
+          assert.equal(result.status, scenario === "after-connection" ? "unconfirmed" : "blocked"); assert.equal(result.uncertain, true);
           assert.equal(mutations().length, 1);
           assert.equal((await mapped()).etag, '"accepted"', "local mapping ACK remains atomic with current source/grant/privacy fences");
           assert.equal(result.resultRef?.etag, '"written"', "native effect evidence survives a refused local ACK");
           assert.equal(remote.summary, patch.title);
+          if (scenario === "after-connection") {
+            await db.update(eventOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(eventOutbox.id, operationID));
+            result = await deliverEventOutbox(operationID, () => googleAdapter); assert.ok(result);
+            assert.equal(result.status, "completed"); assert.equal(result.uncertain, false);
+            assert.equal(mutations().length, 1, "the write is confirmed under the new sign-in, never repeated");
+            assert.equal((await mapped()).etag, '"written"');
+            // Only the captured sign-in is replaced; the admitted change stays as it was.
+            const [signIn] = await db.select({ generation: account.syncReadGeneration }).from(account).where(eq(account.id, oauthID));
+            dispatchHash = hash({ ...dispatched, operationCapture: { ...dispatched.operationCapture as object, connectionGeneration: signIn!.generation } });
+          }
         } else if (loseReply() || scenario === "wrong-patch-id") {
           assert.equal(result.status, "unconfirmed"); assert.equal(result.uncertain, true);
           assert.equal(mutations().length, 1); assert.equal((await mapped()).etag, '"accepted"');
