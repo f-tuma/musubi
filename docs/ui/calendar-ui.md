@@ -379,7 +379,7 @@ Tím je fáze A uzavřená — mrtvý kontrakt `PageConfigV1.view` je celý živ
 - Escape ruší drag (`stopPropagation`, aby nezavřel celou obrazovku), pointer
   cancel taky; nulová síťová mutace během pohybu — commit až po dropu, chyba
   vrátí blok na serverovou pravdu a řekne to.
-- Gating: `canEditEvent` + žádný drag u **opakovaných** eventů, protože update
+- Gating: `eventEditable` + žádný drag u **opakovaných** eventů, protože update
   dnes mění celou sérii — tichý přesun série je přesně ten skrytý dopad, který
   pravidla zakazují. Scope dialog patří do C, kde se dialogy staví.
 

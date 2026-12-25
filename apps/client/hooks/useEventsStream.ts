@@ -3,19 +3,18 @@ import { useDeliveryRefreshStore } from "@/store/useDeliveryRefreshStore";
 import { getEventLifecycle, useEventsStore } from "@/store/useEventsStore";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
 import { useEffect, useRef } from "react";
-import EventSource from "react-native-sse";
+import { AppState } from "react-native";
 import * as Network from "expo-network";
+import { keepStream } from "@/lib/keptStream";
 import { recordServerDiagnostic } from "@/lib/serverDiagnostics";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
+import { minClientVersionOf, useUpdateRequiredStore } from "@/store/useUpdateRequiredStore";
 import { useAttendeesStore } from "@/store/useAttendeesStore";
 import { useServer } from "@/contexts/ServerContext";
 import { useRefreshData } from "@/hooks/useRefreshData";
 import { serializeEventRefresh } from "@/lib/eventSync";
 import { notifySessionExpired } from "@/lib/signOut";
 import { reconnectChanges } from "@/services/changes";
-
-/** How long after a lost stream it is opened again. */
-const REOPEN_MS = 5000;
 
 export function useConnectToEventStream() {
   // apiUrl comes from ServerContext (SecureStore-backed, self-host aware) — the
@@ -42,6 +41,7 @@ export function useConnectToEventStream() {
   useEffect(() => {
     refreshRef.current = refresh;
   });
+  const streamRef = useRef<ReturnType<typeof keepStream> | undefined>(undefined);
   const streamedLifecycle = useRef<number | undefined>(undefined);
   const silentRefresh = async (full = false) => {
     useDeliveryRefreshStore.getState().refresh();
@@ -73,6 +73,7 @@ export function useConnectToEventStream() {
         const offline = isOffline(state);
         if (wasOffline && !offline) {
           reconnectChanges();
+          streamRef.current?.tryNow();
           silentRefresh(true);
         }
         wasOffline = offline;
@@ -83,7 +84,6 @@ export function useConnectToEventStream() {
 
   useEffect(() => {
     if (!apiUrl || !token) return;
-    let reopening: ReturnType<typeof setTimeout> | undefined;
     const lifecycle = getEventLifecycle();
     let cancelled = false;
     const isCurrent = () => !cancelled && lifecycle === getEventLifecycle();
@@ -179,16 +179,8 @@ export function useConnectToEventStream() {
       }
     };
 
-    let sse: EventSource;
+    let asking = false;
     const subscribe = (bearer: string) => {
-      const source = new EventSource(`${apiUrl}/api/stream`, {
-        headers: {
-          Authorization: `Bearer ${bearer}`,
-          [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
-        },
-        pollingInterval: REOPEN_MS,
-      });
-      sse = source;
       // Every open after the first, or after a failed one, catches up lost frames.
       // A new session token replaces the stream, and the first open of the new one
       // comes after whatever was sent in between.
@@ -196,45 +188,49 @@ export function useConnectToEventStream() {
       let opened = streamedLifecycle.current === lifecycle;
       streamedLifecycle.current = lifecycle;
       let disconnected = false;
-      let asking = false;
-      // Written into the same ring buffer the request log reads. A stream that
-      // opens and never delivers looks exactly like a quiet calendar, and the
-      // diagnostics screen had no way to tell those apart.
-      source.addEventListener("error", (event) => {
-        if (!isCurrent()) return;
-        if (!disconnected) recordServerDiagnostic("× SSE /api/stream");
-        disconnected = true;
-        if (event.type !== "error") return;
-        // The library opens again after an answer, never after a request that got
-        // none: the network or the server is gone.
-        if (event.xhrStatus === 0) {
-          clearTimeout(reopening);
-          reopening = setTimeout(() => { if (isCurrent()) source.open(); }, REOPEN_MS);
-        }
-        if (event.xhrStatus === 401 && !asking) {
-          asking = true;
-          void followSession().finally(() => { asking = false; });
-        }
+      const headers = {
+        Authorization: `Bearer ${bearer}`,
+        [CLIENT_VERSION_HEADER]: PRODUCT_VERSION,
+      };
+      const stream = keepStream(`${apiUrl}/api/stream`, headers, {
+        opened: () => {
+          if (!isCurrent()) return;
+          recordServerDiagnostic("← SSE /api/stream");
+          if (opened || disconnected) silentRefresh(true);
+          opened = true;
+          disconnected = false;
+        },
+        message: handleMessage,
+        lost: (status, body) => {
+          if (!isCurrent()) return stream.close();
+          // Written into the same ring buffer the request log reads. A stream that
+          // opens and never delivers looks exactly like a quiet calendar, and the
+          // diagnostics screen had no way to tell those apart.
+          if (!disconnected) recordServerDiagnostic("× SSE /api/stream");
+          disconnected = true;
+          if (status === 426) {
+            // Only another version of the app can change this answer.
+            stream.close();
+            useUpdateRequiredStore.getState().require({ apiUrl, minClientVersion: minClientVersionOf(body) });
+          }
+          if (status === 401 && !asking) {
+            asking = true;
+            void followSession().finally(() => { asking = false; });
+          }
+        },
       });
-      // The server refuses this token, and the library would offer it forever.
+      streamRef.current = stream;
+      if (AppState.currentState === "background") stream.background();
+      // The server refuses this token, and the stream would offer it forever.
       const followSession = async () => {
         const { data, error } = await authClient.getSession();
-        // Without an answer the library's next try asks again.
+        // Without an answer the stream's next try asks again.
         if (!isCurrent() || error) return;
         if (!data) return notifySessionExpired();
         if (data.session.token === bearer) return;
-        source.close();
-        clearTimeout(reopening);
+        stream.close();
         subscribe(data.session.token);
       };
-      source.addEventListener("open", () => {
-        if (!isCurrent()) return;
-        recordServerDiagnostic("← SSE /api/stream");
-        if (opened || disconnected) silentRefresh(true);
-        opened = true;
-        disconnected = false;
-      });
-      source.addEventListener("message", handleMessage);
     };
 
     // One stream, to the home server. Federated servers used to get a stream
@@ -244,10 +240,16 @@ export function useConnectToEventStream() {
     // freshly accepted server starts streaming immediately instead of on the
     // next app start.
     subscribe(token);
+    const foreground = AppState.addEventListener("change", (state) => {
+      if (!isCurrent()) return;
+      if (state === "background") streamRef.current?.background();
+      if (state === "active") streamRef.current?.foreground();
+    });
     return () => {
       cancelled = true;
-      clearTimeout(reopening);
-      sse.close();
+      foreground.remove();
+      streamRef.current?.close();
+      streamRef.current = undefined;
     };
   }, [apiUrl, authClient, token]);
 }

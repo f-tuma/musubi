@@ -11,7 +11,7 @@ import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-ha
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTasksStore } from "@/store/useTasksStore";
-import { taskCalendarIDs } from "@musubi/calendar";
+import { calendarTakesTasks, taskCalendarIDs } from "@musubi/calendar";
 
 type Props = {
   widgetId: number | null;
@@ -23,8 +23,8 @@ export default function CalendarWidgetSettingsModal({ widgetId, onClose, kind = 
   const visible = widgetId !== null;
   const allCalendars = useCalendarsStore(state => state.calendars);
   const tasks = useTasksStore(state => state.tasks);
-  const calendars = useMemo(() => allCalendars.filter(calendar => kind === "calendar" || calendar.supportsTasks
-    || !calendar.provider || tasks.some(task => taskCalendarIDs(task).includes(calendar.id))), [allCalendars, tasks, kind]);
+  const calendars = useMemo(() => allCalendars.filter(calendar => kind === "calendar" || calendarTakesTasks(calendar)
+    || tasks.some(task => taskCalendarIDs(task).includes(calendar.id))), [allCalendars, tasks, kind]);
   const insets = useSafeAreaInsets();
   const { slideStyle, fadeStyle, gesture, handleClose } = useModalAnimation(visible, onClose);
   const [selected, setSelected] = useState<Set<string>>(new Set());

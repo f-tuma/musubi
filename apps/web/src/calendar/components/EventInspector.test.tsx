@@ -13,8 +13,8 @@ const otherEvent = { ...event, id: "other", title: "Other appointment" };
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-function inspector(current: Event, update = vi.fn()) {
-  return <EventDetailsPopover calendar={calendar} calendars={[calendar]} event={current} getEventMaster={() => current} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={update} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} timeFormat="24h" weekStartsOn="monday"><button>{`Open ${current.id}`}</button></EventDetailsPopover>;
+function inspector(current: Event, update = vi.fn(), home = calendar) {
+  return <EventDetailsPopover calendar={home} calendars={[home]} event={current} getEventMaster={() => current} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={update} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} timeFormat="24h" weekStartsOn="monday"><button>{`Open ${current.id}`}</button></EventDetailsPopover>;
 }
 
 it("keeps a dirty draft when cancellation is declined, then discards it explicitly", async () => {
@@ -67,4 +67,15 @@ it("blocks close and selection while saving and keeps a rejected save recoverabl
   await user.click(screen.getByRole("button", { name: "Open other" }));
   expect(screen.getByRole("dialog", { name: otherEvent.title })).toBeTruthy();
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
+});
+
+it.each([
+  ["their own event without a home", { originCalendarID: null }, true],
+  ["an event of the calendar", {}, false],
+  ["another person's event without a home", { originCalendarID: null, creatorID: "other" }, false],
+])("offers a viewer the edit only where the server allows it: %s", async (_name, patch, editable) => {
+  const user = userEvent.setup();
+  render(inspector({ ...event, ...patch }, vi.fn(), { ...calendar, role: "viewer" }));
+  await user.click(screen.getByRole("button", { name: "Open event" }));
+  expect(!!screen.queryByRole("button", { name: "Edit" })).toBe(editable);
 });

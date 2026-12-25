@@ -62,7 +62,7 @@ vi.mock("react-native", () => ({
   ScrollView: "ScrollView",
   View: "View",
   ActivityIndicator: "ActivityIndicator",
-  Alert: { alert: mocks.alert },
+  AppState: { addEventListener: () => ({ remove() {} }) }, Alert: { alert: mocks.alert },
   Keyboard: { dismiss: vi.fn() },
   Platform: { OS: "android" },
   StyleSheet: { create: (value: unknown) => value },

@@ -75,6 +75,8 @@ async function main() {
       assert.equal(creationCount(id), 1, "Committed copy emits one creation notification");
     };
     const id = randomUUID(), path = `/tasks/${id}`;
+    // A calendar of another Musubi server is unknown here, so clients must not offer it for tasks.
+    assert.equal((await send(0, "POST", "/tasks", { id: randomUUID(), calendarID: randomUUID(), title: "Federated target" })).status, 403);
     const created = await send(0, "POST", "/tasks", { id, calendarID: home.id, title: "Shared work", description: "Preserve this", priority: 3 });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const initial = TaskMutationResponseSchema.parse(created.body).task!;

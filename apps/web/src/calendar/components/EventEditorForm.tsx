@@ -1,9 +1,8 @@
 import { counted } from "@musubi/calendar/text";
 import { createPortal } from "react-dom";
 import { TimeZonePicker } from "./TimeZonePicker";
-import { chooseEventTimeKind } from "@musubi/calendar";
+import { chooseEventTimeKind, eventCalendarOffered } from "@musubi/calendar";
 import {
-	can,
 	DEFAULT_CALENDAR_COLOR,
 	providerDisplayName,
 	providerFlavor,
@@ -599,9 +598,9 @@ export function EventEditorForm({
 											const isHome = values.calendarId === calendar.id;
 											const compatible = calendarServer(calendar) === homeServer;
 											const membershipLocked =
-												saving || isHome || !compatible || !can(calendar.role, "editEvents");
+												saving || isHome || !compatible || !eventCalendarOffered(calendar);
 											const homeLocked =
-												saving || calendarLocked || !can(calendar.role, "editEvents");
+												saving || calendarLocked || !eventCalendarOffered(calendar);
 											const detail = !compatible
 												? "Choose as home to switch Musubi server"
 												: calendarGroups.length > 1 && calendar.provider ? null : calendarSourceDetail(calendar);

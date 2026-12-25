@@ -9,7 +9,6 @@ import {
   Event,
   EventSchema,
   ReminderRule,
-  can,
   providerFlavor,
   optionsFor,
   sameRule,
@@ -64,7 +63,7 @@ import {
 } from "@/services/notifications";
 import dayjs from "dayjs";
 import { uuidv7 } from "uuidv7";
-import { allDayAdditionalDate, setAllDayAdditionalDate, allDayExclusionDates, restoreAllDayExclusion, joinRecurrence, splitRecurrence, knownEventTimeDraft, legacyEventTimeDraft, chooseEventTimeKind, editEventTimeDraft, createEventTimeDraft, type EventTimeDraft } from "@musubi/calendar";
+import { eventCalendarOffered, allDayAdditionalDate, setAllDayAdditionalDate, allDayExclusionDates, restoreAllDayExclusion, joinRecurrence, splitRecurrence, knownEventTimeDraft, legacyEventTimeDraft, chooseEventTimeKind, editEventTimeDraft, createEventTimeDraft, type EventTimeDraft } from "@musubi/calendar";
 import {
   AdvancedEndType,
   AdvancedFreq,
@@ -255,15 +254,8 @@ export function AddEventModal({
   // the first calendar in the list can be a read-only external one.
   const defaultCalSet = () => {
     const c =
-      calendars.find(
-        (c) =>
-          c.supportsEvents !== false &&
-          c.isDefault &&
-          can(c.role, "editEvents"),
-      ) ??
-      calendars.find(
-        (c) => c.supportsEvents !== false && can(c.role, "editEvents"),
-      ) ??
+      calendars.find((c) => c.isDefault && eventCalendarOffered(c)) ??
+      calendars.find(eventCalendarOffered) ??
       calendars[0];
     return new Set(c ? [c.id] : []);
   };
@@ -832,10 +824,7 @@ export function AddEventModal({
               Only calendars the user can add events to are offered — no point
               showing one you can't link into. */}
           {sortCalendars(calendars, calendarOrder)
-            .filter(
-              (cal) =>
-                cal.supportsEvents !== false && can(cal.role, "editEvents"),
-            )
+            .filter(eventCalendarOffered)
             .map((cal) => {
               const active = selectedCals.has(cal.id);
               const isOrigin = originEffective === cal.id;

@@ -1,8 +1,8 @@
-import { taskCalendarIDs, taskDisplayCalendar, taskHomeCalendarID, taskSharingTargets } from "@musubi/calendar";
+import { taskCalendarEditable, taskCalendarIDs, taskDisplayCalendar, taskHomeCalendarID, taskSharingTargets } from "@musubi/calendar";
 import { AccountMark } from "./ProviderIcon";
 import { TaskStatusIcon } from "./TaskStatusIcon";
 import { createContext, useContext, useState, type ReactElement, type RefObject } from "react";
-import { can, calendarSupportsTaskLinks, providerFlavor, type Calendar, type Settings, type Task, type TaskUpdate } from "@musubi/types";
+import { calendarSupportsTaskLinks, providerFlavor, type Calendar, type Settings, type Task, type TaskUpdate } from "@musubi/types";
 import { CalendarDays, Clock3, Ellipsis, FileText, Flag, X, Pencil, Trash2, Repeat2, Link, GitBranch, CopyPlus, Link2, ArrowLeft } from "lucide-react";
 import { Inspector, InspectorContent, InspectorHeaderActions, InspectorTrigger, useInspectorPresentation } from "~/components/ui/inspector";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "~/components/ui/menu";
@@ -52,7 +52,7 @@ export function TaskDetails({ taskId, open, onOpenChange, children, returnFocus:
   const memberships = task ? context?.calendars.filter(calendar => taskCalendarIDs(task).includes(calendar.id)) ?? [] : [];
   const targets = task ? taskSharingTargets(task, context?.calendars ?? [], targetAction ?? "link") : [];
   const related = context?.tasks.find(item => item.id === task?.relatedTo);
-  const editableCalendarIds = new Set(context?.calendars.filter(item => can(item.role, "editTasks") && item.supportsTasks !== false).map(item => item.id));
+  const editableCalendarIds = new Set(context?.calendars.filter(taskCalendarEditable).map(item => item.id));
   const editable = !!context?.update && !context.offline && !!capabilities?.edit;
   const actionable = !!task && !context?.offline && !!(editable || capabilities?.delete || capabilities?.link && context?.link || capabilities?.fork && context?.fork || capabilities?.unlinkCalendarIDs.length);
   const format = (date: Date, allDay = task?.isAllDay ?? false) => formatTaskDate(date, allDay, context!.settings);

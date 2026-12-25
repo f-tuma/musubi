@@ -1,6 +1,6 @@
 import { counted } from "@musubi/calendar/text";
 import { isWaiting } from "../use-change-store";
-import { isCalendarTask } from "@musubi/calendar";
+import { eventEditable, isCalendarTask } from "@musubi/calendar";
 import { buildDayAxis, singleDayAxis, sharedWeekAxis, coordinateToInstant, coordinateBoundaryInstant, instantToCoordinate, intervalAxisSegments, civilCandidates, utcOffsetLabel, type TimeAxis } from "../day-axis";
 import { availabilityDaySegments, type GridAvailabilityInterval } from "../availability-grid";
 import { DEFAULT_CALENDAR_COLOR, type Calendar, type Event, type Settings } from "@musubi/types";
@@ -37,7 +37,7 @@ import {
 	yToMinutes,
 	type TimeGeometry,
 } from "../time-geometry";
-import { canEditEvent, eventHomeCalendarId } from "../event-permissions";
+import { eventHomeCalendarId } from "../event-permissions";
 import { EventMarks, EventSavingMark, savingLabel } from "./EventMarks";
 import {
 	nextAxisDragTimes,
@@ -266,7 +266,7 @@ const TimelineEvent = memo(function TimelineEvent({
 	...eventActions
 }: TimelineEventProps) {
 	const { col, cols, event } = daySegment;
-	const editable = canEditEvent(eventActions.getEventMaster(event), calendars);
+	const editable = eventEditable(eventActions.getEventMaster(event), calendars, eventActions.user.id);
 	// While dragging, the block follows the ghost times rather than the data.
 	const startMin = dragTimes?.startMinutes ?? daySegment.startMin;
   const endMin = dragTimes?.endMinutes ?? daySegment.endMin;
@@ -1221,7 +1221,7 @@ export function TimeGridView({
 										ghost={drag?.event.id === segment.event.id && drag.mode === "move"}
 										draggable={
 											Boolean(onMoveEvent) &&
-											canEditEvent(eventActions.getEventMaster(segment.event), calendars)
+											eventEditable(eventActions.getEventMaster(segment.event), calendars, eventActions.user.id)
 										}
 										geometry={geometry}
 										key={segment.event.id}

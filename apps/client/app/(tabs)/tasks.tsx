@@ -1,6 +1,6 @@
 import { counted } from "@musubi/calendar/text";
 import { useServer } from "@/contexts/ServerContext";
-import { taskCapabilities, taskCalendarIDs, taskDisplayCalendar, uniqueTasks } from "@musubi/calendar";
+import { calendarTakesTasks, taskCalendarEditable, taskCapabilities, taskCalendarIDs, taskDisplayCalendar, uniqueTasks } from "@musubi/calendar";
 import { showUnlisted } from "@/lib/changeErrors";
 import { addTask, changeTask, type QuickTaskChange } from "@/services/taskChanges";
 import { acceptTaskMutation } from "@/services/taskCollection";
@@ -22,7 +22,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Feather } from "@expo/vector-icons";
-import { can, providerFlavor, type Task, type TaskStatus } from "@musubi/types";
+import { providerFlavor, type Task, type TaskStatus } from "@musubi/types";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { Tap } from "@/components/ui/Tap";
@@ -65,7 +65,7 @@ function TasksTabScreen({ userId }: { userId: string }) {
   const [detailId, setDetailId] = useState<string>();
   const [selected, setSelected] = useState<Task>();
   const [saving, setSaving] = useState<string>();
-  const editableCalendars = calendars.filter(calendar => can(calendar.role, "editTasks") && (!calendar.provider || calendar.supportsTasks === true));
+  const editableCalendars = calendars.filter(taskCalendarEditable);
   const widgetCreationTarget = widgetAdd === "1" ? editableCalendars.find(calendar => activeCals.has(calendar.id)) ?? editableCalendars[0] : undefined;
   const creationCalendar = creating ?? widgetCreationTarget?.id;
   const claimedWidgetAction = useRef<string | undefined>(undefined);
@@ -130,7 +130,7 @@ function TasksTabScreen({ userId }: { userId: string }) {
   const detailEditable = !!detail && taskCapabilities(detail, calendars).edit;
 
   const filtered = uniqueTasks(tasks).filter(task => taskCalendarIDs(task).some(id => activeCals.has(id)));
-  const taskCalendars = calendars.filter(calendar => calendar.supportsTasks || !calendar.provider || tasks.some(task => taskCalendarIDs(task).includes(calendar.id)));
+  const taskCalendars = calendars.filter(calendar => calendarTakesTasks(calendar) || tasks.some(task => taskCalendarIDs(task).includes(calendar.id)));
 
   return <View style={styles.screen}>
     <View style={[styles.header, { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }]}>
@@ -181,7 +181,7 @@ function TasksTabScreen({ userId }: { userId: string }) {
       })}
     </ScrollView>
     {!creationCalendar && editableCalendars.length > 0 ? <Tap style={styles.fab} haptic="thump" accessibilityLabel="Create task" onPress={() => {
-      const editable = calendars.filter(calendar => can(calendar.role, "editTasks") && (!calendar.provider || calendar.supportsTasks === true));
+      const editable = calendars.filter(taskCalendarEditable);
       const target = editable.find(calendar => activeCals.has(calendar.id)) ?? editable[0];
       if (target) { newId.current = uuidv7(); setCreating(target.id); }
     }}><Text style={{ color: colors.onFill, fontSize: 28, lineHeight: 30 }}>+</Text></Tap> : null}

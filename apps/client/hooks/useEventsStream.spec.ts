@@ -3,6 +3,7 @@ import { serializeEventRefresh } from "@/lib/eventSync";
 import { useConnectToEventStream } from "./useEventsStream";
 import { useEventsStore } from "@/store/useEventsStore";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
+import { useUpdateRequiredStore } from "@/store/useUpdateRequiredStore";
 import { cacheUpsertEvents } from "@/services/eventsCache";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
 
@@ -10,10 +11,12 @@ const h = vi.hoisted(() => ({
   effects: [] as { run: () => undefined | (() => void); deps?: readonly unknown[] }[],
   refs: [] as { current: unknown }[], refIndex: 0,
   apiUrl: "https://old.example.test", authClient: undefined as undefined | { getSession: ReturnType<typeof vi.fn>; useSession: ReturnType<typeof vi.fn> },
-  streams: [] as { url: string; options: { headers: Record<string, string> }; close: ReturnType<typeof vi.fn>; open: ReturnType<typeof vi.fn>; emit: (type: string, event: unknown) => void }[],
+  streams: [] as { url: string; options: { headers: Record<string, string> }; close: ReturnType<typeof vi.fn>; open: () => void; emit: (type: string, event: unknown) => void }[],
   expired: vi.fn(), session: vi.fn(), asked: vi.fn(), refresh: vi.fn(), network: undefined as undefined | ((value: { isConnected: boolean }) => void),
   atStart: vi.fn(async () => ({ isConnected: true })), reconnected: vi.fn(),
+  appState: undefined as undefined | ((state: string) => void), currentState: "active",
 }));
+vi.mock("react-native", () => ({ AppState: { get currentState() { return h.currentState; }, addEventListener: (_: string, callback: typeof h.appState) => { h.appState = callback; return { remove: () => { h.appState = undefined; } }; } } }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useEffect: (run: () => undefined | (() => void), deps?: readonly unknown[]) => { h.effects.push({ run, deps }); },
@@ -25,9 +28,10 @@ vi.mock("react", async original => ({
 vi.mock("react-native-sse", () => ({ default: class {
   listeners = new Map<string, (event: unknown) => void>();
   close = vi.fn();
-  open = vi.fn();
   constructor(public url: string, public options: { headers: Record<string, string> }) { h.streams.push(this); }
   addEventListener(type: string, listener: (event: unknown) => void) { this.listeners.set(type, listener); }
+  open() {}
+  _handleEvent() {}
   emit(type: string, event: unknown) { this.listeners.get(type)?.(event); }
 } }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: h.expired }));
@@ -75,7 +79,8 @@ function frame() { h.streams[0].emit("message", { data: JSON.stringify({ type: "
 
 beforeEach(async () => {
   await serializeEventRefresh(async () => undefined);
-  h.effects = []; h.refs = []; h.refIndex = 0; h.streams = []; h.network = undefined;
+  h.effects = []; h.refs = []; h.refIndex = 0; h.streams = []; h.network = undefined; h.currentState = "active";
+  useUpdateRequiredStore.setState({ required: null });
   h.apiUrl = "https://old.example.test"; h.authClient = { getSession: h.asked, useSession: h.session };
   vi.clearAllMocks();
   h.session.mockReturnValue({ data: { session: { token: "synthetic-session" } } });
@@ -119,29 +124,97 @@ it("opens the stream of the stored session, and none without a session", () => {
   expect(h.streams[0].close).toHaveBeenCalledOnce();
 });
 
-it("opened without a network, keeps trying and reads everything once the server answers", async () => {
+const lost = { type: "error", xhrStatus: 0, xhrState: 4, message: "" };
+
+it("opened without a network, keeps trying and reads everything once the server answers", () => {
   vi.useFakeTimers();
   try {
     const unmount = mount();
-    const [stream] = h.streams;
-    const lost = { type: "error", xhrStatus: 0 };
-    stream.emit("error", lost);
-    vi.advanceTimersByTime(5000);
-    expect(stream.open).toHaveBeenCalledTimes(1);
-    stream.emit("error", lost); stream.emit("error", lost);
-    vi.advanceTimersByTime(5000);
-    expect(stream.open).toHaveBeenCalledTimes(2);
+    h.streams[0].emit("error", lost);
+    vi.advanceTimersByTime(4000);
+    expect(h.streams).toHaveLength(2);
+    h.streams[1].emit("error", lost);
+    vi.advanceTimersByTime(8000);
+    expect(h.streams).toHaveLength(3);
     expect(h.refresh).not.toHaveBeenCalled();
-    stream.emit("open", {});
+    h.streams[2].emit("open", {});
     expect(h.refresh).toHaveBeenCalledExactlyOnceWith({ providerSync: false, full: true });
-    // The library itself opens again after an answer.
-    stream.emit("error", { type: "error", xhrStatus: 503 });
-    vi.advanceTimersByTime(60_000);
-    expect(stream.open).toHaveBeenCalledTimes(2);
-    stream.emit("error", lost);
+    h.streams[2].emit("error", lost);
     unmount();
-    vi.advanceTimersByTime(60_000);
-    expect(stream.open).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(600_000);
+    expect(h.streams).toHaveLength(3);
+  } finally { vi.useRealTimers(); }
+});
+
+const online = () => { h.network!({ isConnected: false }); h.network!({ isConnected: true }); };
+const change = (state: string) => { h.currentState = state; h.appState!(state); };
+const foreground = () => { change("background"); change("active"); };
+
+it.each([["network", online], ["foreground", foreground]])("tries at once after the return to the %s, and leaves an open stream alone", async (_, back) => {
+  const unmount = mount(); await settle();
+  h.streams[0].emit("error", lost);
+  expect(h.streams).toHaveLength(1);
+  back();
+  expect(h.streams).toHaveLength(2);
+  h.streams[1].emit("open", {});
+  back();
+  expect(h.streams).toHaveLength(2);
+  expect(h.streams[1].close).not.toHaveBeenCalled();
+  unmount();
+});
+
+it.each([
+  ["left while it runs", "active"],
+  ["started in the background", "background"],
+])("lets the stream of an app %s be silent, and replaces it and catches up when the person is back", async (_, atStart) => {
+  vi.useFakeTimers();
+  try {
+    h.currentState = atStart;
+    const unmount = mount(); await settle();
+    h.streams[0].emit("open", {});
+    if (atStart === "active") change("background");
+    vi.advanceTimersByTime(600_000);
+    expect(h.streams).toHaveLength(1);
+    expect(h.streams[0].close).not.toHaveBeenCalled();
+    change("active");
+    expect(h.streams).toHaveLength(2);
+    expect(h.streams[0].close).toHaveBeenCalledOnce();
+    expect(h.refresh).not.toHaveBeenCalled();
+    h.streams[1].emit("open", {});
+    expect(h.refresh).toHaveBeenCalledExactlyOnceWith({ providerSync: false, full: true });
+    unmount();
+    vi.advanceTimersByTime(600_000);
+    expect(h.streams).toHaveLength(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it("replaces a stream that went silent while the phone slept when the network is back", async () => {
+  vi.useFakeTimers();
+  try {
+    const unmount = mount(); await settle();
+    h.streams[0].emit("open", {});
+    vi.setSystemTime(Date.now() + 600_000);
+    online();
+    expect(h.streams).toHaveLength(2);
+    expect(h.streams[0].close).toHaveBeenCalledOnce();
+    unmount();
+  } finally { vi.useRealTimers(); }
+});
+
+it("shows the update screen after a 426 and never asks that server again", async () => {
+  vi.useFakeTimers();
+  try {
+    const unmount = mount(); await settle();
+    const body = JSON.stringify({ error: "ClientUpgradeRequired", minClientVersion: "9.8.7" });
+    h.streams[0].emit("error", { type: "error", xhrStatus: 426, xhrState: 3, message: body.slice(0, 9) });
+    expect(useUpdateRequiredStore.getState().required).toBeNull();
+    h.streams[0].emit("error", { type: "error", xhrStatus: 426, xhrState: 4, message: body });
+    expect(useUpdateRequiredStore.getState().required).toEqual({ apiUrl: h.apiUrl, minClientVersion: "9.8.7" });
+    online(); foreground();
+    vi.advanceTimersByTime(600_000);
+    expect(h.streams).toHaveLength(1);
+    expect(h.expired).not.toHaveBeenCalled();
+    unmount();
   } finally { vi.useRealTimers(); }
 });
 
@@ -174,7 +247,7 @@ it("reads everything again when the stream is back, so a message a dead server n
   const unmount = mount(); await settle();
   h.streams[0].emit("open", {}); await settle();
   expect(h.refresh).not.toHaveBeenCalled();
-  h.streams[0].emit("error", {}); h.streams[0].emit("open", {}); await settle();
+  h.streams[0].emit("error", lost); foreground(); h.streams[1].emit("open", {}); await settle();
   expect(h.refresh).toHaveBeenCalledExactlyOnceWith({ providerSync: false, full: true });
   unmount();
 });
@@ -228,7 +301,7 @@ it.each(["server", "auth-client"])("replaces the network listener for a new %s s
   hook.unmount();
 });
 
-const refused = { type: "error", xhrStatus: 401 };
+const refused = { type: "error", xhrStatus: 401, xhrState: 4, message: "" };
 
 it("hands over to the sign-out when the refused stream's session is gone", async () => {
   const unmount = mount(); await settle();
@@ -240,7 +313,7 @@ it("hands over to the sign-out when the refused stream's session is gone", async
 });
 
 it.each([
-  ["another failure", { type: "error", xhrStatus: 503 }, { data: null, error: null }],
+  ["another failure", { type: "error", xhrStatus: 503, xhrState: 4, message: "" }, { data: null, error: null }],
   ["no answer about the session", refused, { data: null, error: { status: 0 } }],
   ["a refusal of a session that goes on", refused, { data: { session: { token: "synthetic-session" } }, error: null }],
 ])("stays signed in after %s", async (_name, failure, session) => {
@@ -248,8 +321,24 @@ it.each([
   h.asked.mockResolvedValue(session);
   h.streams[0].emit("error", failure); await settle();
   expect(h.expired).not.toHaveBeenCalled();
-  expect(h.streams[0].close).not.toHaveBeenCalled();
+  foreground();
+  expect(h.streams.at(-1)!.options.headers.Authorization).toBe("Bearer synthetic-session");
+  expect(h.streams).toHaveLength(2);
   unmount();
+});
+
+it("never offers the token of a replaced session again", async () => {
+  vi.useFakeTimers();
+  try {
+    const unmount = mount(); await settle();
+    h.asked.mockResolvedValue({ data: { session: { token: "next-session" } }, error: null });
+    h.streams[0].emit("error", refused); await settle();
+    h.streams[1].emit("open", {});
+    // Longer than any pause of the refused stream, and shorter than a silence.
+    vi.advanceTimersByTime(60_000);
+    expect(h.streams.map(stream => stream.options.headers.Authorization)).toEqual(["Bearer synthetic-session", "Bearer next-session"]);
+    unmount();
+  } finally { vi.useRealTimers(); }
 });
 
 it.each([1, 2])("goes on with the session that replaced the refused one and catches up, over %i new streams", async (replacements) => {

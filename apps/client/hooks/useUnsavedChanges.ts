@@ -1,7 +1,7 @@
 import type { Fields, Op, State } from "@musubi/optimistic";
 import { EVENT_FIELD_LABELS, withFields, type ShownField } from "@musubi/calendar/event-fields";
 import { TASK_FIELD_LABELS, TASK_STATUS_LABELS, type TaskField, type TaskProgress, type TaskTime } from "@musubi/calendar/task-fields";
-import { taskCapabilities } from "@musubi/calendar";
+import { eventEditable, taskCapabilities } from "@musubi/calendar";
 import { useStore } from "zustand";
 import { hasKnownEventTime, type Event, type Task } from "@musubi/types";
 import { useState } from "react";
@@ -9,7 +9,6 @@ import { showToast } from "@/components/ui/Toast";
 import { useServer } from "@/contexts/ServerContext";
 import { confirm } from "@/lib/confirm";
 import { formatDateMedium, formatTime, type DateFormat, type TimeFormat } from "@/lib/datetimeFormat";
-import { canEditEvent } from "@/lib/eventPermissions";
 import { maskedEmail } from "@/lib/maskedEmail";
 import { userFacingError } from "@/lib/network";
 import { reminderLabel } from "@/lib/reminderLabel";
@@ -181,7 +180,7 @@ export function useUnsavedChanges() {
     const text = (name: string, value: unknown) => eventText(item, name, value, formats);
     const fields = [...fieldsOf(op, events, (name) => EVENT_FIELD_LABELS[name as ShownField], text), ...reminderField(change)];
     const enter = () => useEditComposerStore.getState().open(shownEvents().find(({ id }) => id === item.id) ?? item, { fields, op });
-    return entryOf(eventChanges, item, op, fields, () => recreateEvent(change, api), canEditEvent(item, calendars) ? enter : undefined);
+    return entryOf(eventChanges, item, op, fields, () => recreateEvent(change, api), eventEditable(item, calendars, userId) ? enter : undefined);
   };
   const taskEntry = (change: Failed<Task>) => {
     const { item, op } = change;

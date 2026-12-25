@@ -1,6 +1,5 @@
 import { isActive, type Answer, type Op } from "@musubi/optimistic";
 import {
-  can,
   EventMutationError,
   type Calendar,
   type Event,
@@ -14,6 +13,7 @@ import { applyEventScope, createEvent, getEvents, removeEvent, updateEvent, type
 import { createChangeStore, storePerAccount, type Accepted, type Attempt, type ChangeSnapshot, type Failed } from "./change-store";
 import { applyCurrent, applyRemoval, captureReceipt, eventQueryPrefix, upsertEvent } from "./event-cache";
 import { eventDocument, eventSpan, eventWrite, isShownWhenNew, shownPatch, shownScopePatch, timeEditOf, withFields } from "@musubi/calendar/event-fields";
+import { eventRemovedWhole } from "@musubi/calendar";
 import { getEventMutationError } from "./event-permissions";
 import { refusedPart, type SeriesSplit } from "./series-split";
 
@@ -69,10 +69,9 @@ function createEventStore(queryClient: QueryClient, userId: string, left: number
     return { calendars: [], id: saved.id, removed: true, revision: saved.revision };
   }
 
-  /** Without edit rights in every calendar, deleting only takes it out of some. */
   function deletesWhole(event: Event) {
     const calendars = queryClient.getQueryData<Calendar[]>(queryKeys.calendars(getServerOrigin(), userId)) ?? [];
-    return event.calendars.every((id) => can(calendars.find((calendar) => calendar.id === id)?.role, "editEvents"));
+    return eventRemovedWhole(event, calendars);
   }
 
   function attempt(event: Event, op: Op, sent: WriteAttempt): Attempt {
