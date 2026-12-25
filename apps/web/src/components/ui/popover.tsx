@@ -69,7 +69,15 @@ function PopoverContent({
           elevated ? "z-popover-elevated" : "z-popover",
           className,
         )}
-        onCloseAutoFocus={(event) => closeAutoFocus(event, onCloseAutoFocus, { target: triggerRef?.current })}
+        onCloseAutoFocus={(event) => {
+          // A closed surface returns focus late. By then the person may have
+          // moved on, and the next key belongs to where they are.
+          const trigger = triggerRef?.current;
+          const active = document.activeElement;
+          const moved = Boolean(trigger && active && !active.contains(trigger)
+            && !(event.currentTarget as Element).contains(active));
+          closeAutoFocus(event, onCloseAutoFocus, { replaced: moved, target: trigger });
+        }}
         {...props}
       >
         {children}

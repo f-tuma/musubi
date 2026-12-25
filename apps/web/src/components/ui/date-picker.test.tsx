@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DatePicker, DateFormatContext } from "~/components/ui/date-picker";
 import { holdFrames } from "~/tests/held-frames";
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function renderPicker(
   onChange: (value: string) => void,
@@ -201,4 +201,44 @@ describe("DatePicker with keys faster than a frame", () => {
       expect(onChange).toHaveBeenCalledExactlyOnceWith(chosen);
     });
   }
+});
+
+describe("DatePicker with a key right after the choice", () => {
+  function choose() {
+    render(<><DatePicker label="Date" value="2026-07-28" weekStartsOn="monday" onChange={vi.fn()} /><button>Next</button></>);
+    const trigger = screen.getByRole("button", { name: /^Date/ });
+    act(() => trigger.focus());
+    fireEvent.click(trigger);
+    fireEvent.click(document.querySelector('[role="gridcell"][aria-selected="true"]')!);
+    return trigger;
+  }
+
+  it("is on the trigger again before the next key", () => {
+    const trigger = choose();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("leaves focus where the person moved while the list closes", () => {
+    vi.useFakeTimers();
+    choose();
+    const next = screen.getByRole("button", { name: "Next" });
+    act(() => next.focus());
+    act(() => { vi.runAllTimers(); });
+    expect(document.activeElement).toBe(next);
+  });
+
+  it.each([
+    { trigger: /^Month:/, choice: "March" },
+    { trigger: /^Year:/, choice: "Choose 2027" },
+  ])("is on the $trigger trigger again after $choice", ({ trigger, choice }) => {
+    render(<DatePicker label="Date" value="2026-07-28" weekStartsOn="monday" onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Date/ }));
+    const button = screen.getByRole("button", { name: trigger });
+    act(() => button.focus());
+    fireEvent.click(button);
+    const option = screen.getByRole("button", { name: choice });
+    act(() => option.focus());
+    fireEvent.click(option);
+    expect(document.activeElement).toBe(button);
+  });
 });

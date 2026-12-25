@@ -1,10 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ColorPicker, normalizeHexColor } from "~/components/ui/color-picker";
 import { holdFrames } from "~/tests/held-frames";
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("normalizeHexColor", () => {
   it("normalizes valid six-digit colors", () => {
@@ -141,5 +141,30 @@ describe("ColorPicker with keys faster than a frame", () => {
     await user.keyboard("{Enter}{End}{Enter}{Backspace}336699");
     drawFrame();
     expect(onChange).toHaveBeenLastCalledWith("#336699");
+  });
+});
+
+describe("ColorPicker with a key right after the choice", () => {
+  function choose() {
+    render(<><ColorPicker label="New calendar color" value="#B3A48A" onChange={vi.fn()} /><button>Next</button></>);
+    const trigger = screen.getByRole("button", { name: /New calendar color/ });
+    act(() => trigger.focus());
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("option", { name: /Moss/ }));
+    return trigger;
+  }
+
+  it("is on the trigger again before the next key", () => {
+    const trigger = choose();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("leaves focus where the person moved while the list closes", () => {
+    vi.useFakeTimers();
+    choose();
+    const next = screen.getByRole("button", { name: "Next" });
+    act(() => next.focus());
+    act(() => { vi.runAllTimers(); });
+    expect(document.activeElement).toBe(next);
   });
 });

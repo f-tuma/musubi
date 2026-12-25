@@ -67,6 +67,7 @@ export function ColorPicker({
   const id = useId();
   const optionRefs = useRef(new Map<string, HTMLButtonElement>());
   const customInputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const microsoft = provider === "microsoft";
   const palette: readonly PaletteColor[] = microsoft
     ? MICROSOFT_CALENDAR_COLORS
@@ -117,9 +118,15 @@ export function ColorPicker({
     setOpen(true);
   }
 
-  function choose(hex: string) {
-    onChange(hex);
+  function close() {
+    // The next key can come before the closed list gives focus back.
+    triggerRef.current?.focus();
     setOpen(false);
+  }
+
+  function choose(hex: string) {
+    close();
+    onChange(hex);
   }
 
   function focusOption(key: string) {
@@ -175,6 +182,7 @@ export function ColorPicker({
           data-slot="color-picker"
           className={cn("inline-grid size-control flex-none cursor-pointer place-content-center rounded-control border border-border bg-raised transition-colors duration-fast hover:enabled:border-border-strong disabled:cursor-not-allowed disabled:opacity-50", className)}
           disabled={disabled}
+          ref={triggerRef}
           style={{ "--pigment": triggerColor } as CSSProperties}
           type="button"
         >
@@ -303,12 +311,12 @@ export function ColorPicker({
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && validCustom) {
                     event.preventDefault();
-                    setOpen(false);
+                    close();
                   }
                 }}
               />
             </label>
-            <Button disabled={!validCustom} variant="secondary" onClick={() => setOpen(false)}>
+            <Button disabled={!validCustom} variant="secondary" onClick={close}>
               Done
             </Button>
             {/* Only when it is wrong: the preview is the feedback while it is
