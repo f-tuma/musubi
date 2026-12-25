@@ -60,6 +60,12 @@ attempt, including after waiting for a DB lock. No HTTP runs in that transaction
   its event is over, for a series its last occurrence. It stays blocked until
   the person sends it with Retry. One whose request was dispatched is reconciled
   whatever its age.
+- The person's next edit of the meeting takes a held Google or CalDAV update
+  along: one write has the fields of both, the newer value where both changed
+  one, and the held row ends as `not-needed` (`sent-with-newer-edit`). A
+  cancellation goes out alone and ends the held update the same way. The newer
+  edit is refused as before when the event is over, or when the held update was
+  dispatched, may have been written, or the provider item changed since.
 - A changed calendar access is not ended by signing in. The next edit retires
   the stopped update (`superseded-admission-generation`) and also writes the
   event fields it had not sent, unless the event's privacy changed.

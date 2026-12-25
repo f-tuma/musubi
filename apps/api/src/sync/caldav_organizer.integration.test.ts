@@ -96,6 +96,7 @@ async function main() {
       "cancel",
       "cancel-stale",
       "cancel-other-creator",
+      "held-update",
       "lost",
       "metadata",
       "no-op",
@@ -422,6 +423,16 @@ async function main() {
             },
           });
         }
+        // Far ahead, so the held change is never about a past meeting.
+        if (scenario === "held-update" && "patch" in request && request.patch)
+          Object.assign(request.patch, {
+            time: {
+              kind: "zoned",
+              timeZone: "UTC",
+              startLocal: "2099-03-02T11:00:00",
+              endLocal: "2099-03-02T12:00:00",
+            },
+          });
         if (create) state.data = null;
         if (scenario === "alias-create") state.mode = "two-self";
         if (scenario === "cancel-only") state.mode = "no-write";
@@ -588,6 +599,49 @@ async function main() {
           ).length,
           create ? 1 : 0,
         );
+        if (scenario === "held-update") {
+          await db
+            .update(eventOutbox)
+            .set({
+              status: "blocked",
+              errorCode: "provider-reconnect-required",
+              createdAt: new Date(Date.now() - 2 * 86_400_000),
+            })
+            .where(eq(eventOutbox.id, row.id));
+          const saved = await queueProviderOrganizer(actor, {
+            operationID: randomUUID(),
+            provider: "caldav",
+            calendarID: calendar.id,
+            eventID: original.id,
+            notificationPolicy: "server-invite",
+            action: "update",
+            expectedRevision: row.revision,
+            expectedStateVersion: observation.version!,
+            patch: { location: "Newer room" },
+          });
+          assert.equal(
+            (await deliverEventOutbox(saved.operationID, () => caldavAdapter))
+              ?.status,
+            "completed",
+          );
+          assert.equal(
+            (await journal()).find((item) => item.id === row.id)!.status,
+            "not-needed",
+          );
+          assert.equal(state.puts, 1, "one write carries both changes");
+          for (const line of [
+            "SUMMARY:Updated meeting",
+            "LOCATION:Newer room",
+            "DTSTART:20990302T110000Z",
+          ])
+            assert.ok(state.data!.includes(line), line);
+          const event = (await getEventSnapshot(original.id))!;
+          assert.deepEqual(
+            [event.title, event.location, event.start.toISOString()],
+            ["Updated meeting", "Newer room", "2099-03-02T11:00:00.000Z"],
+          );
+          continue;
+        }
         if (scenario === "worker-disabled")
           config.api.caldavOrganizerEditsEnabled = false;
         if (scenario === "mapping-before")

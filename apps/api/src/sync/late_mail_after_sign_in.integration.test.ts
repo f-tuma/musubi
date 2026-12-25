@@ -4,10 +4,10 @@ import { createServer } from "node:http";
 import { eq } from "drizzle-orm";
 import { eventDeliveryActions } from "@musubi/calendar";
 import { config, PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
-import { account, claimEventOutbox, createCalendar, db, eventOutbox, externalCalendars, finishEventOutbox, getEventDeliveryStatus, markOAuthAccountActive, requestEventDeliveryRetry, updateOAuthTokens, user, type EventOutboxRow } from "@musubi/db";
+import { account, claimEventOutbox, createCalendar, db, eventOutbox, events, externalCalendars, finishEventOutbox, getEventDeliveryStatus, getOwnProviderEventObservation, markOAuthAccountActive, requestEventDeliveryRetry, updateOAuthTokens, user, type EventOutboxRow } from "@musubi/db";
 import { deliverEventOutbox } from "./event_delivery";
 import { getAdapter } from "./engine";
-import { queueProviderOrganizer } from "./provider_organizer";
+import { observeProviderOrganizer, queueProviderOrganizer } from "./provider_organizer";
 
 type Payload = EventOutboxRow["payload"];
 const HOUR = 3_600_000, DAY = 24 * HOUR, SCOPE = "https://www.googleapis.com/auth/calendar.events";
@@ -15,6 +15,7 @@ const date = (at: number) => new Date(at).toISOString().slice(0, 10);
 
 /** Google with one own calendar. `mails` lists the writes that notify guests. */
 function fakeGoogle() {
+  let version = 0;
   const state = { revoked: false, loseAnswer: false, held: undefined as Record<string, unknown> | undefined }, mails: string[] = [];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://fixture.test"); let body = ""; for await (const chunk of req) body += chunk;
@@ -24,7 +25,8 @@ function fakeGoogle() {
     if (url.pathname.includes("/calendarList/")) return json({ id: "owner@example.test", primary: true, accessRole: "owner" });
     if (req.method === "GET") return state.held ? json(state.held) : json({}, 404);
     if (url.searchParams.get("sendUpdates") === "all") mails.push(req.method!);
-    state.held = { status: "confirmed", organizer: { email: "owner@example.test", self: true }, iCalUID: "uid", ...JSON.parse(body), etag: '"v1"' };
+    if (req.method === "DELETE") { state.held = undefined; res.writeHead(204); return void res.end(); }
+    state.held = { status: "confirmed", organizer: { email: "owner@example.test", self: true }, iCalUID: "uid", ...state.held, ...JSON.parse(body), etag: `"v${++version}"` };
     return state.loseAnswer ? void req.socket.destroy() : json(state.held);
   });
   return { state, mails, server };
@@ -61,7 +63,7 @@ async function main() {
       const change = (values: Partial<typeof eventOutbox.$inferInsert>) => db.update(eventOutbox).set(values).where(eq(eventOutbox.id, id));
       await change({ createdAt: new Date(Date.now() - age) });
       const row = async () => (await db.select().from(eventOutbox).where(eq(eventOutbox.id, id)))[0]!;
-      return { change, row, deliver: () => deliverEventOutbox(id, getAdapter), state: async () => { const { status, errorCode } = await row(); return [status, errorCode]; },
+      return { owner, eventID, calendarID: calendar.id, change, row, deliver: () => deliverEventOutbox(id, getAdapter), state: async () => { const { status, errorCode } = await row(); return [status, errorCode]; },
         loseAccess: async () => { google.state.revoked = true; await updateOAuthTokens(owner, "google", accountID, { ...tokens(), accessTokenExpiresAt: new Date(0) }); },
         signIn: async () => { google.state.revoked = false; assert.ok(await updateOAuthTokens(owner, "google", accountID, { ...tokens(), scope: SCOPE })); await markOAuthAccountActive(owner, "google", accountID); },
         target: async () => (await getEventDeliveryStatus(owner, eventID)).targets[0]!, retry: () => requestEventDeliveryRetry(owner, eventID, id) };
@@ -116,6 +118,98 @@ async function main() {
       const f = await stopped(), { payload } = await f.row();
       await f.change({ createdAt: new Date(now - 2 * DAY), payload: { event: payload.event, ...part } as unknown as Payload });
       await f.signIn(); assert.deepEqual([part, (await f.row()).status], [part, expected]);
+    }
+
+    /** A meeting Google has, whose update was held: made `age` ago, access lost, signed in again. */
+    const LATE = PROVIDER_WAIT_LIMIT_MS + 60_000;
+    async function heldUpdate({ patch = { title: "Held", location: "Hall" } as object, age = LATE, signIn = true } = {}) {
+      const f = await meeting(); await f.deliver(); assert.deepEqual(await f.state(), ["completed", null]); google.mails.length = 0;
+      const request = async (edit: object) => {
+        const [event] = await db.select().from(events).where(eq(events.id, f.eventID));
+        return { operationID: randomUUID(), eventID: f.eventID, calendarID: f.calendarID, provider: "google", sendUpdates: "all", action: "update",
+          expectedRevision: event!.revision, expectedStateVersion: (await getOwnProviderEventObservation(f.owner, f.eventID)).version, ...edit };
+      };
+      const send = async (edit: object) => { const asked = await request(edit); await queueProviderOrganizer(f.owner, asked); return asked.operationID; };
+      const read = async (id: string) => (await db.select().from(eventOutbox).where(eq(eventOutbox.id, id)))[0]!;
+      const set = (id: string, values: Partial<typeof eventOutbox.$inferInsert>) => db.update(eventOutbox).set(values).where(eq(eventOutbox.id, id));
+      const deliver = async (id: string) => { await deliverEventOutbox(id, getAdapter); const { status, errorCode } = await read(id); return [status, errorCode]; };
+      const hold = async (edit: object) => {
+        const id = await send(edit); await set(id, { createdAt: new Date(Date.now() - age) }); await f.loseAccess();
+        assert.deepEqual(await deliver(id), HELD); if (signIn) { await f.signIn(); await set(id, { nextAttemptAt: new Date() }); } return id;
+      };
+      return { ...f, request, send, read, set, deliver, hold, id: await hold({ patch }) };
+    }
+    const content = () => { const { summary, description, location } = google.state.held!; return [summary, description, location]; };
+    const stored = async (id: string) => { const [event] = await db.select().from(events).where(eq(events.id, id)); return [event!.title, event!.description, event!.location]; };
+    const ENDED = ["not-needed", "sent-with-newer-edit"], PENDING = /Reconcile the previous operation first/;
+
+    // The next edit takes the held one along: both fields, one mail, no Retry.
+    {
+      const f = await heldUpdate(); assert.deepEqual(await f.deliver(f.id), HELD, "a new sign-in alone does not send it");
+      const observed = await observeProviderOrganizer(f.owner, f.eventID, await getOwnProviderEventObservation(f.owner, f.eventID));
+      assert.equal(observed.organizerEdit?.expectedRevision, (await f.read(f.id)).revision, "the meeting can be edited");
+      const patch = { title: "Newer", description: "Newer notes" }, asked = await f.request({ patch }), saved = await queueProviderOrganizer(f.owner, asked);
+      assert.equal(saved.replayed, false); assert.equal((await queueProviderOrganizer(f.owner, asked)).replayed, true, "a repeated request is the same operation");
+      await assert.rejects(queueProviderOrganizer(f.owner, { ...asked, patch: { ...patch, location: "Hall" } }), /different request/, "the carried field was not asked for");
+      const held = await f.read(f.id); assert.deepEqual([held.status, held.errorCode], ENDED);
+      assert.deepEqual(await f.deliver(asked.operationID), ["completed", null]); await f.deliver(f.id);
+      assert.deepEqual([google.mails, content()], [["PATCH"], ["Newer", "Newer notes", "Hall"]]); assert.deepEqual(await stored(f.eventID), content());
+    }
+    // The newer edit was held as well: the third one takes the fields of all.
+    {
+      const f = await heldUpdate(), second = await f.hold({ patch: { description: "Second" } }), third = await f.send({ patch: { title: "Third" } });
+      for (const id of [f.id, second]) { const row = await f.read(id); assert.deepEqual([row.status, row.errorCode], ENDED); }
+      assert.deepEqual(await f.deliver(third), ["completed", null]);
+      assert.deepEqual([google.mails, content()], [["PATCH"], ["Third", "Second", "Hall"]]); assert.deepEqual(await stored(f.eventID), content());
+    }
+    // A cancellation replaces it: guests get the cancellation only.
+    {
+      const f = await heldUpdate(), id = await f.send({ action: "delete" }); assert.deepEqual(await f.deliver(id), ["completed", null]);
+      assert.deepEqual([google.mails, google.state.held, (await f.read(f.id)).status], [["DELETE"], undefined, "not-needed"]);
+    }
+    // An unchanged item read since then is the version the change was made against.
+    {
+      const f = await heldUpdate(), row = await f.read(f.id);
+      await f.set(f.id, { remoteSnapshot: { externalEventId: row.externalEventID!, etag: row.expectedEtag, deleted: false, observedAt: new Date().toISOString() } });
+      assert.deepEqual(await f.deliver(await f.send({ patch: { title: "Newer" } })), ["completed", null]); assert.deepEqual([google.mails, content()], [["PATCH"], ["Newer", "Notes", "Hall"]]);
+    }
+
+    // Everything else keeps the rule it had: the newer edit is refused and nothing changes.
+    const snapshot = (etag: string, deleted = false) => ({ remoteSnapshot: { externalEventId: "item", etag, deleted, observedAt: new Date().toISOString() } });
+    const cases: [string, Parameters<typeof heldUpdate>[0], (row: EventOutboxRow) => Partial<typeof eventOutbox.$inferInsert>][] = [
+      ["event over", { patch: { time: timed(now - 2 * HOUR, now - HOUR) } }, row => ({ status: row.status })],
+      ["not late", {}, () => ({ createdAt: new Date() })],
+      ["another reason", {}, () => ({ errorCode: "provider-write-unsupported" })],
+      ["queued again", {}, () => ({ status: "retry" })],
+      ["may have been written", {}, () => ({ uncertain: true })],
+      ["dispatched", {}, row => ({ payload: { ...row.payload, organizer: { ...row.payload.organizer!, dispatch: { kind: "google-organizer-dispatch", version: 1, startedAt: new Date().toISOString() } } } })],
+      ["unreadable dispatch", {}, row => ({ payload: { ...row.payload, organizer: { ...row.payload.organizer!, dispatch: {} } } as unknown as Payload })],
+      ["changed at Google", {}, () => snapshot('"other"')],
+      ["deleted at Google", {}, row => snapshot(row.expectedEtag!, true)],
+      ["another version", {}, () => ({ expectedEtag: '"other"' })],
+      ["another revision", {}, row => ({ revision: row.revision - 1 })],
+    ];
+    for (const [name, options, values] of cases) {
+      const f = await heldUpdate(options); await f.set(f.id, values(await f.read(f.id))); const before = [await f.read(f.id), await stored(f.eventID)];
+      await assert.rejects(f.send({ patch: { title: "Newer" } }), PENDING, name);
+      assert.deepEqual([await f.read(f.id), await stored(f.eventID), google.mails], [...before, []], name);
+    }
+    // One more unfinished change of the meeting refuses it too.
+    {
+      const f = await heldUpdate(), row = await f.read(f.id), other = randomUUID();
+      await db.insert(eventOutbox).values({ ...row, id: other, mutationID: other, position: 1, predecessorID: null, status: "retry" });
+      await assert.rejects(f.send({ patch: { title: "Newer" } }), PENDING); assert.deepEqual([(await f.read(f.id)).status, google.mails], ["blocked", []]);
+    }
+    // Without a sign-in there is nothing to send with.
+    {
+      const f = await heldUpdate({ signIn: false }), before = await stored(f.eventID); await assert.rejects(f.send({ patch: { title: "Newer" } }));
+      assert.deepEqual([(await f.read(f.id)).status, await stored(f.eventID), google.mails], ["blocked", before, []]);
+    }
+    // An item changed at Google meanwhile is not overwritten.
+    {
+      const f = await heldUpdate(); Object.assign(google.state.held!, { summary: "Theirs", etag: '"theirs"' });
+      await assert.rejects(f.send({ patch: { description: "Newer" } }), /provider meeting changed/i);
+      assert.deepEqual([(await f.read(f.id)).status, google.mails, content()[0]], ["blocked", [], "Theirs"]);
     }
   } finally {
     globalThis.fetch = realFetch; config.api.providerOrganizerEditsEnabled = oldFlag;

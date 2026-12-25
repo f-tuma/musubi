@@ -233,7 +233,11 @@ export const OrganizerDispatchSchema = z
   .strict();
 /** Private immutable provider operation; never a Musubi attendance instruction. */
 export type ProviderOrganizerIntent = {
+  /** What goes to the provider. */
   request: ProviderOrganizerRequest;
+  /** What the person asked for, where the request also carries the fields of
+   * an earlier held update. A repeated operation is recognised by it. */
+  asked?: ProviderOrganizerRequest;
   baseline: Record<string, unknown> | null;
   desired: Record<string, unknown> | null;
   mappingID: string | null;
