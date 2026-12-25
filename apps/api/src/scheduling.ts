@@ -1,6 +1,14 @@
 import { withMonitor } from "@sentry/node";
+import { finishBeforeExit, isStopping } from "./shutdown";
 
 export type ScheduledRunResult = "completed" | "skipped";
+
+/** A server that stops begins no run and waits for the one that has begun. */
+export async function unlessStopping(task: () => Promise<void>): Promise<ScheduledRunResult> {
+  if (isStopping()) return "skipped";
+  await finishBeforeExit(task());
+  return "completed";
+}
 
 /**
  * Prevent one process-local scheduled task from overlapping itself.
@@ -23,8 +31,7 @@ export function nonOverlapping(
 
     running = true;
     try {
-      await task();
-      return "completed";
+      return await unlessStopping(task);
     } finally {
       running = false;
     }

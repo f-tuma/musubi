@@ -6,11 +6,13 @@ import {
   stopFederatedStreams,
 } from "../federation_stream";
 import { isStillSignedIn } from "../middleware/require_auth";
+import { exitWithoutWaitingFor, isStopping, refuseBecauseStopping } from "../shutdown";
 
 // A Set per user — one user can stream from several devices at once, and a
 // single-Response map would let a new connection silently evict the old one.
 // Each comes with the check that ends it when its session has ended.
-const clients = new Map<string, Map<Response, () => Promise<void>>>();
+type Stream = { check: () => Promise<void>; close: () => void };
+const clients = new Map<string, Map<Response, Stream>>();
 const HEARTBEAT_MS = 25_000;
 
 export const handlerStream = createStreamHandler();
@@ -23,6 +25,8 @@ function openStream(req: Request, res: Response, isSignedIn: typeof isStillSigne
   // Authentication is asynchronous; the socket may already be gone by the time
   // Express reaches this handler.
   if (req.aborted || res.destroyed || res.writableEnded) return;
+  if (isStopping()) return refuseBecauseStopping(res);
+  exitWithoutWaitingFor(res);
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -32,13 +36,10 @@ function openStream(req: Request, res: Response, isSignedIn: typeof isStillSigne
   res.write("retry: 3000\n\n");
 
   const userID = req.user!.id;
-  let connections = clients.get(userID);
-  const first = !connections;
-  if (!connections) {
-    connections = new Map();
-    clients.set(userID, connections);
-  }
-  connections.set(res, check);
+  const first = !clients.has(userID);
+  const connections = clients.get(userID) ?? new Map<Response, Stream>();
+  clients.set(userID, connections);
+  connections.set(res, { check, close });
 
   // Federated servers are subscribed once per user, not per client: their events
   // are re-emitted into this hub (ADR-005). External (shadow) members never own
@@ -59,7 +60,7 @@ function openStream(req: Request, res: Response, isSignedIn: typeof isStillSigne
   }, HEARTBEAT_MS);
 
   let closed = false;
-  const close = () => {
+  function close() {
     if (closed) return;
     closed = true;
     clearInterval(heartbeat);
@@ -69,7 +70,7 @@ function openStream(req: Request, res: Response, isSignedIn: typeof isStillSigne
       stopFederatedStreams(userID);
     }
     if (!res.writableEnded) res.end();
-  };
+  }
   req.on("aborted", close);
   res.on("close", close);
 
@@ -85,7 +86,12 @@ function openStream(req: Request, res: Response, isSignedIn: typeof isStillSigne
 
 /** Ends those of the user's streams whose session has ended, without waiting for their next ping. */
 export async function recheckStreams(userID: string) {
-  await Promise.all([...clients.get(userID)?.values() ?? []].map((check) => check()));
+  await Promise.all([...clients.get(userID)?.values() ?? []].map(({ check }) => check()));
+}
+
+/** Ends every stream. Clients open a new one by themselves and then read everything again. */
+export function endStreams() {
+  for (const streams of [...clients.values()]) for (const { close } of [...streams.values()]) close();
 }
 
 // Adapter: the fan-in emits to a single user, the hub takes a member list.
