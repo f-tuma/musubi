@@ -82,9 +82,26 @@ timestamps against a lossy provider representation.
 
 `musubi_event_outbox_operations` and `musubi_event_outbox_oldest_seconds` expose
 bounded provider/state labels. Payloads and snapshots remain private DB records,
-never log fields or metric labels. Owner deletion cascades them. Receipts are
-retained because deleting create identity evidence would make later echoes and
-ambiguous retries unsafe; no automatic success-receipt pruning is enabled.
+never log fields or metric labels. Owner deletion cascades them. The hourly
+cleanup (`purgeFinishedRecords`) deletes rows that finished more than 30 days
+ago. It keeps the whole history of an event with an unfinished change, every row
+such a change refers to, a cancelled change whose end is not known, and the
+create of a copy outside the event's home while that copy is mapped: later echoes
+and ambiguous retries still need that create identity. The last change of a
+disconnected calendar stays too, with its text while the event exists: no action
+ends that notice, and only it says that the calendar's copy may differ.
+
+What the purge keeps of an event or task deleted more than 30 days ago loses its
+text: `removeDeletedContent` takes title, notes, place and people out of the
+event, its delivery rows, snapshots and saved provider state, and marks the rows
+`contentRemoved`. Ids, addresses, versions, times and states stay, so a waiting
+delete still goes out; the version alone then decides whether the remote copy
+changed. A create or update without its text is never sent: the worker only looks
+up whether it was written. An occurrence deleted from a CalDAV series that stays
+keeps its text while a change of the whole series is unfinished, and so does one
+half of an open split whose other half stays: they belong to an event the person
+still has. A row that cannot be read is kept, named in the log by table and id,
+and the run ends as failed after everything else was cleaned.
 
 Validation uses disposable PostgreSQL and local HTTP fixtures: lost create
 responses with all three adapters, restart and two claimers, pending echo before

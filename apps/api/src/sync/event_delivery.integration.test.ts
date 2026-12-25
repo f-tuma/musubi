@@ -18,6 +18,7 @@ import {
   deleteExternalEvent,
   removeCalendar,
   requestEventDeliveryRetry,
+  purgeFinishedRecords,
   type EventOutboxIntent,
 } from "@musubi/db";
 import { googleAdapter } from "./adapters/google";
@@ -353,6 +354,35 @@ async function main() {
       [],
     );
     assert.ok((await getEvent(queued.event.id)).deletedAt);
+
+    // Changed again after the cleanup deleted what was before the last change,
+    // and once more after it deleted that one too.
+    for (const recurrence of [null, "RRULE:FREQ=DAILY;COUNT=3"]) {
+      const event = EventSchema.parse({ ...value(), recurrence }), first = intent(event);
+      await createEvent(event, event.calendars, [first]);
+      assert.equal((await deliver(first.id!))?.status, "completed");
+      let revision = 1;
+      const change = async (title: string, address: Partial<EventOutboxIntent> = {}) => {
+        const next = intent(event, "update", { ...address, payload: { event, patch: { title } } });
+        await patchEventAndCalendarLinks(event.id, revision++, { title }, false, [next]);
+        const row = await deliver(next.id!);
+        assert.equal(row?.status, "completed", `${title}: ${row?.errorCode}`);
+        return next.id!;
+      };
+      const finishedLongAgo = async (id: string) => {
+        await db.update(eventOutbox).set({ updatedAt: new Date("1990-01-01T00:00:00Z") }).where(eq(eventOutbox.id, id));
+        await purgeFinishedRecords(new Date("1990-01-02T00:00:00Z"));
+        return (await jobs(event.id)).map(row => row.id);
+      };
+      const second = await change("Second");
+      assert.deepEqual(await finishedLongAgo(first.id!), [second]);
+      const third = await change("Third");
+      assert.deepEqual(await finishedLongAgo(second), [third]);
+      assert.deepEqual(await finishedLongAgo(third), []);
+      const [mapping] = await db.select().from(externalEvents).where(eq(externalEvents.eventID, event.id));
+      await change("Fourth", { externalEventID: mapping!.externalEventID, expectedEtag: mapping!.etag });
+      assert.equal(remote.get(mapping!.externalEventID)!.event.title, "Fourth");
+    }
 
     const edited = await enqueue();
     await deliver(edited.id);

@@ -137,7 +137,7 @@ async function main() {
         } finally { await f.cleanup(); }
       }
     });
-    for (const action of ["update", "delete"] as const) for (const mode of ["cycle", "missing", "foreign-account", "foreign-physical", "legacy-present-physical", "legacy-malformed-capture", "baseline-and-mask"] as const) await run(`shared-${action}-invalid-${mode}-zero-http`, async () => {
+    for (const action of ["update", "delete"] as const) for (const mode of ["cycle", "missing-without-evidence", "foreign-account", "foreign-physical", "legacy-present-physical", "legacy-malformed-capture", "baseline-and-mask"] as const) await run(`shared-${action}-invalid-${mode}-zero-http`, async () => {
       const f = await seed(action); try {
         remote = null; assert.equal((await deliverTaskOutbox(f.createID, () => googleAdapter))?.status, "completed"); requests = [];
         const prior = await getTaskOutbox(f.createID), row = await getTaskOutbox(f.id); assert(prior && row);
@@ -154,11 +154,23 @@ async function main() {
           await db.update(taskOutbox).set({ payload }).where(eq(taskOutbox.id, f.createID));
         } else {
           const envelope = SyncOperationEnvelopeSchema.parse(prior.payload.operationEnvelope), predecessorID = mode === "cycle" ? prior.id : randomUUID();
-          await db.update(taskOutbox).set({ predecessorID, payload: { ...prior.payload, operationEnvelope: { ...envelope, predecessorOperationId: predecessorID } } }).where(eq(taskOutbox.id, prior.id));
+          await db.update(taskOutbox).set({ predecessorID, payload: { ...prior.payload, operationEnvelope: { ...envelope, predecessorOperationId: predecessorID } },
+            ...(mode === "missing-without-evidence" ? { status: "not-needed" as const, resultRef: null, remoteSnapshot: null } : {}) }).where(eq(taskOutbox.id, prior.id));
         }
         const result = await f.run(shared); assert.notEqual(result?.status, "completed"); assert.equal(result?.status, "blocked");
         assert.deepEqual(requests, []); assert.equal(factories, 0, "Invalid persisted lineage is rejected before lazy credentials/native construction");
         assert.deepEqual(failures, []);
+      } finally { await f.cleanup(); }
+    });
+    // The cleanup deletes what lies below the last written row.
+    for (const action of ["update", "delete"] as const) await run(`shared-${action}-after-the-older-history-is-deleted`, async () => {
+      const f = await seed(action); try {
+        remote = null; assert.equal((await deliverTaskOutbox(f.createID, () => googleAdapter))?.status, "completed"); requests = [];
+        const prior = await getTaskOutbox(f.createID); assert(prior);
+        const envelope = SyncOperationEnvelopeSchema.parse(prior.payload.operationEnvelope), predecessorID = randomUUID();
+        await db.update(taskOutbox).set({ predecessorID, payload: { ...prior.payload, operationEnvelope: { ...envelope, predecessorOperationId: predecessorID } } }).where(eq(taskOutbox.id, prior.id));
+        assert.equal((await f.run(shared))?.status, "completed"); assert.equal(factories, 1); assert.deepEqual(failures, []);
+        assert(requests.length > 0);
       } finally { await f.cleanup(); }
     });
     for (const action of ["update", "delete"] as const) for (const part of ["actor", "mutation", "task", "list", "capture", "action"] as const) await run(`shared-${action}-original-claim-${part}-before-first-prepare-zero-http`, async () => {

@@ -193,6 +193,7 @@ export function eventCompatibilityPorts(original: EventOutboxRow & { reconciling
         ...(ref ? { expectedRef: ref } : {}), canReadEvent: !!adapter?.readEvent, skipConflictRead: !!row.payload.caldavSeries,
         ...(family === "generic" ? { generic: { expected, saveProjection: !pinned && !!projected, identity: !!pinned || row.payload.createIdentityVersion === 1,
           patch: revivePatch(row.payload.patch), predecessor: !!row.predecessorID, findCreated: !!adapter?.findCreatedEvent,
+          ...(row.payload.contentRemoved && row.action === "create" ? { observeOnly: true as const } : {}),
           ...(row.payload.resolution ? { firstExplicitResolution: { expectedRemoteExists: row.payload.resolution.expectedRemoteExists, expectedRemoteEtag: row.payload.resolution.expectedRemoteEtag } } : {}) } } : {}) };
     },
     async prepareNative(family, captureRef) {
@@ -259,7 +260,7 @@ export function eventCompatibilityPorts(original: EventOutboxRow & { reconciling
     async checkDestination(uncertain, signal) {
       signal.throwIfAborted();
       uncertain ||= googleDispatchPossible;
-      if (pinned && !await assertPinnedOutboxSource(row, row.action === "delete")) { await finishEventOutbox(row.id, token, "blocked", "delivery-source-changed", { uncertain }); return false; }
+      if (pinned && !await assertPinnedOutboxSource(row, row.action === "delete" || !!row.payload.contentRemoved)) { await finishEventOutbox(row.id, token, "blocked", "delivery-source-changed", { uncertain }); return false; }
       const link = await getExternalLinkForCalendar(row.calendarID);
       if (!link || link.id !== row.externalCalendarLinkID || link.userID !== row.userID || link.accountID !== row.accountID || link.provider !== row.provider || link.externalCalendarID !== row.externalCalendarID || link.disabled || !link.supportsEvents) {
         await finishEventOutbox(row.id, token, "cancelled", "destination-disconnected", { uncertain }); return false;
@@ -450,7 +451,7 @@ export function eventCompatibilityPorts(original: EventOutboxRow & { reconciling
         const captured = own(value); organizer = captured as typeof organizer; return { kind: captured.kind };
       }
       if (input.family === "reminderInstance") return observation(await adapter!.reminderInstance!.write(row.userID, row.accountID, row.externalCalendarID, own(instanceEvidence!, false), input.mark, signal));
-      if (input.family === "graphSeriesDeletion") { graphDeletion = own(await adapter!.deleteGraphSeries!(own(row.payload.graphSeriesDeletion!, false), row.reconciling, input.mark, signal)); return { kind: "observed" }; }
+      if (input.family === "graphSeriesDeletion") { graphDeletion = own(await adapter!.deleteGraphSeries!(own(row.payload.graphSeriesDeletion!, false), row.reconciling, input.mark, signal, row.payload.contentRemoved)); return { kind: "observed" }; }
       if (input.family === "graphSeriesCreate") { graphFamily = own(await adapter!.createGraphFamily!(row.userID, row.accountID, row.externalCalendarID, EventSchema.parse(own(row.payload.graphSeriesCreate!.nativeEvent, false)), { operationID: row.id, signal }, { uncertain: row.reconciling, beforeWrite: input.mark })); return { kind: "observed" }; }
       if (input.family === "caldavAlarm") { alarmObservation = own(await adapter!.writeCaldavAlarm!(own(row.payload.caldavAlarm!, false), signal, input.mark)); return observation({ ref: alarmObservation.ref, state: alarmObservation.state }); }
       if (input.family === "caldavSplit") { const journal = row.payload.caldavSplit!; const method = row.id === journal.sourceOperationID ? adapter!.writeCaldavSplitSource! : adapter!.createCaldavSeries!; const value = own(await method.call(adapter, row.userID, row.accountID, row.externalCalendarID, own(journal.prepared.split, false), signal, input.mark)); return observation({ ref: value.ref }); }

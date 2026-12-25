@@ -128,7 +128,7 @@ and has a separate content guard.
 | Table | Purpose | Identity and retention |
 | --- | --- | --- |
 | `externalTasks` (`external_tasks`) | Maps a provider projection to the canonical task | Unique `(provider, calendarID, externalTaskID)`; source/account scope, accepted revision, UID, ETag, and projection baseline |
-| `taskMutations` (`task_mutations`) | Actor-scoped mutation ledger, including exact fork outcomes | Primary key `(actorID, mutationID)`; no task FK so a tombstone cannot erase intent identity; user removal purges it |
+| `taskMutations` (`task_mutations`) | Actor-scoped mutation ledger, including exact fork outcomes | Primary key `(actorID, mutationID)`; no task FK so a tombstone cannot erase intent identity; removed after 30 days (a copy's key stays while its source is unchanged) and on user removal |
 | `taskOutbox` (`task_outbox`) | Immutable destination operations, leases, order, uncertainty, and delivery evidence | Unique `(actorID, mutationID, position)`; no task/calendar/source FK, so accepted deletes and uncertain creation survive lifecycle cleanup |
 
 The outbox's connection-owner FK clears that owner's private evidence on user

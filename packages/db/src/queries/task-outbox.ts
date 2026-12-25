@@ -358,6 +358,9 @@ async function resolveTaskOutboxPredecessorEvidence(row: TaskOutboxRow, read: (i
     if (visited.has(id)) throw new TaskOutboxPredecessorError();
     visited.add(id);
     const previous = await read(id);
+    // The cleanup deletes rows below the last written one
+    // (purgeFinishedTaskDeliveries). Without evidence a missing row is a gap.
+    if (!previous && evidence) return undefined;
     if (!previous || !["completed", "not-needed"].includes(previous.status)) throw new TaskOutboxPredecessorError();
     matchingPredecessorSource &&= previous.taskID === row.taskID && previous.calendarID === row.calendarID &&
       previous.externalCalendarLinkID === row.externalCalendarLinkID && previous.provider === row.provider && previous.userID === row.userID &&
@@ -388,6 +391,7 @@ async function resolveTaskOutboxPredecessorEvidence(row: TaskOutboxRow, read: (i
   }
   while (predecessorID) {
     const previous = await settled(predecessorID);
+    if (!previous) break;
     lineage.push(previous);
     if (!evidence && matchingPredecessorSource && previous.externalTaskID === row.externalTaskID && previous.expectedEtag === row.expectedEtag &&
         previous.icalUid === row.icalUid) {

@@ -146,7 +146,9 @@ function boundedV1Plan(encoded: EncodedSyncWriteV1) {
 
 /** Called after canonical CAS under its existing lifecycle/row locks. Only new
  * supported generic profiles are encoded; historical/specialized intents retain
- * their explicit legacy profile. Never backfill or alter an existing envelope.
+ * their explicit legacy profile. Never backfill or alter an existing envelope;
+ * only removeDeletedContent takes the text of a long deleted event or task out
+ * of one and keeps its identity, serializer and plan rules.
  */
 export async function admitEventOperationInTransaction(tx: DbTransaction, event: Event, intent: EventOutboxIntent,
   predecessorID: string | null): Promise<EventOutboxRow["payload"]> {
