@@ -7,6 +7,7 @@ import { toDateKey } from "~/calendar/date-key";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { focusInLayer } from "~/components/ui/layer";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 
 export const DateFormatContext = createContext<Settings["dateFormat"]>("ymd");
@@ -97,7 +98,6 @@ export function DatePicker({
   const entryPlaceholder = dateFormat === "dmy" ? "DD/MM/YYYY" : dateFormat === "mdy" ? "MM/DD/YYYY" : "YYYY-MM-DD";
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(() => formatEntry(value, dateFormat));
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const validValue = isDateKey(value);
   const anchor = validValue ? parseDateKey(value) : new Date();
@@ -125,7 +125,6 @@ export function DatePicker({
       <PopoverTrigger asChild>
         <button
           id={id}
-          ref={triggerRef}
           aria-describedby={describedBy}
           aria-invalid={invalid}
           aria-label={`${label}: ${shown}`}
@@ -147,11 +146,7 @@ export function DatePicker({
         side="left"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          requestAnimationFrame(() => {
-            const active = document.activeElement;
-            if (active !== document.body && active !== triggerRef.current && active !== contentRef.current) return;
-            contentRef.current?.querySelector<HTMLElement>('[role="gridcell"][aria-selected="true"]')?.focus();
-          });
+          focusInLayer(contentRef.current?.querySelector<HTMLElement>('[role="gridcell"][aria-selected="true"]'));
         }}
       >
         <MiniCalendar

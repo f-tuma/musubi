@@ -310,7 +310,7 @@ export function MonthCalendar({
   function focusCell(index: number) {
     const bounded = Math.min(days.length - 1, Math.max(0, index));
     setFocusedIndex(bounded);
-    requestAnimationFrame(() => cellRefs.current[bounded]?.focus());
+    cellRefs.current[bounded]?.focus();
   }
 
   function handleGridKeyDown(

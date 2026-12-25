@@ -3,8 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Select } from "~/components/ui/select";
+import { holdFrames } from "~/tests/held-frames";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("Select", () => {
   it("exposes a listbox, chooses by typeahead and returns focus", async () => {
@@ -110,4 +114,51 @@ describe("Select focus after an asynchronous choice", () => {
       await waitFor(() => expect(document.activeElement).toBe(moveFocus ? other : trigger));
     });
   }
+});
+
+describe("Select with keys faster than a frame", () => {
+  function renderStatus(searchable = false) {
+    const onChange = vi.fn();
+    render(
+      <Select
+        label="Task status"
+        searchable={searchable}
+        value="todo"
+        options={[
+          { value: "todo", label: "To do" },
+          { value: "doing", label: "In progress" },
+          { value: "done", label: "Completed" },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const drawFrame = holdFrames();
+    act(() => screen.getByRole("combobox", { name: "Task status" }).focus());
+    return { drawFrame, onChange, user: userEvent.setup() };
+  }
+
+  it("chooses the option the person moved to, not the one the opening frame would focus", async () => {
+    const { drawFrame, onChange, user } = renderStatus();
+    await user.keyboard("{Enter}");
+    act(() => screen.getByRole("option", { name: "Completed" }).focus());
+    drawFrame();
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("done");
+  });
+
+  for (const [keys, chosen] of [["{ArrowDown}", "doing"], ["{ArrowDown}{ArrowDown}", "done"], ["{End}", "done"], ["c", "done"]] as const) {
+    it(`chooses ${chosen} when Enter, ${keys} and Enter come within one frame`, async () => {
+      const { drawFrame, onChange, user } = renderStatus();
+      await user.keyboard(`{Enter}${keys}{Enter}`);
+      drawFrame();
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(chosen);
+    });
+  }
+
+  it("types into the search field at once", async () => {
+    const { drawFrame, onChange, user } = renderStatus(true);
+    await user.keyboard("{Enter}comp{Enter}");
+    drawFrame();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("done");
+  });
 });

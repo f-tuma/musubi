@@ -11,6 +11,7 @@ import {
 } from "react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
+import { focusInLayer } from "~/components/ui/layer";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 
 export type SelectOption = {
@@ -119,11 +120,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
 
 		function focusOption(nextValue: string) {
 			setActiveValue(nextValue);
-			requestAnimationFrame(() => {
-				const option = optionRefs.current.get(nextValue);
-				option?.focus();
-				option?.scrollIntoView?.({ block: "nearest" });
-			});
+			focusInLayer(optionRefs.current.get(nextValue));
 		}
 
 		function beginOpen(nextValue = initialValue) {
@@ -284,9 +281,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
 						sideOffset={6}
 						onOpenAutoFocus={(event) => {
 							event.preventDefault();
-							requestAnimationFrame(() =>
-								searchable ? searchRef.current?.focus() : optionRefs.current.get(activeValue || initialValue)?.focus(),
-							);
+							focusInLayer(searchable ? searchRef.current : optionRefs.current.get(activeValue || initialValue));
 						}}
 					>
 						<h2 className="sr-only" id={titleId}>

@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DatePicker, DateFormatContext } from "~/components/ui/date-picker";
+import { holdFrames } from "~/tests/held-frames";
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 function renderPicker(
   onChange: (value: string) => void,
@@ -183,5 +186,19 @@ it("accelerates continuous wheel scrolling and resets after pausing or reversing
     expect(center.textContent).toBe("2029");
   } finally {
     clock.mockRestore();
+  }
+});
+
+describe("DatePicker with keys faster than a frame", () => {
+  for (const [keys, chosen] of [["{ArrowRight}", "2026-07-29"], ["{ArrowDown}{ArrowDown}", "2026-08-11"], ["{PageDown}{PageDown}", "2026-09-28"]] as const) {
+    it(`chooses ${chosen} when Enter, ${keys} and Enter come within one frame`, async () => {
+      const onChange = vi.fn(), user = userEvent.setup();
+      renderPicker(onChange);
+      const drawFrame = holdFrames();
+      await user.tab();
+      await user.keyboard(`{Enter}${keys}{Enter}`);
+      drawFrame();
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(chosen);
+    });
   }
 });
