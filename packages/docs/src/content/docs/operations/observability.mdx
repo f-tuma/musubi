@@ -163,6 +163,12 @@ credentials, invite tokens, or member tokens to logs. A request ID is the safe
 join key between client reports and server activity.
 </Aside>
 
+A stopped API logs `server.stopping` with the number of running requests and
+scheduled runs, then `server.stopped` with the time it took, and exits with 0.
+`server.stop_incomplete` means that work was still running after 20 seconds, and
+`server.stop_failed` that the stop itself failed; both exit with 1. An email or
+provider write that was cut off this way may be sent again or stay unconfirmed.
+
 ## Error tracking (Rustrak / Sentry)
 
 Prometheus and Loki answer "how much" and "how often". Error tracking answers

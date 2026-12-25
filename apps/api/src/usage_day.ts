@@ -6,7 +6,7 @@ import { Gauge } from "prom-client";
 import { logger } from "@musubi/config";
 import { claimDispatchCursor, getDispatchCursor } from "@musubi/db";
 import { metricsRegistry } from "./metrics";
-import { monitored } from "./scheduling";
+import { monitored, unlessStopping } from "./scheduling";
 import { countUsage, DAY_MS, PERIOD_MS, type UsageCount } from "./usage_day_queries";
 import { SMALLEST_GROUP, USAGE_NUMBERS, usageNumber, usageSeries, type UsageLabels, type UsageName, type UsagePeriod, type UsageSample } from "./usage_numbers";
 import { takeSyncRuns, watchSyncRuns } from "./usage_sync";
@@ -197,7 +197,7 @@ export function startUsage() {
   watchSyncRuns();
   const next = async () => {
     const ended = periodEnd("day", Date.now());
-    await run();
+    await unlessStopping(run);
     setTimeout(() => void next(), Math.max(0, ended + DAY_MS + START_DELAY_MS - Date.now()));
   };
   void next();

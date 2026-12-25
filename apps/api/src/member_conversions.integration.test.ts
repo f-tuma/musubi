@@ -34,6 +34,7 @@ async function main() {
   const { runMemberConversions } = await import("./member_conversions");
   const { middlewareErrorHandler } = await import("./middleware/error_handler");
   const { requireAuth } = await import("./middleware/require_auth");
+  const { stopHere } = await import("./stop_signal.fixture");
 
   const app = express();
   app.get("/whoami", requireAuth, (req, res) => { res.json({ id: req.user!.id }); });
@@ -334,6 +335,14 @@ async function main() {
       handlerEmailVerifiedPage({ query: { error: "ACCOUNT_NOT_READY" } } as unknown as Request, response as unknown as PageResponse);
       assert.equal(page.status, 423);
       assert.ok(page.html.includes(MESSAGE));
+    });
+
+    // Last: this process stays a server that stops.
+    await check("a server that stops leaves a waiting account to the next one", async () => {
+      const account = await waitingPerson();
+      stopHere();
+      await runMemberConversions();
+      await locked(account);
     });
   } finally {
     logger.sink = undefined;

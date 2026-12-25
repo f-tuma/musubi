@@ -87,6 +87,12 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
   const lastLane = new Map<string, string>(), recoveryStreak = new Map<string, number>();
   let lastAccount = "", cursor: string | undefined, pumping = false, requested = false, closed = false;
   let cancelTimer: (() => void) | undefined;
+  // Set once by drain: waits of running work that end later are not begun.
+  let drainWaitsUntilMs: number | undefined;
+  const drained: (() => void)[] = [];
+  const inProcess = (c: WorkCandidate<H>) => c.auxiliary === true || c.foreground === true;
+  const notNow = () => new ProviderDispatchDeferred({ retryAtMs: now(), reason: "work-capacity", blockedDimensions: [] });
+  const leftForNextProcess = (): WorkExecutionResult => ({ kind: "deferred", retryAtMs: now(), changedCalendarIDs: [] });
   const foreground = (c: WorkCandidate<H>) => !c.auxiliary && (c.foreground === true || c.family !== "pull");
   function owned(candidate: WorkCandidate<H>): WorkCandidate<H> {
     if (!candidate.key || !candidate.accountFairnessKey || !candidate.laneKey || !Number.isFinite(candidate.dueAtMs))
@@ -94,6 +100,7 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
     return Object.freeze({ ...candidate, collisionKeys: Object.freeze([...new Set(candidate.collisionKeys)]) });
   }
   function add(candidate: WorkCandidate<H>, waiter?: Waiter) {
+    if (drainWaitsUntilMs !== undefined && !inProcess(candidate)) { waiter?.resolve(leftForNextProcess()); return; }
     const accountPending = [...pending.values()].filter(item => !item.resume && item.candidate.accountFairnessKey === candidate.accountFairnessKey && !item.candidate.auxiliary);
     // A full background queue retains one request/recovery place, still inside
     // the global pending bound. More foreground submissions remain bounded.
@@ -237,7 +244,7 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
     pumping = true; requested = false; cancelTimer?.(); cancelTimer = undefined;
     let nextWake: number | undefined;
     try {
-      if (options.host.candidates && accounts.size < options.capacity && active.size < options.capacity * 2) {
+      if (drainWaitsUntilMs === undefined && options.host.candidates && accounts.size < options.capacity && active.size < options.capacity * 2) {
         const lookupAtMs = now();
         const page = await options.host.candidates({ nowMs: lookupAtMs, limit: options.candidateLimit ?? 80,
           accountCursor: cursor, excludedAccounts: [...accounts], excludedCollisionKeys: [...collisions.keys()] });
@@ -268,6 +275,7 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
       pumping = false;
       if (!closed && nextWake !== undefined && Number.isFinite(nextWake)) cancelTimer = schedule(kick, Math.max(1, nextWake - now()));
       if (requested && !closed) void Promise.resolve().then(pump);
+      else if (active.size === 0 && pending.size === 0) for (const resolve of drained.splice(0)) resolve();
     }
   }
   function kick() { if (closed) return; requested = true; if (!pumping) void Promise.resolve().then(pump); }
@@ -277,6 +285,7 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
     if (!state || !state.held || closed) return Promise.reject(new Error("Cannot park an inactive work permit."));
     if (!Number.isSafeInteger(retryAtMs) || retryAtMs < 0 || retryAtMs > 253_402_300_799_999) return Promise.reject(new RangeError("Invalid parked eligibility."));
     signal?.throwIfAborted(); state.controller.signal.throwIfAborted();
+    if (!dependency && drainWaitsUntilMs !== undefined && retryAtMs > drainWaitsUntilMs) return Promise.reject(notNow());
     state.held = false; accounts.delete(state.account);
     for (const key of state.keys) if (collisions.get(key) === permit) collisions.delete(key);
     return new Promise<T | undefined>((resolve, reject) => {
@@ -350,8 +359,30 @@ export function createFairWorkCoordinator<H>(options: FairWorkOptions<H>) {
     snapshot() { const regularLogical = [...permits.values()].filter(state => !state.item.candidate.auxiliary).length;
       return { active: accounts.size, logicalActive: active.size, regularLogical, auxiliaryLogical: active.size - regularLogical,
         parked: active.size - accounts.size, pending: pending.size, activeAccounts: accounts.size, heldCollisions: collisions.size }; },
+    /** For a process that ends. Durable work that has not begun stays with the
+     * host and its callers are told so; background reads end with a deferral.
+     * Running deliveries finish, with the in-process work they and requests
+     * need, but none waits for a time after `waitsUntilMs`. Resolves when no
+     * work is left; a later call waits for work added since. */
+    drain(waitsUntilMs: number): Promise<void> {
+      if (closed) return Promise.resolve();
+      if (drainWaitsUntilMs === undefined) {
+        drainWaitsUntilMs = waitsUntilMs;
+        for (const [key, item] of [...pending]) {
+          if (item.resume) {
+            if (item.candidate.dueAtMs <= waitsUntilMs) continue;
+            pending.delete(key); item.resume.detach(); item.resume.reject(notNow());
+          } else if (!inProcess(item.candidate)) {
+            pending.delete(key); for (const waiter of item.waiters) waiter.resolve(leftForNextProcess());
+          }
+        }
+        for (const { item, controller } of [...permits.values()])
+          if (item.candidate.family === "pull" && !inProcess(item.candidate)) controller.abort(notNow());
+      }
+      return new Promise(resolve => { drained.push(resolve); kick(); });
+    },
     close() {
-      closed = true; cancelTimer?.();
+      closed = true; cancelTimer?.(); for (const resolve of drained.splice(0)) resolve();
       for (const { controller } of active.values()) controller.abort(new Error("Fair work coordinator is closed."));
       for (const waiting of parkedWaits.values()) { waiting.detach(); waiting.reject(new Error("Fair work coordinator is closed.")); } parkedWaits.clear();
       for (const item of pending.values()) { if (item.resume) { item.resume.detach(); item.resume.reject(new Error("Fair work coordinator is closed.")); }
