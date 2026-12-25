@@ -3,13 +3,19 @@ import { finishBeforeExit, isStopping } from "./shutdown";
 
 export type ScheduledRunResult = "completed" | "skipped";
 
+/** A server that stops begins no run and waits for the one that has begun. */
+export async function unlessStopping(task: () => Promise<void>): Promise<ScheduledRunResult> {
+  if (isStopping()) return "skipped";
+  await finishBeforeExit(task());
+  return "completed";
+}
+
 /**
  * Prevent one process-local scheduled task from overlapping itself.
  *
  * This is deliberately not distributed coordination. Musubi's API singleton
  * lock keeps one process active per database; this guard handles the separate
- * case where one run lasts longer than its own interval. A server that stops
- * begins no run and waits for the one that has begun.
+ * case where one run lasts longer than its own interval.
  */
 export function nonOverlapping(
   task: () => Promise<void>,
@@ -18,7 +24,6 @@ export function nonOverlapping(
   let running = false;
 
   return async (): Promise<ScheduledRunResult> => {
-    if (isStopping()) return "skipped";
     if (running) {
       onSkipped();
       return "skipped";
@@ -26,8 +31,7 @@ export function nonOverlapping(
 
     running = true;
     try {
-      await finishBeforeExit(task());
-      return "completed";
+      return await unlessStopping(task);
     } finally {
       running = false;
     }

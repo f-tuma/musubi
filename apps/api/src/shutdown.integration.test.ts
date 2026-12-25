@@ -141,6 +141,28 @@ async function main() {
     assert.deepEqual(sent(), [1, 1, 1]);
   });
 
+  await check("a mail that outlives its request is sent before the server ends", async () => {
+    const { email } = await person();
+    const received = deferred(), answer = deferred();
+    smtp.mail.onMessage = (to) => { if (to !== email) return; received.resolve(); return answer.promise; };
+    const server = await start();
+    const body = JSON.stringify({ email, type: "sign-in" });
+    const asked = request(`${server.origin}/api/auth/email-otp/send-verification-otp`,
+      { method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } });
+    asked.on("error", () => undefined);
+    asked.end(body);
+    await within(15_000, "the mail", received.promise);
+    // Whoever asked is gone: from here on only the mail itself is left to wait for.
+    asked.destroy();
+    const stopping = await server.stop();
+    // An idle server ends well within this time.
+    const waited = await Promise.race([server.exited.then(() => false), new Promise<true>((resolve) => { setTimeout(resolve, 2_000, true); })]);
+    answer.resolve();
+    const { code } = await stopping.end();
+    smtp.mail.onMessage = undefined;
+    assert.deepEqual({ waited, code, sent: server.output().includes("email.sent") }, { waited: true, code: 0, sent: true });
+  });
+
   await check("a provider write on its way when the server stops ends confirmed", async () => {
     const running = await awaitsDelivery();
     const received = deferred(), answer = deferred(), before = dav.calendar.puts;

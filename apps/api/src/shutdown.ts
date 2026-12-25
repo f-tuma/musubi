@@ -39,7 +39,11 @@ export function refuseBecauseStopping(res: Response) {
   res.status(503).json({ error: "The server is restarting. Try again in a moment." });
 }
 
-/** Counts the requests to wait for. One that still arrives on an open connection is told to come back. */
+/**
+ * Counts the requests to wait for. After the signal a new connection is refused
+ * by the system; only a request on a connection that is still open gets here and
+ * is told to come back.
+ */
 export function middlewareShutdown(_req: Request, res: Response, next: NextFunction) {
   if (stopping) return refuseBecauseStopping(res);
   running.add(res);

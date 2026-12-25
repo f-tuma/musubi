@@ -435,8 +435,10 @@ docker compose up -d
 ```
 
 A stopped API takes no new requests or work, finishes the provider writes and emails
-that are running, and exits after 20 seconds at the latest. The web and phone apps
-repeat what was refused. The Compose files allow 30 seconds with
+that are running, and exits after 20 seconds at the latest. Until the next one answers,
+a new connection is refused, which a reverse proxy shows as `502`. Only a request that
+still arrives on an open connection gets `503`. The web and phone apps repeat what was
+refused. The Compose files allow 30 seconds with
 `stop_grace_period: 30s`; without that line Docker kills the API after 10 seconds.
 `init: true` lets a stop work in the first moments of a start. Copy both lines into a
 Compose file of your own.

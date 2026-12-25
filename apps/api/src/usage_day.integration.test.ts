@@ -32,7 +32,8 @@ async function main() {
   const { metricsRegistry } = await import("./metrics");
   const { countUsage } = await import("./usage_day_queries");
   const { recordUsageSyncRun, watchSyncRuns } = await import("./usage_sync");
-  const { recordUsage, ON_TIME_MS } = await import("./usage_day");
+  const { recordUsage, startUsage, ON_TIME_MS } = await import("./usage_day");
+  const { stopHere } = await import("./stop_signal.fixture");
 
   const HOUR = 3600_000, DAY = 24 * HOUR;
   // Sunday 25 March 2001, and the week from Monday the 19th that ends with it.
@@ -314,6 +315,21 @@ async function main() {
     rustrak.closeAllConnections();
     await new Promise(resolve => rustrak.close(resolve));
     assert.equal((await record(end.getTime() + 4 * DAY + 5_000)).result, "recorded");
+
+    // --- A server that stops leaves the day to the next one ---------------------
+    await clearCursors();
+    stopHere();
+    const { setTimeout: wait } = globalThis;
+    const planned = new Promise<void>(resolve => {
+      globalThis.setTimeout = ((run: () => void, ms?: number) => {
+        if ((ms ?? 0) < HOUR) return wait(run, ms);
+        resolve();
+      }) as typeof setTimeout;
+    });
+    startUsage();
+    await planned;
+    globalThis.setTimeout = wait;
+    assert.deepEqual(await Promise.all(CURSORS.map(name => t.getDispatchCursor(name))), [null, null]);
     console.log("usage statistics PostgreSQL integration: definitions, one sample per period, gaps and privacy passed");
   } finally {
     await clearCursors();

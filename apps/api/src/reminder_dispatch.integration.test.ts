@@ -10,13 +10,16 @@ import {
   calendarEvents,
   createCalendar,
   dispatchCursors,
+  getDispatchCursor,
   getRemindersDocument,
   pushSubscriptions,
+  setDispatchCursor,
   setEventReminder,
 } from "@musubi/db";
 import { config } from "@musubi/config";
 import webpush from "web-push";
 import { CURSOR_NAME, dispatchDueReminders, reminderEventsFor } from "./reminder_dispatch";
+import { stopHere } from "./stop_signal.fixture";
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
@@ -209,4 +212,44 @@ async function main() {
     "Server reminder DB projection and original occurrence resolution: OK",
   );
 }
-main().finally(() => db.$client.end());
+
+/** The signal comes while the first of two people is notified. This process stays a server that stops. */
+async function stopBetweenRecipients() {
+  const people = [0, 1].map(() => `reminder-stop-${randomUUID()}`);
+  const savedPush = config.push, sendNotification = webpush.sendNotification;
+  const savedCursor = await getDispatchCursor(CURSOR_NAME);
+  const before = new Date("2026-07-01T07:29:00Z"), now = new Date("2026-07-01T07:31:00Z");
+  const reached: string[] = [];
+  try {
+    for (const id of people) {
+      await db.insert(user).values({ id, name: id, email: `${id}@example.test` });
+      const calendar = await createCalendar({ creatorID: id, name: "Home", color: "red" });
+      const [event] = await db.insert(events).values({
+        id: randomUUID(), creatorID: id, organizer: id, originCalendarID: calendar.id, title: "Due", color: "red", isAllDay: false,
+        start: new Date("2026-07-01T08:00:00Z"), end: new Date("2026-07-01T09:00:00Z"),
+      }).returning();
+      await db.insert(calendarEvents).values({ eventID: event.id, calendarID: calendar.id });
+      await setEventReminder(id, event.id, { minutesBefore: 30, allDay: null });
+      await db.insert(pushSubscriptions).values({ userID: id, endpoint: `https://push.example.test/${id}`, p256dh: "key", auth: "auth" });
+    }
+    await setDispatchCursor(CURSOR_NAME, before);
+    const keys = webpush.generateVAPIDKeys();
+    config.push = { vapidPublicKey: keys.publicKey, vapidPrivateKey: keys.privateKey, vapidSubject: "mailto:test@example.test" };
+    webpush.sendNotification = async ({ endpoint }) => {
+      reached.push(endpoint);
+      if (reached.length === 1) stopHere();
+      return { statusCode: 201, body: "", headers: {} };
+    };
+    await dispatchDueReminders(now);
+    assert.equal(reached.length, 1, "nobody else is notified after the signal");
+    assert.deepEqual(await getDispatchCursor(CURSOR_NAME), before, "the next server repeats the window");
+  } finally {
+    webpush.sendNotification = sendNotification;
+    config.push = savedPush;
+    for (const id of people) await db.delete(user).where(eq(user.id, id));
+    if (savedCursor) await setDispatchCursor(CURSOR_NAME, savedCursor);
+    else await db.delete(dispatchCursors).where(eq(dispatchCursors.name, CURSOR_NAME));
+  }
+  console.log("Server reminders stop between recipients: OK");
+}
+main().then(stopBetweenRecipients).finally(() => db.$client.end());
