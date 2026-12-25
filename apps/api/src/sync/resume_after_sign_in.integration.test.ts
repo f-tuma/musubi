@@ -21,7 +21,7 @@ const SCOPES = { google: "https://www.googleapis.com/auth/calendar.events,https:
 function fakeProviders() {
   type Item = { version: number; fields: Required<Fields>; sequence?: string };
   const items = new Map<string, Item>(), writes: { path: string; fields: Fields }[] = [];
-  const state = { revoked: false, onRefusal: undefined as (() => Promise<void>) | undefined }; let version = 0;
+  const state = { revoked: false, loseAnswer: false, onRefusal: undefined as (() => Promise<void>) | undefined }; let version = 0;
   const etag = (provider: Provider, item: Item) => provider === "microsoft" ? `W/"v${item.version}"` : `"v${item.version}"`;
   const providerOf = (path: string): Provider => path.startsWith("/dav/") ? "caldav" : path.startsWith("/v1.0/") ? "microsoft" : "google";
   const isTask = (path: string) => path.includes("/tasks/");
@@ -87,6 +87,7 @@ function fakeProviders() {
       if (expected !== etag(provider, item)) return json({ error: "changed" }, 412);
       const fields = written(path, body); writes.push({ path, fields });
       const after = { version: ++version, fields: { ...item.fields, ...fields }, sequence: /^SEQUENCE:(\d+)/m.exec(body)?.[1] }; items.set(path, after);
+      if (state.loseAnswer) return void req.socket.destroy();
       if (provider === "caldav") { res.writeHead(204, { etag: etag(provider, after) }); return res.end(); }
       return json(render(path, after));
     } catch (error) { console.error(error); res.writeHead(500); res.end(); }
@@ -113,7 +114,7 @@ async function main() {
     }) as typeof fetch;
     await admin.query(`CREATE DATABASE "${databaseName}"`); created = true;
     process.env.DATABASE_URL = databaseUrl.href;
-    const { account, calendarMembers, calendars, calendarTasks, db, eventOutbox, externalCalendars, externalEvents, externalTasks, getDueEventOutboxIDs, getDueTaskOutboxIDs, getEvent, getEventDeliveryStatus,
+    const { account, calendarMembers, calendars, calendarTasks, db, eventOutbox, events, externalCalendars, externalEvents, externalTasks, getDueEventOutboxIDs, getDueTaskOutboxIDs, getEvent, getEventDeliveryStatus,
       getTaskDeliveryStatus, getTaskSnapshot, markOAuthAccountActive, patchEventAndCalendarLinks, requestEventDeliveryRetry, saveCaldavAccount, taskOutbox, taskOutboxSnapshot, tasks, updateOAuthTokens, updateTask, upsertExternalEvent, user } = await import("@musubi/db");
     closeDb = () => db.$client.end();
     const { config } = await import("@musubi/config");
@@ -127,7 +128,7 @@ async function main() {
     assert.equal(config.api.syncOperationV1EncoderEnabled, true, "pinned operations are the default");
 
     async function fixture(provider: Provider, kind: "event" | "task") {
-      providers.state.revoked = false; providers.writes.length = 0;
+      providers.state.revoked = providers.state.loseAnswer = false; providers.writes.length = 0;
       const owner = `resume-${randomUUID()}`, calendarID = randomUUID(), itemID = randomUUID(), collection = randomUUID();
       await db.insert(user).values({ id: owner, name: "Owner", email: `${owner}@example.test` });
       const tokens = () => ({ accessToken: "access", refreshToken: "refresh", accessTokenExpiresAt: new Date(Date.now() + 3_600_000) });
@@ -208,6 +209,9 @@ async function main() {
         retry: (operationID: string) => requestEventDeliveryRetry(owner, id, operationID),
         /** Rows as a release before the resume left them after a new sign-in. */
         leaveStopped: () => db.update(table).set({ status: "blocked", errorCode: "delivery-source-changed", uncertain: false }).where(eq(table.userID, owner)),
+        change: (values: Partial<typeof eventOutbox.$inferInsert & typeof taskOutbox.$inferInsert>) => db.update(table).set(values).where(eq(table.userID, owner)),
+        /** The provider made the event private: its content was withdrawn from Musubi. */
+        retirePrivacy: () => db.update(events).set({ providerReadRetiredRevision: sql`${events.revision}` }).where(eq(events.id, id)),
         /** The calendar's access role really changed at the provider. */
         changeAccess: () => db.update(externalCalendars).set({ providerAccessRevision: sql`${externalCalendars.providerAccessRevision} + 1` }).where(eq(externalCalendars.id, source!.id)) };
     }
@@ -274,6 +278,24 @@ async function main() {
           const f = await stopped(provider, kind); await f.signIn(); await deliver(f);
           assert.deepEqual(await f.states(), [["completed", null]]); assert.deepEqual(f.native(), whole(f, first)); assert.equal(f.sent().length, 1);
         } finally { config.api.syncOperationV1EncoderEnabled = true; }
+      },
+      async "a change that may be written is only checked"(provider, kind) {
+        const f = await fixture(provider, kind); await f.edit(first); providers.state.loseAnswer = true; await deliver(f); providers.state.loseAnswer = false; assert.equal(f.sent().length, 1);
+        await f.loseAccess(); await f.leaveStopped(); await f.change({ uncertain: true }); await f.signIn();
+        assert.deepEqual((await f.rows()).map(row => [row.status, row.uncertain]), [["unconfirmed", true]]);
+        await deliver(f); assert.deepEqual(await f.states(), [["completed", null]]); assert.equal(f.sent().length, 1);
+      },
+      async "a provider version the person has not seen keeps the change stopped"(provider, kind) {
+        const f = await stopped(provider, kind), seen = { title: "Theirs", etag: "theirs", isEcho: false };
+        await f.leaveStopped(); await f.change({ remoteSnapshot: seen as never }); const before = await f.rows(); await f.signIn(); await deliver(f);
+        assert.deepEqual((await f.rows()).map(row => [row.status, row.errorCode, row.remoteSnapshot]), before.map(row => ["blocked", row.errorCode, seen])); assert.deepEqual(f.sent(), []);
+      },
+      async "a change retired for privacy gives no content to the next edit"(provider, kind) {
+        if (kind === "task") return; // A task has no private reading.
+        const f = await stopped(provider, kind); await f.retirePrivacy(); await f.signIn(); await f.leaveStopped(); await f.edit({ title: "Second title" });
+        const [retired, next] = await f.rows() as (typeof eventOutbox.$inferSelect)[];
+        assert.deepEqual([retired!.status, retired!.errorCode], ["cancelled", "superseded-admission-generation"]); assert.deepEqual(Object.keys(next!.payload.patch!), ["title"]);
+        await deliver(f); assert.deepEqual(f.native(), whole(f, { title: "Second title" }));
       },
     };
     const failures: string[] = [];

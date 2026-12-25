@@ -120,8 +120,7 @@ async function main() {
     for (const pinned of [false, true]) {
       config.api.syncOperationV1EncoderEnabled = pinned;
 
-      // Google withdrew the access: the calendar stays connected. After a new sign-in the very same rows go out;
-      // rows pinned to the old sign-in are refused, and the next change goes out with its text.
+      // Google withdrew the access: the calendar stays connected. After a new sign-in the very same rows go out.
       {
         const f = await fixture(), { ids, waiting } = f;
         await f.loseAccess();
@@ -129,17 +128,9 @@ async function main() {
         await f.deliverEvent(waiting.eventUpdate); for (const id of [waiting.taskCreate, waiting.taskUpdate]) await f.deliverTask(id);
         const { before, after } = await f.monthLater(); assert.equal(after.length, 6); assert.deepEqual(after, before, "the cleanup changes nothing");
         await f.restoreAccess();
-        for (const key of ["eventCreate", "eventUpdate"] as const) { await requestEventDeliveryRetry(f.owner, ids[key], waiting[key]); assert.equal((await f.deliverEvent(waiting[key]))?.status, pinned ? "blocked" : "completed"); }
-        for (const key of ["taskCreate", "taskUpdate"] as const) { const row = await f.deliverTask(waiting[key]); if (!pinned) assert.equal(row?.status, "completed"); }
-        if (!pinned) assert.deepEqual(sent(f.google), [event("POST", "A"), event("PATCH", "B2"), task("POST", "C"), task("PATCH", "D2")]);
-        else {
-          assert.deepEqual(f.google.writes, []);
-          const edit = (name: string) => ({ ...text(name), title: "New title" });
-          // An event update sends only the fields of its own change, so this one changes all of them.
-          for (const [key, change] of [["eventCreate", edit("A")], ["eventUpdate", text("B3")]] as const) assert.equal((await f.deliverEvent(await f.changeEvent(ids[key], f.connected.events, change)))?.status, "completed");
-          for (const [key, change] of [["taskCreate", edit("C")], ["taskUpdate", edit("D2")]] as const) assert.equal((await f.deliverTask(await f.changeTask(ids[key], f.connected.tasks, change)))?.status, "completed");
-          assert.deepEqual(sent(f.google), [["POST", "New title", "A notes", "A place"], event("PATCH", "B3"), ["POST", "New title", "C notes", undefined], ["PATCH", "New title", "D2 notes", undefined]]);
-        }
+        for (const key of ["eventCreate", "eventUpdate"] as const) { await requestEventDeliveryRetry(f.owner, ids[key], waiting[key]); assert.equal((await f.deliverEvent(waiting[key]))?.status, "completed"); }
+        for (const key of ["taskCreate", "taskUpdate"] as const) assert.equal((await f.deliverTask(waiting[key]))?.status, "completed");
+        assert.deepEqual(sent(f.google), [event("POST", "A"), event("PATCH", "B2"), task("POST", "C"), task("PATCH", "D2")]);
       }
 
       // The person disconnected the account: its calendars go, the events and tasks stay in Musubi and are linked anew.

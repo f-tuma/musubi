@@ -173,6 +173,18 @@ async function main() {
         assert(requests.length > 0);
       } finally { await f.cleanup(); }
     });
+    // The saved base names the sign-in it was resolved under, so a later sign-in resolves it again.
+    for (const action of ["update", "delete"] as const) await run(`shared-${action}-new-sign-in-after-the-base-was-resolved`, async () => {
+      const f = await seed(action); try {
+        remote = null; assert.equal((await deliverTaskOutbox(f.createID, () => googleAdapter))?.status, "completed"); requests = [];
+        let reads = 0;
+        onRequest = async method => { if (method !== "GET" || ++reads !== 3) return; assert(await database.updateOAuthTokens(f.owner, "google", f.accountID, { accessToken: "causal.fixture.access.2",
+          refreshToken: "causal.fixture.refresh.2", accessTokenExpiresAt: new Date(Date.now() + 3_600_000), scope: `${grant} openid` })); await database.markOAuthAccountActive(f.owner, "google", f.accountID); };
+        const stopped = await f.run(shared); assert.equal(stopped?.status, "retry"); assert(stopped.payload.dispatchResolution, "the base was resolved before the stop");
+        assert.equal(requests.some(method => method === "PATCH" || method === "DELETE"), false);
+        assert.equal((await f.run(shared))?.status, "completed"); assert.equal(action === "delete" ? remote : remote!.title, action === "delete" ? null : f.target.title); assert.deepEqual(failures, []);
+      } finally { await f.cleanup(); }
+    });
     for (const action of ["update", "delete"] as const) for (const part of ["actor", "mutation", "task", "list", "capture", "action"] as const) await run(`shared-${action}-original-claim-${part}-before-first-prepare-zero-http`, async () => {
       const f = await seed(action); try {
         remote = null; assert.equal((await deliverTaskOutbox(f.createID, () => googleAdapter))?.status, "completed"); requests = [];
