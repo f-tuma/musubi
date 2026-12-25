@@ -436,7 +436,7 @@ async function main() {
       assert.match(response.headers.getSetCookie().find((line) => line.includes("state=")) ?? "", /Max-Age=600\b/i);
     });
 
-    for (const address of ["musubi:///(tabs)?next=1", "musubi:///settings", "musubi://(tabs)", "musubi:///(tabs)/", "https://musubi.pro/(tabs)"]) {
+    for (const address of ["musubi:///(tabs)?next=1", "musubi:///settings", "musubi://(tabs)", "musubi:///(tabs)/", `${ORIGIN}/(tabs)`]) {
       await check(`a return to ${address} never carries a claim`, async () => {
         const starter = await makeUser();
         const landed = new URL(await server.comeBack("google", token("google", starter.email), await throughProxy(await appStarts(await signedIn(starter), "google", address))));
