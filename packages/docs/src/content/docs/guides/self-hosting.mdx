@@ -179,7 +179,7 @@ Required to boot: the `POSTGRES_*` credentials, `BETTER_AUTH_SECRET`, `BETTER_AU
 </Aside>
 
 <Aside type="caution">
-`BETTER_AUTH_SECRET` must be kept private and consistent. If you change it, all existing sessions are invalidated — every user gets logged out.
+`BETTER_AUTH_SECRET` must be kept private and consistent. If you change it, all existing sessions are invalidated — every user gets logged out, and the stored Google, Microsoft and Apple sign-ins cannot be read. The API then does not start until the previous value is back; it changes nothing in the database. See [troubleshooting](/docs/guides/troubleshooting/#api-exits-because-better_auth_secret-does-not-open-the-stored-sign-ins).
 </Aside>
 
 <Aside type="tip">

@@ -42,6 +42,7 @@ import {
   validateProviderUser,
 } from "./account-ownership";
 import { guardLinkReturn } from "./link-return";
+import { isStoredTokenReadable } from "./stored-token";
 import { refuseUnfinished } from "./unfinished-account";
 import { withVerifiedLanding } from "./verified_landing";
 import {
@@ -216,7 +217,7 @@ export const auth = betterAuth({
   account: {
     // Encrypt OAuth access/refresh tokens at rest, keyed by the auth secret
     // (outside the DB). Our sync layer reads these columns directly, so it
-    // decrypts with the same key via apps/api's tokenCrypto helpers.
+    // decrypts with the same key (./stored-token).
     encryptOAuthTokens: true,
     additionalFields: {
       syncStatus: {
@@ -334,11 +335,13 @@ export const auth = betterAuth({
           noteProviderAccount(account, ctx);
           // A successful OAuth relink writes a fresh refresh token to the
           // existing Better Auth account. Re-enable provider sync without
-          // requiring the user to delete their mirrored calendars.
+          // requiring the user to delete their mirrored calendars. A sign-in that
+          // brought no refresh token leaves the stored one, which must be readable.
           if (
             account.refreshToken &&
             hasProviderSyncScopes(account.providerId, account.scope ?? "") &&
-            account.syncStatus === "reconnect_required"
+            account.syncStatus === "reconnect_required" &&
+            await isStoredTokenReadable((await auth.$context).secretConfig, account.refreshToken)
           ) {
             await markOAuthAccountActive(
               account.userId,

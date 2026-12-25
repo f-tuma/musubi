@@ -321,6 +321,9 @@ Most sync bugs are recurrence and all-day edge cases. The existing adapters alre
   `listAccounts()` excludes it from later scheduled runs. Existing mirrors remain
   visible with a reconnect action. A successful Better Auth OAuth relink resets the
   status to `active` through the account update hook.
+- A refresh token that the configured `BETTER_AUTH_SECRET` does not open marks the
+  account the same way at the start of the API (`stored_credentials_unreadable`), but
+  its tokens are kept. The first start that can read them sets it back to `active`.
 - Network failures, rate limits, 5xx responses, and server OAuth configuration
   errors remain retryable and do **not** disable an individual user's account.
 - `sanitizeRecurrence()` fixes three iCal quirks: `EXDATE;TZID=…` (the rrule lib ignores TZID → convert to UTC), all-day `EXDATE` must be `VALUE=DATE`, and `FREQ=YEARLY;BYMONTHDAY` without `BYMONTH` (RFC expands monthly → anchor the month).
