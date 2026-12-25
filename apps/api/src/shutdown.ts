@@ -10,13 +10,15 @@ export const SHUTDOWN_LIMIT_MS = 20_000;
 /** What a refused client waits before it repeats the request; the next server starts meanwhile. */
 const RETRY_AFTER_SECONDS = 5;
 
-let stopping = false;
+const stopping = new AbortController();
 let stop: ((signal: NodeJS.Signals) => void) | undefined;
 let onIdle: (() => void) | undefined;
 /** Requests, their handlers and scheduled runs that have begun and not ended. */
 const running = new Set<Response | Promise<unknown>>();
 
-export const isStopping = () => stopping;
+/** Aborts at the signal. For a long run that can end early and go on in the next one. */
+export const stopSignal = stopping.signal;
+export const isStopping = () => stopSignal.aborted;
 
 function ended(work: Response | Promise<unknown>) {
   running.delete(work);
@@ -45,7 +47,7 @@ export function refuseBecauseStopping(res: Response) {
  * is told to come back.
  */
 export function middlewareShutdown(_req: Request, res: Response, next: NextFunction) {
-  if (stopping) return refuseBecauseStopping(res);
+  if (isStopping()) return refuseBecauseStopping(res);
   running.add(res);
   res.once("close", () => ended(res));
   next();
@@ -53,8 +55,8 @@ export function middlewareShutdown(_req: Request, res: Response, next: NextFunct
 
 /** The first signal stops the server; more of them neither hurry nor delay it. */
 export function handleStopSignal(signal: NodeJS.Signals) {
-  if (stopping) return;
-  stopping = true;
+  if (isStopping()) return;
+  stopping.abort();
   if (stop) stop(signal);
   // Nothing has been taken on yet. The code is the one of a process the signal ended.
   else process.exit(signal === "SIGINT" ? 130 : 143);

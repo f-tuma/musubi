@@ -290,8 +290,10 @@ The same state with the code `stored_credentials_unreadable`, and
 stored with an older `BETTER_AUTH_SECRET`. The person connects the account again. The
 stored sign-in is kept: after a start with the older value the account syncs again
 without the person, but the accounts connected since then ask instead. If you use
-`BETTER_AUTH_SECRETS`, keep every version in it. A change that waited for its calendar
-may need "Try again".
+`BETTER_AUTH_SECRETS`, keep every version in it.
+
+Changes that waited for the sign-in then go out by themselves. A change that mails guests
+or an organizer waits for "Retry" when it is older than 24 hours or its event is over.
 
 ### iCloud accepts credentials but imports no events
 

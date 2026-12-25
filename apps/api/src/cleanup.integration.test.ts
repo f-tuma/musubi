@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { Pool } from "pg";
 // Test support shared with the reference conformance; pg is the only port it uses.
 import { dropIdleDatabase } from "../../sync-reference/conformance/sessions.mjs";
@@ -69,11 +70,27 @@ async function main() {
     try { await assert.rejects(cleanupExpired(), /1 steps/); } finally { logger.error = write; await db.$client.query("alter table invites_away rename to calendar_invites"); }
     assert.deepEqual(logged.map(([message, fields]) => [message, fields.step]), [["cleanup.step_failed", "deleteExpiredInvites"], ["cleanup.row_unreadable", undefined], ["cleanup.failed", undefined]]);
     assert.ok(!(await rows()).has(last!));
+
+    // A stop ends the run after the batch at hand, without a failure; the next run does the rest.
+    const [seed] = await db.select().from(events).limit(1);
+    const many = Array.from({ length: 150 }, () => ({ ...seed!, id: randomUUID(), deletedAt: null }));
+    await db.insert(events).values(many);
+    await db.insert(eventOutbox).values(many.map(event => ({ ...target(), eventID: event.id, revision: 1, action: "delete" as const, externalEventID: "native", status: "completed" as const, payload: { event: { ...event, calendars: [home.id] } } as never, createdAt: old, updatedAt: old })));
+    await db.delete(eventOutbox).where(eq(eventOutbox.id, broken));
+    const waiting = await taskRow(old, "completed"), held = await taskRow(old, "blocked"), before = (await rows()).size;
+    const stop = new AbortController(), transaction = db.transaction;
+    logged.length = 0; logger.error = ((message: string, fields: Record<string, unknown>) => { logged.push([message, fields]); }) as typeof logger.error;
+    db.transaction = (async (...args: Parameters<typeof transaction>) => { const result = await transaction.apply(db, args); if ((await rows()).size < before) stop.abort(); return result; }) as typeof transaction;
+    try { await cleanupExpired(stop.signal); } finally { db.transaction = transaction; logger.error = write; }
+    now = await rows();
+    assert.equal(now.size, before - 100, "one batch"); assert.ok(now.has(waiting) && now.get(held)!.includes(text)); assert.deepEqual(logged, []);
+    await cleanupExpired(); now = await rows();
+    assert.equal(now.size, before - 151); assert.ok(!now.has(waiting) && !now.get(held)!.includes(text));
   } finally {
     await closeDb?.();
     try { if (created) await dropIdleDatabase((query, values) => admin.query(query, values), databaseName); } finally { await admin.end(); }
   }
-  console.log("Cleanup: finished rows, text of deleted items, an unreadable row and a failed step: OK");
+  console.log("Cleanup: finished rows, text of deleted items, an unreadable row, a failed step and a stop: OK");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

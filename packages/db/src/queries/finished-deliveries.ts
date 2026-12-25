@@ -40,14 +40,17 @@ async function lockHistories(tx: DbTransaction, live: typeof events | typeof tas
   return (await tx.execute<{ id: string }>(sql`select id from ${outbox} where ${owner} = any(${uuids(free)}) order by id for update skip locked`)).rows.map(row => row.id);
 }
 
-async function purgeHistories(outbox: SQL, owner: SQL, before: Date, purge: (tx: DbTransaction, ids: string[]) => Promise<number>) {
+async function purgeHistories(outbox: SQL, owner: SQL, before: Date, signal: AbortSignal | undefined, purge: (tx: DbTransaction, ids: string[]) => Promise<number>) {
   const due = (await db.execute<{ id: string }>(sql`select distinct ${owner} as id from ${outbox} where status in ${FINISHED} and updated_at < ${endedBefore(before)} order by 1`)).rows.map(row => row.id);
   let deleted = 0;
-  for (let at = 0; at < due.length; at += HISTORY_BATCH) deleted += await db.transaction(async tx => {
-    // Compiling the statement takes longer than one batch.
-    await tx.execute(sql`set local jit = off`);
-    return purge(tx, due.slice(at, at + HISTORY_BATCH));
-  });
+  for (let at = 0; at < due.length; at += HISTORY_BATCH) {
+    signal?.throwIfAborted();
+    deleted += await db.transaction(async tx => {
+      // Compiling the statement takes longer than one batch.
+      await tx.execute(sql`set local jit = off`);
+      return purge(tx, due.slice(at, at + HISTORY_BATCH));
+    });
+  }
   return deleted;
 }
 
@@ -82,8 +85,8 @@ async function unreadableReferences() {
  * Unfinished is spelled as the inbox index spells it, so that index is used.
  * `offset 0` makes the walk look an event's rows up by index; without it the
  * planner reads the whole table for every batch. */
-async function purgeFinishedEventDeliveries(before: Date, heldIDs: readonly string[]) {
-  return purgeHistories(sql`event_outbox`, sql`event_id`, before, async (tx, ids) => {
+async function purgeFinishedEventDeliveries(before: Date, heldIDs: readonly string[], signal?: AbortSignal) {
+  return purgeHistories(sql`event_outbox`, sql`event_id`, before, signal, async (tx, ids) => {
     const locked = await lockHistories(tx, events, sql`event_outbox`, sql`event_id`, ids);
     if (!locked.length) return 0;
     const result = await tx.execute(sql`with recursive held(event_id) as (
@@ -142,8 +145,8 @@ async function purgeFinishedEventDeliveries(before: Date, heldIDs: readonly stri
  * - below a row that stays, the rows of the same calendar down to the last
  *   written one: the next change takes its address and base from there
  *   (`resolveTaskOutboxPredecessorEvidence`) and needs nothing older. */
-async function purgeFinishedTaskDeliveries(before: Date) {
-  return purgeHistories(sql`task_outbox`, sql`task_id`, before, async (tx, ids) => {
+async function purgeFinishedTaskDeliveries(before: Date, signal?: AbortSignal) {
+  return purgeHistories(sql`task_outbox`, sql`task_id`, before, signal, async (tx, ids) => {
     const locked = await lockHistories(tx, tasks, sql`task_outbox`, sql`task_id`, ids);
     if (!locked.length) return 0;
     const result = await tx.execute(sql`with ended as materialized (select gone.* from task_outbox gone where gone.id = any(${uuids(locked)})
@@ -174,9 +177,10 @@ async function purgeFinishedTaskDeliveries(before: Date) {
 }
 
 /** Runs one bounded delete until it finds less than a full batch. */
-async function purgeRows(purge: () => Promise<{ rowCount: number | null }>) {
+async function purgeRows(signal: AbortSignal | undefined, purge: () => Promise<{ rowCount: number | null }>) {
   let deleted = 0;
   for (;;) {
+    signal?.throwIfAborted();
     const count = (await purge()).rowCount ?? 0;
     deleted += count;
     if (count < ROW_BATCH) return deleted;
@@ -196,8 +200,8 @@ async function unreadableForks(before: Date): Promise<UnreadableRow[]> {
  * a client keeps that key without an age limit, and only the key stops the
  * same request from making a second copy. Every other repeat is refused by
  * the task's revision or its own ID. */
-async function purgeTaskMutations(before: Date) {
-  return purgeRows(() => db.delete(taskMutations).where(sql`(${taskMutations.actorID}, ${taskMutations.mutationID}) in (
+async function purgeTaskMutations(before: Date, signal?: AbortSignal) {
+  return purgeRows(signal, () => db.delete(taskMutations).where(sql`(${taskMutations.actorID}, ${taskMutations.mutationID}) in (
     select m.actor_id, m.mutation_id from task_mutations m where m.created_at < ${endedBefore(before)}
       and not (m.operation = 'fork' and (m.fork_request is null or (${isReadableFork}) is not true or exists (select 1 from tasks source
         where source.id::text = lower(m.fork_request->>'sourceTaskID') and source.deleted_at is null and source.revision::text = m.fork_request->>'expectedRevision')))
@@ -206,8 +210,8 @@ async function purgeTaskMutations(before: Date) {
 
 /** Deletes the request keys of series changes saved before `before`. A repeat
  * after that is refused by the revision its own change moved. */
-async function purgeEventScopeOperations(before: Date) {
-  return purgeRows(() => db.delete(eventScopeOperations).where(sql`(${eventScopeOperations.actorID}, ${eventScopeOperations.operationID}) in (
+async function purgeEventScopeOperations(before: Date, signal?: AbortSignal) {
+  return purgeRows(signal, () => db.delete(eventScopeOperations).where(sql`(${eventScopeOperations.actorID}, ${eventScopeOperations.operationID}) in (
     select o.actor_id, o.operation_id from event_scope_operations o where o.created_at < ${before.toISOString()}::timestamptz
     order by o.created_at limit ${ROW_BATCH} for update skip locked)`));
 }
@@ -215,40 +219,41 @@ async function purgeEventScopeOperations(before: Date) {
 /** Deletes Outlook series moves that ended, and previews that expired, before
  * `before`. A stopped move stays while one of its writes is unfinished: that
  * write still records its result in the move. */
-async function purgeOutlookMoves(before: Date) {
+async function purgeOutlookMoves(before: Date, signal?: AbortSignal) {
   const ended = db.select({ id: outlookMoves.id }).from(outlookMoves).where(and(
     or(and(inArray(outlookMoves.status, ["completed", "stopped"]), lt(outlookMoves.updatedAt, before)),
       and(eq(outlookMoves.status, "preview"), lt(outlookMoves.expiresAt, before))),
     sql`not exists (select 1 from ${eventOutbox} where ${eventOutbox.status} not in ('completed', 'not-needed') and ${eventOutbox.status} <> 'cancelled'
       and ${eventOutbox.payload}->'graphOccurrenceContent'->'bulkMove'->>'operationID' = ${outlookMoves.id}::text)`,
   )).limit(ROW_BATCH).for("update", { skipLocked: true });
-  return purgeRows(() => db.delete(outlookMoves).where(inArray(outlookMoves.id, ended)));
+  return purgeRows(signal, () => db.delete(outlookMoves).where(inArray(outlookMoves.id, ended)));
 }
 
 /** Deletes tasks deleted before `before`, once no delivery row of theirs is
  * left and no calendar copy is still known to exist. */
-async function purgeDeletedTasks(before: Date) {
+async function purgeDeletedTasks(before: Date, signal?: AbortSignal) {
   const ended = db.select({ id: tasks.id }).from(tasks).where(and(lt(tasks.deletedAt, before),
     sql`not exists (select 1 from ${taskOutbox} where ${taskOutbox.taskID} = ${tasks.id})`,
     sql`not exists (select 1 from external_tasks copy where copy.task_id = ${tasks.id} and (copy.etag is not null or copy.projection_baseline is not null))`,
   )).limit(ROW_BATCH).for("update", { skipLocked: true });
-  return purgeRows(() => db.delete(tasks).where(inArray(tasks.id, ended)));
+  return purgeRows(signal, () => db.delete(tasks).where(inArray(tasks.id, ended)));
 }
 
 /** Deletes what ended for good before `before`: Outlook moves first, because
  * a move refers to delivery rows, and deleted tasks last, because their
  * delivery rows have to be gone. Returns the number of deleted rows, and the
- * rows it kept because it could not read them. */
-export async function purgeFinishedRecords(before: Date) {
-  const outlookMoves = await purgeOutlookMoves(before);
+ * rows it kept because it could not read them. An aborted `signal` ends it
+ * between two batches by throwing its reason; the next run goes on from there. */
+export async function purgeFinishedRecords(before: Date, signal?: AbortSignal) {
+  const outlookMoves = await purgeOutlookMoves(before, signal);
   const references = await unreadableReferences();
   return {
     outlookMoves,
-    eventDeliveries: await purgeFinishedEventDeliveries(before, references.eventIDs),
-    eventScopeOperations: await purgeEventScopeOperations(before),
-    taskDeliveries: await purgeFinishedTaskDeliveries(before),
-    taskMutations: await purgeTaskMutations(before),
-    tasks: await purgeDeletedTasks(before),
+    eventDeliveries: await purgeFinishedEventDeliveries(before, references.eventIDs, signal),
+    eventScopeOperations: await purgeEventScopeOperations(before, signal),
+    taskDeliveries: await purgeFinishedTaskDeliveries(before, signal),
+    taskMutations: await purgeTaskMutations(before, signal),
+    tasks: await purgeDeletedTasks(before, signal),
     unreadable: [...references.unreadable, ...await unreadableForks(before)],
   };
 }
