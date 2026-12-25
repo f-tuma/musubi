@@ -1,5 +1,5 @@
 import { counted, mayBeSaved } from "@musubi/calendar/text";
-import { taskCalendarIDs, uniqueTasks } from "@musubi/calendar";
+import { calendarTakesTasks, taskCalendarEditable, taskCalendarIDs, uniqueTasks } from "@musubi/calendar";
 import { MAYBE_SAVED_NEEDS_RELOAD, SAVE_NEEDS_RELOAD, type ReadProblem } from "~/api/failed-read";
 import { DateFormatContext } from "~/components/ui/date-picker";
 import { applyTheme } from "~/design/theme";
@@ -70,7 +70,6 @@ import { eventFormValues, type EventFormValues } from "../event-form";
 import {
   canEditEvent,
   getEditableCalendars,
-  getEditableTaskCalendars,
   getEventMutationError,
 } from "../event-permissions";
 import type { Notify, NoticeOptions } from "../notice";
@@ -648,7 +647,7 @@ export function Workspace({
     [calendars],
   );
   const editableTaskCalendars = useMemo(
-    () => getEditableTaskCalendars(calendars),
+    () => calendars.filter(taskCalendarEditable),
     [calendars],
   );
   const sourceEvents = baseEvents ?? events;
@@ -1237,7 +1236,7 @@ export function Workspace({
               tasksResolved={tasksResolved}
               calendars={calendars.filter(
                 (calendar) =>
-                  calendar.supportsTasks !== false &&
+                  calendarTakesTasks(calendar) &&
                   visibleCalendarIds.includes(calendar.id),
               )}
               createRequest={taskCreateRequest}

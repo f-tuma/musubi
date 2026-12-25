@@ -15,13 +15,6 @@ export function getEditableCalendars(calendars: Calendar[]) {
   );
 }
 
-export function getEditableTaskCalendars(calendars: Calendar[]) {
-  return calendars.filter(
-    (calendar) =>
-      calendar.supportsTasks !== false && can(calendar.role, "editTasks"),
-  );
-}
-
 export function canEditEvent(event: Event, calendars: Calendar[]) {
   if (isCalendarTask(event)) return false;
   if (event.originCalendarID) {

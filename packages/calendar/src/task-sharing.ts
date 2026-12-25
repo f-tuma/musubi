@@ -1,5 +1,19 @@
 import { can, calendarSupportsTaskLinks, type Calendar, type Task } from "@musubi/types";
 
+/**
+ * Whether the person's own server keeps tasks for this calendar. Every task goes
+ * there, and it refuses a calendar that lives on another Musubi server.
+ */
+export function calendarTakesTasks(calendar: Calendar): boolean {
+  if (calendar.provider === "musubi") return false;
+  return calendar.provider ? calendar.supportsTasks === true : calendar.supportsTasks !== false;
+}
+
+/** Where the person may create and change tasks. */
+export function taskCalendarEditable(calendar: Calendar): boolean {
+  return calendarTakesTasks(calendar) && can(calendar.role, "editTasks");
+}
+
 /** Membership is distinct from ownership. A readable mirror never becomes home. */
 export function taskCalendarIDs(task: Task): string[] {
   return [...new Set(task.calendarIDs ?? [task.calendarID])];
@@ -24,7 +38,7 @@ export function taskCanEdit(task: Task, editableCalendarIDs: ReadonlySet<string>
 export function taskCapabilities(task: Task, calendars: readonly Calendar[]) {
   if (!taskHasRevision(task)) return { edit: false, delete: false, link: false, fork: false, unlinkCalendarIDs: [] as string[] };
   if (task.capabilities) return task.capabilities;
-  const editable = new Set(calendars.filter(calendar => can(calendar.role, "editTasks") && calendar.supportsTasks !== false).map(calendar => calendar.id));
+  const editable = new Set(calendars.filter(taskCalendarEditable).map(calendar => calendar.id));
   const home = taskHomeCalendarID(task);
   const edit = !!home && editable.has(home);
   return { edit, delete: edit, link: false, fork: false, unlinkCalendarIDs: [] as string[] };
@@ -49,7 +63,7 @@ export function uniqueTasks(tasks: readonly Task[]): Task[] {
 /** A copy has its own home; a live link must be maintainable for its lifetime. */
 export function taskSharingTargets(task: Task, calendars: readonly Calendar[], action: "link" | "fork"): Calendar[] {
   const memberships = new Set(taskCalendarIDs(task));
-  return calendars.filter(calendar => can(calendar.role, "editTasks") && calendar.supportsTasks !== false
+  return calendars.filter(calendar => taskCalendarEditable(calendar)
     && (!task.recurrence || !calendar.provider)
     && (action === "fork" || calendarSupportsTaskLinks(calendar) && !memberships.has(calendar.id)));
 }
