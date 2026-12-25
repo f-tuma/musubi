@@ -1,8 +1,17 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { Dialog, DialogContent, DialogTitle } from "~/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
 import {
   Menu,
   MenuContent,
@@ -147,5 +156,96 @@ describe("Menu", () => {
     expect(returned).toBe(0);
     expect(closed).toEqual([true]);
     expect(screen.getByRole("dialog", { name: "Rename page" }).contains(document.activeElement)).toBe(true);
+  });
+
+  // Radix moves focus in a timer, and a key that comes before the timer runs
+  // would act on the item that was left. No timer runs between these keys.
+  describe("with keys that come before any timer", () => {
+    const active = () => document.activeElement!;
+    const key = (name: string) => fireEvent.keyDown(active(), { key: name });
+    function open(onChoose = vi.fn()) {
+      render(<><Example onChoose={onChoose} /><button type="button">Next</button></>);
+      const trigger = screen.getByRole("button", { name: "Open page actions" });
+      act(() => trigger.focus());
+      key("Enter");
+      return { onChoose, trigger };
+    }
+
+    it.each([
+      { keys: ["ArrowDown"], chosen: "default" },
+      { keys: ["ArrowDown", "ArrowDown"], chosen: "delete" },
+      { keys: ["ArrowDown", "ArrowDown", "ArrowDown"], chosen: "duplicate" },
+      { keys: ["ArrowUp"], chosen: "delete" },
+      { keys: ["End"], chosen: "delete" },
+      { keys: ["End", "Home"], chosen: "duplicate" },
+      { keys: ["s"], chosen: "default" },
+      { keys: ["d"], chosen: "delete" },
+      { keys: ["d", "d"], chosen: "duplicate" },
+      { keys: ["d", "e"], chosen: "delete" },
+      { keys: ["s", "e", "t", " ", "a"], chosen: "default" },
+      { keys: ["e"], chosen: "duplicate" },
+    ])("chooses $chosen after $keys", ({ keys, chosen }) => {
+      const { onChoose } = open();
+      keys.forEach(key);
+      key("Enter");
+      expect(onChoose.mock.calls).toEqual([[chosen]]);
+    });
+
+    it("starts a new search after a second", () => {
+      vi.useFakeTimers();
+      try {
+        const { onChoose } = open();
+        key("s");
+        vi.advanceTimersByTime(1001);
+        key("d");
+        key("Enter");
+        expect(onChoose.mock.calls).toEqual([["delete"]]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("moves only in the submenu that has focus", () => {
+      const onChoose = vi.fn();
+      render(
+        <DropdownMenu>
+          <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>Move to</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuItem onSelect={() => onChoose("home")}>Home</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onChoose("work")}>Work</DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem onSelect={() => onChoose("wait")}>Wait</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>,
+      );
+      act(() => screen.getByRole("button", { name: "Open" }).focus());
+      ["Enter", "ArrowRight", "w", "Enter"].forEach(key);
+      expect(onChoose.mock.calls).toEqual([["work"]]);
+    });
+
+    it("is on the trigger again after a choice", async () => {
+      const { onChoose, trigger } = open();
+      await act(async () => { key("Enter"); });
+      expect(onChoose).toHaveBeenCalledTimes(1);
+      expect(active()).toBe(trigger);
+    });
+
+    it("leaves focus where the person moved while the menu closes", async () => {
+      vi.useFakeTimers();
+      try {
+        open();
+        await act(async () => { key("Enter"); });
+        const next = screen.getByRole("button", { name: "Next" });
+        act(() => next.focus());
+        act(() => { vi.runAllTimers(); });
+        expect(active()).toBe(next);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
