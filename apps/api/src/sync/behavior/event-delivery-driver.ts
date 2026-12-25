@@ -130,7 +130,8 @@ Object.assign(dbExports, await import("../../../../../packages/db/src/queries/ev
 const { matchesProviderReminderInstanceState, providerRsvpBaselineVersion } = realDb;
 Object.assign(dbExports, { matchesProviderReminderInstanceState, providerRsvpBaselineVersion });
 mock.module(new URL("../../../../../packages/db/src/index.ts", import.meta.url), { namedExports: dbExports });
-mock.module(new URL("../../../../../packages/auth/src/index.ts", import.meta.url), { namedExports: { auth: {} } });
+mock.module(new URL("../../../../../packages/auth/src/index.ts", import.meta.url), { namedExports: {
+  ...await import("../../../../../packages/auth/src/lib/stored-token"), auth: {} } });
 const { ProviderEventWriteError } = await import("../event_write");
 // The application registers the Google adapter before event delivery. Retain
 // that entry order for its existing reminder/adapter circular module graph.

@@ -1,5 +1,5 @@
-import { auth } from "@musubi/auth";
-import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
+import { auth, isStoredTokenReadable, openStoredToken } from "@musubi/auth";
+import { symmetricEncrypt } from "better-auth/crypto";
 
 // OAuth access/refresh tokens are stored encrypted at rest via Better Auth's
 // `account.encryptOAuthTokens`. Better Auth transparently decrypts tokens it
@@ -8,28 +8,17 @@ import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 // same key material Better Auth uses — auth.$context.secretConfig — which lives
 // outside the database. Tokens are never logged.
 
-// Mirror of Better Auth's own heuristic: a stored token is only decrypted if it
-// looks encrypted. Real OAuth tokens contain "/", "-", "_" or "." so they never
-// match, which lets pre-encryption plaintext tokens pass through untouched until
-// they're re-encrypted on the next refresh.
-function isLikelyEncrypted(token: string): boolean {
-  if (token.startsWith("$ba$")) return true;
-  return token.length % 2 === 0 && /^[0-9a-f]+$/i.test(token);
-}
-
 async function encryptionKey() {
   return (await auth.$context).secretConfig;
 }
 
+/** `openStoredToken` with the configured secret; an absent token stays as it is. */
 export async function decryptToken<T extends string | null | undefined>(token: T): Promise<T> {
-  if (!token || !isLikelyEncrypted(token)) return token;
-  try {
-    return (await symmetricDecrypt({ key: await encryptionKey(), data: token })) as T;
-  } catch {
-    // Authenticated-decrypt failure = not our ciphertext (legacy plaintext that
-    // happened to look hex). Fall back to the raw value.
-    return token;
-  }
+  return token ? (await openStoredToken(await encryptionKey(), token)) as T : token;
+}
+
+export async function isTokenReadable(token: string): Promise<boolean> {
+  return isStoredTokenReadable(await encryptionKey(), token);
 }
 
 export async function encryptToken(token: string): Promise<string> {
