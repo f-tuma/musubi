@@ -855,7 +855,8 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
     const asked = error instanceof ProviderEventWriteError && error.providerStatus === 429 &&
       error.retryAfterMs !== undefined && Number.isSafeInteger(error.retryAfterMs) && error.retryAfterMs > 0
       ? { retryAtMs: Date.now() + Math.min(PROVIDER_WAIT_LIMIT_MS, error.retryAfterMs) } : undefined;
-    const deferral = providerDeferral(error) ?? asked, retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
+    // A server that stops ends its reads with a deferral: no failure of the calendar.
+    const deferral = providerDeferral(error) ?? providerDeferral(outerSignal.reason) ?? asked, retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
     // Before the row says "failure", so whoever reads that finds the error.
     if (!deferral) saveBounded(readFailures, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken, error });
     await deferSyncReadWork(capture, retryAtMs, { reason: deferral ? "budget" : "failure" });

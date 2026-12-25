@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { StructuredLogger } from "@musubi/config/logger";
+import { stopHere } from "../stop_signal.fixture";
 import { countErrors } from "./errors";
 import { ARCHITECTURES, ERROR_CODES, ERROR_RANGES, FEATURES, parseReport, PROVIDERS, rangeOf, SIZE_RANGES, type TelemetryReport } from "./report";
 
@@ -91,8 +92,8 @@ function errorCodes() {
   assert.ok(written.length > 20, "the search still finds the records");
   // Better Auth's own logger, which does not write to this log.
   const OTHER_LOGGER = "packages/auth/src/lib/account-ownership.ts";
-  // A repeat of another record, and two that end a process before it could send a report.
-  const NOT_COUNTED = ["http.request.completed", "server.start_failed", "database.migration.blocked"];
+  // A repeat of another record, and three that end a process before it could send a report.
+  const NOT_COUNTED = ["http.request.completed", "server.start_failed", "server.stop_failed", "database.migration.blocked"];
   for (const { path, name, other } of written) {
     if (path === OTHER_LOGGER) continue;
     assert.ok(name, `${path}: the name of an error record must be a literal, not ${other}`);
@@ -385,6 +386,22 @@ function documentedSwitch() {
   }
 }
 
+/** The timer of a report comes due while the server finishes what it has begun. */
+async function stopping() {
+  const { startTelemetry } = await import("./send");
+  const today = Date.parse("2026-12-24T00:00:00Z"), last = new Date(today - HOUR);
+  const cursors = storedCursors(new Date(today - 9 * DAY), last);
+  const timers: (() => Promise<void>)[] = [];
+  let requests = 0;
+  await withoutNetwork(() => { requests++; }, async () => {
+    await startTelemetry({ setting: { on: true }, environment: "prod", published: true, url: "http://telemetry.test/", facts: async () => facts, random: () => 0,
+      cursors, now: () => today, uptime: () => 0, after: (_delay, run) => { timers.push(run); } });
+    stopHere();
+    await timers.shift()!();
+  });
+  assert.deepEqual([requests, cursors.rows.get("telemetry-last-report")], [0, last], "the report stays for the next server");
+}
+
 async function main() {
   closedForm();
   ranges();
@@ -398,6 +415,7 @@ async function main() {
   await network();
   documentation();
   documentedSwitch();
+  await stopping();
   console.log("telemetry report: PASS");
 }
 

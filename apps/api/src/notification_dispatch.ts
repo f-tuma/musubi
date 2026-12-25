@@ -14,6 +14,7 @@ import {
   getDuePendingNotifications,
 } from "@musubi/db";
 import type { EventChangePayload } from "./event_notifications";
+import { isStopping } from "./shutdown";
 
 /**
  * Send the emails that were waiting for their moment.
@@ -170,6 +171,8 @@ export async function drainPendingNotifications(now = new Date(), dependencies =
 
   let sent = 0;
   for (const planned of deliveries) {
+    // The rows of everybody not reached yet stay for the next server.
+    if (isStopping()) break;
     try {
       // Earlier recipients may have taken arbitrarily long to send. Re-read both
       // payload and authorization just before this recipient's transport call.

@@ -1,3 +1,6 @@
+/** The stored tokens are encrypted and BETTER_AUTH_SECRET does not open them. */
+export const STORED_CREDENTIALS_UNREADABLE = "stored_credentials_unreadable";
+
 export class ProviderAuthError extends Error {
   constructor(
     readonly provider: string,
@@ -7,6 +10,8 @@ export class ProviderAuthError extends Error {
   ) {
     super(code === "resource_401"
       ? `${provider} API authentication failed: ${code}`
+      : code === STORED_CREDENTIALS_UNREADABLE
+      ? `${provider} sign-in cannot be read: BETTER_AUTH_SECRET is not the value it was stored with`
       : `${provider} OAuth token refresh failed: ${subtype ?? code}`);
     this.name = "ProviderAuthError";
   }
@@ -51,10 +56,10 @@ const TRANSIENT_MESSAGE = /(?:^|\D)(?:408|429|5\d\d)(?:\D|$)|^Could not resolve 
  *
  * Such a failure is expected traffic for a poller talking to three third-party
  * APIs, so it is logged at warn and watched as a rate. `error` stays for what
- * needs a human: a revoked grant, or a bug in Musubi.
+ * needs a human: a revoked grant, a changed secret, or a bug in Musubi.
  */
 export function isTransientSyncError(error: unknown): boolean {
-  if (error instanceof ProviderAuthError) return !error.reconnectRequired;
+  if (error instanceof ProviderAuthError) return !error.reconnectRequired && error.code !== STORED_CREDENTIALS_UNREADABLE;
 
   for (
     let cursor: unknown = error;
