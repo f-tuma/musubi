@@ -3,7 +3,7 @@ import type { DbTransaction } from "./calendars";
 import { readGraphRsvpOccurrence } from "./graph-rsvp-occurrence";
 import { readProviderRsvpInstance } from "./provider-rsvp-instance";
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import {
   isIcloudRsvpDestination,
   BadRequestError,
@@ -28,9 +28,12 @@ import {
 } from "../schema";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { appendEventOutbox } from "./event-outbox";
+import { endHeldInTransaction, heldResponseInTransaction } from "./held-meeting-change";
 import { providerStateVersion } from "./provider-reminders";
 import { isDeepStrictEqual } from "node:util";
-export type ProviderRsvpContext = { actorID: string; eventID: string; request: ProviderRsvpEdit; event: Event; mappingID: string; externalEventID: string; etag: string; icalUid: string | null; accountID: string; externalCalendarID: string; linkID: string; state: import("@musubi/types").ProviderEventState; instance?: ProviderRsvpInstance; graphOccurrence?: import("@musubi/types").GraphRsvpOccurrence };
+export type ProviderRsvpContext = { actorID: string; eventID: string; request: ProviderRsvpEdit; event: Event; mappingID: string; externalEventID: string; etag: string; icalUid: string | null; accountID: string; externalCalendarID: string; linkID: string; state: import("@musubi/types").ProviderEventState; instance?: ProviderRsvpInstance; graphOccurrence?: import("@musubi/types").GraphRsvpOccurrence;
+  /** The held response this one replaces, and what of an Outlook series it answers. */
+  held?: { id: string; scope?: "occurrence" | "series" } };
 export type ProviderRsvpReceipt = { operationID: string; replayed: boolean; status: string };
 export type ProviderRsvpPreparation = { kind: "replay"; receipt: ProviderRsvpReceipt } | { kind: "prepared"; context: ProviderRsvpContext };
 export async function prepareProviderRsvpEdit(actorID: string, eventID: string, input: unknown): Promise<ProviderRsvpPreparation> {
@@ -184,7 +187,8 @@ async function rsvpTransaction(
     const instance = request.provider === "google" ? await readProviderRsvpInstance(tx, event, mapping, actorID) : undefined;
     const graphOccurrence = request.provider === "microsoft" ? readGraphRsvpOccurrence(event, mapping, actorID) : undefined;
     if (request.provider === "microsoft" && (!mapping.icalUid || !!graphOccurrence !== !!request.scope || graphOccurrence?.externalSeriesID !== graphFamily)) throw new EventWriteError("event-write", "unsupported");
-    if (graphOccurrence && !(await graphRsvpFamilyAvailable(tx, actorID, initial.calendarID, graphOccurrence.externalSeriesID)))
+    const held = await heldResponseInTransaction(tx, { eventID, calendarID: initial.calendarID, linkID: target.link.id, accountID: target.link.accountID, seriesID: graphOccurrence?.externalSeriesID }, actorID);
+    if (graphOccurrence && !(await graphRsvpFamilyAvailable(tx, actorID, initial.calendarID, graphOccurrence.externalSeriesID, held?.id)))
       throw new BadRequestError("This Outlook series has a pending operation. Reconcile it before responding.");
     if (
       event.revision !== request.expectedRevision ||
@@ -201,6 +205,7 @@ async function rsvpTransaction(
           eq(eventOutbox.eventID, eventID),
           eq(eventOutbox.calendarID, initial.calendarID),
           sql`${eventOutbox.status} not in ('completed', 'not-needed', 'cancelled')`,
+          held && ne(eventOutbox.id, held.id),
         ),
       )
       .limit(1);
@@ -238,9 +243,12 @@ async function rsvpTransaction(
     });
     const state = ProviderEventStateSchema.parse(mapping.providerState);
     const desiredState = request.provider === "google" ? providerRsvpDesiredState(state, target.link.externalCalendarID, request.response) : prepared ? request.provider === "microsoft" ? microsoftRsvpTargetDesiredState(state, String(prepared.baseline.selfAddress), request.response, request.scope === "series") : caldavRsvpDesiredState(state, String(prepared.baseline.selfAddress), request.response) : state;
-    const context: ProviderRsvpContext = { actorID, eventID, request, event: snapshot, mappingID: mapping.id, externalEventID: mapping.externalEventID, etag: mapping.etag, icalUid: mapping.icalUid, accountID: target.link.accountID, externalCalendarID: target.link.externalCalendarID, linkID: target.link.id, state, ...(instance ? { instance } : {}), ...(graphOccurrence ? { graphOccurrence } : {}) };
+    const context: ProviderRsvpContext = { actorID, eventID, request, event: snapshot, mappingID: mapping.id, externalEventID: mapping.externalEventID, etag: mapping.etag, icalUid: mapping.icalUid, accountID: target.link.accountID, externalCalendarID: target.link.externalCalendarID, linkID: target.link.id, state, ...(instance ? { instance } : {}), ...(graphOccurrence ? { graphOccurrence } : {}), ...(held ? { held } : {}) };
     if (!prepared) return { kind: "prepared", context };
     if (!isDeepStrictEqual(context, prepared.context)) throw new BadRequestError("RSVP source changed during provider verification.");
+    // An answer to one occurrence and one to the whole series are not the same answer.
+    if (held && held.scope !== (request.provider === "microsoft" ? request.scope : undefined))
+      throw new BadRequestError("This Outlook series has a pending operation. Reconcile it before responding.");
     if (request.provider === "caldav" && !(await hasCaldavRsvpBoundary({ userID: actorID, accountID: target.link.accountID, externalCalendarID: target.link.externalCalendarID, externalEventID: mapping.externalEventID }, prepared.baseline, tx, true)))
       throw new EventWriteError("event-write", "unsupported");
     // Raw evidence is server-internal and was normalized/compared by preflight.
@@ -249,6 +257,7 @@ async function rsvpTransaction(
     if (request.provider === "microsoft" && (request.scope === "series") !== Array.isArray(prepared.baseline.series)) throw new EventWriteError("event-write", "unsupported");
     const rsvp: ProviderRsvpIntent = { request, ...(request.provider === "google" ? { googleDelivery: GoogleRsvpDeliverySchema.parse({ kind: "google-rsvp-at-most-once", version: 1 }) } : {}), ...(request.provider === "caldav" ? { caldavDelivery: CaldavRsvpDeliverySchema.parse({ kind: "caldav-rsvp-at-most-once", version: 1 }) } : {}), baseline: prepared.baseline, nativeTime: prepared.nativeTime, ...(instance ? { instance } : {}), ...(graphOccurrence ? { graphOccurrence } : {}), baselineState: state, desiredState, mappingID: mapping.id };
     const id = randomUUID();
+    if (held) await endHeldInTransaction(tx, held.id, "replaced-by-newer-response");
     await appendEventOutbox(tx, snapshot, [
       {
         id,

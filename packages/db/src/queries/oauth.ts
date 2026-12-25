@@ -5,6 +5,7 @@ import type { DbTransaction } from "./calendars";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { retireExternalSourceReads } from "./source-read-lifecycle";
 import { refreshedOAuthScope } from "./oauth-scopes";
+import { resumeOutboxAfterSignIn } from "./outbox-sign-in";
 
 // OAuth calendar-provider account status/tokens — operates on the Better Auth
 // `account` table, not the sync tables. (Sync lives in queries/external.ts.)
@@ -237,6 +238,7 @@ export async function markOAuthAccountReconnectRequired(
 }
 
 // Better Auth calls this after a successful OAuth relink updates the account.
+// The changes that waited for the sign-in go out again with it.
 export async function markOAuthAccountActive(userID: string, provider: string, accountID: string) {
   await withOAuthReadLifecycle(userID, provider, accountID, async tx => {
   const [before] = await tx.select({ status: account.syncStatus }).from(account).where(and(eq(account.userId, userID), eq(account.providerId, provider), eq(account.accountId, accountID))).for("update");
@@ -248,6 +250,7 @@ export async function markOAuthAccountActive(userID: string, provider: string, a
       eq(account.accountId, accountID),
     ));
   if (before && before.status !== "active") await retireExternalSourceReads(tx, oauthSourcePredicate(userID, provider, accountID));
+  await resumeOutboxAfterSignIn(tx, { userID, provider, accountID });
   });
 }
 

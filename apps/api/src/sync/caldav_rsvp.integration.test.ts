@@ -12,6 +12,7 @@ import { caldavRsvpState } from "./adapters/caldav_rsvp";
 import { caldavAdapter, normalizedObjectChanges } from "./adapters/caldav";
 import { queueProviderRsvp } from "./provider_rsvp";
 import { deliverEventOutbox } from "./event_delivery";
+import { proveNewerResponseReplacesHeld } from "./held_response.fixture";
 import { encryptSecret } from "./crypto";
 import { issueMemberToken } from "../federation_tokens";
 import { requireAuth } from "../middleware/require_auth";
@@ -32,7 +33,7 @@ async function main() {
   const port = api.address(); assert.ok(port && typeof port !== "string");
   const origin = `http://127.0.0.1:${port.port}`;
   try {
-    for (const scenario of ["compat-db-positive", "compat-db-disabled", "compat-db-disconnected", "compat-db-account", "compat-db-mode", "compat-db-tag", "compat-db-legacy", "compat-boundary", "compat-forged-ack", "compat-marker-forged", "public", "all-day", "concurrent", "lost", "metadata", "no-op", "lowercase-no-op", "echo-before-ack", "echo-dst-duration", "OPTIONS-429", "PROPFIND-503", "disabled", "worker-disabled", "viewer", "role-after", "lease-after", "revision-after", "mapping-before", "source-before", "permission-before", "account-after-read", "changed-native", "forged-ack", "pending-pull", "marker-race", "marker-expired", "marker-payload", "marker-source", "marker-disconnected", "marker-flag", "marker-legacy", "marker-malformed", "marker-retry", "marker-crash", "marker-reclaim", "legacy-readonly", "legacy-recovered", "dispatch-412"]) {
+    for (const scenario of ["held", "compat-db-positive", "compat-db-disabled", "compat-db-disconnected", "compat-db-account", "compat-db-mode", "compat-db-tag", "compat-db-legacy", "compat-boundary", "compat-forged-ack", "compat-marker-forged", "public", "all-day", "concurrent", "lost", "metadata", "no-op", "lowercase-no-op", "echo-before-ack", "echo-dst-duration", "OPTIONS-429", "PROPFIND-503", "disabled", "worker-disabled", "viewer", "role-after", "lease-after", "revision-after", "mapping-before", "source-before", "permission-before", "account-after-read", "changed-native", "forged-ack", "pending-pull", "marker-race", "marker-expired", "marker-payload", "marker-source", "marker-disconnected", "marker-flag", "marker-legacy", "marker-malformed", "marker-retry", "marker-crash", "marker-reclaim", "legacy-readonly", "legacy-recovered", "dispatch-412"]) {
       const fixture = await createCaldavRsvpFixture(), { state, collection, resource } = fixture;
       const actor = `caldav-rsvp-${randomUUID()}`, credential = issueMemberToken();
       await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@federated.invalid`, isExternal: true });
@@ -62,6 +63,17 @@ async function main() {
         const request = { operationID: randomUUID(), provider: "caldav", expectedRevision: original.revision, expectedStateVersion: observation.version!, response: "accepted", notificationPolicy: "server-reply" };
         config.api.providerRsvpEditsEnabled = scenario !== "disabled";
         if (scenario === "viewer") await db.update(calendarMembers).set({ role: "viewer" }).where(eq(calendarMembers.calendarID, calendar.id));
+        if (scenario === "held") {
+          await proveNewerResponseReplacesHeld({ actor, eventID: original.id, writes: () => state.puts, deliver: id => deliverEventOutbox(id, () => caldavAdapter),
+            send: async (response, operationID, duringRead) => {
+              const asked = { ...request, response, operationID };
+              if (!duringRead) return queueProviderRsvp(actor, original.id, asked);
+              const prepared = await prepareProviderRsvpEdit(actor, original.id, asked); assert.equal(prepared.kind, "prepared"); await duringRead();
+              if (prepared.kind !== "prepared") throw new Error("Expected a preparation");
+              const { baseline, nativeTime } = (await journal())[0]!.payload.rsvp!; return commitProviderRsvpEdit(prepared.context, baseline, nativeTime!);
+            } });
+          continue;
+        }
         const endpoint = `${origin}/events/${original.id}/provider-rsvp`;
         if (["disabled", "viewer"].includes(scenario)) {
           await assert.rejects(() => queueProviderRsvp(actor, original.id, request)); assert.equal(state.puts, 0); assert.equal((await journal()).length, 0); continue;

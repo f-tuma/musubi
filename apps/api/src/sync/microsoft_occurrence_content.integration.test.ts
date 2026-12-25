@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { config } from "@musubi/config";
 import { EventSchema, ProviderEventStateResponseSchema } from "@musubi/types";
 import { resolveEventTimeEdit, expandRecurringEvents } from "@musubi/calendar";
-import { account, db, user, events, externalEvents, eventOutbox, calendarMembers, importExternalCalendar, upsertExternalEvent, readGraphFamilyContext, replaceGraphFamily, claimEventOutbox, getOwnProviderEventObservation, getEventSnapshot, markGraphOccurrenceContent, completeGraphOccurrenceContent, completeEventOutbox, requestEventDeliveryRetry } from "@musubi/db";
+import { getEventDeliveryStatus, markOAuthAccountActive, updateOAuthTokens, account, db, user, events, externalEvents, eventOutbox, calendarMembers, importExternalCalendar, upsertExternalEvent, readGraphFamilyContext, replaceGraphFamily, claimEventOutbox, getOwnProviderEventObservation, getEventSnapshot, markGraphOccurrenceContent, completeGraphOccurrenceContent, completeEventOutbox, requestEventDeliveryRetry } from "@musubi/db";
 import { graphSeriesFamilyEvidence } from "./adapters/microsoft_series_family";
 import { graphFamilyObservation } from "./adapters/microsoft_series_delete";
 import { microsoftAdapter, toNormalized } from "./adapters/microsoft";
@@ -16,7 +16,7 @@ async function main() {
   const oldFetch = globalThis.fetch, oldFlag = config.api.providerOrganizerEditsEnabled;
   config.api.providerOrganizerEditsEnabled = true;
   try {
-    for (const mode of ["occurrence", "personal", "canonical", "canonical-cancelled", "cancelled-before", "preserved-exception", "all-day", "moved", "clear", "noop", "stale-admission", "stale-delivery", "sibling-change", "lost-applied", "lost-retained", "restart", "accepted-recovery", "local-race", "denied", "identity", "partial", "survivor-changed", "rejected", "changed-guest", "attachments", "conference", "bad-response"] as const) {
+    for (const mode of ["sign-in", "occurrence", "personal", "canonical", "canonical-cancelled", "cancelled-before", "preserved-exception", "all-day", "moved", "clear", "noop", "stale-admission", "stale-delivery", "sibling-change", "lost-applied", "lost-retained", "restart", "accepted-recovery", "local-race", "denied", "identity", "partial", "survivor-changed", "rejected", "changed-guest", "attachments", "conference", "bad-response"] as const) {
       const owner = `graph-series-cancel-${randomUUID()}`, allDay = mode === "all-day";
       let writes = 0, delivery = false;
       const base: any = { id: "master", iCalUId: "master-uid", "@odata.etag": 'W/"master-1"', createdDateTime: "2026-09-01T10:00:00Z", type: "seriesMaster", subject: "Series", body: { contentType: "text", content: "Notes" }, location: { displayName: "Office" }, organizer: { emailAddress: { address: "owner@example.test" } }, isOrganizer: true, isCancelled: false, isDraft: false, isOnlineMeeting: false, onlineMeeting: null, onlineMeetingUrl: null, attendees: [{ emailAddress: { address: "guest@example.test" }, type: "required", status: { response: "accepted" } }], hasAttachments: false, isAllDay: allDay, originalStartTimeZone: "UTC", originalEndTimeZone: "UTC", start: { dateTime: `2026-09-25T${allDay ? "00" : "09"}:00:00`, timeZone: "UTC" }, end: { dateTime: allDay ? "2026-09-26T00:00:00" : "2026-09-25T10:00:00", timeZone: "UTC" }, recurrence: { pattern: { type: "daily", interval: 1 }, range: { type: "numbered", numberOfOccurrences: 3, startDate: "2026-09-25", recurrenceTimeZone: "UTC" } }, cancelledOccurrences: [], exceptionOccurrences: [], isReminderOn: true, reminderMinutesBeforeStart: 15, showAs: "busy", sensitivity: "normal", responseStatus: { response: "organizer" } };
@@ -37,7 +37,9 @@ async function main() {
       }
       const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
       globalThis.fetch = async (input, init) => {
-        const url = new URL(String(input)); assert.equal(url.origin, "https://graph.microsoft.com"); assert.equal(init?.redirect, "error");
+        const url = new URL(String(input));
+        if (mode === "sign-in" && url.origin === "https://login.microsoftonline.com") return response({ error: "invalid_grant" }, 400);
+        assert.equal(url.origin, "https://graph.microsoft.com"); assert.equal(init?.redirect, "error");
         if (url.pathname === "/v1.0/me") return response({ id: delivery && mode === "identity" ? "other-user" : "graph-user", mail: "owner@example.test", userPrincipalName: "owner@example.test" });
         if (url.pathname === "/v1.0/me/calendar") return response({ id: "native-calendar", isDefaultCalendar: true, canEdit: true, owner: { address: "owner@example.test" } });
         if (url.pathname === "/v1.0/me/calendars/native-calendar") return response({ id: "native-calendar" });
@@ -106,6 +108,19 @@ async function main() {
         }
         delivery = true;
         const run = () => deliverEventOutbox(request.operationID, () => microsoftAdapter);
+        if (mode === "sign-in") {
+          // A request to send an update to guests changes nothing in Musubi until Outlook took it, so one
+          // stopped before that ends here: a later sign-in does not write to guests by itself.
+          const tokens = { accessToken: "fixture", refreshToken: "fixture" };
+          await updateOAuthTokens(owner, "microsoft", "fixture", { ...tokens, accessTokenExpiresAt: new Date(0) });
+          assert.equal((await run())?.status, "cancelled");
+          await updateOAuthTokens(owner, "microsoft", "fixture", { ...tokens, accessTokenExpiresAt: new Date(Date.now() + 3_600_000) });
+          await markOAuthAccountActive(owner, "microsoft", "fixture");
+          const shown = (await getEventDeliveryStatus(owner, event.id)).targets[0]!;
+          assert.equal(shown.status, "cancelled", "the person sees that it was not sent");
+          assert.equal(writes, 0); assert.equal((await getEventSnapshot(event.id))!.title, event.title);
+          console.log("Graph occurrence content:", mode, shown.status); continue;
+        }
         const result = await run();
         const succeeds = ["occurrence", "personal", "canonical", "canonical-cancelled", "cancelled-before", "preserved-exception", "all-day", "moved", "clear", "noop", "accepted-recovery"].includes(mode);
         assert.equal(result?.status === "completed", succeeds, `${mode}: ${result?.status} ${result?.errorCode}`);

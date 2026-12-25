@@ -91,7 +91,9 @@ async function main() {
         const prior = await getTaskOutbox(f.createID); assert(prior);
         await db.update(taskOutbox).set({ payload: { ...prior.payload, operationCapture: { ...prior.payload.operationCapture as object,
           [field]: field === "connectionId" ? randomUUID() : 1 } } }).where(eq(taskOutbox.id, f.createID));
-        await assert.rejects(f.prepare, TaskOutboxPredecessorError);
+        // An earlier sign-in of the same account wrote to the same place.
+        if (field === "connectionId") await assert.rejects(f.prepare, TaskOutboxPredecessorError);
+        else assert.equal((await f.prepare()).predecessorAddress.kind, "predecessor-task-reference");
       } finally { await f.cleanup(); }
     });
     for (const field of ["connectionId", "connectionGeneration", "malformed"] as const) await run(`legacy-present-capture-${field}`, async () => {
@@ -100,6 +102,7 @@ async function main() {
         const capture = field === "malformed" ? { version: 1 } : { ...f.claim.payload.operationCapture as object,
           [field]: field === "connectionId" ? randomUUID() : 1 };
         await db.update(taskOutbox).set({ payload: { ...prior.payload, operationCapture: capture } }).where(eq(taskOutbox.id, f.createID));
+        if (field === "connectionGeneration") { assert.equal((await f.prepare()).historyProfile, "legacy-compatible"); return; }
         await assert.rejects(f.prepare, TaskOutboxPredecessorError);
         await assert.rejects(() => getTaskOutboxPredecessorEvidence(f.claim), TaskOutboxPredecessorError);
         assert.equal((await f.row())!.payload.dispatchResolution, undefined);

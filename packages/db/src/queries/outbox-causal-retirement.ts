@@ -4,11 +4,18 @@ import { account, caldavAccounts, eventOutbox, externalCalendars, taskOutbox } f
 import type { DbTransaction } from "./calendars";
 import type { EventOutboxRow } from "./event-outbox";
 import type { TaskOutboxRow } from "./task-outbox";
+import { resumeStoppedRowInTransaction } from "./outbox-sign-in";
 import { decodeEventOutboxOperation, decodeTaskOutboxOperation } from "./outbox-operation";
 
 type Target = Pick<EventOutboxRow, "calendarID" | "externalCalendarLinkID" | "provider" | "userID" | "accountID" | "externalCalendarID">;
 const retirementCode = "superseded-admission-generation";
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
+
+/** `unsent` lists the event fields a row retired just now had still to write;
+ * null means the whole event. It is absent where nothing is left to carry: a
+ * row retired earlier, a task (every task write holds the whole task), and a
+ * privacy retirement, whose content must not reach another write. */
+export type RetiredOutboxRow = { id: string; action: "create" | "update" | "delete"; unsent?: string[] | null };
 
 /** A source/connection change cannot erase a possible remote effect. In
  * particular, an attempting row is unsafe even after its lease expires and even
@@ -28,6 +35,8 @@ function hasNoEffectEvidence(row: EventOutboxRow | TaskOutboxRow, alreadyRetired
  * a claim cannot race their retirement. No HTTP or ambient grant mutation.
  * An inactive connection is still an incarnation; authority is checked later
  * by dispatch and ACK, not inferred by this local no-effect retirement.
+ * A new sign-in of the same account is no source change: its row stays the
+ * predecessor and, if it had stopped for want of that sign-in, is queued again.
  */
 export async function retireKnownUnwrittenOutboxInTransaction(tx: DbTransaction, target: Target,
   object: { kind: "event" | "task"; id: string; privacyEpoch: string }) {
@@ -37,19 +46,19 @@ export async function retireKnownUnwrittenOutboxInTransaction(tx: DbTransaction,
     eq(externalCalendars.accountID, target.accountID), eq(externalCalendars.externalCalendarID, target.externalCalendarID),
   )).for("share");
   if (!source) return [];
-  let connection: { id: string; generation: number } | undefined;
+  let connection: { id: string } | undefined;
   if (target.provider === "caldav") {
     // Only this physical credential table uses UUIDs. Legacy source/portable
     // locator keys remain opaque; without a physical account key there is no
     // connection-incarnation proof to derive, so retain the causal history.
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target.accountID)) return [];
-    const [row] = await tx.select({ id: caldavAccounts.id, updatedAt: caldavAccounts.updatedAt }).from(caldavAccounts)
+    const [row] = await tx.select({ id: caldavAccounts.id }).from(caldavAccounts)
       .where(and(eq(caldavAccounts.id, target.accountID), eq(caldavAccounts.userID, target.userID))).for("share");
-    if (row) connection = { id: row.id, generation: row.updatedAt.getTime() };
+    connection = row;
   } else if (target.provider === "google" || target.provider === "microsoft") {
-    const [row] = await tx.select({ id: account.id, generation: sql<number>`sync_read_generation` }).from(account)
+    const [row] = await tx.select({ id: account.id }).from(account)
       .where(and(eq(account.userId, target.userID), eq(account.providerId, target.provider), eq(account.accountId, target.accountID))).for("share");
-    if (row && Number.isSafeInteger(row.generation) && row.generation >= 0) connection = row;
+    connection = row;
   }
   if (!connection) return [];
   const table = object.kind === "event" ? eventOutbox : taskOutbox;
@@ -61,7 +70,7 @@ export async function retireKnownUnwrittenOutboxInTransaction(tx: DbTransaction,
     sql`(${table.status} in ('pending', 'blocked', 'not-written', 'retry') or
       (${table.status} = 'cancelled' and ${table.errorCode} = ${retirementCode}))`,
   )).orderBy(table.id).for("update");
-  const retired: { id: string; action: "create" | "update" | "delete" }[] = [];
+  const retired: RetiredOutboxRow[] = [];
   for (const candidate of rows) {
     const row = candidate as EventOutboxRow | TaskOutboxRow;
     const decoded = object.kind === "event" ? decodeEventOutboxOperation(row as EventOutboxRow) : decodeTaskOutboxOperation(row as TaskOutboxRow);
@@ -72,11 +81,16 @@ export async function retireKnownUnwrittenOutboxInTransaction(tx: DbTransaction,
       if (hasNoEffectEvidence(row, true)) retired.push({ id: row.id, action: row.action });
       continue;
     }
-    if (!hasNoEffectEvidence(row) || capture.data.writeGeneration === source.providerAccessRevision &&
-        capture.data.privacyEpoch === object.privacyEpoch && capture.data.connectionId === connection.id &&
-        capture.data.connectionGeneration === connection.generation) continue;
+    const samePrivacy = capture.data.privacyEpoch === object.privacyEpoch;
+    if (capture.data.writeGeneration === source.providerAccessRevision && samePrivacy && capture.data.connectionId === connection.id) {
+      await resumeStoppedRowInTransaction(tx, row);
+      continue;
+    }
+    if (!hasNoEffectEvidence(row)) continue;
     await tx.update(table).set({ status: "cancelled", errorCode: retirementCode, updatedAt: new Date() }).where(eq(table.id, row.id));
-    retired.push({ id: row.id, action: row.action });
+    const patch = "eventID" in row ? row.payload.patch : undefined;
+    retired.push({ id: row.id, action: row.action,
+      ...(object.kind === "event" && row.action === "update" && samePrivacy ? { unsent: patch ? Object.keys(patch) : null } : {}) });
   }
   return retired;
 }

@@ -307,7 +307,8 @@ async function main() {
     });
     await fixture("scope narrowing after final preflight blocks dispatch", async f => {
       onCalendar = async () => { if (calendars === 2) await db.update(account).set({ scope: "Calendars.Read" }).where(eq(account.id, f.grantID)); };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry", "tried once more under the changed grant");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked", "which does not allow the write either");
       assert.equal(requests.filter(value => value.method === "DELETE").length, 0);
     });
     await fixture("grant reconnect ABA after final preflight blocks dispatch", async f => {
@@ -315,7 +316,7 @@ async function main() {
         await db.update(account).set({ syncStatus: "blocked" }).where(eq(account.id, f.grantID));
         await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, f.grantID));
       } };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry");
       assert.equal(requests.filter(value => value.method === "DELETE").length, 0);
     });
     await fixture("source retired after accepted DELETE prevents stale ACK", async f => {

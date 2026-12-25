@@ -1157,7 +1157,8 @@ rows, validator refresh and conflict previews are unaffected.
 - New legacy updates are refused with 403 before commit.
 - Committed `pending` or `retry` rows re-run preflight and settle as
   `blocked/provider-permission-unknown`. Local content then stays ahead of
-  iCloud until the user acts.
+  iCloud until the user acts. A new sign-in tries them once more, and they block
+  again while the flag is unset.
 - `unconfirmed` rows reconcile by read first.
 - Completed rows remain.
 

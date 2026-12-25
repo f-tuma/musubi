@@ -16,6 +16,7 @@ import { graphRsvpFixture } from "./adapters/microsoft_rsvp.fixture";
 import { microsoftAdapter, toNormalized } from "./adapters/microsoft";
 import { queueProviderRsvp } from "./provider_rsvp";
 import { deliverEventOutbox } from "./event_delivery";
+import { proveNewerResponseReplacesHeld, withSavedDispatch } from "./held_response.fixture";
 export async function runMicrosoftRsvpIntegration(recurring = false) {
   assert.equal(process.env.ENVIRONMENT, "test");
   const flag = config.api.providerRsvpEditsEnabled;
@@ -27,7 +28,7 @@ export async function runMicrosoftRsvpIntegration(recurring = false) {
   const address = api.address(); assert.ok(address && typeof address !== "string");
   const origin = `http://127.0.0.1:${address.port}`;
   try {
-    for (const scenario of ["live-tentative", "live-accept-pull", "live-accept-snapshot-mismatch", "live-accept", "live-accept-foreign", "live-accept-content", "mark-lock-role", "mark-lock-revision", "mark-lock-source", "mark-lock-account", "whitespace", "uid-backfill", "decline-pull-before-ack", "all-day", "echo-dst", "public", "accepted", "tentative", "declined", "no-op", "lost", "not-observed", "decline-absent", "changed", "before-network-restart", "echo-before-ack", "flag", "worker-flag", "account-after-read", "role-after-read", "revision-after-read", "lease-after-read", ...(recurring ? ["mark-lock-slot", "slot-after-read", "parent-after-read", "slot-before-ack", "admission-binding", "unanswered-parent", "parent-response-after-admission"] as const : [])] as const) {
+    for (const scenario of ["held", "live-tentative", "live-accept-pull", "live-accept-snapshot-mismatch", "live-accept", "live-accept-foreign", "live-accept-content", "mark-lock-role", "mark-lock-revision", "mark-lock-source", "mark-lock-account", "whitespace", "uid-backfill", "decline-pull-before-ack", "all-day", "echo-dst", "public", "accepted", "tentative", "declined", "no-op", "lost", "not-observed", "decline-absent", "changed", "before-network-restart", "echo-before-ack", "flag", "worker-flag", "account-after-read", "role-after-read", "revision-after-read", "lease-after-read", ...(recurring ? ["mark-lock-slot", "slot-after-read", "parent-after-read", "slot-before-ack", "admission-binding", "unanswered-parent", "parent-response-after-admission"] as const : [])] as const) {
       const actor = `graph-rsvp-${randomUUID()}`;
       const fixture = await graphRsvpFixture(recurring);
       await db.insert(user).values({ id: actor, name: "Fixture", email: `${actor}@federated.invalid`, isExternal: true });
@@ -59,6 +60,15 @@ export async function runMicrosoftRsvpIntegration(recurring = false) {
         const observation = await getOwnProviderEventObservation(actor, original.id);
         const response = (scenario === "tentative" || scenario === "live-tentative") ? "tentative" : scenario === "declined" || (scenario === "decline-absent" || scenario === "decline-pull-before-ack") ? "declined" : "accepted";
         const request = { operationID: randomUUID(), provider: "microsoft", expectedRevision: original.revision, expectedStateVersion: observation.version!, response, notificationPolicy: "send-response", ...(recurring ? { scope: "occurrence" } : {}) };
+        if (scenario === "held") {
+          await proveNewerResponseReplacesHeld({ actor, eventID: original.id, writes: () => fixture.state.posts,
+            deliver: id => withSavedDispatch(id, saved => { fixture.state.marked = saved; }, () => deliverEventOutbox(id, () => microsoftAdapter, { timeoutMs: 5000 })),
+            send: (response, operationID, duringRead) => {
+              fixture.state.hook = duringRead && (async () => { fixture.state.hook = undefined; await duringRead(); });
+              return queueProviderRsvp(actor, original.id, { ...request, response, operationID });
+            } });
+          console.log(`Graph RSVP ${recurring ? "occurrence" : "one-off"} DB held: OK`); continue;
+        }
         if (scenario === "admission-binding") {
           for (const corrupt of [
             { externalSeriesID: null, originalStart: null },

@@ -81,15 +81,18 @@ export async function observeMicrosoftRsvp(actorID: string, eventID: string, obs
     const { microsoftRsvpProjection } = await import("./adapters/microsoft_rsvp");
     const context = prepared.context;
     const read = (series: boolean) => microsoftAdapter.readMicrosoftRsvp!(actorID, context.accountID, context.externalCalendarID, { externalEventId: context.externalEventID, etag: context.etag, icalUid: context.icalUid }, "accepted", AbortSignal.timeout(10_000), context.graphOccurrence, series);
-    if (seriesSupported && context.graphOccurrence) {
+    // While a response is held, only the same answer can be given again: the one to the series or the one to this occurrence.
+    const held = context.held?.scope;
+    if (seriesSupported && context.graphOccurrence && held !== "occurrence") {
       try {
         const evidence = await read(true);
         const { microsoftRsvpSeriesVersion } = await import("./adapters/microsoft_rsvp_series");
         if (!matchesRsvpEventProjection("microsoft", context.event, microsoftRsvpProjection(evidence), undefined, context.graphOccurrence) || !isDeepStrictEqual(context.state, microsoftRsvpProjection(evidence).providerState)) throw new Error("Changed event");
         const response = (evidence.master!.responseStatus as { response: string }).response;
-        return { ...observation, rsvpEdit: { ...observation.rsvpEdit, scope: ["accepted", "tentativelyAccepted"].includes(response) ? "occurrence" as const : "series" as const, series: { version: microsoftRsvpSeriesVersion(evidence), ownResponse: response } } };
+        return { ...observation, rsvpEdit: { ...observation.rsvpEdit, scope: held !== "series" && ["accepted", "tentativelyAccepted"].includes(response) ? "occurrence" as const : "series" as const, series: { version: microsoftRsvpSeriesVersion(evidence), ownResponse: response } } };
       } catch { /* A non-finite/unverifiable family may still allow a bound occurrence. */ }
     }
+    if (held === "series") throw new Error("Only the held series response can be replaced");
     const evidence = await read(false);
     if (!matchesRsvpEventProjection("microsoft", context.event, microsoftRsvpProjection(evidence), undefined, context.graphOccurrence) || !isDeepStrictEqual(context.state, microsoftRsvpProjection(evidence).providerState)) throw new Error("Changed event");
     return observation;

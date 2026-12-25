@@ -367,7 +367,11 @@ async function main() {
     const staleConnection = await enqueueTask();
     await db.update(account).set({ syncStatus: "disabled" }).where(eq(account.id, oauthID));
     await db.update(account).set({ syncStatus: "active", refreshToken: "fixture.reconnected" }).where(eq(account.id, oauthID));
-    await rejectBeforeFactory(staleConnection.row);
+    await db.update(taskOutbox).set({ status: "attempting", leaseToken: randomUUID(), leaseUntil: new Date(0) }).where(eq(taskOutbox.id, staleConnection.row.id));
+    const writesBeforeReconnected = eventWrites + taskWrites;
+    assert.equal((await deliverTaskOutbox(staleConnection.row.id, factory))?.status, "unconfirmed", "a new sign-in reconciles an attempt that may have written");
+    assert.equal(eventWrites + taskWrites, writesBeforeReconnected, "and never writes it twice");
+    assert.deepEqual(envelope(await taskRow(staleConnection.row.id)), envelope(staleConnection.row));
     const staleEventPrivacy = await enqueueEvent();
     await db.update(events).set({ providerReadRetiredRevision: 1 }).where(eq(events.id, staleEventPrivacy.event.id));
     await rejectBeforeFactory(staleEventPrivacy.row);
@@ -607,8 +611,10 @@ async function main() {
     assert.equal(factories, factoriesBeforeInactive);
     await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, oauthID));
     await db.update(taskOutbox).set({ status: "pending", nextAttemptAt: new Date(0) }).where(eq(taskOutbox.id, disabledFanout.id));
-    assert.equal((await deliverTaskOutbox(disabledFanout.id, factory))?.status, "blocked", "reconnect never grants the old captured operation authority");
-    assert.equal(factories, factoriesBeforeInactive);
+    remoteTasks.set(disabledMirrorID, { ref: { externalTaskId: disabledMirrorID, etag: '"disabled-before"' },
+      projection: { title: "Before disabled mirror", notes: null, status: "needsAction", due: null } });
+    assert.equal((await deliverTaskOutbox(disabledFanout.id, factory))?.status, "completed", "the captured change goes out under the new sign-in");
+    assert.equal(remoteTasks.get(disabledMirrorID)?.projection.title, "Native edit while mirror disabled");
     await upsertExternalTask("caldav", owner, home.id, homeCollection, disabledHomeID,
       { ...nativeTaskValues, title: "Fresh native edit after reconnect", recurrence: null, sequence: 2 }, '"disabled-home-fresh"', disabledTask.id);
     const freshCanonical = (await db.select().from(tasks).where(eq(tasks.id, disabledTask.id)))[0]!;
@@ -616,15 +622,13 @@ async function main() {
     const freshCapture = SyncOperationCaptureSchema.parse(freshFanout.payload.operationCapture);
     assert.ok(freshCapture.connectionGeneration > inactiveCapture.connectionGeneration);
     assert.equal(envelope(freshFanout).admittedProjection.data.title, "Fresh native edit after reconnect");
-    remoteTasks.set(disabledMirrorID, { ref: { externalTaskId: disabledMirrorID, etag: '"disabled-before"' },
-      projection: { title: "Before disabled mirror", notes: null, status: "needsAction", due: null } });
     const writesBeforeFresh = taskWrites;
     assert.equal((await deliverTaskOutbox(freshFanout.id, factory))?.status, "completed",
-      "a fresh captured operation can follow a proven no-write retired connection intent");
+      "a later change follows the one the new sign-in delivered");
     assert.equal(taskWrites, writesBeforeFresh + 1);
     assert.equal(remoteTasks.get(disabledMirrorID)?.projection.title, "Fresh native edit after reconnect");
     assert.equal(projectors, 0, "connection recovery dispatches its new pinned target without mapper B");
-    assert.equal(hash((await taskRow(disabledFanout.id)).payload), hash(disabledFanout.payload));
+    assert.deepEqual(envelope(await taskRow(disabledFanout.id)), envelope(disabledFanout));
 
     const imported = { ...value("Imported DAV"), calendars: [davCalendar.id], originCalendarID: davCalendar.id };
     await createEvent(imported, imported.calendars);
@@ -661,15 +665,15 @@ async function main() {
     assert.equal(blockedEventAck?.status, "blocked"); assert.equal(blockedEventAck?.uncertain, true);
     assert.equal((await db.select().from(externalEvents).where(eq(externalEvents.eventID, afterWriteEvent.event.id))).length, 0,
       "source retirement after native write prevents atomic local mapping ACK");
-    const afterWriteTask = await enqueueTask("Native task A before connection retirement");
+    const afterWriteTask = await enqueueTask("Native task A before a new sign-in");
     afterTaskWrite = async () => {
       await db.update(account).set({ syncStatus: "disabled" }).where(eq(account.id, oauthID));
       await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, oauthID));
     };
-    const blockedTaskAck = await deliverTaskOutbox(afterWriteTask.row.id, factory);
-    assert.equal(blockedTaskAck?.status, "blocked"); assert.equal(blockedTaskAck?.uncertain, true);
+    const reconnectedTaskAck = await deliverTaskOutbox(afterWriteTask.row.id, factory);
+    assert.equal(reconnectedTaskAck?.status, "unconfirmed", "a sign-in during the write leaves it to be reconciled"); assert.equal(reconnectedTaskAck?.uncertain, true);
     assert.equal((await db.select().from(externalTasks).where(eq(externalTasks.taskID, afterWriteTask.task.id))).length, 0,
-      "connection retirement after native write prevents atomic task mapping ACK");
+      "a new sign-in after the native write prevents atomic task mapping ACK");
     console.log("Operation admission PostgreSQL: immutable dispatch/recovery, task race, rollback/resolution, DAV identity, bounded legacy data, inactive/reconnected destinations and privacy/ACK fences passed");
   } finally {
     config.api.syncOperationV1EncoderEnabled = originalEncoder;

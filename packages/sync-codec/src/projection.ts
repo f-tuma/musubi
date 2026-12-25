@@ -18,10 +18,11 @@ function instant(value: unknown): value is string {
   return parsed.success && parsed.data.kind === "instant" && value === parsed.data.value;
 }
 const nullableText=(value:unknown)=>value === null || typeof value === "string";
-const eventFields=["title","start","end","isAllDay","description","location","recurrence"] as const;
+/** The event fields a write to a provider holds. */
+export const EVENT_PROJECTION_FIELDS=["title","start","end","isAllDay","description","location","recurrence"] as const;
 const todoFields=["title","description","status","start","due","isAllDay","completedAt","percentComplete","priority","recurrence","relatedTo","sequence","url"] as const;
 function eventShape(value: unknown): value is Record<string,unknown> {
-  return exact(value,eventFields)&&typeof value.title === "string"&&instant(value.start)&&instant(value.end)&&
+  return exact(value,EVENT_PROJECTION_FIELDS)&&typeof value.title === "string"&&instant(value.start)&&instant(value.end)&&
     value.start<=value.end&&typeof value.isAllDay==="boolean"&&
     (!value.isAllDay || value.start.endsWith("T00:00:00.000Z") && value.end.endsWith("T00:00:00.000Z"))&&
     [value.description,value.location,value.recurrence].every(nullableText);
