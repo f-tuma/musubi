@@ -385,7 +385,7 @@ test("a drain finishes the running delivery, begins no other and tells its calle
 });
 test("a drain ends background reads with a deferral and still admits what running work needs", async () => {
   const gate = deferred<void>(), refreshed = deferred<string>(), reasons: unknown[] = [];
-  const coordinator = createFairWorkCoordinator<string>({ capacity: 4, nowMs: () => 50, host: { async execute(candidate, permit, signal) {
+  const coordinator: ReturnType<typeof createFairWorkCoordinator<string>> = createFairWorkCoordinator<string>({ capacity: 4, nowMs: () => 50, host: { async execute(candidate, permit, signal) {
     if (candidate.key === "read") await new Promise((_, reject) => signal.addEventListener("abort", () => { reasons.push(signal.reason); reject(signal.reason); }));
     if (candidate.key === "write") { await gate.promise; assert.equal(await coordinator.parkUntil(permit, refreshed.promise), "token"); }
     if (candidate.key === "refresh") refreshed.resolve("token");
