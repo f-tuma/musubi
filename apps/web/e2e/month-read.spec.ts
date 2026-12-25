@@ -316,11 +316,15 @@ async function expectCalendarVisibility(
  * visible underneath. One toast caught mid-fade produced sixty-four violations
  * across a dialog that was fine.
  */
-async function expectNoAccessibilityViolations(page: Page) {
-	await settleLayout(page);
+async function expectNoAccessibilityViolations(page: Page, within?: string) {
+	const analyze = async () => {
+		await settleLayout(page);
+		const axe = new AxeBuilder({ page });
+		return (within ? axe.include(within) : axe).analyze();
+	};
 	let results;
 	try {
-		results = await new AxeBuilder({ page }).analyze();
+		results = await analyze();
 	} catch (error) {
 		if (
 			!(error instanceof Error) ||
@@ -329,7 +333,7 @@ async function expectNoAccessibilityViolations(page: Page) {
 			throw error;
 		}
 		await page.waitForLoadState("domcontentloaded");
-		results = await new AxeBuilder({ page }).analyze();
+		results = await analyze();
 	}
 	expect(results.violations).toEqual([]);
 }
@@ -850,7 +854,6 @@ test("keeps a compact Month fixed and folds excess events into More", async ({
 	});
 	await expect(overflowDialog).toBeVisible();
 	await expect(overflowDialog.locator("[data-event-id]")).toHaveCount(5);
-	await settleLayout(page);
 	await expectNoAccessibilityViolations(page);
 	await overflowDialog.getByRole("button", { name: /Crowded event 1/ }).click();
 	await expect(
@@ -1494,10 +1497,7 @@ test("removes a recurring occurrence and restores it with Undo", async ({
 	await expect(
 		deleteDialog.getByRole("button", { name: "Entire series" }),
 	).toBeVisible();
-	const deleteAccessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(deleteAccessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 
 	// The inspector stays mounted behind the modal. Escape resumes at the menu that held Delete.
 	await page.keyboard.press("Escape");
@@ -2781,10 +2781,7 @@ test("creates, renames and deletes a calendar", async ({ page }) => {
 		.getByRole("button", { name: "New calendar color: #B3A48A" })
 		.click();
 	await expect(page.getByRole("dialog", { name: "Choose color" })).toBeVisible();
-	const colorPickerAccessibility = await new AxeBuilder({ page })
-		.include('[data-ui="color-picker-popover"]')
-		.analyze();
-	expect(colorPickerAccessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[data-ui="color-picker-popover"]');
 	await page.getByRole("option", { name: "Moss, #A8B5A0" }).click();
 	await expect(
 		page.getByRole("button", {
@@ -2990,10 +2987,7 @@ test("groups calendars by server and connected account", async ({ page }) => {
 		googleGroup.boundingBox(),
 	]);
 	expect(musubiBox?.y).toBeLessThan(googleBox?.y ?? 0);
-	const accessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 });
 
 test("keeps a calendar's reminder on the calendar, viewer or not", async ({
@@ -3056,10 +3050,7 @@ test("keeps a calendar's reminder on the calendar, viewer or not", async ({
 		expect(fits, `${label} is clipped`).toBe(true);
 	}
 
-	const accessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 });
 
 test("offers a reload when the server has moved past this tab", async ({
@@ -3198,10 +3189,7 @@ test("manages members and invite links for a calendar", async ({ page }) => {
 	await expect(page.getByText("Sam Rivers", { exact: true })).toBeVisible();
 	const sharingDialog = page.getByRole("dialog", { name: "Share Studio" });
 	await sharingDialog.evaluate(standsStill);
-	const accessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 
 	// Promote Sam to editor through the row's role select.
 	await chooseSelectOption(page, "Sam Rivers role", "Editor");
@@ -3293,10 +3281,7 @@ test("keeps calendar sharing usable as a mobile sheet", async ({ page }) => {
 	await expect(confirmation).toHaveCount(0);
 	await expect(transfer).toBeFocused();
 
-	const accessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 });
 
 test("transfers calendar ownership", async ({ page }) => {
@@ -3341,10 +3326,7 @@ test("transfers calendar ownership", async ({ page }) => {
 		),
 	).toBeVisible();
 	await transferDialog.evaluate(standsStill);
-	const accessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 
 	await transferDialog
 		.getByRole("button", { name: "Transfer ownership" })
@@ -3416,10 +3398,7 @@ test("connects and disconnects calendar providers", async ({ page }) => {
 	await expect(
 		connectionsDialog.getByRole("button", { name: "Done" }),
 	).toHaveCount(0);
-	const accessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 
 	for (const title of [
 		"Connected accounts",
@@ -3546,10 +3525,7 @@ test("names the calendars a new CalDAV account could not read", async ({
 	await expect(unread).toContainText("Work");
 	await expect(unread).toContainText("Musubi could not read it.");
 	await expect(page.getByText("Calendar connected.")).toHaveCount(0);
-	const accessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 
 	// A read that answers success while "Work" is still not among the
 	// account's calendars claims nothing: it stays listed, focus on its button.
@@ -3625,10 +3601,7 @@ test("keeps connections usable as a mobile sheet", async ({ page }) => {
 	await icloud.getByRole("button", { name: "Cancel" }).click();
 	await expect(apple).toBeFocused();
 
-	const accessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 });
 
 test("shows federated calendars and reports an unreachable server", async ({
@@ -4765,10 +4738,7 @@ test("chooses event calendars from an accessible mobile list", async ({
 		selection.getByRole("checkbox", { name: "Show event in Studio" }),
 	).toBeChecked();
 
-	const accessibility = await new AxeBuilder({ page })
-		.include('[data-ui="calendar-placement"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[data-ui="calendar-placement"]');
 
 	await trigger.click();
 	await expect(selection).toHaveCount(0);
@@ -4800,10 +4770,7 @@ test("opens the calendar color picker as the top mobile sheet", async ({
 	expect(Math.round(box.width)).toBe(390);
 	expect(Math.round(box.y + box.height)).toBeLessThanOrEqual(721);
 
-	const accessibility = await new AxeBuilder({ page })
-		.include('[data-ui="color-picker-popover"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[data-ui="color-picker-popover"]');
 
 	await page.getByRole("option", { name: "Custom color" }).click();
 	await expect(page.getByRole("textbox", { name: "Hex color" })).toBeFocused();
@@ -4811,10 +4778,7 @@ test("opens the calendar color picker as the top mobile sheet", async ({
 	expect(Math.round(expandedBox.y + expandedBox.height)).toBeLessThanOrEqual(
 		721,
 	);
-	const customAccessibility = await new AxeBuilder({ page })
-		.include('[data-ui="color-picker-popover"]')
-		.analyze();
-	expect(customAccessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[data-ui="color-picker-popover"]');
 
 	// Escape dismisses only the top layer and restores the initiating control.
 	await page.keyboard.press("Escape");
@@ -4871,10 +4835,7 @@ test("opens an event's details as a full-height panel on a narrow viewport", asy
 	expect(dateBox.y).toBeLessThanOrEqual(timeBox.y);
 	expect(Math.max(dateBox.y + dateBox.height, timeBox.y + timeBox.height)).toBeLessThanOrEqual(calendarBox.y);
 
-	const accessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(accessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 
 	await page.getByRole("button", { name: "More event actions" }).click();
 	await page.getByRole("menuitem", { name: "Link to another calendar" }).click();
@@ -7438,11 +7399,7 @@ test("stays inside its box with twenty calendars", async ({ page }) => {
 	const dialogBox = (await dialog.boundingBox())!;
 	expect(dialogBox.height).toBeLessThanOrEqual(page.viewportSize()!.height);
 	await expectNoSidewaysScroll("calendars dialog");
-	await settleLayout(page);
-	const calendarAccessibility = await new AxeBuilder({ page })
-		.include('[role="dialog"]')
-		.analyze();
-	expect(calendarAccessibility.violations).toEqual([]);
+	await expectNoAccessibilityViolations(page, '[role="dialog"]');
 	await page.keyboard.press("Escape");
 
 	// And the composer, which lists every writable calendar.
@@ -7783,11 +7740,8 @@ for (const { provider, width, theme } of [
 				? "https://www.googleapis.com/auth/calendar.events"
 				: "Calendars.ReadWrite",
 		);
-		await settleLayout(page);
-		const accessibility = await new AxeBuilder({ page })
-			.include('[role="dialog"]')
-			.analyze();
-		expect(accessibility.violations).toEqual([]);
+		await expect(connect).toBeEnabled();
+		await expectNoAccessibilityViolations(page, '[role="dialog"]');
 		expect(
 			await dialog.evaluate(
 				(element) => element.scrollWidth <= element.clientWidth,
@@ -8753,7 +8707,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     expect(writes).toHaveLength(0);
     await expect(delivery.getByRole("button", { name: "Review changes" })).toBeFocused();
     await delivery.getByRole("button", { name: "Review changes" }).press("Enter");
-    await settleLayout(page);
+    await expect(comparison.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await expectNoAccessibilityViolations(page);
     expect(await comparison.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.locator("vite-error-overlay")).toHaveCount(0);
@@ -8809,7 +8763,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     expect(writes).toHaveLength(0);
     await expect(delivery.getByRole("button", { name: "Review changes" })).toBeFocused();
     await delivery.getByRole("button", { name: "Review changes" }).press("Enter");
-    await settleLayout(page);
+    await expect(comparison.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await expectNoAccessibilityViolations(page);
     expect(await comparison.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.locator("vite-error-overlay")).toHaveCount(0);
@@ -8867,7 +8821,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     expect(writes).toHaveLength(0);
     await expect(delivery.getByRole("button", { name: "Review changes" })).toBeFocused();
     await delivery.getByRole("button", { name: "Review changes" }).press("Enter");
-    await settleLayout(page);
+    await expect(comparison.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await expectNoAccessibilityViolations(page);
     expect(await comparison.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.locator("vite-error-overlay")).toHaveCount(0);
@@ -8926,7 +8880,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     expect(writes).toHaveLength(0);
     await expect(delivery.getByRole("button", { name: "Review changes" })).toBeFocused();
     await delivery.getByRole("button", { name: "Review changes" }).press("Enter");
-    await settleLayout(page);
+    await expect(comparison.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await expectNoAccessibilityViolations(page);
     expect(await comparison.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.locator("vite-error-overlay")).toHaveCount(0);
@@ -9185,7 +9139,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
       await expect(page.getByRole("dialog", { name: "Google reminders", exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Edit Google reminders" })).toHaveCount(0);
       if (openEditor) await expect(busy).toBeFocused();
-      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+      await expectNoAccessibilityViolations(page);
       if (!openEditor) {
         await page.getByRole("button", { name: "Close event details" }).click();
         await expect(busy).toBeVisible();
@@ -9245,8 +9199,11 @@ for (const mode of ["compact", "generated", "full"] as const) {
     if (provider === "google") {
       await expect(page.getByRole("textbox", { name: "Event title" })).toHaveCount(0);
       await expect(page.getByText("This event is read-only", { exact: true }).first()).toBeVisible();
-    } else await expect(page.getByRole("textbox", { name: "Event title" })).toHaveValue("My typed title");
-    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    } else {
+      await expect(page.getByRole("textbox", { name: "Event title" })).toHaveValue("My typed title");
+      await expect.poll(() => page.locator("input, textarea").evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))).not.toContain("Private provider notes");
+    }
+    await expectNoAccessibilityViolations(page);
     await page.screenshot({ path: testInfo.outputPath(`${provider}-editor-${mode}-readonly.png`), fullPage: false });
     source = { ...source, role: "owner" };
     await emit();
@@ -9424,7 +9381,6 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     await expect(dialog.getByText("2026-10-25T00:30:00Z – 2026-10-25T02:30:00Z")).toBeVisible();
     expect(requests[0]).toEqual({ start: "2026-10-25T00:00:00Z", end: "2026-10-26T00:00:00Z", sourceIds: [source.id] });
     await expect(dialog.getByRole("button", { name: /Edit|RSVP|Reminder/ })).toHaveCount(0);
-    await settleLayout(page);
     await expectNoAccessibilityViolations(page);
     expect(await dialog.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await dialog.screenshot({ path: `/tmp/musubi-availability-${theme}.png` });
@@ -9915,6 +9871,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) for (con
       trigger = page.getByRole("button", { name: "Manage Google meeting", exact: true }); await trigger.click();
     }
     const editor = page.getByRole("dialog", { name: action === "create" ? "Create meeting" : "Manage Google meeting", exact: true });
+    await expect(editor.getByRole("textbox", { name: "Title", exact: true })).toBeVisible();
     if (action === "create") { await editor.getByRole("textbox", { name: "Title", exact: true }).fill("Guest planning"); await editor.getByRole("textbox", { name: "Guest email addresses" }).fill("owner@example.test"); await editor.getByRole("button", { name: "Create and send invitations" }).click(); await expect(editor.getByRole("alert")).toContainText("Choose external guests"); await expect(editor.getByRole("textbox", { name: "Guest email addresses" })).toBeEnabled(); await editor.getByRole("textbox", { name: "Guest email addresses" }).fill("guest@example.test"); }
     if (action === "update") await editor.getByRole("textbox", { name: "Notes", exact: true }).fill("New explicit note");
     await expectNoAccessibilityViolations(page); expect(await editor.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
@@ -9958,7 +9915,8 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) {
     await page.getByRole("button", { name: "Expand event editor", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "Edit series", exact: true });
     await expect(editor.getByText("Changes apply to the whole series.")).toBeVisible();
-    if (remove) await editor.getByRole("button", { name: "Remove additional date", exact: true }).click();
+    // By keyboard: the button goes away, and a pointer left there would open the help beside it.
+    if (remove) await editor.getByRole("button", { name: "Remove additional date", exact: true }).press("Enter");
     else {
       await editor.getByRole("button", { name: /^Additional series date:/ }).click();
       await page.getByRole("textbox", { name: "Exact date", exact: true }).fill("02/04/2026");
@@ -9997,6 +9955,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) for (con
       trigger = page.getByRole("button", { name: "Manage CalDAV meeting", exact: true }); await trigger.click();
     }
     const editor = page.getByRole("dialog", { name: action === "create" ? "Create meeting" : "Manage CalDAV meeting", exact: true });
+    await expect(editor.getByRole("textbox", { name: "Title", exact: true })).toBeVisible();
     if (action === "create") { await editor.getByRole("textbox", { name: "Title", exact: true }).fill("Guest planning"); await editor.getByRole("textbox", { name: "Guest email addresses" }).fill("owner@example.test"); await editor.getByRole("button", { name: "Create and send invitations" }).click(); await expect(editor.getByRole("alert")).toContainText("Choose external guests"); await expect(editor.getByRole("textbox", { name: "Guest email addresses" })).toBeEnabled(); await editor.getByRole("textbox", { name: "Guest email addresses" }).fill("guest@example.test"); }
     if (action === "delete") await expect(editor.getByRole("button", { name: "Save and notify guests" })).toHaveCount(0);
     if (action === "update") await expect(editor.getByRole("button", { name: "Cancel meeting and notify guests" })).toHaveCount(0);
@@ -10043,6 +10002,7 @@ for (const [width, theme] of [[1280, "light"], [390, "dark"]] as const) for (con
     await page.getByRole("button", { name: /Bound organizer occurrence/ }).first().click();
     const trigger = page.getByRole("button", { name: "Manage this occurrence", exact: true }); await trigger.click();
     const editor = page.getByRole("dialog", { name: "Manage this occurrence", exact: true });
+    await expect(editor.getByRole("textbox", { name: "Title", exact: true })).toBeVisible();
     await expect(editor.getByLabel("Start", { exact: true })).toHaveCount(0);
     await expect(editor.getByLabel("All day", { exact: true })).toHaveCount(0);
     await expect(editor.getByLabel("Guest email addresses")).toHaveCount(0);
@@ -10104,7 +10064,7 @@ test("CalDAV task editor retires coalesced baseline and preserves explicit clear
   await emit();
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Second permitted task");
   await expect(page.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("");
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectNoAccessibilityViolations(page);
   await page.screenshot({ path: testInfo.outputPath("caldav-task-retirement.png") });
   await page.getByRole("button", { name: "Save task", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Edit task" })).toHaveCount(0);
