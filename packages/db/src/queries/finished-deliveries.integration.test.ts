@@ -136,6 +136,30 @@ async function main() {
       await expectLeft("rows after a younger one stay", rows, rows.slice(1));
     }
 
+    // An update retired unsent holds fields the provider may never have got.
+    {
+      const patched = (patch?: object) => ({ payload: { event: {}, ...(patch ? { patch } : {}) } as unknown as EventOutboxRow["payload"] });
+      const unsent = { status: "cancelled", errorCode: "superseded-admission-generation" } as const, fields = { title: "New", location: null };
+      const history = async (first: Partial<EventOutboxRow>, ...later: Partial<EventOutboxRow>[]) => {
+        const e = await event(), ids: string[] = [];
+        for (const [at, values] of [first, ...later].entries()) ids.push(await eventRow(e.id, { revision: at + 1, ...values }));
+        return ids;
+      };
+      const stays = async (name: string, ids: string[]) => expectLeft(name, ids, ids), goes = async (name: string, ids: string[]) => expectLeft(name, ids, []);
+      const retired = { ...unsent, ...patched(fields) };
+      await stays("alone", await history(retired));
+      await stays("one of two fields written later", await history(retired, patched({ title: "Newer" })));
+      await stays("the other field only in a change that was not written", await history(retired, patched({ title: "Newer" }), { ...patched({ location: "x" }), status: "not-needed" }));
+      await stays("the other field only in another calendar", await history(retired, patched({ title: "Newer" }), { ...patched({ location: "x" }), externalCalendarLinkID: randomUUID() }));
+      const before = await history(patched({ location: "x" }), retired); await expectLeft("the other field written before", before, before.slice(1));
+      await goes("each field written by some later change", await history(retired, patched({ title: "Newer" }), patched({ location: "x" })));
+      await goes("a whole later write", await history(retired, patched()));
+      await goes("a later delete", await history(retired, { action: "delete" }));
+      await stays("a whole update needs every field", await history({ ...unsent, ...patched() }, patched({ title: "a", description: "b", location: "c", start: "d", end: "e", isAllDay: false })));
+      await goes("and goes with every field", await history({ ...unsent, ...patched() }, patched({ title: "a", description: "b", location: "c", start: "d", end: "e", isAllDay: false, recurrence: null })));
+      await goes("a create goes with any later write", await history({ ...unsent, ...patched(), action: "create" }, patched({ title: "a" })));
+    }
+
     // The create of a copy is the proof that Musubi made it, while the copy is mapped.
     {
       const e = await event({ originCalendarID: other.id }), create = await eventRow(e.id, { action: "create" });

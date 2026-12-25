@@ -8,6 +8,8 @@ import { TASK_OUTBOX_SETTLED_CODES } from "./task-delivery-codes";
 const HISTORY_BATCH = 100;
 /** Single rows one statement deletes. */
 const ROW_BATCH = 1000;
+/** The event fields an update writes to a provider, as rows. */
+const CONTENT_FIELDS = sql.raw("(values ('title'), ('description'), ('location'), ('start'), ('end'), ('isAllDay'), ('recurrence'))");
 const FINISHED = sql.raw("('completed', 'not-needed', 'cancelled')");
 
 export const uuids = (ids: readonly string[]) => sql`${sql.param([...ids])}::uuid[]`;
@@ -71,7 +73,8 @@ async function unreadableReferences() {
  *   change or a running Outlook move refers to, through any number of steps;
  * - a cancelled row that is neither replaced nor ended by the person, until a
  *   later delete was written, and everything newer than a kept row, so an old
- *   row never becomes the event's newest again;
+ *   row never becomes the event's newest again. An update retired unsent
+ *   counts as replaced once later written changes cover all of its fields;
  * - the create of a copy outside the event's home while the copy is mapped:
  *   it is the proof that Musubi made that copy;
  * - the newest change of a calendar that was disconnected before it was
@@ -109,7 +112,13 @@ async function purgeFinishedEventDeliveries(before: Date, heldIDs: readonly stri
           or (kept.error_code = 'destination-disconnected' and not kept.uncertain)
           or exists (select 1 from event_outbox later where later.event_id = kept.event_id and later.external_calendar_link_id = kept.external_calendar_link_id
             and later.status = 'completed' and ${order("later")} > ${order("kept")}
-            and (later.action = 'delete' or kept.error_code = 'superseded-admission-generation'))
+            and (later.action = 'delete' or kept.error_code = 'superseded-admission-generation' and kept.action <> 'update'))
+          or (kept.error_code = 'superseded-admission-generation' and kept.action = 'update' and not exists (
+            select 1 from ${CONTENT_FIELDS} fields(field)
+            where (jsonb_typeof(kept.payload->'patch') is distinct from 'object' or kept.payload->'patch' ? field)
+              and not exists (select 1 from event_outbox later where later.event_id = kept.event_id and later.external_calendar_link_id = kept.external_calendar_link_id
+                and later.status = 'completed' and ${order("later")} > ${order("kept")}
+                and (later.action <> 'update' or jsonb_typeof(later.payload->'patch') is distinct from 'object' or later.payload->'patch' ? field))))
         ) is not true)))
       and not (gone.action = 'create' and gone.status = 'completed' and exists (
         select 1 from external_events mapping join events event on event.id = mapping.event_id
