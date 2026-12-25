@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   reminders: vi.fn(),
   provider: undefined as string | undefined,
+  role: "owner",
 }));
 vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async (original) => ({
@@ -62,8 +63,8 @@ vi.mock("@/lib/confirm", () => ({
   confirm: mocks.confirm,
 }));
 vi.mock("@/store/useCalendarsStore", () => ({
-  useCalendarsStore: Object.assign(() => ({ calendars: [{ id: "calendar", creatorID: "owner", role: "owner", name: "Calendar", provider: mocks.provider }] }), {
-    getState: () => ({ calendars: [{ id: "calendar", creatorID: "owner", role: "owner", name: "Calendar", provider: mocks.provider }] }),
+  useCalendarsStore: Object.assign(() => ({ calendars: [{ id: "calendar", creatorID: "owner", role: mocks.role, name: "Calendar", provider: mocks.provider }] }), {
+    getState: () => ({ calendars: [{ id: "calendar", creatorID: "owner", role: mocks.role, name: "Calendar", provider: mocks.provider }] }),
   }),
 }));
 vi.mock("@/store/useSettingsStore", () => ({
@@ -131,17 +132,19 @@ function text(node: ReactNode): string {
     ? text(node.props.children)
     : "";
 }
-function deleteButton(node: ReactNode): (() => void) | undefined {
-  if (Array.isArray(node)) return node.map(deleteButton).find(Boolean);
+function pressable(node: ReactNode, label: string): (() => void) | undefined {
+  if (Array.isArray(node)) return node.map(child => pressable(child, label)).find(Boolean);
   if (!isValidElement<{ onPress?: () => void; children?: ReactNode }>(node))
     return;
-  if (node.props.onPress && text(node) === "Delete") return node.props.onPress;
-  return deleteButton(node.props.children);
+  if (node.props.onPress && text(node) === label) return node.props.onPress;
+  return pressable(node.props.children, label);
 }
+const deleteButton = (node: ReactNode) => pressable(node, "Delete");
 beforeEach(() => {
   endChanges(); setChangeOwner({ email: "me@example.test", id: "me@home", userId: "me" });
   vi.clearAllMocks();
   mocks.provider = undefined;
+  mocks.role = "owner";
   mocks.choose.mockReset();
   mocks.request.mockReset();
   useEventsStore.setState({ events: [master] });
@@ -387,4 +390,15 @@ it("offers only occurrence and whole-series deletion for Outlook", () => {
   button!();
   expect(mocks.choose.mock.calls[0][2].map((option: { label: string }) => option.label)).toEqual(["This event only", "All events"]);
   expect(mocks.request).not.toHaveBeenCalled();
+});
+it("offers a viewer the edit of their own event without a home, but no removal", () => {
+  mocks.role = "viewer";
+  const shown = (event: typeof master) => {
+    const view = EventDetailModal({ visible: true, event, onClose: mocks.close, onEdit: vi.fn() });
+    return { edit: !!pressable(view, "Edit"), remove: !!deleteButton(view) };
+  };
+  expect(shown(master)).toEqual({ edit: false, remove: false });
+  // The person signed in is "owner".
+  expect(shown({ ...master, originCalendarID: null })).toEqual({ edit: true, remove: false });
+  expect(shown({ ...master, originCalendarID: null, creatorID: "other" })).toEqual({ edit: false, remove: false });
 });

@@ -3,7 +3,7 @@ import { CalendarCoverageNotice } from "@/components/calendar/CalendarCoverageNo
 import { expandCalendarView } from "@/lib/calendarExpansion";
 import { CalendarExpansionError } from "@/components/calendar/CalendarExpansionError";
 import { colors, styles } from "@/constants/theme";
-import { type Calendar, type Event, can } from "@musubi/types";
+import { type Calendar, type Event } from "@musubi/types";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { showUnlisted } from "@/lib/changeErrors";
 import { addEvent, moveEvent, undoMove, updateEvent, useShownEvents } from "@/services/eventChanges";
@@ -13,7 +13,7 @@ import { Text, Pressable, View, useWindowDimensions } from "react-native";
 import { ModalPortal as Modal } from "@/components/ui/ModalPortal";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated from "react-native-reanimated";
-import { type Mode } from "@musubi/calendar";
+import { eventCalendarOffered, eventEditable, type Mode } from "@musubi/calendar";
 import dayjs from "dayjs";
 import {
   GestureDetector,
@@ -37,7 +37,7 @@ import CreateCalendarModal from "./CreateCalendarModal";
 import { useVisibleEvents } from "@/hooks/useVisibleEvents";
 import { useApi } from "@/services/api";
 import { eventColor } from "@/lib/eventColor";
-import { canEditEvent } from "@/lib/eventPermissions";
+import { useServer } from "@/contexts/ServerContext";
 import { warn } from "@/lib/haptics";
 import { showToast, ToastHost } from "@/components/ui/Toast";
 import { Tap } from "@/components/ui/Tap";
@@ -66,6 +66,8 @@ export default function CalendarDetail({
   const consumerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const events = useShownEvents();
   const { calendars, updateCalendar } = useCalendarsStore();
+  const { authClient } = useServer();
+  const userID = authClient.useSession().data?.user.id;
   // Read the calendar live from the store by id: an edit round-trip (and the SSE
   // calendar_updated frame) returns the bare calendars row without per-user
   // fields, so the copy passed in as a prop can lose `role`. The store merges and
@@ -75,7 +77,7 @@ export default function CalendarDetail({
     () => calendars.find((c) => c.id === calendar?.id) ?? calendar,
     [calendars, calendar],
   );
-  const canEditEvents = can(liveCalendar?.role, "editEvents");
+  const canEditEvents = !!liveCalendar && eventCalendarOffered(liveCalendar);
   const { weekStartsOn, defaultCalendarView } = useSettingsStore();
 
   const [calMode, setCalMode] = useState<CalMode>(
@@ -200,8 +202,8 @@ export default function CalendarDetail({
   );
 
   const canMoveEvent = useCallback(
-    (e: Event) => !e.recurrence && canEditEvent(e, calendars),
-    [calendars],
+    (e: Event) => !e.recurrence && eventEditable(e, calendars, userID),
+    [calendars, userID],
   );
   const onMoveEvent = useCallback(
     (ev: Event, dayDelta: number, minDelta: number) => {

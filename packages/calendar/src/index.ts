@@ -32,6 +32,7 @@ export * from "./provider-organizer-draft";
 export * from "./rdate-edit";
 export * from "./task-calendar";
 export * from "./task-sharing";
+export * from "./event-access";
 export * from "./task-delivery";
 
 export * from "./time-zone-options";

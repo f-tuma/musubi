@@ -1,5 +1,5 @@
 import { useCalendarTasks } from "@/hooks/useCalendarTasks";
-import { isCalendarTask } from "@musubi/calendar";
+import { eventEditable, isCalendarTask } from "@musubi/calendar";
 import AgendaView from "@/components/calendar/AgendaView";
 import { CalendarCoverageNotice } from "@/components/calendar/CalendarCoverageNotice";
 import { expandCalendarView } from "@/lib/calendarExpansion";
@@ -38,7 +38,7 @@ import { useSettingsStore } from "@/store/useSettingsStore";
 import { useApi } from "@/services/api";
 import { useRefreshData } from "@/hooks/useRefreshData";
 import { eventColor } from "@/lib/eventColor";
-import { canEditEvent } from "@/lib/eventPermissions";
+import { useServer } from "@/contexts/ServerContext";
 import { warn } from "@/lib/haptics";
 import { showToast } from "@/components/ui/Toast";
 import { userFacingError } from "@/lib/network";
@@ -76,6 +76,8 @@ export default function MainTab() {
     soloCalendar,
     syncActiveCals,
   } = useCalendarsStore();
+  const { authClient } = useServer();
+  const userID = authClient.useSession().data?.user.id;
   useEffect(() => {
     syncActiveCals(calendars);
   }, [calendars, syncActiveCals]);
@@ -343,8 +345,8 @@ export default function MainTab() {
   // Drag-to-move existing events: only non-recurring ones the user may edit
   // (moving one occurrence of a series = detached instances, postponed).
   const canMoveEvent = useCallback(
-    (e: Event) => !isCalendarTask(e) && !e.recurrence && canEditEvent(e, calendars),
-    [calendars],
+    (e: Event) => !e.recurrence && eventEditable(e, calendars, userID),
+    [calendars, userID],
   );
   const onMoveEvent = useCallback(
     (ev: Event, dayDelta: number, minDelta: number) => {

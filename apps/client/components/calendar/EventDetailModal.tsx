@@ -1,6 +1,6 @@
 import { ProviderEventDetails } from "./ProviderEventDetails";
 import { uuidv7 } from "uuidv7";
-import { Event, can, hasKnownEventTime, providerFlavor } from "@musubi/types";
+import { Event, hasKnownEventTime, providerFlavor } from "@musubi/types";
 import { ProviderIcon } from "./ProviderIcon";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
@@ -39,6 +39,9 @@ import {
 import { chooseOption, confirm } from "@/lib/confirm";
 import { formatDateLong, formatTime } from "@/lib/datetimeFormat";
 import {
+	eventCalendarEditable,
+	eventEditable,
+	eventRemovable,
 	eventScopeRequest,
 	type EditScope,
 	excludeOccurrence,
@@ -139,15 +142,8 @@ export default function EventDetailModal({
 
 	// Editing content (and deleting) is governed by the event's HOME (origin) calendar —
 	// same rule the server enforces. Not the calendar you happen to be viewing it in.
-	const originCal = calendars.find((c) => c.id === event?.originCalendarID);
-	// Origin deleted (null) → server falls back to creator-or-any-linked-editor,
-	// so mirror that; origin set but not ours → view-only, as before.
-	const canEditContent = event?.originCalendarID
-		? can(originCal?.role, "editEvents")
-		: !!event &&
-			event.calendars.some((id) =>
-				can(calendars.find((c) => c.id === id)?.role, "editEvents"),
-			);
+	const canEditContent = !!event && eventEditable(event, calendars, userID);
+	const canDelete = canEditContent && eventRemovable(event, calendars);
 
 	// Unlink = remove from a non-origin calendar you can edit (home is removed via Delete).
 	const canUnlink =
@@ -156,7 +152,7 @@ export default function EventDetailModal({
 			(c) =>
 				event.calendars.includes(c.id) &&
 				c.id !== event.originCalendarID &&
-				can(c.role, "editEvents"),
+				eventCalendarEditable(c),
 		);
 
 	const { timeFormat, dateFormat } = useSettingsStore();
@@ -221,7 +217,8 @@ export default function EventDetailModal({
 
 	// Identity color: origin calendar first, else first visible linked calendar.
 	const accent =
-		(originCal ?? calendars.find((c) => event?.calendars.includes(c.id)))
+		(calendars.find((c) => c.id === event?.originCalendarID) ??
+			calendars.find((c) => event?.calendars.includes(c.id)))
 			?.color ?? colors.fg3;
 
 	const sameDay =
@@ -348,7 +345,7 @@ export default function EventDetailModal({
 											const calendar = calendars.find((c) => c.id === cal);
 											if (!calendar) return null;
 											const isOrigin = event?.originCalendarID === cal;
-											const locked = !can(calendar.role, "editEvents");
+											const locked = !eventCalendarEditable(calendar);
 											return (
 												<View
 													key={cal}
@@ -696,7 +693,7 @@ export default function EventDetailModal({
 									</Tap>
 								</>
 							)}
-							{canEditContent && (
+							{canDelete && (
 								<>
 									<View style={styles.modalActionDivider} />
 									<Tap

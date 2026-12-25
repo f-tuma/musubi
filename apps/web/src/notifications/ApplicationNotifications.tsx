@@ -6,7 +6,7 @@ import { useNotifications } from "./use-notifications";
 import { NotificationEventDialog } from "./NotificationEventDialog";
 import { CalendarTaskContext, TaskDetails } from "~/calendar/components/CalendarTaskDetails";
 import { TaskDeliveryDialog } from "~/calendar/components/TaskDeliveryDialog";
-import { canEditEvent } from "~/calendar/event-permissions";
+import { eventEditable } from "@musubi/calendar";
 
 type Props = {
   userId: string;
@@ -64,7 +64,7 @@ export function ApplicationNotifications({ userId, calendars, events, tasks = []
       returnFocus={selected.returnFocus}
       onClose={() => setSelected(undefined)}
       onRetry={notifications.refresh}
-      onEdit={!offline && onEditEvent && selectedEvent && canEditEvent(selectedEvent, calendars) ? event => {
+      onEdit={!offline && onEditEvent && selectedEvent && eventEditable(selectedEvent, calendars, userId) ? event => {
         setSelected(undefined);
         onEditEvent(event);
       } : undefined}

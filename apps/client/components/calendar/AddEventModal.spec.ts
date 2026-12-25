@@ -63,6 +63,7 @@ vi.mock("react-native", () => ({
   View: "View",
   ActivityIndicator: "ActivityIndicator",
   Alert: { alert: mocks.alert },
+  AppState: { addEventListener: () => ({ remove() {} }) },
   ActionSheetIOS: { showActionSheetWithOptions: mocks.actionSheet },
   Keyboard: { dismiss: vi.fn() },
   Platform: { get OS() { return state.platform; } },

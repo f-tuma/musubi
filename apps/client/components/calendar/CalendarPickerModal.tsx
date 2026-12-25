@@ -5,7 +5,8 @@ import { ModalPortal as Modal } from "@/components/ui/ModalPortal";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
-import { Calendar, can } from "@musubi/types";
+import { eventCalendarOffered } from "@musubi/calendar";
+import { Calendar } from "@musubi/types";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { useState } from "react";
 import { Tap } from "@/components/ui/Tap";
@@ -25,7 +26,7 @@ export default function CalendarPickerModal({ title, visible, onClose, onSelect,
   const { slideStyle, fadeStyle, gesture, handleClose } = useModalAnimation(visible, onClose);
   const [pending, setPending] = useState<string | null>(null);
 
-  const options = calendars.filter(c => c.supportsEvents !== false && can(c.role, "editEvents") && (!filter || filter(c)));
+  const options = calendars.filter(c => eventCalendarOffered(c) && (!filter || filter(c)));
 
   return (
     <Modal

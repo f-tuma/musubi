@@ -1,5 +1,5 @@
 import { DateFormatContext } from "~/components/ui/date-picker";
-import { eventScopeRequest } from "@musubi/calendar";
+import { eventEditable, eventScopeRequest } from "@musubi/calendar";
 import { hasKnownEventTime, type Event } from "@musubi/types";
 import {
     eventEditorBaseline,
@@ -26,7 +26,6 @@ import {
 } from "~/calendar/event-form";
 import { useEventMutations } from "~/calendar/event-mutations";
 import {
-    canEditEvent,
     getEventHomeCalendar,
     getEventMutationError,
 } from "~/calendar/event-permissions";
@@ -162,7 +161,7 @@ function EditEventRoute() {
         workspace.events.isPending ||
         workspace.federated.isPending ||
         workspace.settings.isPending;
-    const editable = event ? canEditEvent(event, calendars) : false;
+    const editable = event ? eventEditable(event, calendars, userId) : false;
     const title = loading
         ? "Edit event"
         : !event || eventMissing
