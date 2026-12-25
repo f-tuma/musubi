@@ -1,5 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { SyncOperationCaptureSchema } from "@musubi/types";
+import { EventExpansionError, expandRecurringEvents } from "@musubi/calendar";
+import { PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
+import { EventSchema, isRecurrenceRuleLine, recurrenceLines, SyncOperationCaptureSchema } from "@musubi/types";
 import { account, caldavAccounts, eventOutbox, externalCalendars, taskOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
 import { eventDeliveryOnlyObserves } from "./event-delivery-retry";
@@ -48,14 +50,43 @@ export async function payloadUnderPresentSignIn<T extends Row>(tx: DbTransaction
 const stoppedForSignIn = (row: Row, errorCode: string | null) => isEvent(row)
   ? (EVENT_SIGN_IN_STOP_CODES as readonly (string | null)[]).includes(errorCode) : stoppedTaskForSignIn(errorCode);
 
+/** The provider mails people about this change: the guests of a meeting, or
+ * the organizer who gets a response. */
+function mailsPeople({ payload }: EventOutboxRow) {
+  const occurrence = payload.graphOccurrenceContent?.baseline;
+  return !!(payload.organizer || payload.rsvp || payload.graphMeetingCancellation)
+    || !!occurrence && [occurrence.master, ...occurrence.instances].some(item => item.providerState?.attendees?.length !== 0);
+}
+
+/** The event of the change has ended, for a series its last occurrence. An
+ * all-day event ends with its last day. An event whose time cannot be read
+ * counts as ended, so nobody is mailed about it unasked. */
+function eventIsOver(row: EventOutboxRow, now: number) {
+  const parsed = EventSchema.safeParse(row.payload.event);
+  if (!parsed.success) return true;
+  const event = { ...parsed.data, seriesID: null, originalStart: null, isCanceled: false };
+  const endless = recurrenceLines(event.recurrence ?? "").some(line => isRecurrenceRuleLine(line) && !/\b(COUNT|UNTIL)=/i.test(line));
+  if (endless) return false;
+  const from = new Date(now); if (event.isAllDay) from.setUTCHours(0, 0, 0, 0);
+  try { return !expandRecurringEvents([event], from, new Date("9999-12-31T00:00:00Z"), { consumerTimeZone: "UTC", strict: true, maxCandidates: 50_000 }).length; }
+  catch (error) { if (error instanceof EventExpansionError) return true; throw error; }
+}
+
+/** Mail that would come too late to be sent without asking. */
+const lateMail = (row: EventOutboxRow, now = Date.now()) => mailsPeople(row)
+  && (now - row.createdAt.getTime() > PROVIDER_WAIT_LIMIT_MS || eventIsOver(row, now));
+
 /** How a stopped row is queued again. A row that may have written is only
  * reconciled with what the provider holds. A row holding a version the person
- * has not seen is a conflict for them and is not queued. */
+ * has not seen is a conflict for them and is not queued. Late mail to people
+ * waits for the person's Retry, unless its request was dispatched and is only
+ * checked. */
 function queuedAgain(row: Row, errorCode: string | null, uncertain: boolean) {
   if (!stoppedForSignIn(row, errorCode)) return undefined;
   if (isEvent(row)) {
     if (row.remoteSnapshot && !row.remoteSnapshot.isEcho) return undefined;
-    const observes = uncertain || eventDeliveryOnlyObserves(row, row.userID);
+    const sentBefore = eventDeliveryOnlyObserves(row, row.userID), observes = uncertain || sentBefore;
+    if (!sentBefore && lateMail(row)) return undefined;
     return { status: observes ? "unconfirmed" as const : "retry" as const, uncertain: observes, nextAttemptAt: sql<Date>`clock_timestamp()` };
   }
   if (row.remoteSnapshot && !uncertain) return undefined;
@@ -92,8 +123,9 @@ export async function resumeStoppedRowInTransaction(tx: DbTransaction, row: Row)
  * again by itself, against the version it was made against: a provider item
  * changed since then makes it a conflict, never an overwrite. A calendar that
  * was disconnected, or whose access changed, is not reached by signing in, so
- * its changes stay stopped. The caller made the sign-in in this transaction
- * and holds the user's and its calendars' lifecycle locks. */
+ * its changes stay stopped. Late mail to people stays stopped too. The caller
+ * made the sign-in in this transaction and holds the user's and its calendars'
+ * lifecycle locks. */
 export async function resumeOutboxAfterSignIn(tx: DbTransaction, target: { userID: string; provider: string; accountID: string }) {
   if (!await activeSignIn(tx, target)) return;
   for (const { table, supported, codes } of [

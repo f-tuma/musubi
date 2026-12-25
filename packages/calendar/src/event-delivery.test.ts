@@ -54,3 +54,9 @@ assert.equal(eventDeliveryLabel({ ...caldav, caldavRsvpPhase: "queued" }), "CalD
 assert.equal(eventDeliveryLabel({ ...caldav, caldavRsvpPhase: "queued", status: "pending" }), "Response request saved");
 assert.equal(eventDeliveryActions({ ...caldav, caldavRsvpPhase: "queued" }).review, false);
 console.log("CalDAV RSVP receipts distinguish read-only checks from unsent requests: OK");
+
+const heldMeeting: EventDeliveryTarget = { ...receipt, provider: "google", graphRsvpPhase: undefined, organizerPhase: "queued", status: "blocked" };
+assert.match(eventDeliveryExplanation(heldMeeting), /^Musubi stopped before sending this meeting action/);
+assert.match(eventDeliveryExplanation({ ...heldMeeting, status: "retry" }), /^Google will be asked to notify all guests/);
+assert.deepEqual(eventDeliveryActions(heldMeeting), { retry: true, review: false });
+console.log("A stopped meeting change does not claim that guests will be notified: OK");
