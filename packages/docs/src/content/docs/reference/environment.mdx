@@ -25,6 +25,10 @@ BETTER_AUTH_SECRET=replace-with-a-long-random-value
 
 Generate the auth secret with `openssl rand -base64 32`.
 
+A value the server does not understand stops it at start. The error names the
+variable and what to write, and never repeats the value. Switches take only
+`true` or `false`; an empty switch counts as unset.
+
 ## Boot and runtime
 
 | Variable | Required | Default | Used by |
@@ -34,7 +38,7 @@ Generate the auth secret with `openssl rand -base64 32`.
 | `BETTER_AUTH_URL` | Yes | — | Better Auth base URL, emails, invites, avatar URLs |
 | `BETTER_AUTH_SECRET` | Yes | — | Session signing and OAuth-token encryption; outside `dev`, at least 32 non-placeholder characters |
 | `API_SERVER_PORT` | No | `7531` | Public API listener |
-| `EXTERNAL_SYNC_INTERVAL_MIN` | No | `5` | Provider polling interval in minutes; `0` disables scheduled provider pulls |
+| `EXTERNAL_SYNC_INTERVAL_MIN` | No | `5` | Provider polling interval in minutes, from `0` to `35791`; `0` disables scheduled provider pulls. An empty value stops the server at start |
 | `EXTERNAL_DELIVERY_RECOVERY_MODE` | No | `independent` | Background event/task/move recovery at boot and every 15 seconds. `independent` runs even with polling disabled; `legacy` runs only with a positive polling interval; `disabled` stops scheduled recovery. Request-triggered delivery remains enabled in every mode |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, `error`, or `silent` |
 | `MUSUBI_TELEMETRY` | No | `on` | `off` stops the [anonymous daily report](/docs/operations/telemetry/) to the Musubi project. Empty means `on`. Any other value also means off, with a warning in the log |
@@ -60,7 +64,7 @@ values fail at boot instead of silently weakening the SSRF boundary.
 
 ## Optional Core capabilities
 
-All flags below default to `false`; only the literal `true` enables them.
+All flags below default to `false` and take only `true` or `false`.
 The 0.2.2 release retains the coordinated 0.2.0 client/peer compatibility
 floors. Supported time/organizer operations also require their specific gates,
 permissions and provider checks. Use the [current capability matrix](/docs/operations/capabilities/)
@@ -142,7 +146,7 @@ All email settings are optional at boot, but the feature needs the complete set:
 | Variable | Purpose |
 | --- | --- |
 | `SMTP_HOST` | SMTP hostname; `/api/v1/server` reports `email: true` only after the configured server accepts an SMTP handshake |
-| `SMTP_PORT` | Commonly `587` (required STARTTLS) or `465` (implicit TLS) |
+| `SMTP_PORT` | `465` for implicit TLS; any other port requires STARTTLS. Defaults to `587` |
 | `SMTP_USER` | SMTP username |
 | `SMTP_PASS` | SMTP password/token |
 | `FROM_EMAIL` | Envelope/from address |
@@ -265,9 +269,9 @@ The HTML hand-off page and `musubi://` deep link still work.
 
 | Variable | Required when | Format |
 | --- | --- | --- |
-| `CALDAV_ENC_KEY` | Connecting CalDAV accounts or storing federated Musubi connections | 32 random bytes as 64 hexadecimal characters |
+| `CALDAV_ENC_KEY` | Connecting CalDAV accounts or storing federated Musubi connections | 32 random bytes as 64 hexadecimal characters. Any other value stops the server at start |
 | `TRUSTED_PROXIES` | Only behind a public proxy such as a CDN | Addresses or CIDR ranges, separated by spaces or commas, e.g. [Cloudflare's ranges](https://www.cloudflare.com/ips/). The API takes the client from `X-Forwarded-For` past private, loopback and these hops. Not needed when the gateway already names the client (`GATEWAY_CDN_CLIENT_HEADER`). An invalid entry, or a range wider than /8 (IPv4) or /16 (IPv6), stops the server at start |
-| `FEDERATION_ALLOW_PRIVATE_HOSTS` | Only to federate with a Musubi server on a private address | `true` to allow; anything else refuses. Defaults to allowed only with `ENVIRONMENT=dev` |
+| `FEDERATION_ALLOW_PRIVATE_HOSTS` | Only to federate with a Musubi server on a private address | `true` to allow. Defaults to allowed only with `ENVIRONMENT=dev` |
 
 Generate the key with:
 
