@@ -23,6 +23,7 @@ import * as Linking from 'expo-linking';
 import { File } from 'expo-file-system';
 import { parseICS } from '@/lib/ics';
 import { useImportStore } from '@/store/useImportStore';
+import { useUpdateRequiredStore } from '@/store/useUpdateRequiredStore';
 import { useAccountCacheReady } from '@/hooks/useAccountCacheReady';
 import { fetchWithTimeout } from '@/lib/network';
 import * as Sentry from '@sentry/react-native';
@@ -97,8 +98,8 @@ function AppContent() {
   const accountCacheReady = useAccountCacheReady({ apiUrl, user: session?.user, isPending, migrated });
 
   const [versionChecked, setVersionChecked] = useState(false);
-  const [updateRequired, setUpdateRequired] = useState(false);
-  const [requiredVersion, setRequiredVersion] = useState("");
+  const required = useUpdateRequiredStore((state) => state.required);
+  const updateRequired = !!required && required.apiUrl === apiUrl;
 
   useEffect(() => {
     if (!apiUrl) {
@@ -110,8 +111,7 @@ function AppContent() {
       .then(({ minClientVersion }: { minClientVersion: string }) => {
         const clientVersion = Constants.expoConfig?.version ?? "0.0.0";
         if (semver.lt(clientVersion, minClientVersion)) {
-          setRequiredVersion(minClientVersion);
-          setUpdateRequired(true);
+          useUpdateRequiredStore.getState().require({ apiUrl, minClientVersion });
         }
       })
       .catch(() => { })
@@ -172,7 +172,7 @@ function AppContent() {
     return (
       <UpdateRequiredModal
         currentVersion={Constants.expoConfig?.version ?? "0.0.0"}
-        requiredVersion={requiredVersion}
+        requiredVersion={required.minClientVersion}
       />
     );
   }
