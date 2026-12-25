@@ -147,6 +147,34 @@ The direct boot requirements are `DATABASE_URL`, `ENVIRONMENT`, and
 `BETTER_AUTH_URL`; Better Auth also needs a stable `BETTER_AUTH_SECRET`. Use the
 [environment reference](/docs/reference/environment/) for feature-specific keys.
 
+### API exits because `BETTER_AUTH_SECRET` does not open the stored sign-ins
+
+The provider sign-ins in the database are encrypted with `BETTER_AUTH_SECRET`.
+When it opens none of them, the API does not start and changes nothing. When it opens
+some, the API starts and asks the owners of the others to
+[connect again](#google-or-microsoft-says-reconnect-is-required).
+
+Set `BETTER_AUTH_SECRET` back to the value the server used before, for example
+from the backup of your `.env`, and start again. Sync continues where it stopped.
+
+Only if that value is lost: make a database backup, then clear the sign-ins that
+nothing can open any more. People then connect their Google and Microsoft
+calendars again in the settings.
+
+```sh
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE account SET
+  sync_status = CASE WHEN refresh_token IS NOT NULL AND provider_id IN ('google', 'microsoft')
+    THEN 'reconnect_required' ELSE sync_status END,
+  sync_error_code = CASE WHEN refresh_token IS NOT NULL AND provider_id IN ('google', 'microsoft')
+    THEN 'stored_credentials_unreadable' ELSE sync_error_code END,
+  access_token = NULL, refresh_token = NULL,
+  access_token_expires_at = NULL, refresh_token_expires_at = NULL
+WHERE access_token ~ '^(\$ba\$|([0-9a-f]{2}){41,}$)'
+   OR refresh_token ~ '^(\$ba\$|([0-9a-f]{2}){41,}$)';
+SQL
+```
+
 ### Requests go to `/api/api/...` and return 404
 
 `BETTER_AUTH_URL` must be the **origin only**:
@@ -256,6 +284,14 @@ Provider failures also increment
 An `invalid_grant` marks only that OAuth account as `reconnect_required` and
 stops background retries. Relink the same account; the Better Auth account hook
 returns it to `active` after a fresh refresh token with calendar scope arrives.
+
+The same state with the code `stored_credentials_unreadable`, and
+`oauth.stored_sign_ins_unreadable` in the API log at start, means that the sign-in was
+stored with an older `BETTER_AUTH_SECRET`. The person connects the account again. The
+stored sign-in is kept: after a start with the older value the account syncs again
+without the person, but the accounts connected since then ask instead. If you use
+`BETTER_AUTH_SECRETS`, keep every version in it. A change that waited for its calendar
+may need "Try again".
 
 ### iCloud accepts credentials but imports no events
 

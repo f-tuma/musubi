@@ -3,7 +3,8 @@ import {
   markOAuthAccountReconnectRequired,
   updateOAuthTokens,
 } from "@musubi/db";
-import { ProviderAuthError } from "./errors";
+import { ProviderAuthError, STORED_CREDENTIALS_UNREADABLE } from "./errors";
+import { UnreadableStoredTokenError } from "@musubi/auth";
 import { decryptToken, encryptToken } from "../tokenCrypto";
 import { createHash } from "node:crypto";
 import { observedProviderFetch, captureProviderCallMetrics } from "./provider_http_metrics";
@@ -58,7 +59,7 @@ export async function getOAuthAccessToken(
 ): Promise<string> {
   options.signal?.throwIfAborted();
   const credentials = await readActiveCredentials(provider, userID, accountId);
-  const token = await usableAccessToken(credentials, options);
+  const token = await usableAccessToken(provider, credentials, options);
   options.signal?.throwIfAborted();
   if (token) return token;
 
@@ -97,13 +98,28 @@ async function readActiveCredentials(provider: string, userID: string, accountId
   return credentials;
 }
 
+/** An unreadable token stops here, before a request leaves or the stored grant changes. */
+async function readStoredToken(provider: string, token: string) {
+  try {
+    return await decryptToken(token);
+  } catch (error) {
+    if (!(error instanceof UnreadableStoredTokenError)) throw error;
+    throw new ProviderAuthError(provider, STORED_CREDENTIALS_UNREADABLE, undefined, false);
+  }
+}
+
 async function usableAccessToken(
+  provider: string,
   credentials: Awaited<ReturnType<typeof readActiveCredentials>>,
   options: AccessTokenOptions,
 ) {
   const expiresAt = credentials.accessTokenExpiresAt?.getTime();
   if (!credentials.accessToken || !expiresAt || expiresAt - Date.now() < 5_000) return null;
-  const accessToken = await decryptToken(credentials.accessToken);
+  const accessToken = await readStoredToken(provider, credentials.accessToken).catch((error) => {
+    // A refresh token replaces the access token, so it decides whether the grant is readable.
+    if (error instanceof ProviderAuthError && credentials.refreshToken) return null;
+    throw error;
+  });
   return accessToken === options.rejectedAccessToken ? null : accessToken;
 }
 
@@ -121,7 +137,7 @@ async function refreshOAuthAccessToken(
     signal.throwIfAborted();
     const credentials = await readActiveCredentials(provider, userID, accountId);
     signal.throwIfAborted();
-    const currentToken = await usableAccessToken(credentials, options);
+    const currentToken = await usableAccessToken(provider, credentials, options);
     if (currentToken) return currentToken;
 
     if (!credentials.refreshToken) {
@@ -130,7 +146,7 @@ async function refreshOAuthAccessToken(
       if (!saved) continue;
       throw new ProviderAuthError(provider, "missing_refresh_token", undefined, true);
     }
-    const refreshToken = await decryptToken(credentials.refreshToken);
+    const refreshToken = await readStoredToken(provider, credentials.refreshToken);
     let response: Response;
     try {
       response = await withOAuthRefreshBudgetScope(provider, userID, accountId, credentials, signal, () => observedProviderFetch(cfg.tokenEndpoint, {
