@@ -4,7 +4,7 @@ import { PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
 import { EventSchema, isRecurrenceRuleLine, recurrenceLines, SyncOperationCaptureSchema } from "@musubi/types";
 import { account, caldavAccounts, eventOutbox, externalCalendars, taskOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
-import { eventDeliveryOnlyObserves } from "./event-delivery-retry";
+import { changedAtProvider, eventDeliveryOnlyObserves } from "./event-delivery-retry";
 import type { EventOutboxRow } from "./event-outbox";
 import { recordedTaskState, stoppedTaskForSignIn, TASK_SIGN_IN_STOP_CODES } from "./task-delivery-codes";
 import type { TaskOutboxRow } from "./task-outbox";
@@ -80,9 +80,8 @@ const lateMail = (row: EventOutboxRow, now = Date.now()) => mailsPeople(row)
  * mail that never left, about an event that is not over. The provider item is
  * the version the change was made against, as far as it was seen since. */
 export function goesWithNewerEdit(row: EventOutboxRow, now = Date.now()) {
-  const seen = row.remoteSnapshot;
   return row.status === "blocked" && stoppedForSignIn(row, row.errorCode) && !row.uncertain && !eventDeliveryOnlyObserves(row, row.userID)
-    && (!seen || !!seen.isEcho || !seen.deleted && seen.etag === row.expectedEtag) && lateMail(row, now) && !eventIsOver(row, now);
+    && !changedAtProvider(row) && lateMail(row, now) && !eventIsOver(row, now);
 }
 
 /** How a stopped row is queued again. A row that may have written is only
@@ -93,7 +92,7 @@ export function goesWithNewerEdit(row: EventOutboxRow, now = Date.now()) {
 function queuedAgain(row: Row, errorCode: string | null, uncertain: boolean) {
   if (!stoppedForSignIn(row, errorCode)) return undefined;
   if (isEvent(row)) {
-    if (row.remoteSnapshot && !row.remoteSnapshot.isEcho) return undefined;
+    if (changedAtProvider(row)) return undefined;
     const sentBefore = eventDeliveryOnlyObserves(row, row.userID), observes = uncertain || sentBefore;
     if (!sentBefore && lateMail(row)) return undefined;
     return { status: observes ? "unconfirmed" as const : "retry" as const, uncertain: observes, nextAttemptAt: sql<Date>`clock_timestamp()` };

@@ -4,7 +4,8 @@ import { createServer } from "node:http";
 import { eq } from "drizzle-orm";
 import { eventDeliveryActions } from "@musubi/calendar";
 import { config, PROVIDER_WAIT_LIMIT_MS } from "@musubi/config";
-import { account, claimEventOutbox, createCalendar, db, eventOutbox, events, externalCalendars, finishEventOutbox, getEventDeliveryStatus, getOwnProviderEventObservation, markOAuthAccountActive, requestEventDeliveryRetry, updateOAuthTokens, user, type EventOutboxRow } from "@musubi/db";
+import { account, claimEventOutbox, createCalendar, db, deleteExternalEvent, eventOutbox, events, externalCalendars, finishEventOutbox, getEventDeliveryStatus, getOwnProviderEventObservation, markOAuthAccountActive, requestEventDeliveryRetry, updateOAuthTokens, upsertExternalEvent, user, type EventOutboxRow } from "@musubi/db";
+import { EventSchema } from "@musubi/types";
 import { deliverEventOutbox } from "./event_delivery";
 import { getAdapter } from "./engine";
 import { observeProviderOrganizer, queueProviderOrganizer } from "./provider_organizer";
@@ -122,7 +123,7 @@ async function main() {
 
     /** A meeting Google has, whose update was held: made `age` ago, access lost, signed in again. */
     const LATE = PROVIDER_WAIT_LIMIT_MS + 60_000;
-    async function heldUpdate({ patch = { title: "Held", location: "Hall" } as object, age = LATE, signIn = true } = {}) {
+    async function heldUpdate({ patch = { title: "Held", location: "Hall" } as object, edit = { patch } as object, age = LATE, signIn = true } = {}) {
       const f = await meeting(); await f.deliver(); assert.deepEqual(await f.state(), ["completed", null]); google.mails.length = 0;
       const request = async (edit: object) => {
         const [event] = await db.select().from(events).where(eq(events.id, f.eventID));
@@ -137,7 +138,13 @@ async function main() {
         const id = await send(edit); await set(id, { createdAt: new Date(Date.now() - age) }); await f.loseAccess();
         assert.deepEqual(await deliver(id), HELD); if (signIn) { await f.signIn(); await set(id, { nextAttemptAt: new Date() }); } return id;
       };
-      return { ...f, request, send, read, set, deliver, hold, id: await hold({ patch }) };
+      /** A calendar pull that finds the meeting as Google has it now; nobody moved it there. */
+      const pull = async (id: string) => {
+        const item = google.state.held as { id: string; etag: string; summary: string; iCalUID: string }, { start, end, isAllDay, timeModel } = EventSchema.parse((await read(id)).payload.organizer!.sourceEvent);
+        await upsertExternalEvent("google", f.owner, f.calendarID, "owner@example.test", item.id, { title: item.summary, color: "#112233", start, end, isAllDay, description: null, location: null, url: null, organizer: "owner@example.test", recurrence: null },
+          item.etag, item.iCalUID, undefined, { timeModel: timeModel! });
+      };
+      return { ...f, request, send, read, set, deliver, hold, pull, id: await hold(edit) };
     }
     const content = () => { const { summary, description, location } = google.state.held!; return [summary, description, location]; };
     const stored = async (id: string) => { const [event] = await db.select().from(events).where(eq(events.id, id)); return [event!.title, event!.description, event!.location]; };
@@ -172,6 +179,33 @@ async function main() {
       const f = await heldUpdate(), row = await f.read(f.id);
       await f.set(f.id, { remoteSnapshot: { externalEventId: row.externalEventID!, etag: row.expectedEtag, deleted: false, observedAt: new Date().toISOString() } });
       assert.deepEqual(await f.deliver(await f.send({ patch: { title: "Newer" } })), ["completed", null]); assert.deepEqual([google.mails, content()], [["PATCH"], ["Newer", "Notes", "Hall"]]);
+    }
+
+    // Retry sends a held change although the meeting was read again unchanged, before Retry, after it or both.
+    const moved = timed(now + 8 * DAY, now + 8 * DAY + HOUR), retimed = { edit: { patch: { title: "Held", time: moved } } }, cancelled = { edit: { action: "delete" } };
+    for (const [options, mail] of [[retimed, "PATCH"], [cancelled, "DELETE"]] as const) for (const [before, after] of [[true, false], [false, true], [true, true]]) {
+      const f = await heldUpdate(options), row = await f.read(f.id), seen = async () => (await f.read(f.id)).remoteSnapshot?.etag;
+      if (before) { await f.pull(f.id); assert.equal(await seen(), row.expectedEtag, "the pull kept the version the change was made against"); }
+      await requestEventDeliveryRetry(f.owner, f.eventID, f.id); if (after) { await f.pull(f.id); assert.equal(await seen(), row.expectedEtag); }
+      assert.deepEqual([mail, before, after, ...await f.deliver(f.id), ...google.mails], [mail, before, after, "completed", null, mail]);
+      if (mail === "PATCH") assert.equal(content()[0], "Held"); else assert.equal(google.state.held, undefined);
+    }
+
+    // Changed or deleted at Google since: Retry ends as a conflict the person sees, nothing is overwritten and nobody is mailed.
+    for (const [options, gone] of [[retimed, false], [retimed, true], [cancelled, false]] as const) for (const pulled of [true, false]) {
+      const f = await heldUpdate(options), item = google.state.held!;
+      if (gone) google.state.held = undefined; else Object.assign(item, { summary: "Theirs", etag: '"theirs"' });
+      if (pulled) { if (gone) await deleteExternalEvent("google", f.calendarID, String(item.id)); else await f.pull(f.id); assert.equal((await f.read(f.id)).status, "blocked"); assert.ok((await f.read(f.id)).remoteSnapshot); }
+      await requestEventDeliveryRetry(f.owner, f.eventID, f.id);
+      assert.deepEqual([gone, pulled, ...await f.deliver(f.id), ...google.mails], [gone, pulled, "conflict", "provider-conflict"]); assert.equal((await f.target()).status, "conflict");
+      if (gone) assert.equal(google.state.held, undefined); else assert.equal(content()[0], "Theirs");
+      await assert.rejects(requestEventDeliveryRetry(f.owner, f.eventID, f.id), { code: "delivery-conflict-unresolved" });
+    }
+    // A change that is not late goes out by itself after the sign-in, read again unchanged or not; one that Google changed waits.
+    for (const changed of [false, true]) {
+      const f = await heldUpdate({ ...retimed, age: 0, signIn: false }); if (changed) Object.assign(google.state.held!, { summary: "Theirs", etag: '"theirs"' });
+      await f.pull(f.id); await f.signIn(); assert.equal((await f.read(f.id)).status, changed ? "blocked" : "retry"); if (changed) continue;
+      await f.set(f.id, { nextAttemptAt: new Date() }); assert.deepEqual([...await f.deliver(f.id), ...google.mails], ["completed", null, "PATCH"]);
     }
 
     // Everything else keeps the rule it had: the newer edit is refused and nothing changes.

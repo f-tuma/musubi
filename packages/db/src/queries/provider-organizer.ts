@@ -32,6 +32,7 @@ import {
 } from "../schema";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { lockExternalEventIdentity } from "./event-outbox-deletions";
+import { changedAtProvider } from "./event-delivery-retry";
 import { appendEventOutbox, type EventOutboxRow } from "./event-outbox";
 import { createEventInTransaction } from "./events";
 import { endHeldUpdateInTransaction, eventBeforeHeldUpdate, heldMeetingUpdateInTransaction, withHeldUpdate } from "./held-meeting-change";
@@ -676,8 +677,7 @@ export async function completeProviderOrganizer(
     if (
       current.remoteSnapshot &&
       (current.remoteSnapshot.externalEventId !== id ||
-        (current.action !== "delete" &&
-          current.remoteSnapshot.etag !== native?.etag))
+        (current.action !== "delete" && current.remoteSnapshot.etag !== native?.etag && changedAtProvider(current))) // A pull may have kept the replaced version.
     )
       throw new BadRequestError("A different provider observation is pending.");
     if (

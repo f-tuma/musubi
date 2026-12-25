@@ -66,6 +66,14 @@ export async function assertEventDeliveryDestination(
     throw new EventDeliveryRetryError("delivery-destination-unavailable");
 }
 
+/** The provider item was last seen in another version than the one the change
+ * was made against, or gone. A pull that found the same version changes
+ * nothing for the change. */
+export function changedAtProvider(row: Pick<EventOutboxRow, "remoteSnapshot" | "expectedEtag">) {
+  const seen = row.remoteSnapshot;
+  return !!seen && !seen.isEcho && (seen.deleted || !row.expectedEtag || seen.etag !== row.expectedEtag);
+}
+
 /** The row's request may already have been sent, or its response may only be
  * observed: sending it again reads the provider and never writes twice. */
 export function eventDeliveryOnlyObserves(row: EventOutboxRow, userID: string) {
@@ -123,9 +131,13 @@ export async function requestEventDeliveryRetry(
     if (row.status === "cancelled")
       throw new EventDeliveryRetryError("delivery-destination-unavailable");
     const observes = eventDeliveryOnlyObserves(row, userID);
+    // A pull keeps what it saw with a meeting change and leaves its status
+    // alone, so the delivery decides: it reads the meeting first and ends as a
+    // conflict, unsent, unless that is the version the change was made against.
+    const deliveryDecides = !!row.payload.organizer && row.action !== "create";
     if (!observes && (
       row.status === "conflict" ||
-      (row.remoteSnapshot && !row.remoteSnapshot.isEcho)
+      (!deliveryDecides && row.remoteSnapshot && !row.remoteSnapshot.isEcho)
     ))
       throw new EventDeliveryRetryError("delivery-conflict-unresolved");
     if (["completed", "not-needed", "attempting"].includes(row.status))
