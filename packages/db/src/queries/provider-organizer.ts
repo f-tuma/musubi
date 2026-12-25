@@ -32,16 +32,22 @@ import {
 } from "../schema";
 import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import { lockExternalEventIdentity } from "./event-outbox-deletions";
-import { appendEventOutbox, stoppedMicrosoftMeetingUpdate, type EventOutboxRow } from "./event-outbox";
+import { changedAtProvider } from "./event-delivery-retry";
+import { appendEventOutbox, type EventOutboxRow } from "./event-outbox";
 import { createEventInTransaction } from "./events";
+import { endHeldInTransaction, eventBeforeHeldUpdate, heldMeetingUpdateInTransaction, withHeldUpdate } from "./held-meeting-change";
 import { providerStateVersion } from "./provider-reminders";
 import { hasProviderSyncScopes } from "./oauth";
 import type { DbTransaction } from "./calendars";
 export type OrganizerContext = {
   actorID: string;
+  /** What goes to the provider: the asked edit with the fields of `heldID`. */
   request: ProviderOrganizerRequest;
   link: typeof externalCalendars.$inferSelect;
+  /** The event as the provider has it. */
   event: Event | null;
+  /** The held update that this edit takes along. */
+  heldID?: string;
   mapping: typeof externalEvents.$inferSelect | null;
   instance?: ProviderRsvpInstance;
 };
@@ -250,7 +256,7 @@ export async function prepareProviderOrganizer(
     if (previous) {
       if (
         previous.externalCalendarLinkID !== link.id ||
-        !isDeepStrictEqual(previous.payload.organizer?.request, request)
+        !isDeepStrictEqual(previous.payload.organizer?.asked ?? previous.payload.organizer?.request, request)
       )
         throw new BadRequestError(
           "This operation identity already belongs to a different request.",
@@ -266,6 +272,7 @@ export async function prepareProviderOrganizer(
     let event: Event | null = null,
       mapping: typeof externalEvents.$inferSelect | null = null;
     let instance: ProviderRsvpInstance | undefined;
+    let held: EventOutboxRow | undefined;
     if (request.action === "create") {
       if (current)
         throw new BadRequestError("This event identity already exists.");
@@ -323,26 +330,17 @@ export async function prepareProviderOrganizer(
         throw new BadRequestError(
           "The parent or occurrence binding changed. Sync and reopen.",
         );
-      const [pending] = await tx
-        .select({ id: eventOutbox.id })
-        .from(eventOutbox)
-        .where(
-          and(
-            eq(eventOutbox.eventID, request.eventID),
-            sql`${eventOutbox.status} not in ('completed', 'not-needed')`,
-            sql`not ${stoppedMicrosoftMeetingUpdate()}`,
-          ),
-        )
-        .limit(1);
-      if (pending)
-        throw new BadRequestError("Reconcile the previous operation first.");
+      held = await heldMeetingUpdateInTransaction(tx, current, mapping, link.id, actorID);
+      if (held) event = eventBeforeHeldUpdate(held);
     }
+    const sent = withHeldUpdate(request, held);
     const context: OrganizerContext = {
       actorID,
-      request,
+      request: sent,
       link,
       event,
       mapping,
+      ...(held ? { heldID: held.id } : {}),
       ...(instance ? { instance } : {}),
     };
     if (!prepared) return { kind: "prepared", context };
@@ -414,7 +412,8 @@ export async function prepareProviderOrganizer(
       });
     }
     const organizer: ProviderOrganizerIntent = {
-      request,
+      request: sent,
+      ...(sent !== request ? { asked: request } : {}),
       ...(request.provider === "microsoft" ? { graphIdentity: prepared.graphIdentity } : {}),
       baseline: prepared.baseline,
       desired: prepared.desired,
@@ -423,6 +422,7 @@ export async function prepareProviderOrganizer(
       ...(instance ? { instance } : {}),
       ...(request.provider === "microsoft" ? { sourceAccessRevision: link.providerAccessRevision } : {}),
     };
+    if (held) await endHeldInTransaction(tx, held.id, "sent-with-newer-edit");
     await appendEventOutbox(tx, saved, [
       {
         id: request.operationID,
@@ -677,8 +677,7 @@ export async function completeProviderOrganizer(
     if (
       current.remoteSnapshot &&
       (current.remoteSnapshot.externalEventId !== id ||
-        (current.action !== "delete" &&
-          current.remoteSnapshot.etag !== native?.etag))
+        (current.action !== "delete" && current.remoteSnapshot.etag !== native?.etag && changedAtProvider(current))) // A pull may have kept the replaced version.
     )
       throw new BadRequestError("A different provider observation is pending.");
     if (

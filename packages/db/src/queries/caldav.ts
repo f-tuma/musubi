@@ -1,25 +1,34 @@
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { caldavAccounts, db } from "..";
+import { caldavAccounts, db, externalCalendars } from "..";
+import { lockCalendarLifecycle, lockUserLifecycle } from "./calendar-lifecycle";
 import type { DbTransaction } from "./calendars";
+import { resumeOutboxAfterSignIn } from "./outbox-sign-in";
 
 // Stores the ALREADY-ENCRYPTED password blob — this layer never sees plaintext.
 // One user can have several CalDAV accounts; reconnecting the same server+user
-// updates the password.
+// updates the password, and the changes that waited for it go out again.
 export async function saveCaldavAccount(
   userID: string,
   serverUrl: string,
   username: string,
   encryptedPassword: string,
 ) {
-  const [account] = await db.insert(caldavAccounts)
-    .values({ userID, serverUrl, username, encryptedPassword })
-    .onConflictDoUpdate({
-      target: [caldavAccounts.userID, caldavAccounts.serverUrl, caldavAccounts.username],
-      set: { encryptedPassword },
-    })
-    .returning({ id: caldavAccounts.id });
-  return account;
+  return db.transaction(async tx => {
+    await lockUserLifecycle(tx, [userID], "exclusive");
+    const sources = await tx.select({ calendarID: externalCalendars.calendarID }).from(externalCalendars)
+      .where(and(eq(externalCalendars.userID, userID), eq(externalCalendars.provider, "caldav")));
+    await lockCalendarLifecycle(tx, sources.flatMap(source => source.calendarID ? [source.calendarID] : []), "exclusive");
+    const [account] = await tx.insert(caldavAccounts)
+      .values({ userID, serverUrl, username, encryptedPassword })
+      .onConflictDoUpdate({
+        target: [caldavAccounts.userID, caldavAccounts.serverUrl, caldavAccounts.username],
+        set: { encryptedPassword },
+      })
+      .returning({ id: caldavAccounts.id });
+    await resumeOutboxAfterSignIn(tx, { userID, provider: "caldav", accountID: account!.id });
+    return account;
+  });
 }
 
 // account ids (uuid) for this user — used by the adapter's listAccounts.

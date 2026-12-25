@@ -19,6 +19,7 @@ import { queueGoogleRsvp } from "./provider_rsvp";
 import { googleEventState } from "./adapters/provider_event_state";
 import { googleAdapter } from "./adapters/google";
 import { deliverEventOutbox } from "./event_delivery";
+import { proveNewerResponseReplacesHeld } from "./held_response.fixture";
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
@@ -64,7 +65,7 @@ async function main() {
 
   globalThis.fetch = (input, init) => { const url = new URL(String(input)); assert.equal(url.origin, "https://www.googleapis.com", "No live requests allowed"); return realFetch(`http://127.0.0.1:${address.port}${url.pathname}${url.search}`, init); };
   try {
-    for (const scenario of ["queue", "concurrent", "disabled", "wrong-user", "wrong-scope", "viewer", "revision-race", "role-race", "mapping-race", "native-state-race", "native-time-race", "known-zoned", "known-all-day", "worker-disabled", "lost", "applied-503", "worker-role-race", "ack-role-race", "lease-race", "pull-baseline", "pull-echo", "pull-state-conflict", "pull-zone-conflict", "legacy-pull-zone-conflict", "pull-native-comment-conflict"]) {
+    for (const scenario of ["queue", "held", "concurrent", "disabled", "wrong-user", "wrong-scope", "viewer", "revision-race", "role-race", "mapping-race", "native-state-race", "native-time-race", "known-zoned", "known-all-day", "worker-disabled", "lost", "applied-503", "worker-role-race", "ack-role-race", "lease-race", "pull-baseline", "pull-echo", "pull-state-conflict", "pull-zone-conflict", "legacy-pull-zone-conflict", "pull-native-comment-conflict"]) {
       mode = "normal"; patches = 0;
       console.log(`RSVP DB scenario: ${scenario}`);
       const owner = `rsvp-${randomUUID()}`;
@@ -83,6 +84,11 @@ async function main() {
         const observation = await getOwnProviderEventObservation(owner, original.id);
         const request = { provider: "google", operationID: randomUUID(), expectedRevision: original.revision, expectedStateVersion: observation.version, response: "accepted", sendUpdates: "all" };
         config.api.providerRsvpEditsEnabled = scenario !== "disabled";
+        if (scenario === "held") {
+          await proveNewerResponseReplacesHeld({ actor: owner, eventID: original.id, writes: () => patches, deliver: id => deliverEventOutbox(id, () => googleAdapter),
+            send: (response, operationID, duringRead) => { beforeRead = duringRead; return queueGoogleRsvp(owner, original.id, { ...request, response, operationID }); } });
+          continue;
+        }
         const member = and(eq(calendarMembers.calendarID, calendar.id), eq(calendarMembers.userID, owner));
         if (scenario === "viewer") await db.update(calendarMembers).set({ role: "viewer" }).where(member);
         if (scenario === "revision-race") beforeRead = async () => { await db.update(events).set({ revision: original.revision + 1 }).where(eq(events.id, original.id)); };

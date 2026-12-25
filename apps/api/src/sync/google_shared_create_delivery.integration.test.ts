@@ -256,12 +256,13 @@ async function main() {
         await db.update(account).set({ syncStatus: "blocked" }).where(eq(account.id, f.grantID));
         await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, f.grantID));
       };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry");
       assert.equal(requests.filter(value => value.method === "POST").length, 0);
     });
     await fixture("narrowed scope after preflight cannot dispatch", async f => {
       onCalendar = async () => { await db.update(account).set({ scope: "openid" }).where(eq(account.id, f.grantID)); };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry", "tried once more under the changed grant");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked", "which does not allow the write either");
       assert.equal(requests.filter(value => value.method === "POST").length, 0);
     });
     await fixture("unsupported schema never constructs a provider", async f => {

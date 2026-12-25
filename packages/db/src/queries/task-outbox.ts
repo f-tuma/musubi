@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { recordedTaskState, type TaskOutboxErrorCode } from "./task-delivery-codes";
+import { recordedTaskState, stoppedTaskForSignIn, type TaskOutboxErrorCode } from "./task-delivery-codes";
+import { payloadUnderPresentSignIn, queuedAfterSignInMeanwhile } from "./outbox-sign-in";
 import { isDeepStrictEqual } from "node:util";
 import { admitTaskOperationInTransaction } from "./operation-admission";
 import { assertPinnedOutboxSourceInTransaction } from "./operation-admission";
@@ -252,18 +253,21 @@ export async function getTaskMutationOutboxIDs(actorID: string, mutationID: stri
 }
 
 /** Claim commits before HTTP. An expired attempt is uncertain, even if its
- * process died before receiving the provider response; CREATE must reconcile. */
+ * process died before receiving the provider response; CREATE must reconcile.
+ * A row captured under an earlier sign-in is claimed under the present one. */
 export async function claimTaskOutbox(id: string) {
   return db.transaction(async (tx) => {
     const [previous] = await tx.select().from(taskOutbox)
       .where(and(eq(taskOutbox.id, id), eligibleTaskOutbox())).for("update", { skipLocked: true });
     if (!previous) return undefined;
+    const payload = await payloadUnderPresentSignIn(tx, previous);
     const [row] = await tx.update(taskOutbox).set({
       ...recordedTaskState("attempting", previous.errorCode, true), attempts: sql`${taskOutbox.attempts} + 1`,
       // A claim spends the wait, so one held to the limit does not outlast this attempt.
       nextAttemptAt: outboxDueAt("task_outbox"),
       attemptedAt: new Date(), updatedAt: new Date(), uncertain: true,
       leaseToken: randomUUID(), leaseUntil: sql`clock_timestamp() + interval '120 seconds'`,
+      ...(payload ? { payload } : {}),
     }).where(eq(taskOutbox.id, id)).returning();
     return { ...row, reconciling: previous.uncertain || previous.status === "attempting" || previous.status === "unconfirmed" };
   });
@@ -292,6 +296,9 @@ export async function setTaskOutboxProjection(id: string, leaseToken: string,
 type TaskOutboxFinishDetails = Pick<Partial<TaskOutboxRow>, "uncertain" | "nextAttemptAt" | "resultRef" | "remoteSnapshot"> & {
   /** The dates a refused repetition edit would have removed, kept for the person to see. */
   unseenDates?: string };
+/** Ends an attempt. To store a stop for want of a sign-in the caller holds the
+ * calendar lifecycle lock: it is then either there for the next sign-in to
+ * resume, or queued again because that sign-in came while the attempt ran. */
 export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
   errorCode: TaskOutboxErrorCode | null = null, { unseenDates, ...details }: TaskOutboxFinishDetails = {}) {
@@ -301,10 +308,14 @@ export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: strin
   // base for anything, and keeping it would hold back the discard, the next
   // change and the linked resend, which all wait on a written result.
   const settledConflict = status === "conflict" && !uncertain;
+  const [stopped] = status === "blocked" && stoppedTaskForSignIn(errorCode)
+    ? await tx.select().from(taskOutbox).where(taskOutboxLeaseGuard(id, leaseToken)).for("update") : [];
+  const queued = stopped && await queuedAfterSignInMeanwhile(tx, { ...stopped, remoteSnapshot: details.remoteSnapshot ?? stopped.remoteSnapshot }, errorCode, uncertain);
   const rows = await tx.update(taskOutbox).set({
     ...recordedTaskState(status, errorCode, uncertain), updatedAt: new Date(), leaseToken: null, leaseUntil: null,
     ...details, uncertain, ...(settledConflict ? { resultRef: null, remoteSnapshot: null } : {}),
     ...(unseenDates !== undefined ? { payload: sql`${taskOutbox.payload} || jsonb_build_object('unseenDates', ${unseenDates}::text)` } : {}),
+    ...queued,
   }).where(taskOutboxLeaseGuard(id, leaseToken)).returning({ id: taskOutbox.id });
   return rows.length === 1;
 }
@@ -312,7 +323,13 @@ export async function finishTaskOutboxInTransaction(tx: DbTransaction, id: strin
 export async function finishTaskOutbox(id: string, leaseToken: string,
   status: Exclude<TaskOutboxRow["status"], "pending" | "attempting">,
   errorCode: TaskOutboxErrorCode | null = null, details: TaskOutboxFinishDetails = {}) {
-  return db.transaction((tx) => finishTaskOutboxInTransaction(tx, id, leaseToken, status, errorCode, details));
+  return db.transaction(async (tx) => {
+    if (status === "blocked" && stoppedTaskForSignIn(errorCode)) {
+      const row = await getTaskOutbox(id);
+      if (row) await lockCalendarLifecycle(tx, [row.calendarID], "shared");
+    }
+    return finishTaskOutboxInTransaction(tx, id, leaseToken, status, errorCode, details);
+  });
 }
 
 /** Caller first holds calendar lifecycle then task row locks. Fresh source scope
@@ -375,7 +392,8 @@ async function resolveTaskOutboxPredecessorEvidence(row: TaskOutboxRow, read: (i
     // Transitional v0 rows can retain a real capture even without an envelope.
     // Validate every present capture; an absent legacy capture stays absent.
     const prior = capture(previous);
-    if (captured && prior && !isDeepStrictEqual(captured, prior)) throw new TaskOutboxPredecessorError();
+    // A new sign-in between the two changes neither the task nor its access.
+    if (captured && prior && !isDeepStrictEqual({ ...captured, connectionGeneration: null }, { ...prior, connectionGeneration: null })) throw new TaskOutboxPredecessorError();
     return previous;
   };
   // Made against the version the task showed (taskDeliveryBase): no earlier

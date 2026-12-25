@@ -195,7 +195,8 @@ export async function getEventDeliveryStatus(
           ...display,
           ...(caldavRsvp ? { caldavRsvpPhase: ["completed", "not-needed"].includes(first.status) ? "observed" as const : caldavCheckOnly ? "check-only" as const : "queued" as const } : {}),
           ...(graphCreateCheck && first.owned && first.connected ? { graphCreateCheck: true as const } : {}),
-          ...(graphRsvp ? { graphRsvpPhase: (["completed", "not-needed"].includes(first.status) ? "observed" : errorCode === "graph-rsvp-copy-absent" ? "absent" : graphAccepted ? "accepted" : graphDispatched ? "dispatched" : "queued") as NonNullable<EventDeliveryTarget["graphRsvpPhase"]> } : {}),
+          // A series response replaced from another occurrence was never sent, so nothing of it was observed.
+          ...(graphRsvp && errorCode !== "replaced-by-newer-response" ? { graphRsvpPhase: (["completed", "not-needed"].includes(first.status) ? "observed" : errorCode === "graph-rsvp-copy-absent" ? "absent" : graphAccepted ? "accepted" : graphDispatched ? "dispatched" : "queued") as NonNullable<EventDeliveryTarget["graphRsvpPhase"]> } : {}),
           ...(organizer ? { organizerPhase: first.status === "not-needed" ? "unchanged" as const : first.status === "completed" ? "observed" as const : errorCode === "organizer-copy-absent" ? "absent" as const : organizerAccepted ? "accepted" as const : organizerDispatched ? "dispatched" as const : "queued" as const } : {}),
           ...(first.status === "not-needed" && errorCode === "adopted-provider-version" ? { graphCreateAdopted: true as const } : {}),
           ...(alarm && first.status === "not-needed" && errorCode === "alarm-discarded" ? { alarmDiscarded: true as const } : {}),

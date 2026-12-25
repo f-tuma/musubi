@@ -329,12 +329,13 @@ async function main() {
         await db.update(account).set({ syncStatus: "blocked" }).where(eq(account.id, f.grantID));
         await db.update(account).set({ syncStatus: "active" }).where(eq(account.id, f.grantID));
       };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry");
       assert.equal(requests.filter(value => value.method === "POST").length, 0);
     });
     await fixture("narrowed scope after preflight cannot dispatch", async f => {
       onCalendar = async () => { await db.update(account).set({ scope: "openid" }).where(eq(account.id, f.grantID)); };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry", "tried once more under the changed grant");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked", "which does not allow the write either");
       assert.equal(requests.filter(value => value.method === "POST").length, 0);
     });
     const secondSessionAudit: { variant: string; original?: unknown; shared?: unknown }[] = [];
@@ -361,7 +362,7 @@ async function main() {
         assert.deepEqual(audit.shared, audit.original, "Second credential failures preserve legacy outcomes and coarse uncertainty");
       } else {
         const original = audit.original as Record<string, unknown>, shared = audit.shared as Record<string, unknown>;
-        assert.equal(original.status, "blocked"); assert.equal(original.uncertain, true); assert.equal(original.errorCode, "operation-source-changed");
+        assert.equal(original.status, "unconfirmed", "a changed grant is answered by a look at the calendar, never a second write"); assert.equal(original.uncertain, true); assert.equal(original.errorCode, "operation-source-changed");
         assert.equal(original.nativePosts, 1); assert.equal(original.requests, 3); assert(original.resultRef);
         // The shared owned-session fence deliberately stops the old unsafe POST
         // while retaining the legacy host's conservative uncertainty boundary.
@@ -376,7 +377,7 @@ async function main() {
         await db.update(account).set({ syncStatus: "active", accessTokenExpiresAt: new Date(Date.now() + 3_600_000) }).where(eq(account.id, f.grantID));
       };
       const result = await deliverEventOutbox(f.operationID, () => newAdapter);
-      assert.equal(result?.status, "blocked"); assert.equal(await f.mapped(), undefined);
+      assert.equal(result?.status, "retry"); assert.equal(await f.mapped(), undefined);
       assert.equal(requests.length, 1); assert(requests[0]!.path.endsWith("/oauth2/v2.0/token"));
     });
     await fixture("lost lease during preflight fences the selected POST", async f => {

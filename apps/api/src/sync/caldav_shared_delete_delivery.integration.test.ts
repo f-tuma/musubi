@@ -278,7 +278,7 @@ async function main() {
     await fixture("account timestamp revision changes before DELETE reject dispatch", async f => {
       const before = await getOwnedCaldavAccountById(f.owner, f.accountID); assert(before);
       onPreflight = async () => { await db.update(caldavAccounts).set({ updatedAt: new Date(before.updatedAt.getTime() + 1) }).where(eq(caldavAccounts.id, f.accountID)); };
-      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "blocked");
+      assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "retry");
       assert.equal(requests.filter(value => value.method === "DELETE").length, 0);
     });
     await fixture("source generation changes after native preflight reject dispatch", async f => {
