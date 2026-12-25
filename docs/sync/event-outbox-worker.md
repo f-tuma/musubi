@@ -55,6 +55,11 @@ attempt, including after waiting for a DB lock. No HTTP runs in that transaction
   ends as a visible conflict, and a change that may have been written is only
   reconciled. A sign-in that lands while an attempt is being refused queues it
   once more. An Outlook request to guests that was never sent stays cancelled.
+- A stopped change that mails people (a meeting's guests, or the organizer who
+  gets a response) does not go out by itself once it is older than 24 hours or
+  its event is over, for a series its last occurrence. It stays blocked until
+  the person sends it with Retry. One whose request was dispatched is reconciled
+  whatever its age.
 - A changed calendar access is not ended by signing in. The next edit retires
   the stopped update (`superseded-admission-generation`) and also writes the
   event fields it had not sent, unless the event's privacy changed.
@@ -94,7 +99,8 @@ bounded provider/state labels. Payloads and snapshots remain private DB records,
 never log fields or metric labels. Owner deletion cascades them. The hourly
 cleanup (`purgeFinishedRecords`) deletes rows that finished more than 30 days
 ago. It keeps the whole history of an event with an unfinished change, every row
-such a change refers to, a cancelled change whose end is not known, and the
+such a change refers to, a cancelled change whose end is not known, an update
+retired unsent until later written changes cover all of its fields, and the
 create of a copy outside the event's home while that copy is mapped: later echoes
 and ambiguous retries still need that create identity. The last change of a
 disconnected calendar stays too, with its text while the event exists: no action
@@ -162,6 +168,7 @@ rollback;
 
 `Musubi still shows it` means the event holds the value: changing that field in
 Musubi sends it. `only the ended row holds it` means a later pull replaced the
-value, so it exists only in the ended row, for as long as that row is kept. The
+value, so it exists only in the ended row. The cleanup of finished deliveries
+keeps that row until later written changes cover all of its fields. The
 query does not read the provider, so a value entered there by hand is counted too.
 Tasks are not affected: every task write holds the whole task.
