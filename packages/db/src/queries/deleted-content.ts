@@ -135,22 +135,25 @@ async function stripOutlookSeriesDeletions(before: Date, unreadable: UnreadableR
   });
 }
 
-async function stripEvents(before: Date, unreadable: UnreadableRow[]) {
+async function stripEvents(before: Date, unreadable: UnreadableRow[], signal?: AbortSignal) {
   let stripped = await stripOutlookSeriesDeletions(before, unreadable);
   const families = await dueEvents(before);
-  for (let at = 0; at < families.length; at += FAMILY_BATCH) stripped += await db.transaction(async tx => {
-    const { idle, rows } = await lockIdle(tx, events, families.slice(at, at + FAMILY_BATCH),
-      ids => tx.select().from(eventOutbox).where(inArray(eventOutbox.eventID, ids)).orderBy(eventOutbox.id).for("update", { skipLocked: true }),
-      ids => sql`select id, event_id as owner from event_outbox where event_id = any(${uuids(ids)})`, row => row.eventID);
-    const count = await stripRows(tx, "event_outbox", rows, strippedEventRow, unreadable);
-    await tx.execute(sql`update events set name = '', description = null, location = null, url = null, organizer = ''
-      where id = any(${uuids(idle)}) and (name, organizer) is distinct from ('', '') or id = any(${uuids(idle)}) and num_nonnulls(description, location, url) > 0`);
-    // Storage of a removed feature; nothing reads it.
-    await tx.execute(sql`update event_shares set content = '{}', theme = '{}' where event_id = any(${uuids(idle)}) and (content, theme) is distinct from ('{}'::jsonb, '{}'::jsonb)`);
-    await blankJson(tx, "external_events", "provider_state", sql`event_id = any(${uuids(idle)})`);
-    await blankJson(tx, "outlook_moves", "journal", sql`event_id = any(${uuids(idle)}) and (lease_until is null or lease_until < clock_timestamp())`);
-    return count;
-  });
+  for (let at = 0; at < families.length; at += FAMILY_BATCH) {
+    signal?.throwIfAborted();
+    stripped += await db.transaction(async tx => {
+      const { idle, rows } = await lockIdle(tx, events, families.slice(at, at + FAMILY_BATCH),
+        ids => tx.select().from(eventOutbox).where(inArray(eventOutbox.eventID, ids)).orderBy(eventOutbox.id).for("update", { skipLocked: true }),
+        ids => sql`select id, event_id as owner from event_outbox where event_id = any(${uuids(ids)})`, row => row.eventID);
+      const count = await stripRows(tx, "event_outbox", rows, strippedEventRow, unreadable);
+      await tx.execute(sql`update events set name = '', description = null, location = null, url = null, organizer = ''
+        where id = any(${uuids(idle)}) and (name, organizer) is distinct from ('', '') or id = any(${uuids(idle)}) and num_nonnulls(description, location, url) > 0`);
+      // Storage of a removed feature; nothing reads it.
+      await tx.execute(sql`update event_shares set content = '{}', theme = '{}' where event_id = any(${uuids(idle)}) and (content, theme) is distinct from ('{}'::jsonb, '{}'::jsonb)`);
+      await blankJson(tx, "external_events", "provider_state", sql`event_id = any(${uuids(idle)})`);
+      await blankJson(tx, "outlook_moves", "journal", sql`event_id = any(${uuids(idle)}) and (lease_until is null or lease_until < clock_timestamp())`);
+      return count;
+    });
+  }
   return stripped;
 }
 
@@ -164,22 +167,25 @@ async function blankJson(tx: DbTransaction, table: string, column: string, where
   }
 }
 
-async function stripTasks(before: Date, unreadable: UnreadableRow[]) {
+async function stripTasks(before: Date, unreadable: UnreadableRow[], signal?: AbortSignal) {
   const due = (await db.execute<{ id: string }>(sql`
     select id from tasks where deleted_at < ${endedBefore(before)}
     union all
     select o.task_id from task_outbox o where not exists (select 1 from tasks where tasks.id = o.task_id)
       group by o.task_id having bool_and(o.created_at < ${endedBefore(before)} or o.payload ? 'contentRemoved')`)).rows.map(row => [row.id]);
   let stripped = 0;
-  for (let at = 0; at < due.length; at += FAMILY_BATCH) stripped += await db.transaction(async tx => {
-    const { idle, rows } = await lockIdle(tx, tasks, due.slice(at, at + FAMILY_BATCH),
-      ids => tx.select().from(taskOutbox).where(inArray(taskOutbox.taskID, ids)).orderBy(taskOutbox.id).for("update", { skipLocked: true }),
-      ids => sql`select id, task_id as owner from task_outbox where task_id = any(${uuids(ids)})`, row => row.taskID);
-    const count = await stripRows(tx, "task_outbox", rows, strippedTaskRow, unreadable);
-    await tx.execute(sql`update tasks set title = '', description = null, url = null where id = any(${uuids(idle)}) and (title <> '' or num_nonnulls(description, url) > 0)`);
-    await blankJson(tx, "external_tasks", "projection_baseline", sql`task_id = any(${uuids(idle)})`);
-    return count;
-  });
+  for (let at = 0; at < due.length; at += FAMILY_BATCH) {
+    signal?.throwIfAborted();
+    stripped += await db.transaction(async tx => {
+      const { idle, rows } = await lockIdle(tx, tasks, due.slice(at, at + FAMILY_BATCH),
+        ids => tx.select().from(taskOutbox).where(inArray(taskOutbox.taskID, ids)).orderBy(taskOutbox.id).for("update", { skipLocked: true }),
+        ids => sql`select id, task_id as owner from task_outbox where task_id = any(${uuids(ids)})`, row => row.taskID);
+      const count = await stripRows(tx, "task_outbox", rows, strippedTaskRow, unreadable);
+      await tx.execute(sql`update tasks set title = '', description = null, url = null where id = any(${uuids(idle)}) and (title <> '' or num_nonnulls(description, url) > 0)`);
+      await blankJson(tx, "external_tasks", "projection_baseline", sql`task_id = any(${uuids(idle)})`);
+      return count;
+    });
+  }
   return stripped;
 }
 
@@ -187,8 +193,9 @@ async function stripTasks(before: Date, unreadable: UnreadableRow[]) {
  * events and tasks deleted before `before`. What stays is what their delete
  * needs: ids, addresses, versions, times and states. Runs after the purges, so
  * it meets only rows those keep. A row that cannot be read is left as it is
- * and returned. Repeating it changes nothing. */
-export async function removeDeletedContent(before: Date) {
+ * and returned. Repeating it changes nothing. An aborted `signal` ends it
+ * between two batches by throwing its reason; the next run goes on from there. */
+export async function removeDeletedContent(before: Date, signal?: AbortSignal) {
   const unreadable: UnreadableRow[] = [];
-  return { events: await stripEvents(before, unreadable), tasks: await stripTasks(before, unreadable), unreadable };
+  return { events: await stripEvents(before, unreadable, signal), tasks: await stripTasks(before, unreadable, signal), unreadable };
 }
