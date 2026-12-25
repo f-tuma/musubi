@@ -224,7 +224,7 @@ function CalendarEventDetailsPopover({
     setMoreTriggerElement(node);
     if (node && focusMoreOnMount.current) {
       focusMoreOnMount.current = false;
-      requestAnimationFrame(() => node.focus());
+      node.focus();
     }
   }, []);
   const [notesExpanded, setNotesExpanded] = useState(false);
@@ -318,11 +318,9 @@ function CalendarEventDetailsPopover({
 
 	useEffect(() => {
 		if (!targetAction) return;
-		requestAnimationFrame(() => {
-			targetListRef.current
-				?.querySelector<HTMLButtonElement>("button:not(:disabled)")
-				?.focus();
-		});
+		targetListRef.current
+			?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+			?.focus();
 	}, [targetAction]);
 
 	function handleOpenChange(nextOpen: boolean, force = false) {

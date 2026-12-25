@@ -165,7 +165,6 @@ export function TimePicker({
   const desktop = useSyncExternalStore(subscribeDesktop, isDesktop, () => false);
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const returningFocus = useRef(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef(new Map<string, HTMLButtonElement>());
   const [column, setColumn] = useState<Column>("hour");
@@ -252,11 +251,7 @@ export function TimePicker({
   }
 
   function restoreInputFocus() {
-    requestAnimationFrame(() => {
-      returningFocus.current = true;
-      inputRef.current?.focus();
-      returningFocus.current = false;
-    });
+    inputRef.current?.focus();
   }
 
   function choose(
@@ -376,7 +371,7 @@ export function TimePicker({
               if (!open) openList();
             }}
             onFocus={() => {
-              if (!open && !returningFocus.current) openList();
+              if (!open) openList();
             }}
             onKeyDown={(event) => {
               if (event.key === "ArrowDown") {
