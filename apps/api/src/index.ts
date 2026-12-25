@@ -10,14 +10,6 @@ import { assertEventTimeActivation } from "./event_time_activation";
 import { config, logger } from "@musubi/config";
 import { auth } from "@musubi/auth";
 import { canSendEmail, emailsSettled, initializeEmailCapability } from "@musubi/emails";
-import {
-  deleteExpiredInvites,
-  deleteExpiredMemberTokens,
-  deleteExpiredSessions,
-  deleteExpiredProviderCooldowns,
-  purgeDeletedEvents,
-  purgeEventMutations,
-} from "@musubi/db";
 import { migrateDatabase } from "@musubi/db/migrate";
 import { runMemberConversions } from "./member_conversions";
 import { toNodeHandler } from "better-auth/node";
@@ -157,12 +149,14 @@ import { dispatchDueReminders, pushEnabled } from "./reminder_dispatch";
 import { drainPendingNotifications } from "./notification_dispatch";
 import { monitored, nonOverlapping } from "./scheduling";
 import { externalBackgroundPolicy, runDeliveryRecovery, startExternalBackground } from "./sync/background";
+import { cleanupExpired } from "./cleanup";
 import { acquireApiSingletonLock, releaseApiSingletonLock } from "./singleton";
 import { finishBeforeExit, finishWorkOnStop, isStopping, middlewareShutdown, SHUTDOWN_LIMIT_MS } from "./shutdown";
 import { nameClientAddress, trustProxies } from "./middleware/proxy";
 import { middlewareResponseHeaders } from "./middleware/response_headers";
 import { middlewareSessionEnds, observeSessionEnds } from "./session_ends";
 import { registerAccountDeletionWithdrawal } from "./provider_access";
+import { checkStoredSignIns } from "./stored_token_key";
 
 const app = express();
 // Only infrastructure addresses may supply X-Forwarded-For. Direct public
@@ -580,27 +574,6 @@ app.get("/api/v1/users/:userId/avatar", wrap(handlerGetAvatar)); // public — <
 // Error middleware must be registered last so it catches everything above.
 app.use(middlewareErrorHandler);
 
-// Periodic cleanup of expired rows (Postgres has no native row TTL).
-// Scheduling lives here (app concern); the deletes live in @musubi/db.
-async function cleanupExpired() {
-  const startedAt = performance.now();
-  try {
-    await deleteExpiredInvites();
-    await deleteExpiredMemberTokens();
-    await deleteExpiredSessions();
-    await deleteExpiredProviderCooldowns();
-    const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    await purgeDeletedEvents(monthAgo);
-    await purgeEventMutations(monthAgo);
-    logger.debug("cleanup.completed", {
-      durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
-    });
-  } catch (e) {
-    logger.error("cleanup.failed", { error: e });
-    throw e;
-  }
-}
-
 // Near-realtime external sync: poll every connected Google/CalDAV account on a
 // schedule; syncUser broadcasts an SSE "external_sync" to affected members when
 // something actually changed, and their clients run a silent delta refresh.
@@ -706,6 +679,7 @@ async function start() {
   // traffic with split SSE/rate-limit/scheduler state.
   await acquireApiSingletonLock();
   await migrateDatabase();
+  await checkStoredSignIns();
   await initializeEmailCapability();
   const server = createServer(app);
   finishWorkOnStop({

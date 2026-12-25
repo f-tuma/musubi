@@ -41,7 +41,7 @@ import {
   type EventOutboxRow,
 } from "./event-outbox";
 import { admitEventOperationInTransaction } from "./operation-admission";
-import { caldavSeriesDesired, caldavSeriesContext, sameCaldavScopeContext, type CaldavSeriesDeletionPrepared, type CaldavSeriesContext, type CaldavSeriesPrepared } from "./caldav-series-scope";
+import { caldavSeriesDesired, caldavSeriesContext, sameCaldavDeletionContext, sameCaldavScopeContext, type CaldavSeriesDeletionPrepared, type CaldavSeriesContext, type CaldavSeriesPrepared } from "./caldav-series-scope";
 import type { GoogleOccurrenceIntent } from "./google-occurrence-scope";
 import type { DbTransaction } from "./calendars";
 import type { EventContentPatch } from "./events";
@@ -218,11 +218,11 @@ async function resolutionContext(
     const snapshot = (item: typeof current) => EventSchema.parse({ ...item, calendars: item.calendarEvents.map(link => link.calendarID).sort() });
     try { caldavContext = await caldavSeriesContext(tx, userID, snapshot(current), tracked.map(snapshot), row.id, true); }
     catch (error) { if (error instanceof EventWriteError) throw new EventDeliveryResolutionError("delivery-resolution-unavailable"); throw error; }
-    const baseline = saved.deletion.baseline;
-    if (!sameCaldavScopeContext(caldavContext, saved.context) || !sameCaldavScopeContext(caldavContext.master, local) ||
+    const baseline = saved.deletion.baseline, same = sameCaldavDeletionContext(row.payload.contentRemoved);
+    if (!same(caldavContext, saved.context) || !same(caldavContext.master, local) ||
         baseline.children.length !== caldavContext.children.length || [baseline.master, ...baseline.children].some(old => {
           const actual = [caldavContext!.master, ...caldavContext!.children].find(item => item.id === old.id);
-          return !actual || actual.revision !== old.revision! + 1 || !sameCaldavScopeContext(EventSchema.parse({ ...old, revision: actual.revision }), actual);
+          return !actual || actual.revision !== old.revision! + 1 || !same(EventSchema.parse({ ...old, revision: actual.revision }), actual);
         })) throw new EventDeliveryResolutionError("delivery-state-changed");
   } else if (latest.payload.caldavSeriesDeletion || pending.some(item => item.payload.caldavSeriesDeletion)) {
     throw new EventDeliveryResolutionError("delivery-resolution-unavailable");
@@ -724,6 +724,7 @@ export async function commitEventDeliveryResolution(
         payload: {
           event: canonical,
           patch: proof.patch,
+          ...(proof.action === "delete" && current.latest.payload.contentRemoved ? { contentRemoved: true as const } : {}),
           ...(proof.rsvp ? { rsvp: { ...proof.rsvp.intent, googleDelivery: GoogleRsvpDeliverySchema.parse({ kind: "google-rsvp-at-most-once", version: 1 }), request: { ...proof.rsvp.intent.request, operationID: request.mutationId, expectedRevision: current.localRevision!, expectedStateVersion: providerStateVersion({ id: current.mapping!.id, etag: proof.ref!.etag ?? null, providerState: proof.rsvp.intent.baselineState })! } } } : {}),
           ...(proof.reminder?.instance ? { reminderInstance: { ...proof.reminder.instance, request: { ...proof.reminder.instance.request, operationID: request.mutationId, expectedRevision: current.localRevision!, expectedStateVersion: providerStateVersion({ id: current.mapping!.id, etag: proof.ref!.etag ?? null, providerState: proof.reminder.state })! } } } : {}),
           ...(proof.reminder && !proof.reminder.instance ? { reminderEdit: { ...proof.reminder.intent, operationID: request.mutationId, expectedRevision: current.localRevision!, expectedStateVersion: proof.reminder.stateVersion } } : {}),

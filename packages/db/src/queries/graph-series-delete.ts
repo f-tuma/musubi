@@ -4,7 +4,7 @@ import { db } from "..";
 import { eventOutbox } from "../schema";
 import type { DbTransaction } from "./calendars";
 import { appendEventOutbox } from "./event-outbox";
-import { sameCaldavScopeContext as same } from "./caldav-series-scope";
+import { sameCaldavDeletionContext, sameCaldavScopeContext as same } from "./caldav-series-scope";
 import { graphFamilyContextInTransaction, lockGraphFamilyAddress, replaceGraphFamilyInTransaction, type GraphFamilyContext, type GraphFamilyObservation } from "./graph-family";
 
 export type GraphSeriesDeletionPrepared = {
@@ -46,7 +46,7 @@ async function currentDelete(tx: DbTransaction, id: string, token: string) {
   if (!saved || saved.version !== 1 || initial.provider !== "microsoft" || initial.action !== "delete") return;
   await lockGraphFamilyAddress(tx, saved.context.address);
   const current = await graphFamilyContextInTransaction(tx, saved.context.address, id);
-  if (!same(current, saved.context) || !["owner", "editor"].includes(current.grant.role)) return;
+  if (!sameCaldavDeletionContext(initial.payload.contentRemoved)(current, saved.context) || !["owner", "editor"].includes(current.grant.role)) return;
   const [row] = await tx.select().from(eventOutbox).where(and(eq(eventOutbox.id, id), eq(eventOutbox.leaseToken, token), eq(eventOutbox.status, "attempting"), sql`${eventOutbox.leaseUntil} > clock_timestamp()`)).for("update");
   if (!row || !same(row.payload.graphSeriesDeletion, saved) || row.userID !== current.address.userID || row.accountID !== current.link.accountID || row.externalCalendarLinkID !== current.link.id || row.revision !== current.root.revision) return;
   return { row, current, saved };

@@ -6,6 +6,7 @@ import { calendarMembers, calendarEvents, events, externalCalendars, externalEve
 import type { DbTransaction } from "./calendars";
 import { appendEventOutbox } from "./event-outbox";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
+import { withoutContent } from "./content-redaction";
 import { lockExternalEventIdentity } from "./event-outbox-deletions";
 
 type Ref = { externalEventId: string; etag?: string | null; icalUid?: string | null };
@@ -225,6 +226,11 @@ export async function confirmCaldavSeriesOutbox(id: string, token: string, resul
   } catch (error) { if (error instanceof CaldavLeaseLost) return false; throw error; }
 }
 
+/** How a saved family is compared with the current one: without its text when
+ * the row's text was removed, because then only one side can still hold it. */
+export const sameCaldavDeletionContext = (contentRemoved: true | undefined) => contentRemoved
+  ? (left: unknown, right: unknown) => sameCaldavScopeContext(withoutContent(left), withoutContent(right)) : sameCaldavScopeContext;
+
 /** The root deletion intent owns all local tombstones and mapping removal. */
 export async function appendCaldavSeriesDeletion(tx: DbTransaction, actorID: string, operationID: string, prepared: CaldavSeriesDeletionPrepared) {
   const { context } = prepared;
@@ -254,12 +260,13 @@ export async function confirmCaldavSeriesDeletionOutbox(id: string, token: strin
       try { current = await caldavSeriesContext(tx, address.userID, snapshot(master), children.map(snapshot), address.id); }
       catch (error) { if (error instanceof EventWriteError) return false; throw error; }
       const prepared = address.payload.caldavSeriesDeletion;
-      if (!sameCaldavScopeContext(current, prepared.context) || !sameCaldavScopeContext(current.master, EventSchema.parse(address.payload.event)) || address.revision !== master.revision ||
+      const same = sameCaldavDeletionContext(address.payload.contentRemoved);
+      if (!same(current, prepared.context) || !same(current.master, EventSchema.parse(address.payload.event)) || address.revision !== master.revision ||
         address.externalCalendarLinkID !== current.link.id || address.calendarID !== current.link.calendarID || address.accountID !== current.link.accountID || address.externalCalendarID !== current.link.externalCalendarID) return false;
       const baseline = prepared.deletion.baseline;
       if (baseline.children.length !== current.children.length || [baseline.master, ...baseline.children].some(old => {
         const actual = [current.master, ...current.children].find(item => item.id === old.id);
-        return !actual || actual.revision !== old.revision! + 1 || !sameCaldavScopeContext(EventSchema.parse({ ...old, revision: actual.revision }), actual);
+        return !actual || actual.revision !== old.revision! + 1 || !same(EventSchema.parse({ ...old, revision: actual.revision }), actual);
       })) return false;
       const root = current.mappings.find(item => item.eventID === master.id)!;
       if (root.externalEventID !== address.externalEventID || root.etag !== address.expectedEtag || root.icalUid !== address.icalUid || !sameCaldavScopeContext(baseline.ref, { externalEventId: root.externalEventID, etag: root.etag, icalUid: root.icalUid })) return false;

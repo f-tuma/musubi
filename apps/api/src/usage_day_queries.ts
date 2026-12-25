@@ -140,8 +140,8 @@ own as (
 
 /**
  * Planned time is the clock on the wall: the event's own, else that of whoever
- * created it. A sync may have moved an event that reached a provider and was
- * changed since, so it is left out.
+ * created it. Only an event nobody changed since is counted: a sync may have
+ * moved a changed one, and no record of that stays for ever.
  */
 const planned = (start: number, end: number) => sql`with ${people()},
 nearby as materialized (
@@ -149,9 +149,7 @@ nearby as materialized (
   from events join people on people.id = events.creator_id
   where events.start_at >= ${at(start - 2 * DAY_MS)} and events.start_at < ${at(end + 2 * DAY_MS)}
     and not events.is_all_day and events.deleted_at is null and not events.is_canceled
-    and events.recurrence is null and events.series_id is null and ${createdHere()}
-    and (events.revision = 1 or not (exists (select 1 from external_events where external_events.event_id = events.id)
-      or exists (select 1 from event_outbox where event_outbox.event_id = events.id)))
+    and events.recurrence is null and events.series_id is null and events.revision = 1 and ${createdHere()}
 ), held as (
   select * from nearby where local >= ${at(start)} and local < ${at(end)}
 ), counted(name, labels, value, people) as (

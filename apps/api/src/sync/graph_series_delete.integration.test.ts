@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { config } from "@musubi/config";
 import { EventSchema } from "@musubi/types";
 import { resolveEventTimeEdit, expandRecurringEvents } from "@musubi/calendar";
-import { account, db, user, events, eventOutbox, calendarMembers, externalCalendars, importExternalCalendar, upsertExternalEvent, readGraphFamilyContext, replaceGraphFamily, applyLocalEventScope, claimEventOutbox } from "@musubi/db";
+import { account, db, user, events, eventOutbox, calendarMembers, externalCalendars, importExternalCalendar, upsertExternalEvent, readGraphFamilyContext, replaceGraphFamily, applyLocalEventScope, claimEventOutbox, getEventOutboxRow, removeDeletedContent } from "@musubi/db";
 import { graphSeriesFamilyEvidence } from "./adapters/microsoft_series_family";
 import { graphFamilyObservation } from "./adapters/microsoft_series_delete";
 import { microsoftAdapter } from "./adapters/microsoft";
@@ -15,7 +15,7 @@ async function main() {
   const oldFetch = globalThis.fetch, oldFlag = config.api.eventTimeEditsEnabled;
   config.api.eventTimeEditsEnabled = true;
   try {
-    for (const mode of ["occurrence", "series", "all-day", "moved", "stale-admission", "stale-delivery", "sibling-change", "lost-applied", "lost-retained", "restart", "local-race", "denied", "private-denied-series", "masked-404-series", "calendar-denied-series", "calendar-partial-series", "calendar-malformed-series", "calendar-throttled-series"] as const) {
+    for (const mode of ["occurrence", "series", "all-day", "moved", "stale-admission", "stale-delivery", "sibling-change", "lost-applied", "lost-retained", "restart", "local-race", "denied", "private-denied-series", "masked-404-series", "calendar-denied-series", "calendar-partial-series", "calendar-malformed-series", "calendar-throttled-series", "text-removed", "text-removed-series", "text-removed-stale", "text-removed-stale-series", "text-removed-lost-series"] as const) {
       const owner = `graph-delete-${randomUUID()}`, allDay = mode === "all-day";
       let deletes = 0, removed = false;
       const base: any = { id: "master", iCalUId: "master-uid", "@odata.etag": 'W/"master-1"', type: "seriesMaster", subject: "Series", body: { contentType: "text", content: "Notes" }, location: { displayName: "Office" }, organizer: { emailAddress: { address: "owner@example.test" } }, isOrganizer: true, isCancelled: false, isDraft: false, isOnlineMeeting: false, onlineMeeting: null, onlineMeetingUrl: null, attendees: [], isAllDay: allDay, originalStartTimeZone: "UTC", originalEndTimeZone: "UTC", start: { dateTime: `2026-09-25T${allDay ? "00" : "09"}:00:00`, timeZone: "UTC" }, end: { dateTime: allDay ? "2026-09-26T00:00:00" : "2026-09-25T10:00:00", timeZone: "UTC" }, recurrence: { pattern: { type: "daily", interval: 1 }, range: { type: "numbered", numberOfOccurrences: 3, startDate: "2026-09-25", recurrenceTimeZone: "UTC" } }, cancelledOccurrences: [], exceptionOccurrences: [], isReminderOn: true, reminderMinutesBeforeStart: 15, showAs: "busy", sensitivity: "normal", responseStatus: { response: "organizer" } };
@@ -40,7 +40,7 @@ async function main() {
             if (nativeID === "master") removed = true;
             else { instances = instances.filter(value => value.id !== nativeID); base.exceptionOccurrences = base.exceptionOccurrences.filter((value: any) => value.id !== nativeID); base.cancelledOccurrences.push("cancelled-native-slot"); base["@odata.etag"] = 'W/"master-2"'; }
           }
-          if (mode.startsWith("lost-")) throw new Error("Lost response");
+          if (mode.startsWith("lost-") || mode === "text-removed-lost-series") throw new Error("Lost response");
           return new Response(null, { status: 204 });
         }
         const native = removed ? undefined : nativeID === "master" ? base : instances.find(value => value.id === nativeID);
@@ -65,13 +65,28 @@ async function main() {
         const saved = await applyLocalEventScope(context.root.id, owner, request, { graphDeletion: proof }); assert.equal(saved.status, "saved");
         assert.equal((await applyLocalEventScope(context.root.id, owner, request, { prepareProvider: true })).status, "replayed");
         await assert.rejects(() => readGraphFamilyContext(address), "Pending delete fences family sync");
-        if (mode === "stale-delivery") base["@odata.etag"] = 'W/"changed"';
+        if (mode.startsWith("text-removed")) {
+          // A deleted occurrence leaves its series in place; the age of the row decides there.
+          const old = new Date("1990-01-01T00:00:00.000Z"), before = await getEventOutboxRow(request.operationID);
+          await db.update(eventOutbox).set({ createdAt: old }).where(eq(eventOutbox.id, request.operationID));
+          if (mode.endsWith("series")) {
+            // The saved family names the time of its deletion too.
+            const { context: family } = before!.payload.graphSeriesDeletion!;
+            for (const event of [family.root, ...family.children]) event.deletedAt = old;
+            await db.update(eventOutbox).set({ payload: before!.payload }).where(eq(eventOutbox.id, request.operationID));
+            await db.update(events).set({ deletedAt: old, updatedAt: sql`updated_at` }).where(eq(events.creatorID, owner));
+          }
+          const removed = await removeDeletedContent(new Date("1990-01-02T00:00:00.000Z")); assert.deepEqual(removed.unreadable, []); assert.equal(removed.events, 1);
+          const row = await getEventOutboxRow(request.operationID), title = JSON.stringify(context.root.title);
+          assert.ok(JSON.stringify(before!.payload).includes(title)); assert.ok(row!.payload.contentRemoved && !JSON.stringify(row).includes(title));
+        }
+        if (mode === "stale-delivery" || mode.startsWith("text-removed-stale")) base["@odata.etag"] = 'W/"changed"';
         if (mode === "sibling-change") { instances[0].subject = "Concurrent change"; instances[0].type = "exception"; base.exceptionOccurrences = [instances[0]]; }
         if (mode === "denied") await db.update(calendarMembers).set({ role: "viewer" }).where(eq(calendarMembers.calendarID, calendar.id));
         if (mode === "restart") { await claimEventOutbox(request.operationID); await db.update(eventOutbox).set({ status: "unconfirmed", leaseToken: null, leaseUntil: null, nextAttemptAt: new Date(0) }).where(eq(eventOutbox.id, request.operationID)); }
         const run = () => deliverEventOutbox(request.operationID, () => microsoftAdapter);
         const result = await run();
-        if (["stale-delivery", "sibling-change", "denied", "restart"].includes(mode)) { assert.equal(deletes, 0); assert.notEqual(result?.status, "completed"); }
+        if (["stale-delivery", "sibling-change", "denied", "restart", "text-removed-stale", "text-removed-stale-series"].includes(mode)) { assert.equal(deletes, 0); assert.notEqual(result?.status, "completed"); }
         else if (["private-denied-series", "masked-404-series", "calendar-denied-series", "calendar-partial-series", "calendar-malformed-series", "calendar-throttled-series"].includes(mode)) {
           assert.equal(deletes, 1); assert.equal(result?.status, "unconfirmed");
           if (mode === "calendar-throttled-series") assert.ok(result!.nextAttemptAt.getTime() >= Date.now() + 55_000, "Negative proof preserves provider Retry-After lower bound");
@@ -82,10 +97,10 @@ async function main() {
           assert.equal(recovered?.status, "unconfirmed"); assert.equal(deletes, 1, "Permission loss or masked absence never authorizes another DELETE");
           assert.deepEqual(recovered?.payload.event, acceptedPayload);
         }
-        else if (mode.startsWith("lost-")) {
+        else if (mode.startsWith("lost-") || mode === "text-removed-lost-series") {
           assert.equal(deletes, 1); assert.equal(result?.status, "unconfirmed");
           await db.update(eventOutbox).set({ nextAttemptAt: new Date(0) }).where(eq(eventOutbox.id, request.operationID));
-          assert.equal((await run())?.status, mode === "lost-applied" ? "completed" : "unconfirmed"); assert.equal(deletes, 1);
+          assert.equal((await run())?.status, mode !== "lost-retained" ? "completed" : "unconfirmed"); assert.equal(deletes, 1);
         } else { assert.equal(deletes, 1); assert.equal(result?.status, "completed", `${mode}: ${result?.errorCode}`); }
         if (["occurrence", "all-day", "moved", "series", "lost-applied"].includes(mode)) {
           const rows = await db.select().from(events).where(eq(events.creatorID, owner));

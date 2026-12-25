@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { account, db, externalCalendars } from "../index";
 import type { GoogleCheck } from "@musubi/types";
 import type { DbTransaction } from "./calendars";
@@ -301,6 +301,41 @@ export async function cleanOAuthAccountTokens(
     ));
   await retireExternalSourceReads(tx, oauthSourcePredicate(userID, provider, accountID));
   });
+}
+
+export type StoredSignIn = Awaited<ReturnType<typeof getStoredTokenPage>>[number];
+
+/**
+ * Asks the person to connect the account again and stops its sync, like
+ * `markOAuthAccountReconnectRequired`, but keeps the stored tokens: the secret
+ * that opens them may come back.
+ */
+export async function markOAuthAccountUnreadable(signIn: StoredSignIn, errorCode: string) {
+  const { userID, provider, accountID } = signIn;
+  return withOAuthReadLifecycle(userID, provider, accountID, async tx => {
+    const rows = await tx.update(account)
+      .set({ syncStatus: "reconnect_required", syncErrorCode: errorCode, syncErrorSubtype: null, syncDisabledAt: new Date() })
+      .where(and(eq(account.id, signIn.id), eq(account.syncStatus, "active"), eq(account.refreshToken, signIn.refreshToken!)))
+      .returning({ id: account.id });
+    if (rows.length) await retireExternalSourceReads(tx, oauthSourcePredicate(userID, provider, accountID));
+    return rows.length > 0;
+  });
+}
+
+/** Stored token material of all users, a page at a time in id order; empty after the last page. */
+export async function getStoredTokenPage(afterID?: string) {
+  return db.select({
+    id: account.id, userID: account.userId, provider: account.providerId, accountID: account.accountId,
+    refreshToken: account.refreshToken, accessToken: account.accessToken,
+    syncStatus: account.syncStatus, syncErrorCode: account.syncErrorCode,
+  })
+    .from(account)
+    .where(and(
+      or(isNotNull(account.refreshToken), isNotNull(account.accessToken)),
+      afterID === undefined ? undefined : gt(account.id, afterID),
+    ))
+    .orderBy(asc(account.id))
+    .limit(500);
 }
 
 /**

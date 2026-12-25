@@ -9,7 +9,7 @@ import { inspectCaldavAlarm, writeCaldavAlarm } from "./caldav_alarms";
 import type { CaldavAlarmIntent } from "@musubi/db";
 import { readCaldavRsvp, deliverCaldavRsvp } from "./caldav_rsvp_delivery";
 import { caldavEventState } from "./provider_event_state";
-import { caldavSeriesEvidence, caldavSeriesCreationEvidence, type CaldavSeriesSplit, caldavSeriesResolutionEvidence, caldavSeriesResourceURL, sameCaldavResource, type CaldavSeriesDeletion, type CaldavSeriesWrite, type CaldavSeriesEvidence, type CaldavSeriesIntent } from "./caldav_series";
+import { caldavSeriesEvidence, caldavSeriesCreationEvidence, type CaldavSeriesSplit, caldavSeriesResolutionEvidence, caldavStrippedSeriesEvidence, caldavSeriesResourceURL, sameCaldavResource, type CaldavSeriesDeletion, type CaldavSeriesWrite, type CaldavSeriesEvidence, type CaldavSeriesIntent } from "./caldav_series";
 import ICAL from "ical.js";
 import { addCaldavRecurrenceV1 as addRecurrence, caldavRecurrenceFromV1, applyCaldavEventPlanV1, applyCaldavTaskPlanV1, restrictCaldavTaskPlanV1, type NativeWritePlanV1 } from "@musubi/sync-codec";
 import { pinnedCaldavPlanV1 } from "../pinned_write";
@@ -1514,11 +1514,13 @@ export function prepareCaldavSeriesDeletion(evidence: CaldavSeriesEvidence, base
   return { baseline, before: evidence.data };
 }
 
-/** Absence after a conditional DELETE is evidence; a successful status alone is not. */
+/** Absence after a conditional DELETE is evidence; a successful status alone is
+ * not. An intent whose text was removed has an empty `before`: its version is
+ * the one that was compared with the full resource when the delete was prepared. */
 export async function deleteCaldavSeriesResource(externalCalendarId: string, deletion: CaldavSeriesDeletion, authorization: string, signal?: AbortSignal, beforeMutation?: () => Promise<void>): Promise<ExternalEventRef> {
   if (!config.api.eventTimeEditsEnabled) throw new EventWriteError("event-write", "unsupported");
   const { baseline, before } = deletion;
-  caldavSeriesEvidence(before, baseline);
+  if (before) caldavSeriesEvidence(before, baseline);
   const resource = caldavSeriesResourceURL(externalCalendarId, baseline.ref.externalEventId);
   const read = async () => {
     const response = await caldavFetch(resource.href, { signal, redirect: "error", method: "GET", headers: { authorization, accept: "text/calendar", "Cache-Control": "no-cache" } });
@@ -1531,7 +1533,7 @@ export async function deleteCaldavSeriesResource(externalCalendarId: string, del
   };
   const current = await read();
   if (!current) return baseline.ref;
-  if (current.etag !== baseline.ref.etag || !sameCaldavResource(current.data, before)) throw new ProviderEventWriteError("provider-conflict");
+  if (current.etag !== baseline.ref.etag || before && !sameCaldavResource(current.data, before)) throw new ProviderEventWriteError("provider-conflict");
   await reserveProviderMutation({ url: resource.href, method: "DELETE" }, async () => { await beforeMutation?.(); });
   signal?.throwIfAborted();
   let accepted = false;
@@ -1730,7 +1732,8 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
   async readCaldavSeriesDeletionResolution(userID, accountId, externalCalendarId, intent, before, signal) {
     const { resource, authorization } = await seriesAuthorization(userID, accountId, externalCalendarId, intent, signal, "delete");
     const current = await readEventResource(authorization, resource.href, intent.ref, signal, "error", true);
-    return caldavSeriesResolutionEvidence(current.data, intent, { ...intent.ref, etag: current.etag }, before, null);
+    const ref = { ...intent.ref, etag: current.etag };
+    return before ? caldavSeriesResolutionEvidence(current.data, intent, ref, before, null) : caldavStrippedSeriesEvidence(current.data, intent, ref);
   },
   async readCaldavSeriesResolution(userID, accountId, externalCalendarId, intent, before, signal, targetEventID, operation) {
     const { resource, authorization } = await seriesAuthorization(userID, accountId, externalCalendarId, intent, signal, "update", targetEventID === undefined ? operation : undefined);

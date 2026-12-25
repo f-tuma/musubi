@@ -16,6 +16,7 @@ import { EventSchema, SyncOperationEnvelopeSchema } from "@musubi/types";
 import { microsoftAdapter } from "./adapters/microsoft";
 import type { CalendarAdapter } from "./adapter";
 import { deliverEventOutbox } from "./event_delivery";
+import { removeEventContent } from "./removed_content.fixture";
 import { deliverSharedMicrosoftCreate } from "./microsoft_shared_create_delivery";
 import { providerHttpMetricsRegistry } from "./provider_http_metrics";
 
@@ -250,6 +251,31 @@ async function main() {
           else { assert.deepEqual(requests, oldWire); assert.deepEqual(await snapshot(completed, f), oldOutcome); }
         }, operationID);
       }
+    }
+    for (const adapter of [oldAdapter, newAdapter]) for (const pinned of [true, false]) {
+      const label = `${pinned ? "pinned" : "legacy"} ${adapter === oldAdapter ? "original" : "shared"}`;
+      const seeded = async (f: Fixture) => {
+        if (pinned) return;
+        const { operationCapture, operationEnvelope, ...payload } = (await f.row()).payload;
+        await db.update(eventOutbox).set({ payload }).where(eq(eventOutbox.id, f.operationID));
+      };
+      const writes = () => requests.filter(value => value.method === "POST").length;
+      await fixture(`text removed before the create was sent, ${label}`, async f => {
+        await seeded(f); await removeEventContent(f.event.id);
+        const ended = await deliverEventOutbox(f.operationID, () => adapter);
+        assert.equal(ended?.status, "not-needed", `${ended?.status} ${ended?.errorCode}`); assert.equal(requests.length, 0); assert.equal(await f.mapped(), undefined);
+      });
+      for (const found of [true, false]) await fixture(`text removed after the create was sent, remote copy ${found ? "found" : "absent"}, ${label}`, async f => {
+        await seeded(f); mode = "lost"; await deliverEventOutbox(f.operationID, () => adapter); assert.equal(writes(), 1);
+        await removeEventContent(f.event.id);
+        if (!found) { remote = null; mode = "absent"; } else mode = "success";
+        await retry(f);
+        const ended = await deliverEventOutbox(f.operationID, () => adapter);
+        // Graph cannot prove that a create never arrived; the person decides.
+        if (!found) { assert.equal(ended?.status, "blocked"); assert.equal(ended?.errorCode, "create-outcome-unknown"); }
+        else { assert.equal(ended?.status, "conflict", `${ended?.status} ${ended?.errorCode}`); assert.equal(ended?.errorCode, "provider-conflict"); }
+        assert.equal(writes(), 1, "An event without its text is never created");
+      });
     }
     for (const adapter of [oldAdapter, newAdapter]) await fixture(`inherited possible acceptance stays observe-only ${adapter === oldAdapter ? "original" : "shared"}`, async f => {
       mode = "lost"; await deliverEventOutbox(f.operationID, () => adapter);
