@@ -2,7 +2,7 @@ import * as React from "react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { useComposedRefs } from "radix-ui/internal";
 import { cn } from "~/lib/utils";
-import { closeAutoFocus, useElevatedLayer } from "~/components/ui/layer";
+import { closeAutoFocus, focusMovedOn, useElevatedLayer } from "~/components/ui/layer";
 
 /** The trigger, so its content can tell where focus returns to on close. */
 const PopoverTriggerContext = React.createContext<React.RefObject<HTMLButtonElement | null> | null>(null);
@@ -69,7 +69,10 @@ function PopoverContent({
           elevated ? "z-popover-elevated" : "z-popover",
           className,
         )}
-        onCloseAutoFocus={(event) => closeAutoFocus(event, onCloseAutoFocus, { target: triggerRef?.current })}
+        onCloseAutoFocus={(event) => {
+          const target = triggerRef?.current;
+          closeAutoFocus(event, onCloseAutoFocus, { replaced: focusMovedOn(event, target), target });
+        }}
         {...props}
       >
         {children}

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -160,5 +160,30 @@ describe("Select with keys faster than a frame", () => {
     await user.keyboard("{Enter}comp{Enter}");
     drawFrame();
     expect(onChange).toHaveBeenCalledExactlyOnceWith("done");
+  });
+});
+
+describe("Select with a key right after the choice", () => {
+  function choose() {
+    render(<><Select label="Task status" value="todo" options={[{ value: "todo", label: "To do" }, { value: "done", label: "Completed" }]} onChange={vi.fn()} /><button>Next</button></>);
+    const trigger = screen.getByRole("combobox", { name: "Task status" });
+    act(() => trigger.focus());
+    fireEvent.click(trigger);
+    fireEvent.keyDown(screen.getByRole("option", { name: "Completed" }), { key: "Enter" });
+    return trigger;
+  }
+
+  it("is on the trigger again before the next key", () => {
+    const trigger = choose();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("leaves focus where the person moved while the list closes", () => {
+    vi.useFakeTimers();
+    choose();
+    const next = screen.getByRole("button", { name: "Next" });
+    act(() => next.focus());
+    act(() => { vi.runAllTimers(); });
+    expect(document.activeElement).toBe(next);
   });
 });

@@ -55,6 +55,7 @@ export function MiniCalendar({
   // Undefined focus means "follow the anchor" — the common case, and what a
   // paged month falls back to.
   const [yearPickerOpen, setYearPickerOpen] = useState(false);
+  const yearTriggerRef = useRef<HTMLButtonElement>(null);
   const [browsedYear, setBrowsedYear] = useState(anchor.getFullYear());
   const minYear = min ? Number(min.slice(0, 4)) : 100;
   const maxYear = max ? Number(max.slice(0, 4)) : 9999;
@@ -92,6 +93,7 @@ export function MiniCalendar({
     return () => node.removeEventListener("wheel", onWheel);
   }, [minYear, maxYear]);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const monthTriggerRef = useRef<HTMLButtonElement>(null);
   const [focused, setFocused] = useState<string>();
 
   function showMonth(next: Date) {
@@ -135,8 +137,16 @@ export function MiniCalendar({
     let nextMonth = month.getMonth();
     if (min && year === Number(min.slice(0, 4))) nextMonth = Math.max(nextMonth, Number(min.slice(5, 7)) - 1);
     if (max && year === Number(max.slice(0, 4))) nextMonth = Math.min(nextMonth, Number(max.slice(5, 7)) - 1);
-    showMonth(new Date(year, nextMonth, 1));
+    // The next key can come before the closed picker gives focus back.
+    yearTriggerRef.current?.focus();
     setYearPickerOpen(false);
+    showMonth(new Date(year, nextMonth, 1));
+  }
+
+  function changeMonth(index: number) {
+    monthTriggerRef.current?.focus();
+    setMonthPickerOpen(false);
+    showMonth(new Date(month.getFullYear(), index, 1));
   }
 
   function focusDate(day: Date) {
@@ -175,7 +185,7 @@ export function MiniCalendar({
         {monthYearSelectors ? <div className="flex items-center">
           <Popover open={monthPickerOpen} onOpenChange={setMonthPickerOpen}>
             <PopoverTrigger asChild>
-              <Button size="compact" variant="ghost" aria-label={`Month: ${month.toLocaleDateString("en", { month: "long" })}`}>
+              <Button ref={monthTriggerRef} size="compact" variant="ghost" aria-label={`Month: ${month.toLocaleDateString("en", { month: "long" })}`}>
                 {month.toLocaleDateString("en", { month: "long" })}
               </Button>
             </PopoverTrigger>
@@ -186,7 +196,7 @@ export function MiniCalendar({
                   return <button key={index} type="button" className={pickerTile}
                     aria-label={name} aria-pressed={index === month.getMonth()}
                     disabled={Boolean((min && toDateKey(new Date(month.getFullYear(), index + 1, 0)) < min) || (max && toDateKey(new Date(month.getFullYear(), index, 1)) > max))}
-                    onClick={() => { showMonth(new Date(month.getFullYear(), index, 1)); setMonthPickerOpen(false); }}>
+                    onClick={() => changeMonth(index)}>
                     <span className="text-18 tabular-nums">{String(index + 1).padStart(2, "0")}</span>
                     <span className="text-10">{name}</span>
                   </button>;
@@ -199,7 +209,7 @@ export function MiniCalendar({
             setYearPickerOpen(open);
           }}>
             <PopoverTrigger asChild>
-              <Button size="compact" variant="ghost"
+              <Button ref={yearTriggerRef} size="compact" variant="ghost"
                 aria-label={`Year: ${month.getFullYear()}`}>
                 {month.getFullYear()}
               </Button>

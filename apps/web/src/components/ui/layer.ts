@@ -25,6 +25,15 @@ function focusMovedToOpenLayer(closing: EventTarget | null, target: HTMLElement 
 }
 
 /**
+ * True when the person has moved on before a closed surface returns focus,
+ * which it does late. The next key then belongs to where they are.
+ */
+export function focusMovedOn(event: Event, trigger: HTMLElement | null | undefined) {
+  const active = document.activeElement;
+  return Boolean(trigger && active && !active.contains(trigger) && !(event.currentTarget as Element).contains(active));
+}
+
+/**
  * Every surface's `onCloseAutoFocus`. The caller's handler always runs, so what
  * it starts or cleans up on close is never skipped. When focus already belongs
  * to another layer the event arrives there with its default prevented, and a

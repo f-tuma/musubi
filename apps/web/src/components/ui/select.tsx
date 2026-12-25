@@ -133,9 +133,11 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
 			const option = options.find((item) => item.value === nextValue);
 			if (!option || option.disabled) return;
 			returnFocusAfterChoice.current = true;
-			onChange(nextValue);
-			setActiveValue(nextValue);
+			// The next key can come before the closed list gives focus back.
+			triggerRef.current?.focus();
 			setOpen(false);
+			setActiveValue(nextValue);
+			onChange(nextValue);
 		}
 
 		function moveActive(key: "ArrowDown" | "ArrowUp" | "End" | "Home") {

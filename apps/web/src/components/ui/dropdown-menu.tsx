@@ -3,13 +3,16 @@ import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { useComposedRefs } from "radix-ui/internal";
 import { cn } from "~/lib/utils";
-import { closeAutoFocus, useElevatedLayer } from "~/components/ui/layer";
+import { closeAutoFocus, focusMovedOn, useElevatedLayer } from "~/components/ui/layer";
+import { useMenuKeys } from "~/components/ui/menu-keys";
 
 const DropdownMenuContext = React.createContext<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Where focus returns to on close. */
   triggerRef: React.RefObject<HTMLButtonElement | null>;
+  /** Every item's `onSelect`, after the caller's. */
+  onChoose: (event: Event) => void;
 } | null>(null);
 const NARROW_QUERY = "(max-width: 599px)";
 const subscribeNarrow = (callback: () => void) => {
@@ -24,12 +27,28 @@ function DropdownMenu({ open, defaultOpen = false, onOpenChange, ...props }: Rea
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const controlled = open !== undefined;
   const currentOpen = controlled ? open : localOpen;
+  const chosen = React.useRef(false);
   const changeOpen = (next: boolean) => {
+    if (next === currentOpen) return;
     if (!controlled) setLocalOpen(next);
     onOpenChange?.(next);
   };
+  // A closing menu keeps focus on the chosen item until its animation ends, and
+  // the next key would run the command again. What the command opened takes
+  // focus in the same commit, so the trigger gets it only when nothing else did.
+  React.useEffect(() => {
+    if (currentOpen || !chosen.current) return;
+    chosen.current = false;
+    queueMicrotask(() => {
+      const active = document.activeElement;
+      if (active === document.body || active?.closest('[role="menu"][data-state="closed"]')) triggerRef.current?.focus();
+    });
+  }, [currentOpen]);
+  const onChoose = (event: Event) => {
+    chosen.current = !event.defaultPrevented;
+  };
   return (
-    <DropdownMenuContext.Provider value={{ open: currentOpen, onOpenChange: changeOpen, triggerRef }}>
+    <DropdownMenuContext.Provider value={{ open: currentOpen, onOpenChange: changeOpen, triggerRef, onChoose }}>
       <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} open={currentOpen} onOpenChange={changeOpen} />
     </DropdownMenuContext.Provider>
   );
@@ -98,13 +117,18 @@ function DropdownMenuContent({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const elevated = useElevatedLayer();
   const menu = React.useContext(DropdownMenuContext);
+  const moveAtOnce = useMenuKeys(props.loop);
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
-        onCloseAutoFocus={(event) => closeAutoFocus(event, onCloseAutoFocus, { target: menu?.triggerRef.current })}
+        onKeyDownCapture={moveAtOnce}
+        onCloseAutoFocus={(event) => {
+          const target = menu?.triggerRef.current;
+          closeAutoFocus(event, onCloseAutoFocus, { replaced: focusMovedOn(event, target), target });
+        }}
         className={cn(
           surface,
           "max-h-(--radix-dropdown-menu-content-available-height) origin-(--radix-dropdown-menu-content-transform-origin)",
@@ -117,6 +141,9 @@ function DropdownMenuContent({
   );
 }
 
+/** `useMenuKeys` searches the text that is shown, so there is no other one to give. */
+type MenuItemProps<Item extends React.ElementType> = Omit<React.ComponentProps<Item>, "textValue">;
+
 const item =
   "relative flex min-h-control-compact cursor-pointer items-center gap-3 rounded-md px-3 text-14 outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-raised [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4";
 
@@ -124,14 +151,20 @@ function DropdownMenuItem({
   className,
   inset,
   variant = "default",
+  onSelect,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
+}: MenuItemProps<typeof DropdownMenuPrimitive.Item> & {
   inset?: boolean;
   variant?: "default" | "destructive";
 }) {
+  const menu = React.useContext(DropdownMenuContext);
   return (
     <DropdownMenuPrimitive.Item
       data-slot="dropdown-menu-item"
+      onSelect={(event) => {
+        onSelect?.(event);
+        menu?.onChoose(event);
+      }}
       data-inset={inset}
       data-variant={variant}
       className={cn(
@@ -148,11 +181,17 @@ function DropdownMenuCheckboxItem({
   className,
   children,
   checked,
+  onSelect,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem>) {
+}: MenuItemProps<typeof DropdownMenuPrimitive.CheckboxItem>) {
+  const menu = React.useContext(DropdownMenuContext);
   return (
     <DropdownMenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
+      onSelect={(event) => {
+        onSelect?.(event);
+        menu?.onChoose(event);
+      }}
       className={cn(item, "pr-10", className)}
       checked={checked}
       {...props}
@@ -170,11 +209,17 @@ function DropdownMenuCheckboxItem({
 function DropdownMenuRadioItem({
   className,
   children,
+  onSelect,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+}: MenuItemProps<typeof DropdownMenuPrimitive.RadioItem>) {
+  const menu = React.useContext(DropdownMenuContext);
   return (
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
+      onSelect={(event) => {
+        onSelect?.(event);
+        menu?.onChoose(event);
+      }}
       className={cn(item, "pr-10", className)}
       {...props}
     >
@@ -224,7 +269,7 @@ function DropdownMenuSubTrigger({
   inset,
   children,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger> & { inset?: boolean }) {
+}: MenuItemProps<typeof DropdownMenuPrimitive.SubTrigger> & { inset?: boolean }) {
   return (
     <DropdownMenuPrimitive.SubTrigger
       data-slot="dropdown-menu-sub-trigger"
@@ -240,10 +285,12 @@ function DropdownMenuSubTrigger({
 
 function DropdownMenuSubContent({ className, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
   const elevated = useElevatedLayer();
+  const moveAtOnce = useMenuKeys(props.loop);
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.SubContent
         data-slot="dropdown-menu-sub-content"
+        onKeyDownCapture={moveAtOnce}
         className={cn(
           surface,
           "origin-(--radix-dropdown-menu-content-transform-origin)",

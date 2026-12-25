@@ -99,6 +99,7 @@ export function DatePicker({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(() => formatEntry(value, dateFormat));
   const contentRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const validValue = isDateKey(value);
   const anchor = validValue ? parseDateKey(value) : new Date();
   const parsedDraft = parseEntry(draft, dateFormat);
@@ -107,11 +108,17 @@ export function DatePicker({
   const todayAvailable = isAvailable(today, min, max);
   const shown = validValue ? getLongDateLabel(anchor) : placeholder;
 
+  function close() {
+    // The next key can come before the closed calendar gives focus back.
+    triggerRef.current?.focus();
+    setOpen(false);
+  }
+
   function choose(nextValue: string) {
     if (!isAvailable(nextValue, min, max)) return;
+    close();
     onChange(nextValue);
     setDraft(formatEntry(nextValue, dateFormat));
-    setOpen(false);
   }
 
   return (
@@ -132,6 +139,7 @@ export function DatePicker({
           data-variant={variant}
           className={cn(pickerTriggerVariants[variant], className)}
           disabled={disabled}
+          ref={triggerRef}
           type="button"
         >
           <span className={cn("truncate", !validValue && variant === "field" && "text-muted-foreground")}>{shown}</span>
@@ -183,8 +191,8 @@ export function DatePicker({
               size="compact"
               variant="secondary"
               onClick={() => {
+                close();
                 onClear();
-                setOpen(false);
               }}
             >
               Clear
