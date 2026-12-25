@@ -18,7 +18,7 @@ export type CaldavPropertyPlanV1 = {
 export type NativeWritePlanV1 = JsonBodyPlanV1 | CaldavPropertyPlanV1;
 export type NativePlanV1 = { kind: "codec-data"; data: NativeWritePlanV1 };
 export { parseNativeWritePlanV1 } from "./native_plan";
-export { matchesPinnedProjectionV1 } from "./projection";
+export { EVENT_PROJECTION_FIELDS, matchesPinnedProjectionV1 } from "./projection";
 export type EncodedSyncWriteV1 = {
   serializer: { id: string; version: 1 };
   admittedProjection: { data: SyncCodecJsonObject };

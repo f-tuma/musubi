@@ -1,4 +1,5 @@
 import { and, eq, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import { EVENT_PROJECTION_FIELDS } from "@musubi/sync-codec";
 import { db } from "..";
 import { eventOutbox, eventScopeOperations, events, outlookMoves, taskMutations, taskOutbox, tasks } from "../schema";
 import type { DbTransaction } from "./calendars";
@@ -8,8 +9,6 @@ import { TASK_OUTBOX_SETTLED_CODES } from "./task-delivery-codes";
 const HISTORY_BATCH = 100;
 /** Single rows one statement deletes. */
 const ROW_BATCH = 1000;
-/** The event fields an update writes to a provider, as rows. */
-const CONTENT_FIELDS = sql.raw("(values ('title'), ('description'), ('location'), ('start'), ('end'), ('isAllDay'), ('recurrence'))");
 const FINISHED = sql.raw("('completed', 'not-needed', 'cancelled')");
 
 export const uuids = (ids: readonly string[]) => sql`${sql.param([...ids])}::uuid[]`;
@@ -114,7 +113,7 @@ async function purgeFinishedEventDeliveries(before: Date, heldIDs: readonly stri
             and later.status = 'completed' and ${order("later")} > ${order("kept")}
             and (later.action = 'delete' or kept.error_code = 'superseded-admission-generation' and kept.action <> 'update'))
           or (kept.error_code = 'superseded-admission-generation' and kept.action = 'update' and not exists (
-            select 1 from ${CONTENT_FIELDS} fields(field)
+            select 1 from unnest(${sql.param([...EVENT_PROJECTION_FIELDS])}::text[]) fields(field)
             where (jsonb_typeof(kept.payload->'patch') is distinct from 'object' or kept.payload->'patch' ? field)
               and not exists (select 1 from event_outbox later where later.event_id = kept.event_id and later.external_calendar_link_id = kept.external_calendar_link_id
                 and later.status = 'completed' and ${order("later")} > ${order("kept")}

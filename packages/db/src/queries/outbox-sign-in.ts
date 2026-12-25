@@ -59,8 +59,12 @@ function mailsPeople({ payload }: EventOutboxRow) {
 }
 
 /** The event of the change has ended, for a series its last occurrence. An
- * all-day event ends with its last day. An event whose time cannot be read
- * counts as ended, so nobody is mailed about it unasked. */
+ * all-day event ends with its last day in UTC: it has no time zone of its own,
+ * and the row does not hold the person's. West of UTC that is before the local
+ * day ends, which only holds the mail. East of UTC it is up to 14 hours after,
+ * when a change younger than the wait limit still goes out by itself. An event
+ * whose time cannot be read counts as ended, so nobody is mailed about it
+ * unasked. */
 function eventIsOver(row: EventOutboxRow, now: number) {
   const parsed = EventSchema.safeParse(row.payload.event);
   if (!parsed.success) return true;

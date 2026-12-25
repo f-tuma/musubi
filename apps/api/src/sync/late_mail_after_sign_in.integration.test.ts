@@ -228,9 +228,9 @@ async function main() {
       await assert.rejects(f.send({ patch: { title: "Newer" } }), PENDING, name);
       assert.deepEqual([await f.read(f.id), await stored(f.eventID), google.mails], [...before, []], name);
     }
-    // One more unfinished change of the meeting refuses it too.
-    {
-      const f = await heldUpdate(), row = await f.read(f.id), other = randomUUID();
+    // One more unfinished change of the meeting refuses it too, whichever of the two is read first.
+    for (const other of ["00000000-0000-4000-8000-000000000000", "ffffffff-ffff-4fff-bfff-ffffffffffff"]) {
+      const f = await heldUpdate(), row = await f.read(f.id);
       await db.insert(eventOutbox).values({ ...row, id: other, mutationID: other, position: 1, predecessorID: null, status: "retry" });
       await assert.rejects(f.send({ patch: { title: "Newer" } }), PENDING); assert.deepEqual([(await f.read(f.id)).status, google.mails], ["blocked", []]);
     }
