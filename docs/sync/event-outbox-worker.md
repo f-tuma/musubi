@@ -59,13 +59,21 @@ attempt, including after waiting for a DB lock. No HTTP runs in that transaction
   gets a response) does not go out by itself once it is older than 24 hours or
   its event is over, for a series its last occurrence. It stays blocked until
   the person sends it with Retry. One whose request was dispatched is reconciled
-  whatever its age.
+  whatever its age. A pull that ran while a meeting change was held does not
+  refuse the Retry: the change goes out when the provider item is still the
+  version it was made against, and ends as a visible conflict when it is not.
 - The person's next edit of the meeting takes a held Google or CalDAV update
   along: one write has the fields of both, the newer value where both changed
   one, and the held row ends as `not-needed` (`sent-with-newer-edit`). A
   cancellation goes out alone and ends the held update the same way. The newer
   edit is refused as before when the event is over, or when the held update was
   dispatched, may have been written, or the provider item changed since.
+- The person's newer response replaces a held one: one write with the newest
+  answer, and the held row ends as `not-needed` (`replaced-by-newer-response`),
+  also when the event is over. A held answer to an Outlook series is replaced
+  from any of its occurrences, but an answer to one occurrence and one to the
+  series do not replace each other. The newer response is refused as before when
+  a request of the held one was started or the provider item changed since.
 - A changed calendar access is not ended by signing in. The next edit retires
   the stopped update (`superseded-admission-generation`) and also writes the
   event fields it had not sent, unless the event's privacy changed.

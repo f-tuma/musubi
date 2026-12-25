@@ -76,19 +76,20 @@ function eventIsOver(row: EventOutboxRow, now: number) {
 const lateMail = (row: EventOutboxRow, now = Date.now()) => mailsPeople(row)
   && (now - row.createdAt.getTime() > PROVIDER_WAIT_LIMIT_MS || eventIsOver(row, now));
 
-/** A held change that the person's next edit of the meeting takes along: late
- * mail that never left, about an event that is not over. The provider item is
+/** Late mail that never left and waits for the person. The provider item is
  * the version the change was made against, as far as it was seen since. */
-export function goesWithNewerEdit(row: EventOutboxRow, now = Date.now()) {
-  return row.status === "blocked" && stoppedForSignIn(row, row.errorCode) && !row.uncertain && !eventDeliveryOnlyObserves(row, row.userID)
-    && !changedAtProvider(row) && lateMail(row, now) && !eventIsOver(row, now);
-}
+export const heldLateMail = (row: EventOutboxRow, now = Date.now()) => row.status === "blocked" && stoppedForSignIn(row, row.errorCode)
+  && !row.uncertain && !eventDeliveryOnlyObserves(row, row.userID) && !changedAtProvider(row) && lateMail(row, now);
+
+/** A held change that the person's next edit of the meeting takes along: one
+ * about an event that is not over. */
+export const goesWithNewerEdit = (row: EventOutboxRow, now = Date.now()) => heldLateMail(row, now) && !eventIsOver(row, now);
 
 /** How a stopped row is queued again. A row that may have written is only
  * reconciled with what the provider holds. A row holding a version the person
  * has not seen is a conflict for them and is not queued. Late mail to people
- * waits for the person's Retry or their next edit of the meeting, unless its
- * request was dispatched and is only checked. */
+ * waits for the person's Retry, their next edit of the meeting or their newer
+ * response, unless its request was dispatched and is only checked. */
 function queuedAgain(row: Row, errorCode: string | null, uncertain: boolean) {
   if (!stoppedForSignIn(row, errorCode)) return undefined;
   if (isEvent(row)) {

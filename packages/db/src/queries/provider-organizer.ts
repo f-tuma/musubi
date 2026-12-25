@@ -35,7 +35,7 @@ import { lockExternalEventIdentity } from "./event-outbox-deletions";
 import { changedAtProvider } from "./event-delivery-retry";
 import { appendEventOutbox, type EventOutboxRow } from "./event-outbox";
 import { createEventInTransaction } from "./events";
-import { endHeldUpdateInTransaction, eventBeforeHeldUpdate, heldMeetingUpdateInTransaction, withHeldUpdate } from "./held-meeting-change";
+import { endHeldInTransaction, eventBeforeHeldUpdate, heldMeetingUpdateInTransaction, withHeldUpdate } from "./held-meeting-change";
 import { providerStateVersion } from "./provider-reminders";
 import { hasProviderSyncScopes } from "./oauth";
 import type { DbTransaction } from "./calendars";
@@ -422,7 +422,7 @@ export async function prepareProviderOrganizer(
       ...(instance ? { instance } : {}),
       ...(request.provider === "microsoft" ? { sourceAccessRevision: link.providerAccessRevision } : {}),
     };
-    if (held) await endHeldUpdateInTransaction(tx, held);
+    if (held) await endHeldInTransaction(tx, held.id, "sent-with-newer-edit");
     await appendEventOutbox(tx, saved, [
       {
         id: request.operationID,

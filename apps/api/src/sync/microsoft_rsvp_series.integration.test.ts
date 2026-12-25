@@ -35,6 +35,7 @@ import { graphRsvpSeriesFixture } from "./adapters/microsoft_rsvp_series.fixture
 import { microsoftAdapter, toNormalized } from "./adapters/microsoft";
 import { queueProviderRsvp, observeMicrosoftRsvp } from "./provider_rsvp";
 import { deliverEventOutbox } from "./event_delivery";
+import { holdResponse, proveNewerResponseReplacesHeld, readRow, withSavedDispatch } from "./held_response.fixture";
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test");
@@ -66,6 +67,8 @@ async function main() {
       "before-network-restart",
       "concurrent-admission",
       "occurrence-pending",
+      "held",
+      "held-occurrence",
       "account-after-read",
       "role-after-read",
       "revision-after-read",
@@ -92,7 +95,7 @@ async function main() {
             accessToken: "fixture",
             accessTokenExpiresAt: new Date(Date.now() + 3600000),
           });
-        if (scenario === "occurrence-pending" || scenario === "public-answered")
+        if (["occurrence-pending", "held", "held-occurrence", "public-answered"].includes(scenario))
           fixture.state.master.responseStatus.response = "tentativelyAccepted";
         const calendar = await importExternalCalendar("microsoft", actor, "account", "Fixture", {
           externalId: "calendar",
@@ -149,7 +152,7 @@ async function main() {
         assert.ok(observed.rsvpEdit?.series);
         assert.equal(
           observed.rsvpEdit.scope,
-          scenario === "occurrence-pending" || scenario === "public-answered" ? "occurrence" : "series",
+          ["occurrence-pending", "held", "held-occurrence", "public-answered"].includes(scenario) ? "occurrence" : "series",
         );
         for (const secret of [
           "graphIdentity",
@@ -240,6 +243,71 @@ async function main() {
             expectedStateVersion: state.version,
           });
           await assert.rejects(() => queueProviderRsvp(actor, mapping.eventID, request));
+          assert.equal(fixture.state.posts, 0);
+          continue;
+        }
+        const toOccurrence = async (eventID: string) => ({
+          ...request,
+          operationID: randomUUID(),
+          scope: "occurrence",
+          expectedSeriesVersion: undefined,
+          expectedRevision: (await getEventSnapshot(eventID))!.revision,
+          expectedStateVersion: (await getOwnProviderEventObservation(actor, eventID, false, true, true)).version,
+        });
+        if (scenario === "held") {
+          // The held answer to the series is given from one occurrence, the newer one from another.
+          await proveNewerResponseReplacesHeld({
+            actor,
+            eventID: mapping.eventID,
+            writes: () => fixture.state.posts,
+            deliver: (id) =>
+              withSavedDispatch(
+                id,
+                (saved) => {
+                  fixture.state.marked = saved;
+                },
+                () => deliverEventOutbox(id, () => microsoftAdapter, { timeoutMs: 15000 }),
+              ),
+            send: async (response, operationID, duringRead) => {
+              if (response === "declined") return queueProviderRsvp(actor, mapping.eventID, { ...request, response, operationID });
+              const shown = await observe(sibling.eventID);
+              // Only the answer to the series is offered, as long as the held one can be replaced.
+              if (duringRead) {
+                assert.equal(shown.rsvpEdit?.scope, "series");
+                for (const eventID of [mapping.eventID, sibling.eventID])
+                  await assert.rejects(queueProviderRsvp(actor, eventID, await toOccurrence(eventID)), /pending operation/);
+              }
+              fixture.state.hook = duringRead && (async () => {
+                fixture.state.hook = undefined;
+                await duringRead();
+              });
+              return queueProviderRsvp(actor, sibling.eventID, {
+                ...request,
+                response,
+                operationID,
+                expectedSeriesVersion: shown.rsvpEdit?.series?.version ?? request.expectedSeriesVersion,
+                expectedRevision: (await getEventSnapshot(sibling.eventID))!.revision,
+                expectedStateVersion: (await getOwnProviderEventObservation(actor, sibling.eventID, false, true, true)).version,
+              });
+            },
+          });
+          const shown = async (eventID: string) => (await getEventDeliveryStatus(actor, eventID)).targets[0]!;
+          assert.deepEqual([(await shown(mapping.eventID)).status, (await shown(mapping.eventID)).graphRsvpPhase], ["not-needed", undefined], "a replaced response was not observed");
+          assert.equal((await shown(sibling.eventID)).graphRsvpPhase, "observed");
+          continue;
+        }
+        if (scenario === "held-occurrence") {
+          const held = await queueProviderRsvp(actor, mapping.eventID, await toOccurrence(mapping.eventID));
+          await holdResponse(held.operationID);
+          const offered = (await observe()).rsvpEdit;
+          assert.deepEqual([offered?.scope, offered?.series], ["occurrence", undefined]);
+          assert.equal((await observe(sibling.eventID)).rsvpEdit, undefined);
+          for (const [eventID, asked] of [
+            [mapping.eventID, request],
+            [sibling.eventID, await toOccurrence(sibling.eventID)],
+          ] as const)
+            await assert.rejects(queueProviderRsvp(actor, eventID, asked), /pending operation/);
+          assert.equal((await readRow(held.operationID)).status, "blocked");
           assert.equal(fixture.state.posts, 0);
           continue;
         }
