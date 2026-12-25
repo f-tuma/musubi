@@ -17,7 +17,7 @@ const SENSITIVE_FIELD = /(authorization|cookie|password|passwd|passphrase|secret
 export function parseLogLevel(value: string): LogLevel {
   const normalized = value.trim().toLowerCase();
   if ((LOG_LEVELS as readonly string[]).includes(normalized)) return normalized as LogLevel;
-  throw new Error(`Invalid LOG_LEVEL "${value}". Expected one of: ${LOG_LEVELS.join(", ")}`);
+  throw new Error(`Invalid LOG_LEVEL. Expected one of: ${LOG_LEVELS.join(", ")}`);
 }
 
 function jsonReplacer(key: string, value: unknown) {

@@ -37,6 +37,7 @@ export const ERROR_CODES = [
   "cleanup.failed", "cleanup.row_unreadable", "cleanup.step_failed", "email.send_failed", "http.request.failed",
   "media.avatar_delete_failed", "metrics.scrape.failed", "metrics.server.failed",
   "notifications.drain_failed", "notifications.drop_failed", "notifications.email_failed", "notifications.queue_failed",
+  "oauth.stored_sign_ins_unreadable",
   "realtime.members.notice_failed",
   "reminders.dispatch.failed", "reminders.dispatch.user_failed", "server.singleton_lock_lost",
   "sync.account.failed", "sync.event_outbox.persistence_failed", "sync.event_outbox.scheduler_failed",

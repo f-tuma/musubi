@@ -15,16 +15,16 @@ export function parseProviderBudgetLimits(value: string | undefined): ProviderBu
   if (value === undefined) return defaults as ProviderBudgetLimits;
   let parsed: unknown; try { parsed = JSON.parse(value); } catch { throw new Error("Invalid EXTERNAL_PROVIDER_BUDGETS_JSON."); }
   const object = (input: unknown): input is Record<string, unknown> => !!input && typeof input === "object" && !Array.isArray(input);
-  if (!object(parsed) || Object.keys(parsed).some(key => !["google", "microsoft", "caldav"].includes(key))) throw new Error("Invalid provider budget provider.");
+  if (!object(parsed) || Object.keys(parsed).some(key => !["google", "microsoft", "caldav"].includes(key))) throw new Error("Invalid EXTERNAL_PROVIDER_BUDGETS_JSON. Expected only the providers google, microsoft and caldav.");
   for (const [provider, dimensions] of Object.entries(parsed)) {
-    if (!object(dimensions) || Object.keys(dimensions).some(key => !["provider", "application", "account"].includes(key))) throw new Error("Invalid provider budget dimension.");
+    if (!object(dimensions) || Object.keys(dimensions).some(key => !["provider", "application", "account"].includes(key))) throw new Error("Invalid EXTERNAL_PROVIDER_BUDGETS_JSON. Expected only the dimensions provider, application and account.");
     for (const [dimension, limit] of Object.entries(dimensions)) {
       if (!object(limit) || Object.keys(limit).length !== 2 || !Object.prototype.hasOwnProperty.call(limit, "capacity") || !Object.prototype.hasOwnProperty.call(limit, "refillPerSecond") ||
         typeof limit.capacity !== "number" || !Number.isSafeInteger(limit.capacity) || limit.capacity < 1 ||
         typeof limit.refillPerSecond !== "number" || !Number.isFinite(limit.refillPerSecond) || limit.refillPerSecond <= 0)
-        throw new Error("Invalid provider token bucket bounds.");
+        throw new Error("Invalid EXTERNAL_PROVIDER_BUDGETS_JSON. Expected capacity as a positive integer and refillPerSecond as a positive number.");
       if (limit.refillPerSecond < MIN_PROVIDER_BUDGET_REFILL_PER_SECOND)
-        throw new Error("Provider token refill must supply at least one token per 15 seconds to retain native continuation progress.");
+        throw new Error("Invalid EXTERNAL_PROVIDER_BUDGETS_JSON. refillPerSecond must supply at least one token per 15 seconds to retain native continuation progress.");
       (defaults as ProviderBudgetLimits)[provider as ProviderBudgetProvider][dimension as ProviderBudgetDimension] = { capacity: limit.capacity, refillPerSecond: limit.refillPerSecond };
     }
   }
