@@ -25,6 +25,10 @@ assert.equal(eventCalendarOffered({ ...base, supportsEvents: false }), false, "A
 const readable = { ...base, id: "readable", role: "viewer" as const };
 assert.equal(eventRemovedWhole({ ...event, calendars: ["here", "readable"] }, [base, readable]), false);
 assert.equal(eventRemovedWhole(event, [base, readable]), true);
+const mixed = { ...event, calendars: ["readable", "here"] };
+for (const calendars of [[readable, base], [base, readable]])
+  assert.equal(eventRemovable(mixed, calendars), true, "One editable calendar is enough to remove an event");
+assert.equal(eventRemovable(mixed, [readable, { ...base, role: "viewer" }]), false, "Readable calendars alone are not");
 const task = TaskSchema.parse({ id: "task", creatorID: "me", calendarID: "here", title: "Task", due: new Date("2026-01-01T10:00:00Z") });
 const [shown] = calendarTasks([task], [base]);
 assert.ok(shown);

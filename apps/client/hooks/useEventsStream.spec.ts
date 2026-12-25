@@ -14,9 +14,9 @@ const h = vi.hoisted(() => ({
   streams: [] as { url: string; options: { headers: Record<string, string> }; close: ReturnType<typeof vi.fn>; open: () => void; emit: (type: string, event: unknown) => void }[],
   expired: vi.fn(), session: vi.fn(), asked: vi.fn(), refresh: vi.fn(), network: undefined as undefined | ((value: { isConnected: boolean }) => void),
   atStart: vi.fn(async () => ({ isConnected: true })), reconnected: vi.fn(),
-  appState: undefined as undefined | ((state: string) => void),
+  appState: undefined as undefined | ((state: string) => void), currentState: "active",
 }));
-vi.mock("react-native", () => ({ AppState: { addEventListener: (_: string, callback: typeof h.appState) => { h.appState = callback; return { remove: () => { h.appState = undefined; } }; } } }));
+vi.mock("react-native", () => ({ AppState: { get currentState() { return h.currentState; }, addEventListener: (_: string, callback: typeof h.appState) => { h.appState = callback; return { remove: () => { h.appState = undefined; } }; } } }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useEffect: (run: () => undefined | (() => void), deps?: readonly unknown[]) => { h.effects.push({ run, deps }); },
@@ -31,6 +31,7 @@ vi.mock("react-native-sse", () => ({ default: class {
   constructor(public url: string, public options: { headers: Record<string, string> }) { h.streams.push(this); }
   addEventListener(type: string, listener: (event: unknown) => void) { this.listeners.set(type, listener); }
   open() {}
+  _handleEvent() {}
   emit(type: string, event: unknown) { this.listeners.get(type)?.(event); }
 } }));
 vi.mock("@/lib/signOut", () => ({ notifySessionExpired: h.expired }));
@@ -78,7 +79,7 @@ function frame() { h.streams[0].emit("message", { data: JSON.stringify({ type: "
 
 beforeEach(async () => {
   await serializeEventRefresh(async () => undefined);
-  h.effects = []; h.refs = []; h.refIndex = 0; h.streams = []; h.network = undefined;
+  h.effects = []; h.refs = []; h.refIndex = 0; h.streams = []; h.network = undefined; h.currentState = "active";
   useUpdateRequiredStore.setState({ required: null });
   h.apiUrl = "https://old.example.test"; h.authClient = { getSession: h.asked, useSession: h.session };
   vi.clearAllMocks();
@@ -146,7 +147,8 @@ it("opened without a network, keeps trying and reads everything once the server 
 });
 
 const online = () => { h.network!({ isConnected: false }); h.network!({ isConnected: true }); };
-const foreground = () => { h.appState!("background"); h.appState!("active"); };
+const change = (state: string) => { h.currentState = state; h.appState!(state); };
+const foreground = () => { change("background"); change("active"); };
 
 it.each([["network", online], ["foreground", foreground]])("tries at once after the return to the %s, and leaves an open stream alone", async (_, back) => {
   const unmount = mount(); await settle();
@@ -159,6 +161,44 @@ it.each([["network", online], ["foreground", foreground]])("tries at once after 
   expect(h.streams).toHaveLength(2);
   expect(h.streams[1].close).not.toHaveBeenCalled();
   unmount();
+});
+
+it.each([
+  ["left while it runs", "active"],
+  ["started in the background", "background"],
+])("lets the stream of an app %s be silent, and replaces it and catches up when the person is back", async (_, atStart) => {
+  vi.useFakeTimers();
+  try {
+    h.currentState = atStart;
+    const unmount = mount(); await settle();
+    h.streams[0].emit("open", {});
+    if (atStart === "active") change("background");
+    vi.advanceTimersByTime(600_000);
+    expect(h.streams).toHaveLength(1);
+    expect(h.streams[0].close).not.toHaveBeenCalled();
+    change("active");
+    expect(h.streams).toHaveLength(2);
+    expect(h.streams[0].close).toHaveBeenCalledOnce();
+    expect(h.refresh).not.toHaveBeenCalled();
+    h.streams[1].emit("open", {});
+    expect(h.refresh).toHaveBeenCalledExactlyOnceWith({ providerSync: false, full: true });
+    unmount();
+    vi.advanceTimersByTime(600_000);
+    expect(h.streams).toHaveLength(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it("replaces a stream that went silent while the phone slept when the network is back", async () => {
+  vi.useFakeTimers();
+  try {
+    const unmount = mount(); await settle();
+    h.streams[0].emit("open", {});
+    vi.setSystemTime(Date.now() + 600_000);
+    online();
+    expect(h.streams).toHaveLength(2);
+    expect(h.streams[0].close).toHaveBeenCalledOnce();
+    unmount();
+  } finally { vi.useRealTimers(); }
 });
 
 it("shows the update screen after a 426 and never asks that server again", async () => {
@@ -285,6 +325,20 @@ it.each([
   expect(h.streams.at(-1)!.options.headers.Authorization).toBe("Bearer synthetic-session");
   expect(h.streams).toHaveLength(2);
   unmount();
+});
+
+it("never offers the token of a replaced session again", async () => {
+  vi.useFakeTimers();
+  try {
+    const unmount = mount(); await settle();
+    h.asked.mockResolvedValue({ data: { session: { token: "next-session" } }, error: null });
+    h.streams[0].emit("error", refused); await settle();
+    h.streams[1].emit("open", {});
+    // Longer than any pause of the refused stream, and shorter than a silence.
+    vi.advanceTimersByTime(60_000);
+    expect(h.streams.map(stream => stream.options.headers.Authorization)).toEqual(["Bearer synthetic-session", "Bearer next-session"]);
+    unmount();
+  } finally { vi.useRealTimers(); }
 });
 
 it.each([1, 2])("goes on with the session that replaced the refused one and catches up, over %i new streams", async (replacements) => {

@@ -9,6 +9,7 @@ import { CalendarSchema, EventSchema, EventWriteError } from "@musubi/types";
 import { eventAccessRowName, eventAccessRows, type EventAccessRow } from "../../../packages/calendar/src/event-access.fixture";
 import { assertEventContentAccess, hasEventCalendarAccess } from "./event_permissions";
 import { handlerGetCalendars } from "./handlers/calendars";
+import { handlerRemoveEvent } from "./handlers/events";
 import { handlerStream } from "./handlers/stream";
 import type { CalendarAdapter } from "./sync/adapter";
 import { caldavAdapter } from "./sync/adapters/caldav";
@@ -102,6 +103,37 @@ async function verifyRow(row: EventAccessRow) {
   }
 }
 
+/** One editable calendar is enough to remove an event, and only from there; readable ones keep it. */
+async function verifyMixedRemoval() {
+  const me = await person("mixed"), other = await person("other");
+  try {
+    const [readable, second, editable] = await db.insert(calendars).values(
+      ["Readable", "Second", "Editable"].map(name => ({ creatorID: other, name, color: "#B3A48A" })),
+    ).returning();
+    assert.ok(readable && second && editable);
+    await db.insert(calendarMembers).values([readable, second, editable].map(({ id }) => ({ userID: me, calendarID: id, role: id === editable.id ? "editor" as const : "viewer" as const })));
+    const seen = await calendarsSeenBy(me);
+    const remove = async (event: { id: string; revision?: number }) => {
+      let body: any;
+      const response = { locals: {}, status() { return response; }, setHeader() {}, json(value: unknown) { body = value; return response; } };
+      const request = { user: { id: me }, headers: {}, get() { return undefined; }, header() { return undefined; }, body: { id: event.id, expectedRevision: event.revision } };
+      await handlerRemoveEvent(request as unknown as Request, response as unknown as Response);
+      return body;
+    };
+    const mixed = await addEvent(other, readable.id, [readable.id, editable.id]);
+    assert.equal(eventRemovable(mixed, seen), true, "client: remove from a mixed event");
+    const removed = await remove(mixed);
+    assert.equal(removed.removed, false);
+    assert.deepEqual(removed.calendars, [readable.id], "server: the readable calendar keeps the event");
+    const readOnly = await addEvent(other, readable.id, [readable.id, second.id]);
+    assert.equal(eventRemovable(readOnly, seen), false, "client: remove from readable calendars");
+    await assert.rejects(remove(readOnly), EventWriteError, "server: remove from readable calendars");
+  } finally {
+    await db.delete(user).where(eq(user.id, me));
+    await db.delete(user).where(eq(user.id, other));
+  }
+}
+
 const adapters: Record<Provider, CalendarAdapter> = { google: googleAdapter, microsoft: microsoftAdapter, caldav: caldavAdapter };
 
 /** Rights raised at the provider reach the clients with the next discovery, on the same sign-in. */
@@ -155,7 +187,8 @@ async function verifyRaisedRights(provider: Provider) {
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Use a disposable PostgreSQL database.");
   for (const row of eventAccessRows) await verifyRow(row);
+  await verifyMixedRemoval();
   for (const provider of ["google", "microsoft", "caldav"] as const) await verifyRaisedRights(provider);
-  console.log(`Event access: ${eventAccessRows.length} rows against the server rule, rights raised at three providers: OK`);
+  console.log(`Event access: ${eventAccessRows.length} rows against the server rule, removal from mixed calendars, rights raised at three providers: OK`);
 }
 main().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

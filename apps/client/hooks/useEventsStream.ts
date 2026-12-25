@@ -220,6 +220,7 @@ export function useConnectToEventStream() {
         },
       });
       streamRef.current = stream;
+      if (AppState.currentState === "background") stream.background();
       // The server refuses this token, and the stream would offer it forever.
       const followSession = async () => {
         const { data, error } = await authClient.getSession();
@@ -240,7 +241,9 @@ export function useConnectToEventStream() {
     // next app start.
     subscribe(token);
     const foreground = AppState.addEventListener("change", (state) => {
-      if (state === "active" && isCurrent()) streamRef.current?.tryNow();
+      if (!isCurrent()) return;
+      if (state === "background") streamRef.current?.background();
+      if (state === "active") streamRef.current?.foreground();
     });
     return () => {
       cancelled = true;
