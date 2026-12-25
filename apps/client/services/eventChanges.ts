@@ -1,6 +1,7 @@
 import { eventDocument, eventWrite, isShownWhenNew, isUnchanged, movedEvent, shownPatch, timeEditOf, withFields } from "@musubi/calendar/event-fields";
 import type { Op } from "@musubi/optimistic";
-import { can, editedEvent, EventMutationError, EventSchema, hasKnownEventTime, sameRule, type Event, type EventWriteRequest, type ReminderRule } from "@musubi/types";
+import { eventRemovedWhole } from "@musubi/calendar";
+import { editedEvent, EventMutationError, EventSchema, hasKnownEventTime, sameRule, type Event, type EventWriteRequest, type ReminderRule } from "@musubi/types";
 import { useMemo } from "react";
 import { useStore } from "zustand";
 import { showToast } from "@/components/ui/Toast";
@@ -152,10 +153,9 @@ export function recreateEvent({ item, op }: Failed<Event>, api: Api) {
   return addEvent(timeEdit ? { ...event, timeEdit } : event, api, { reminder: reminderOf(op) });
 }
 
-/** Without edit rights in every calendar, deleting only takes it out of some. */
 function deletesWhole(event: Event) {
   const { calendars } = useCalendarsStore.getState();
-  return !event.seriesID && event.calendars.every((id) => can(calendars.find((calendar) => calendar.id === id)?.role, "editEvents"));
+  return !event.seriesID && eventRemovedWhole(event, calendars);
 }
 
 /** Resolves when the event is gone from the screen. */

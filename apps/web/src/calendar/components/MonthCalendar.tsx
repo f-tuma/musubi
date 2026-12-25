@@ -1,5 +1,6 @@
 import { counted } from "@musubi/calendar/text";
 import { isWaiting } from "../use-change-store";
+import { eventEditable } from "@musubi/calendar";
 import type { Calendar, Event, Settings } from "@musubi/types";
 import { eventDayKeys, getMonthGrid } from "@musubi/calendar/layout";
 import {
@@ -20,7 +21,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover
 import { cn } from "~/lib/utils";
 import { dayDelta, shiftDayKey, toDateKey } from "../date-key";
 import { getReadableEventTextColor } from "../event-color";
-import { canEditEvent, eventHomeCalendarId } from "../event-permissions";
+import { eventHomeCalendarId } from "../event-permissions";
 import { useLayerDismissGuard } from "../layer-focus";
 import { movePreviewRange } from "../time-grid-drag";
 import { useDayRangeCreate, useMonthDrag } from "../use-time-grid-drag";
@@ -756,9 +757,10 @@ export function MonthCalendar({
                             key={span.id}
                             onBeginDrag={
                               onMoveEventToDate &&
-                              canEditEvent(
+                              eventEditable(
                                 eventActions.getEventMaster(event),
                                 calendars,
+                                eventActions.user.id,
                               )
                                 ? (pointerEvent) => {
                                     if (pointerEvent.button !== 0) return;

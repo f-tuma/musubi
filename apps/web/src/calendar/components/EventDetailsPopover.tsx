@@ -9,7 +9,7 @@ import type { ProviderEventStateResponse } from "@musubi/types";
 import { AccountMark } from "./ProviderIcon";
 import { ProviderEventDetails } from "./ProviderEventDetails";
 import { hasKnownEventTime, type EventScopeRequest } from "@musubi/types";
-import { eventScopeRequest } from "@musubi/calendar";
+import { eventCalendarOffered, eventEditable, eventRemovable, eventScopeRequest } from "@musubi/calendar";
 import {
 	endSeriesBefore,
 	excludeOccurrence,
@@ -77,10 +77,7 @@ import {
 import { rememberEventPlace } from "../event-focus";
 import { connectionOfCalendar } from "../federation-routing";
 import {
-	canEditEvent,
-	canRemoveEvent,
 	eventHomeCalendarId,
-	getEditableCalendars,
 	getEventHomeCalendar,
 	getEventMutationError,
 } from "../event-permissions";
@@ -274,13 +271,13 @@ function CalendarEventDetailsPopover({
   if (providerReminderEditor && providerReminderEditor.context !== providerReminderContext) setProviderReminderEditor(undefined);
   if (providerRsvpEditor && providerRsvpEditor.context !== providerReminderContext) setProviderRsvpEditor(undefined);
 	const removeCalendar =
-		getEditableCalendars(calendars).find((item) =>
-			master.calendars.includes(item.id),
+		calendars.find((item) =>
+			eventCalendarOffered(item) && master.calendars.includes(item.id),
 		) ?? homeCalendar;
-	const editable = canEditEvent(master, calendars);
-	const removable = canRemoveEvent(master, calendars);
-	const targetCalendars = getEditableCalendars(calendars).filter(
-		(item) => !master.calendars.includes(item.id),
+	const editable = eventEditable(master, calendars, user.id);
+	const removable = eventRemovable(master, calendars);
+	const targetCalendars = calendars.filter(
+		(item) => eventCalendarOffered(item) && !master.calendars.includes(item.id),
 	);
 	const canAddToCalendar = targetCalendars.length > 0;
 	const [attendees, setAttendees] = useState<Attendee[]>();

@@ -1,7 +1,8 @@
 import { DateFormatContext } from "~/components/ui/date-picker";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { type RefObject, useRef } from "react";
-import { DEFAULT_CALENDAR_COLOR } from "@musubi/types";
+import { eventCalendarOffered } from "@musubi/calendar";
+import { DEFAULT_CALENDAR_COLOR, type Calendar } from "@musubi/types";
 import { useSessionUser } from "~/auth/use-session-user";
 import { EventEditorForm } from "~/calendar/components/EventEditorForm";
 import { returnFocusToEvent } from "~/calendar/event-focus";
@@ -16,10 +17,7 @@ import {
   type EventFormValues,
 } from "~/calendar/event-form";
 import { useEventMutations } from "~/calendar/event-mutations";
-import {
-  getEditableCalendars,
-  getEventMutationError,
-} from "~/calendar/event-permissions";
+import { getEventMutationError } from "~/calendar/event-permissions";
 import { useWorkspaceQueries } from "~/calendar/workspace-queries";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { Empty } from "~/components/ui/empty";
@@ -51,7 +49,7 @@ function NewEventRoute() {
   const workspace = useWorkspaceQueries(date, userId, search.view);
   const eventMutations = useEventMutations(userId);
 
-  const calendars = getEditableCalendars(workspace.mergedCalendars);
+  const calendars = workspace.mergedCalendars.filter(eventCalendarOffered);
   // The calendar this sits on top of is the calendar to go back to, so leaving
   // is a navigation to the parent rather than a history step of unknown depth.
   const back = () =>
@@ -106,7 +104,7 @@ function NewEventRoute() {
 
 type NewEventFormProps = {
   back: () => void;
-  calendars: ReturnType<typeof getEditableCalendars>;
+  calendars: Calendar[];
   createdIdRef: RefObject<string | undefined>;
   date: string;
   eventMutations: ReturnType<typeof useEventMutations>;

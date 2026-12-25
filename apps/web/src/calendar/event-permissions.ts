@@ -1,47 +1,10 @@
-import { isCalendarTask } from "@musubi/calendar";
 import {
-  can,
   EventMutationError,
   providerDisplayName,
   type Calendar,
   type Event,
 } from "@musubi/types";
 import { ApiError, ApiResponseError } from "~/api/http";
-
-export function getEditableCalendars(calendars: Calendar[]) {
-  return calendars.filter(
-    (calendar) =>
-      calendar.supportsEvents !== false && can(calendar.role, "editEvents"),
-  );
-}
-
-export function canEditEvent(event: Event, calendars: Calendar[]) {
-  if (isCalendarTask(event)) return false;
-  if (event.originCalendarID) {
-    return can(
-      calendars.find((calendar) => calendar.id === event.originCalendarID)
-        ?.role,
-      "editEvents",
-    );
-  }
-
-  return event.calendars.some((calendarId) =>
-    can(
-      calendars.find((calendar) => calendar.id === calendarId)?.role,
-      "editEvents",
-    ),
-  );
-}
-
-export function canRemoveEvent(event: Event, calendars: Calendar[]) {
-  if (isCalendarTask(event)) return false;
-  return event.calendars.some((calendarId) =>
-    can(
-      calendars.find((calendar) => calendar.id === calendarId)?.role,
-      "editEvents",
-    ),
-  );
-}
 
 /**
  * The calendar an event belongs to, as opposed to the ones it also appears in.
