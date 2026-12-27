@@ -934,6 +934,75 @@ async function fetchSeriesMaster(
   return master;
 }
 
+type GraphReadOptions = { timeModels?: boolean; rsvpOccurrences?: boolean; organizerEventIDs?: readonly string[] };
+
+/** One native item as a pull stores it, an occurrence completed from its series. */
+async function pulledGraphEvent(input: any, options: GraphReadOptions & {
+  accessToken: string; externalCalendarId: string; seriesMasters: Map<string, any>;
+  fetchImpl: typeof fetch; graphBase: string; forceOccurrenceIdentity: boolean;
+}): Promise<NormalizedEvent> {
+  const { accessToken, externalCalendarId, seriesMasters, fetchImpl, graphBase, forceOccurrenceIdentity } = options;
+  let item = input;
+  assertActiveGraphItem(item);
+  if (item.seriesMasterId != null) {
+    if (!validGraphId(item.seriesMasterId) || item.seriesMasterId === item.id)
+      throw new Error("Outlook returned an invalid source series address.");
+    const master = await fetchSeriesMaster(accessToken, externalCalendarId, item.seriesMasterId,
+      seriesMasters, fetchImpl, graphBase);
+    if (options.timeModels || options.rsvpOccurrences || forceOccurrenceIdentity) {
+      if (!item.originalStart || item.type === "exception") {
+        const response = await graphGet(accessToken,
+          `${graphBase}${microsoftEventPath(externalCalendarId, item.id)}?$select=*,originalStart`, fetchImpl);
+        await assertCompleteGraphRead(response);
+        const instance = await response.json();
+        assertActiveGraphItem(instance, item.id);
+        if (instance.seriesMasterId !== item.seriesMasterId)
+          throw new Error("Outlook returned an invalid occurrence dependency.");
+        item = { ...item, ...instance };
+      }
+      if (!validGraphDateTime(item.originalStart) || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(item.originalStart) ||
+        /\.\d{3}\d*[1-9]\d*(?:Z|[+-]\d{2}:\d{2})$/i.test(item.originalStart))
+        throw new Error("Outlook occurrence identity requires an exact millisecond UTC instant.");
+      const originalStart = OccurrenceStartSchema.parse({ kind: "instant", value: parseGraphDate(item.originalStart).toISOString() });
+      item = { ...master, ...item, "@odata.etag": item["@odata.etag"] ?? null,
+        providerOccurrence: { externalSeriesID: item.seriesMasterId, originalStart } };
+    } else {
+      // A master validator never authorizes an instance write, even with edits disabled.
+      item = { ...master, ...item, "@odata.etag": item["@odata.etag"] ?? null };
+    }
+  }
+  const event = toNormalized(item);
+  if (options.organizerEventIDs?.includes(item.id)) {
+    const time = graphRsvpTime({ ...item, isCancelled: false });
+    event.start = time.start; event.end = time.end; event.isAllDay = time.isAllDay; event.timeModel = time.timeModel;
+    if (item.isCancelled) event.status = "cancelled";
+  }
+  if (item.seriesMasterId != null) event.sourceSeriesID = item.seriesMasterId;
+  if (options.timeModels || options.rsvpOccurrences || forceOccurrenceIdentity) {
+    event.providerOccurrence = item.providerOccurrence;
+    if (item.isCancelled) event.status = "cancelled";
+  }
+  return event;
+}
+
+/** Proves an event gone: two exact 404s around a read that shows this grant
+ * sees private items too. Anything less throws. */
+async function assertScopedGraphAbsence(first: Response, accessToken: string, externalCalendarId: string, externalEventId: string, fetchImpl: typeof fetch, graphBase: string) {
+  await assertExactGraphMissing(first);
+  const calendarResponse = await graphGet(accessToken,
+    `${graphBase}/me/calendars/${encodeURIComponent(externalCalendarId)}?$select=id,canViewPrivateItems`, fetchImpl);
+  await assertCompleteGraphRead(calendarResponse);
+  const calendar = await calendarResponse.json();
+  if (!calendar || calendar.id !== externalCalendarId || calendar.canViewPrivateItems !== true || calendar["@removed"] !== undefined ||
+    calendar["@odata.nextLink"] !== undefined || calendar["@odata.deltaLink"] !== undefined)
+    throw new Error("Outlook calendar read authority could not be verified.");
+  await assertExactGraphMissing(await graphGet(accessToken, `${graphBase}${microsoftEventPath(externalCalendarId, externalEventId)}`, fetchImpl));
+}
+
+async function graphReadOptions(userID: string, accountId: string, externalCalendarId: string): Promise<GraphReadOptions> {
+  return { timeModels: config.api.eventTimeEditsEnabled, rsvpOccurrences: config.api.providerRsvpEditsEnabled, organizerEventIDs: await getOrganizerTimeEventIDs(userID, accountId, externalCalendarId, "microsoft") };
+}
+
 export async function fetchMicrosoftChanges(
   accessToken: string,
   externalCalendarId: string,
@@ -942,14 +1011,11 @@ export async function fetchMicrosoftChanges(
     fetchImpl?: typeof fetch;
     graphBase?: string;
     now?: number;
-    timeModels?: boolean;
-    rsvpOccurrences?: boolean;
-    organizerEventIDs?: readonly string[];
     excludedEventIDs?: readonly string[];
     excludedSeriesIDs?: readonly string[];
     knownEventIDs?: readonly string[];
     microsoftReadAuthorityVerified?: boolean;
-  } = {},
+  } & GraphReadOptions = {},
 ): Promise<FetchChangesResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const graphBase = options.graphBase ?? GRAPH;
@@ -1029,49 +1095,8 @@ export async function fetchMicrosoftChanges(
   let restarted = false;
   let pages = 0;
 
-  const normalize = async (input: any, forceOccurrenceIdentity = false): Promise<NormalizedEvent> => {
-    let item = input;
-    assertActiveGraphItem(item);
-    if (item.seriesMasterId != null) {
-      if (!validGraphId(item.seriesMasterId) || item.seriesMasterId === item.id)
-        throw new Error("Outlook returned an invalid source series address.");
-      const master = await fetchSeriesMaster(accessToken, externalCalendarId, item.seriesMasterId,
-        seriesMasters, fetchImpl, graphBase);
-      if (options.timeModels || options.rsvpOccurrences || forceOccurrenceIdentity) {
-        if (!item.originalStart || item.type === "exception") {
-          const response = await graphGet(accessToken,
-            `${graphBase}${microsoftEventPath(externalCalendarId, item.id)}?$select=*,originalStart`, fetchImpl);
-          await assertCompleteGraphRead(response);
-          const instance = await response.json();
-          assertActiveGraphItem(instance, item.id);
-          if (instance.seriesMasterId !== item.seriesMasterId)
-            throw new Error("Outlook returned an invalid occurrence dependency.");
-          item = { ...item, ...instance };
-        }
-        if (!validGraphDateTime(item.originalStart) || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(item.originalStart) ||
-          /\.\d{3}\d*[1-9]\d*(?:Z|[+-]\d{2}:\d{2})$/i.test(item.originalStart))
-          throw new Error("Outlook occurrence identity requires an exact millisecond UTC instant.");
-        const originalStart = OccurrenceStartSchema.parse({ kind: "instant", value: parseGraphDate(item.originalStart).toISOString() });
-        item = { ...master, ...item, "@odata.etag": item["@odata.etag"] ?? null,
-          providerOccurrence: { externalSeriesID: item.seriesMasterId, originalStart } };
-      } else {
-        // A master validator never authorizes an instance write, even with edits disabled.
-        item = { ...master, ...item, "@odata.etag": item["@odata.etag"] ?? null };
-      }
-    }
-    const event = toNormalized(item);
-    if (options.organizerEventIDs?.includes(item.id)) {
-      const time = graphRsvpTime({ ...item, isCancelled: false });
-      event.start = time.start; event.end = time.end; event.isAllDay = time.isAllDay; event.timeModel = time.timeModel;
-      if (item.isCancelled) event.status = "cancelled";
-    }
-    if (item.seriesMasterId != null) event.sourceSeriesID = item.seriesMasterId;
-    if (options.timeModels || options.rsvpOccurrences || forceOccurrenceIdentity) {
-      event.providerOccurrence = item.providerOccurrence;
-      if (item.isCancelled) event.status = "cancelled";
-    }
-    return event;
-  };
+  const normalize = (item: any, forceOccurrenceIdentity = false) =>
+    pulledGraphEvent(item, { ...options, accessToken, externalCalendarId, seriesMasters, fetchImpl, graphBase, forceOccurrenceIdentity });
 
   const removal = async (id: string): Promise<NormalizedChange> => {
     const absence: NormalizedChange = { kind: "event-absence", externalId: id, reason: "window-removal" };
@@ -1089,15 +1114,7 @@ export async function fetchMicrosoftChanges(
       if (event.type === "seriesMaster") return absence;
       return { kind: "event", data: await normalize(event, true) };
     }
-    await assertExactGraphMissing(first);
-    const calendarResponse = await graphGet(accessToken,
-      `${graphBase}/me/calendars/${encodeURIComponent(externalCalendarId)}?$select=id,canViewPrivateItems`, fetchImpl);
-    await assertCompleteGraphRead(calendarResponse);
-    const calendar = await calendarResponse.json();
-    if (!calendar || calendar.id !== externalCalendarId || calendar.canViewPrivateItems !== true || calendar["@removed"] !== undefined ||
-      calendar["@odata.nextLink"] !== undefined || calendar["@odata.deltaLink"] !== undefined)
-      throw new Error("Outlook calendar read authority could not be verified.");
-    await assertExactGraphMissing(await graphGet(accessToken, eventURL, fetchImpl));
+    await assertScopedGraphAbsence(first, accessToken, externalCalendarId, id, fetchImpl, graphBase);
     return { ...absence, deletionEvidence: { kind: "scoped-native-absence", responseStatus: 404,
       readAuthorityVerified: true, nativeReadProfile: "graph-event-double-404-calendar-v1" } };
   };
@@ -1352,7 +1369,7 @@ export const microsoftAdapter: CalendarAdapter = scopeCalendarAdapter({
       throw new TaskScopeMissingError();
     return taskListId
       ? fetchMicrosoftTaskChanges(accessToken, taskListId, cursor)
-      : fetchMicrosoftChanges(accessToken, externalCalendarId, cursor, { timeModels: config.api.eventTimeEditsEnabled, rsvpOccurrences: config.api.providerRsvpEditsEnabled, organizerEventIDs: await getOrganizerTimeEventIDs(userID, accountId, externalCalendarId, "microsoft"), ...exclusions });
+      : fetchMicrosoftChanges(accessToken, externalCalendarId, cursor, { ...await graphReadOptions(userID, accountId, externalCalendarId), ...exclusions });
   },
 
   async createGraphFamily(userID, accountId, externalCalendarId, event, identity, state) {
@@ -1566,6 +1583,23 @@ export const microsoftAdapter: CalendarAdapter = scopeCalendarAdapter({
     if (data?.id !== ref.externalEventId) throw new ProviderEventWriteError("provider-conflict");
     const event = assertCreatedEventEvidence(toNormalized(data));
     return { event, ref: { externalEventId: data.id, etag: microsoftEventVersion(data["@odata.etag"]) } };
+  },
+
+  async readCalendarVersion(userID, accountId, externalCalendarId, externalEventId, signal) {
+    const accessToken = await getAccessToken(userID, accountId);
+    const fetchImpl: typeof fetch = (input, init) => fetch(input, { ...init, signal });
+    const response = await graphGet(accessToken, `${GRAPH}${microsoftEventPath(externalCalendarId, externalEventId)}`, fetchImpl);
+    if (response.status === 404) {
+      await assertScopedGraphAbsence(response, accessToken, externalCalendarId, externalEventId, fetchImpl, GRAPH);
+      return null;
+    }
+    await assertCompleteGraphRead(response);
+    const item = await response.json();
+    assertActiveGraphItem(item, externalEventId);
+    // A series definition is read only as a complete family.
+    if (item.type === "seriesMaster") throw new ProviderEventWriteError("provider-conflict");
+    return { change: { kind: "event", data: await pulledGraphEvent(item, { ...await graphReadOptions(userID, accountId, externalCalendarId),
+      accessToken, externalCalendarId, seriesMasters: new Map(), fetchImpl, graphBase: GRAPH, forceOccurrenceIdentity: true }) } };
   },
 
   async pushUpdate(userID, accountId, externalCalendarId, externalEventId, _event, ref, patch, signal, nativePlan) {

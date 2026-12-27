@@ -1998,6 +1998,20 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
     return caldavReadEventEvidence(data, ref, strongEventEtag(response.headers.get("etag")));
   },
 
+  async readCalendarVersion(userID, accountId, externalCalendarId, externalEventId, signal) {
+    const response = await caldavFetch(externalEventId, {
+      headers: { authorization: await basicAuthForAccount(accountId), accept: "text/calendar", "Cache-Control": "no-cache" }, signal,
+    });
+    if (response.status === 404) return null;
+    assertCompleteEventReadResponse(response);
+    const etag = strongEventEtag(response.headers.get("etag"));
+    const data = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await response.arrayBuffer());
+    const [change, ...others] = normalizedObjectChanges([{ url: externalEventId, etag: etag ?? undefined, data }],
+      new Set(await getOrganizerTimeEventIDs(userID, accountId, externalCalendarId, "caldav")));
+    if (!change || others.length || change.kind !== "event" && change.kind !== "event-resource") throw new ProviderEventWriteError("provider-conflict");
+    return change.kind === "event" && change.data.status === "cancelled" ? null : { change };
+  },
+
   async findCreatedEvent(_userID, accountId, externalCalendarId, identity) {
     const { url, uid } = caldavEventCreateIdentity(
       externalCalendarId,

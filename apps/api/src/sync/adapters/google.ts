@@ -574,6 +574,48 @@ async function listGoogleTaskLists(accessToken: string, fetchImpl: typeof fetch 
   return lists;
 }
 
+type GoogleReadOptions = {
+  timeModels?: boolean;
+  organizerTimeEventIDs?: ReadonlySet<string>;
+  reminderEvidence?: boolean;
+  rsvpEvidence?: boolean;
+};
+
+/** One native item as a pull stores it. An occurrence needs its complete series
+ * master when time models are on. */
+function pulledGoogleEvent(item: any, master: any, accessRole: string | undefined, options: GoogleReadOptions): NormalizedEvent {
+  if (options.timeModels) return normalizeGoogleTime(item, toNormalized({ ...item, recurrence: undefined }, accessRole), master);
+  const event = toNormalized(item, accessRole);
+  if (item.status === "cancelled" || item.recurringEventId || item.originalStartTime || item.recurrence?.length) return event;
+  // Only exact persisted organizer sources carry this continuation proof.
+  // Never upgrade unrelated personal/secondary events merely because the
+  // organizer feature is enabled.
+  const read = options.organizerTimeEventIDs?.has(item.id) ? normalizeGoogleTime(item, event) : event;
+  if (options.reminderEvidence || options.rsvpEvidence) {
+    try { read.reminderTimeEvidence = normalizeGoogleTime(item, read).timeModel; }
+    catch (error) { if (providerDeferral(error)) throw error;
+      // RSVP comparison fails closed without native time evidence. A valid
+      // unsupported time shape must not prevent ordinary legacy ingestion.
+      if (options.reminderEvidence) throw error;
+    }
+  }
+  return read;
+}
+
+async function googleReadOptions(userID: string, accountId: string, externalCalendarId: string): Promise<GoogleReadOptions> {
+  return { timeModels: config.api.eventTimeEditsEnabled, organizerTimeEventIDs: new Set(await getGoogleOrganizerTimeEventIDs(userID, accountId, externalCalendarId)), reminderEvidence: config.api.providerReminderEditsEnabled, rsvpEvidence: config.api.providerRsvpEditsEnabled };
+}
+
+/** An occurrence whose content and slot are what its series says. */
+function followsGoogleSeries(event: NormalizedEvent, master: NormalizedEvent) {
+  const start = event.originalStart && new Date(event.originalStart.value + (event.originalStart.kind === "date" ? "T00:00:00.000Z" : ""));
+  const zone = (value: NormalizedEvent) => value.timeModel?.kind === "zoned" ? value.timeModel.timeZone : value.timeModel?.kind;
+  return !event.isCanceled && !!start && event.start.getTime() === start.getTime()
+    && event.end.getTime() - event.start.getTime() === master.end.getTime() - master.start.getTime()
+    && event.isAllDay === master.isAllDay && zone(event) === zone(master)
+    && event.title === master.title && event.description === master.description && event.location === master.location && event.url === master.url;
+}
+
 export async function fetchGoogleChanges(
   accessToken: string,
   externalCalendarId: string,
@@ -581,11 +623,7 @@ export async function fetchGoogleChanges(
   options: {
     fetchImpl?: typeof fetch;
     baseUrl?: string;
-    timeModels?: boolean;
-    organizerTimeEventIDs?: ReadonlySet<string>;
-    reminderEvidence?: boolean;
-    rsvpEvidence?: boolean;
-  } = {},
+  } & GoogleReadOptions = {},
 ): Promise<FetchChangesResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const baseUrl = options.baseUrl ?? GCAL;
@@ -648,31 +686,8 @@ export async function fetchGoogleChanges(
       items.push(master);
     }
   }
-  for (const item of items.filter(item => !options.timeModels || !item.recurringEventId || masters.get(item.recurringEventId)?.status !== "cancelled")) changes.push({ kind: "event", data: options.timeModels ? normalizeGoogleTime(item, toNormalized({ ...item, recurrence: undefined }, observedRoles.get(item)), masters.get(item.recurringEventId)) : toNormalized(item, observedRoles.get(item)) });
-  if (options.organizerTimeEventIDs?.size && !options.timeModels) {
-    for (const change of changes) {
-      if (change.kind !== "event") continue;
-      const item = masters.get(change.data.externalId);
-      if (!item || item.status === "cancelled" || !options.organizerTimeEventIDs.has(item.id) || item.recurringEventId || item.originalStartTime || item.recurrence?.length) continue;
-      // Only exact persisted organizer sources carry this continuation proof.
-      // Never upgrade unrelated personal/secondary events merely because the
-      // organizer feature is enabled.
-      change.data = normalizeGoogleTime(item, change.data);
-    }
-  }
-  if ((options.reminderEvidence || options.rsvpEvidence) && !options.timeModels) {
-    for (const change of changes) {
-      if (change.kind !== "event") continue;
-      const item = masters.get(change.data.externalId);
-      if (!item || item.status === "cancelled" || item.recurringEventId || item.originalStartTime || item.recurrence?.length) continue;
-      try { change.data.reminderTimeEvidence = normalizeGoogleTime(item, change.data).timeModel; }
-      catch (error) { if (providerDeferral(error)) throw error;
-        // RSVP comparison fails closed without native time evidence. A valid
-        // unsupported time shape must not prevent ordinary legacy ingestion.
-        if (options.reminderEvidence) throw error;
-      }
-    }
-  }
+  for (const item of items.filter(item => !options.timeModels || !item.recurringEventId || masters.get(item.recurringEventId)?.status !== "cancelled"))
+    changes.push({ kind: "event", data: pulledGoogleEvent(item, masters.get(item.recurringEventId), observedRoles.get(item), options) });
   if (options.timeModels) changes.sort((a, b) => Number(a.kind === "event" && !!a.data.externalSeriesID) - Number(b.kind === "event" && !!b.data.externalSeriesID));
   return { changes, nextCursor: nextSyncToken ?? currentCursor, reset };
 }
@@ -869,7 +884,7 @@ export const googleAdapter: CalendarAdapter = scopeCalendarAdapter({
       throw new TaskScopeMissingError();
     return taskListId
       ? fetchGoogleTaskChanges(accessToken, taskListId, { fetchImpl: googleReadFetch(userID, accountId, accessToken, true) })
-      : fetchGoogleChanges(accessToken, externalCalendarId, cursor, { fetchImpl: googleReadFetch(userID, accountId, accessToken), timeModels: config.api.eventTimeEditsEnabled, organizerTimeEventIDs: new Set(await getGoogleOrganizerTimeEventIDs(userID, accountId, externalCalendarId)), reminderEvidence: config.api.providerReminderEditsEnabled, rsvpEvidence: config.api.providerRsvpEditsEnabled });
+      : fetchGoogleChanges(accessToken, externalCalendarId, cursor, { fetchImpl: googleReadFetch(userID, accountId, accessToken), ...await googleReadOptions(userID, accountId, externalCalendarId) });
   },
 
   async assertEventWrite(userID, accountId, externalCalendarId, operation) {
@@ -992,6 +1007,33 @@ export const googleAdapter: CalendarAdapter = scopeCalendarAdapter({
     if (data.status === "cancelled") return null;
     const event = assertCreatedEventEvidence(toNormalized(data));
     return { ref: { externalEventId: data.id, etag: strongEventEtag(data.etag) }, event };
+  },
+
+  async readCalendarVersion(userID, accountId, externalCalendarId, externalEventId, signal) {
+    const fetchImpl = googleReadFetch(userID, accountId, await getGoogleAccessToken(userID, accountId));
+    const calendar = encodeURIComponent(externalCalendarId);
+    const read = async (path: string, id: string) => {
+      const response = await fetchImpl(`${GCAL}${path}`, { headers: { "Cache-Control": "no-cache" }, redirect: "error", signal });
+      if ([404, 410].includes(response.status)) return null;
+      assertCompleteEventReadResponse(response);
+      const data = await response.json();
+      if (data.id !== id) throw new ProviderEventWriteError("provider-conflict");
+      return data;
+    };
+    const event = (id: string) => read(`/calendars/${calendar}/events/${encodeURIComponent(id)}`, id);
+    const item = await event(externalEventId);
+    // A cancelled occurrence is still one the series holds, as cancelled.
+    if (!item || item.status === "cancelled" && !item.recurringEventId) return null;
+    const master = item.recurringEventId ? await event(item.recurringEventId) : undefined;
+    if (master === null || master?.status === "cancelled") throw new ProviderEventWriteError("provider-conflict");
+    const list = await read(`/users/me/calendarList/${calendar}`, externalCalendarId);
+    if (typeof list?.accessRole !== "string") throw new ProviderEventWriteError("provider-conflict");
+    const options = await googleReadOptions(userID, accountId, externalCalendarId);
+    const data = pulledGoogleEvent(item, master, list.accessRole, options);
+    return {
+      change: { kind: "event", data },
+      followsSeries: !!options.timeModels && !!master && followsGoogleSeries(data, pulledGoogleEvent(master, undefined, list.accessRole, options)),
+    };
   },
 
   async findCreatedEvent(userID, accountId, externalCalendarId, identity) {
