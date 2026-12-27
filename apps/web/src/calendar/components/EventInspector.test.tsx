@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Calendar, Event } from "@musubi/types";
 import { EventDetailsPopover } from "./EventDetailsPopover";
+import { holdFrames } from "~/tests/held-frames";
 
 vi.mock("./ProviderEventDetails", () => ({ ProviderEventDetails: () => null }));
 vi.mock("./EventDeliveryDialog", () => ({ EventDeliveryDialog: () => null }));
@@ -11,7 +12,7 @@ const calendar: Calendar = { id: "calendar", creatorID: "owner", color: "#112233
 const event: Event = { id: "event", creatorID: "owner", originCalendarID: "calendar", calendars: ["calendar"], revision: 4, title: "Private appointment", description: "Private notes", location: "Private room", organizer: "owner", color: "#112233", start: new Date("2026-07-08T09:00:00Z"), end: new Date("2026-07-08T10:00:00Z"), isAllDay: false, isCanceled: false, hasAttendees: false };
 const otherEvent = { ...event, id: "other", title: "Other appointment" };
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 function inspector(current: Event, update = vi.fn(), home = calendar) {
   return <EventDetailsPopover calendar={home} calendars={[home]} event={current} getEventMaster={() => current} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={update} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} timeFormat="24h" weekStartsOn="monday"><button>{`Open ${current.id}`}</button></EventDetailsPopover>;
@@ -78,4 +79,31 @@ it.each([
   render(inspector({ ...event, ...patch }, vi.fn(), { ...calendar, role: "viewer" }));
   await user.click(screen.getByRole("button", { name: "Open event" }));
   expect(!!screen.queryByRole("button", { name: "Edit" })).toBe(editable);
+});
+
+it("links to the calendar the keys reached before the next frame", async () => {
+  const user = userEvent.setup();
+  const link = vi.fn();
+  const targets = [calendar, { ...calendar, id: "family", name: "Family" }, { ...calendar, id: "work", name: "Work" }];
+  render(<EventDetailsPopover calendar={calendar} calendars={targets} event={event} getEventMaster={() => event} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={link} onUpdateEvent={vi.fn()} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>);
+  await user.click(screen.getByRole("button", { name: "Open event" }));
+  await user.click(screen.getByRole("button", { name: "More event actions" }));
+  const drawFrame = holdFrames();
+  await user.click(screen.getByRole("menuitem", { name: "Link to another calendar" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Link to Family" }));
+  await user.tab();
+  drawFrame();
+  await user.keyboard("{Enter}");
+  expect(link).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ calendarId: "work" }));
+});
+
+it("goes back from the calendar list to the menu button before the next frame", async () => {
+  const user = userEvent.setup();
+  render(<EventDetailsPopover calendar={calendar} calendars={[calendar, { ...calendar, id: "family", name: "Family" }]} event={event} getEventMaster={() => event} user={{ id: "owner", name: "Owner" }} onNotice={vi.fn()} onForkEvent={vi.fn()} onLinkEvent={vi.fn()} onUpdateEvent={vi.fn()} onRemoveEvent={vi.fn()} onSplitSeries={vi.fn()} onSetAttendance={vi.fn()} timeFormat="24h" weekStartsOn="monday"><button>Open event</button></EventDetailsPopover>);
+  await user.click(screen.getByRole("button", { name: "Open event" }));
+  await user.click(screen.getByRole("button", { name: "More event actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Link to another calendar" }));
+  holdFrames();
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "More event actions" }));
 });

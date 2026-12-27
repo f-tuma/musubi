@@ -11,10 +11,12 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { getReadableEventTextColor } from "~/calendar/event-color";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { focusInLayer } from "~/components/ui/layer";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 
 const option =
@@ -122,7 +124,7 @@ export function ColorPicker({
 
   function focusOption(key: string) {
     setActiveKey(key);
-    optionRefs.current.get(key)?.focus();
+    focusInLayer(optionRefs.current.get(key));
   }
 
   function moveFocus(event: KeyboardEvent, currentKey: string) {
@@ -144,14 +146,15 @@ export function ColorPicker({
   }
 
   function openCustom() {
-    setActiveKey("custom");
-    setCustomOpen(true);
-    setCustomDraft(normalizedValue ?? value);
-    setCustomDirty(false);
-    requestAnimationFrame(() => {
-      customInputRef.current?.focus();
-      customInputRef.current?.select();
+    // The field exists only once this is rendered, and the next key is for it.
+    flushSync(() => {
+      setActiveKey("custom");
+      setCustomOpen(true);
+      setCustomDraft(normalizedValue ?? value);
+      setCustomDirty(false);
     });
+    focusInLayer(customInputRef.current);
+    customInputRef.current?.select();
   }
 
   const triggerColor = microsoft
@@ -186,9 +189,7 @@ export function ColorPicker({
         side="bottom"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          requestAnimationFrame(() =>
-            optionRefs.current.get(activeKey)?.focus(),
-          );
+          focusInLayer(optionRefs.current.get(activeKey));
         }}
       >
         <div className="px-4 pt-4 max-sm:pt-6">

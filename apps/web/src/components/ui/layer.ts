@@ -38,3 +38,17 @@ export function closeAutoFocus(
   if (replaced || focusMovedToOpenLayer(event.currentTarget, target)) event.preventDefault();
   onCloseAutoFocus?.(event);
 }
+
+/**
+ * Focuses the control that a person's next key is meant for, before that key
+ * can come. Focus given a frame later would take keys away from where the
+ * person has moved, and a choice would be lost. A surface that has just opened
+ * has no place yet, so only the scrolling waits for the frame.
+ */
+export function focusInLayer(control: HTMLElement | null | undefined) {
+  if (!control) return;
+  control.focus({ preventScroll: true });
+  requestAnimationFrame(() => {
+    if (document.activeElement === control) control.scrollIntoView?.({ block: "nearest" });
+  });
+}

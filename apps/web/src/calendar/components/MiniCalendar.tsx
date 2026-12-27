@@ -2,7 +2,9 @@ import type { Settings } from "@musubi/types";
 import { getMonthGrid } from "@musubi/calendar/layout";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "~/components/ui/button";
+import { focusInLayer } from "~/components/ui/layer";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { SectionLabel } from "~/components/ui/section-label";
 import { getLongDateLabel, getWeekdayLabels } from "../calendar-math";
@@ -140,9 +142,12 @@ export function MiniCalendar({
   function focusDate(day: Date) {
     const dateKey = toDateKey(day);
     if (unavailable(dateKey)) return;
-    setMonth(startOfMonth(day));
-    setFocused(dateKey);
-    requestAnimationFrame(() => cellRefs.current.get(dateKey)?.focus());
+    // A day of another month exists only once this is rendered.
+    flushSync(() => {
+      setMonth(startOfMonth(day));
+      setFocused(dateKey);
+    });
+    focusInLayer(cellRefs.current.get(dateKey));
   }
 
   return (
