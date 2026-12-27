@@ -746,6 +746,12 @@ export function editProviderRsvp(eventId: string, request: ProviderRsvpEdit, con
   return apiRequest(route(connectionId, `/api/v1/events/${encodeURIComponent(eventId)}/provider-rsvp`), { method: "POST", body: request, responseSchema: ProviderRsvpReceiptSchema });
 }
 
+/** Drops one unsent change of an event, if the event is still at
+ * `expectedRevision`; returns the new delivery state. */
+export function discardEventChange(eventId: string, operationId: string, expectedRevision: number, connectionId?: string) {
+  return apiRequest(route(connectionId, `/api/v1/events/${eventId}/delivery/${operationId}/discard`), { method: "POST", body: { expectedRevision }, responseSchema: EventDeliverySchema });
+}
+
 export function discardEventAlarm(eventId: string, operationId: string, expectedRevision: number, connectionId?: string) {
   return apiRequest(route(connectionId, `/api/v1/events/${eventId}/delivery/${operationId}/discard-alarm`), { method: "POST", body: { expectedRevision }, responseSchema: EventDeliverySchema });
 }

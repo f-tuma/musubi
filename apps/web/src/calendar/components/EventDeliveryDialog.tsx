@@ -1,13 +1,15 @@
-import { discardEventAlarm } from "~/api/resources";
+import { discardEventAlarm, discardEventChange } from "~/api/resources";
 import { caldavAlarmDescription } from "@musubi/calendar";
 import { EventMutationError } from "@musubi/types";
 import type {
   EventDeliveryConflict,
   EventDeliveryContent,
   EventDeliveryResolutionRequest,
+  EventDeliveryTarget,
 } from "@musubi/types";
 import {
   eventDeliveryActions,
+  eventDeliveryDiscardDetail,
   eventDeliveryRetryLabel,
   eventDeliveryExplanation,
   eventDeliveryLabel,
@@ -66,6 +68,7 @@ export function EventDeliveryDialog({
   const refreshRef = useRef<HTMLButtonElement>(null);
   const discardReturnFocus = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
+  const [discarding, setDiscarding] = useState<string>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [comparison, setComparison] = useState<{
@@ -78,6 +81,32 @@ export function EventDeliveryDialog({
     id: string;
     trigger: HTMLElement;
   }>();
+
+  /** One press, as for tasks: nothing was sent, so there is nothing to confirm. */
+  async function discardChange(target: EventDeliveryTarget, trigger: HTMLElement) {
+    if (busyRef.current || !target.discard) return;
+    busyRef.current = true;
+    setBusy(true);
+    setDiscarding(target.operationId!);
+    setError("");
+    setNotice("");
+    // The pressed button goes away with the change; focus stays in the dialog.
+    const dialog = trigger.closest<HTMLElement>('[role="dialog"]');
+    try {
+      client.setQueryData([...prefix, "event", eventId], await discardEventChange(eventId, target.operationId!, target.discard.revision, connectionId));
+      dialog?.focus();
+      const origin = getServerOrigin();
+      for (const queryKey of [["events", origin, userId], queryKeys.federated(origin, userId), prefix])
+        void client.invalidateQueries({ queryKey });
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : "Could not discard the change.");
+      await query.refetch();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      setDiscarding(undefined);
+    }
+  }
 
   async function run(action: () => Promise<void | boolean>) {
     if (busyRef.current) return;
@@ -203,6 +232,7 @@ export function EventDeliveryDialog({
                       <span className="whitespace-normal">
                         {eventDeliveryLabel(target)}.{" "}
                         {eventDeliveryExplanation(target)}
+                        {actions.discard ? ` ${eventDeliveryDiscardDetail(target)}.` : ""}
                         {target.latestRevision !== target.revision
                           ? " A newer saved change is waiting behind this operation."
                           : ""}
@@ -240,6 +270,7 @@ export function EventDeliveryDialog({
                             {eventDeliveryRetryLabel(target)}
                           </Button>
                         ) : null}
+                        {actions.discard ? <Button size="compact" variant="secondary" loading={discarding === target.operationId} disabled={busy} onClick={(event) => void discardChange(target, event.currentTarget)}>Discard change</Button> : null}
                         {target.alarmDiscardRevision !== undefined ? <Button size="compact" variant="secondary" disabled={busy} onClick={event => { setError(""); discardReturnFocus.current = event.currentTarget; setDiscard({ id: target.operationId!, revision: target.alarmDiscardRevision!, trigger: event.currentTarget }); }}>Discard saved alarm change</Button> : null}
                         {actions.review ? (
                           <Button

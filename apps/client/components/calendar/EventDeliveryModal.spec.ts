@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   apiUrl: "https://home.example.test",
   version: 0,
   eventLifecycle: 0,
+  refreshEvents: vi.fn(async (..._args: unknown[]) => {}),
 }));
 vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async (original) => ({
@@ -499,6 +500,7 @@ vi.mock("expo-network", () => ({
   getNetworkStateAsync: async () => ({ isConnected: true }),
 }));
 vi.mock("@/hooks/useRefreshData", () => ({
+  refreshEventData: h.refreshEvents,
   useRefreshData: () => async () => {},
 }));
 vi.mock("@/lib/eventSync", () => ({
@@ -825,6 +827,29 @@ it("requires native confirmation before discarding only the saved alarm intent",
   expect(bodies).toHaveLength(0); acceptNative(); await settle();
   expect(bodies).toEqual([{ expectedRevision: 2 }]);
 });
+
+it("discards an unsent change with one press, shows the answer and reads the events again", async () => {
+  const bodies: unknown[] = [], offered = { ...receipt.targets[0], discard: { revision: 7, effect: "revert", drops: ["title"] } };
+  h.refreshEvents.mockClear();
+  h.request.mockImplementation(async (url: string, options: any) => {
+    if (!url.endsWith(`/delivery/${op}/discard`)) return reply({ ...receipt, targets: [offered] });
+    bodies.push(JSON.parse(options.body)); return reply({ ...receipt, targets: [{ ...receipt.targets[0], status: "not-needed", issue: null, discarded: true }] });
+  });
+  render(); await settle(); const tree = render();
+  expect(text(tree)).toContain("Discard drops your title changes.");
+  buttons(tree, "Discard change")[0].onPress(); buttons(tree, "Discard change")[0].onPress(); await settle();
+  expect(bodies).toEqual([{ expectedRevision: 7 }]);
+  expect(text(render())).toContain("Change discarded"); expect(buttons(render(), "Discard change")).toHaveLength(0);
+  expect(h.refreshEvents).toHaveBeenCalledWith(expect.anything(), { providerSync: false });
+});
+
+it("says when a change can no longer be discarded", async () => {
+  const offered = { ...receipt.targets[0], discard: { revision: 7, effect: "restore", drops: null } }; h.refreshEvents.mockClear();
+  h.request.mockImplementation(async (url: string) => url.endsWith("/discard") ? ({ data: null, error: { status: 409 } }) : reply({ ...receipt, targets: [offered] }));
+  render(); await settle(); buttons(render(), "Discard change")[0].onPress(); await settle();
+  expect(text(render())).toContain("This change can no longer be discarded. Refresh its status."); expect(h.refreshEvents).not.toHaveBeenCalled();
+});
+
 it("requires explicit native confirmation to adopt the provider family without queuing a write", async () => {
   const bodies: any[] = [];
   h.request.mockImplementation(async (url: string, init?: RequestInit) => {

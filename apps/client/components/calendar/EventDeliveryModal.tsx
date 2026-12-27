@@ -11,6 +11,7 @@ import { uuidv7 } from "uuidv7";
 import { spacing, typeSizes } from "@musubi/design-system";
 import {
   eventDeliveryActions,
+  eventDeliveryDiscardDetail,
   eventDeliveryRetryLabel,
   eventDeliveryExplanation,
   eventDeliveryLabel,
@@ -25,6 +26,7 @@ import type {
   EventDeliveryContent,
   EventDeliveryInbox,
   EventDeliveryResolutionRequest,
+  EventDeliveryTarget,
 } from "@musubi/types";
 import { useServer } from "@/contexts/ServerContext";
 import { colors, fonts, styles } from "@/constants/theme";
@@ -32,6 +34,7 @@ import { ModalPortal } from "@/components/ui/ModalPortal";
 import { Btn } from "@/components/ui/Btn";
 import { EventDeliveryRequestError, useApi } from "@/services/api";
 import { confirm } from "@/lib/confirm";
+import { refreshEventData } from "@/hooks/useRefreshData";
 import { useDeliveryRefreshStore } from "@/store/useDeliveryRefreshStore";
 
 export type EventDeliveryModalProps = {
@@ -81,6 +84,7 @@ export function DeliveryBody({
   const readScope = JSON.stringify([selectedId ?? null, connectionId ?? null]);
   const loading = settledRead?.scope !== readScope;
   const [busy, setBusy] = useState(false);
+  const [discarding, setDiscarding] = useState<string>();
   const [comparison, setComparison] = useState<{
     preview: EventDeliveryConflict;
     request: EventDeliveryResolutionRequest;
@@ -186,6 +190,25 @@ export function DeliveryBody({
         if (invalidate) refresh();
       }
     }
+  }
+
+  /** One press, as for tasks: nothing was sent, so there is nothing to confirm.
+   * The server does not notify the device that asked, so it reads its events. */
+  function discardChange(target: EventDeliveryTarget) {
+    if (!receipt || !target.discard || busyRef.current) return;
+    const { revision } = target.discard;
+    setDiscarding(target.operationId!);
+    void run(async () => {
+      try {
+        const value = await api.discardEventChange(receipt.eventId, target.operationId!, revision, connectionId);
+        if (active.current) setReceipt(value);
+        void refreshEventData(api, { providerSync: false }).catch((cause) => console.warn("Event refresh failed:", cause));
+      } catch (cause) {
+        if (active.current) setError(cause instanceof EventDeliveryRequestError && cause.status === 409 ? "This change can no longer be discarded. Refresh its status." : "Could not discard the change. Try again.");
+      } finally {
+        if (active.current) setDiscarding(undefined);
+      }
+    });
   }
 
   const motion = useModalAnimation(true, onClose);
@@ -367,6 +390,7 @@ export function DeliveryBody({
                         <Text style={[copy, { fontFamily: fonts.serif, flex: 1 }]}>
                           {eventDeliveryLabel(target)}.{" "}
                           {eventDeliveryExplanation(target)}
+                          {actions.discard ? ` ${eventDeliveryDiscardDetail(target)}.` : ""}
                           {target.latestRevision !== target.revision
                             ? " A newer saved change is waiting behind this operation."
                             : ""}
@@ -419,6 +443,7 @@ export function DeliveryBody({
                             }
                           />
                         ) : null}
+                        {actions.discard ? <Btn label="Discard change" variant="secondary" loading={discarding === target.operationId} disabled={busy || loading} onPress={() => discardChange(target)} /> : null}
                         {target.alarmDiscardRevision !== undefined ? <Btn label="Discard saved alarm change" variant="secondary" disabled={busy || loading} onPress={() => confirm({ title: "Discard saved alarm change", confirmLabel: "Discard saved alarm change", message: "Stop trying to apply this saved alarm? The current CalDAV event will be read on the next sync. This does not undo a change the server may already have accepted." }, () => { if (!active.current) return; void run(async () => { await api.discardEventAlarm(receipt.eventId, target.operationId!, target.alarmDiscardRevision!, connectionId); if (active.current) setNotice("Saved alarm change discarded. The current CalDAV event will be read on the next sync."); }); })} /> : null}
                         {actions.review ? (
                           <Btn
