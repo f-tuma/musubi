@@ -1,10 +1,10 @@
 # Releasing
 
-Current published release: **[0.2.26](https://github.com/f-tuma/musubi/releases/tag/v0.2.26)**
-(24 December 2026), source `3faf9e4061c027103015cd308393d7dfe8383114`.
-[Publication](https://github.com/f-tuma/musubi/actions/runs/51646281578)
+Current published release: **[0.2.27](https://github.com/f-tuma/musubi/releases/tag/v0.2.27)**
+(27 December 2026), source `5953142e1c28ef74851d043339e1cb515e494646`.
+[Publication](https://github.com/f-tuma/musubi/actions/runs/52074902344)
 passed all nine jobs after the exact-main
-[Quality run](https://github.com/f-tuma/musubi/actions/runs/51643751661)
+[Quality run](https://github.com/f-tuma/musubi/actions/runs/52073031783)
 passed all 22 jobs.
 
 This document is the only current release pointer. README, docs/README and the
@@ -13,11 +13,12 @@ page link here instead of restating a version; dated release records under
 [`releases/`](releases/) keep their original scope. Which file owns the other
 project facts is mapped in [docs/project/brief.md](project/brief.md).
 
-This release changes the database. A self-hosted server now sends one small
-anonymous report a day unless it is switched off. Installed mobile apps remain
-compatible; the new phone app is distributed on its own. See the
-[release notes](releases/0.2.26-notes.md) and
-[preparation record](releases/0.2.26-readiness.md).
+This release changes the database, and its first start deletes old finished
+records and the content of events and tasks deleted more than 30 days ago. The
+API no longer starts on a setting it does not understand. Installed mobile apps
+remain compatible; the new phone app is distributed on its own. See the
+[release notes](releases/0.2.27-notes.md) and
+[preparation record](releases/0.2.27-readiness.md).
 
 The earlier [0.2.16 acceptance](releases/0.2.16-acceptance.md),
 [0.2.15 acceptance](releases/0.2.15-acceptance.md) and
