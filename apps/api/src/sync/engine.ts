@@ -64,10 +64,12 @@ import { microsoftAdapter } from "./adapters/microsoft";
 import {
   isOptionalTaskError,
   ProviderAuthError,
+  ProviderReadUnavailableError,
 } from "./errors";
 import { recordExternalSyncFailure, recordSyncRun, recordSyncObjects, recordSyncDeferral } from "../metrics";
 import { recordUsageSyncRun } from "../usage_sync";
-import { SyncWorkDeferred, observeSyncRun, observeSyncFailure } from "./sync_outcome";
+import { SyncWorkDeferred, logSyncFailure, observeSyncRun, observeSyncFailure } from "./sync_outcome";
+import { noteReadFailure, noteReadSuccess } from "./read_failure";
 import { awaitCollectionReads } from "./collection_reads";
 import { CalendarReadAccessLost, emptyCalendarReadReport, type CalendarReadReport } from "./read_access_lost";
 export { SyncWorkDeferred } from "./sync_outcome";
@@ -816,6 +818,7 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
         }
         signal.throwIfAborted();
         await ackSyncDiscoveryWork(execution);
+        noteReadSuccess(workID);
         saveBounded(readReceipts, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken,
           changedCalendarIDs: discovery.changedCalendarIDs, discovery, collections });
         return { kind: "settled", changedCalendarIDs: discovery.changedCalendarIDs };
@@ -825,6 +828,7 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
       const result = await syncProviderCollection(adapter, binding.userID, { id: binding.accountID, label: binding.accountID }, link, execution);
       // Access was lost after the claim. The next claim retires this work.
       if (result.kind === "read-unavailable") throw new SyncReadWorkChanged();
+      noteReadSuccess(workID);
       if (result.kind === "optional-unavailable") {
         const retryAtMs = Date.now() + 15_000;
         if (!await deferSyncReadWork(capture, retryAtMs, { reason: "optional-unavailable" })) return { kind: "skipped", reason: "lost-lease" };
@@ -852,13 +856,16 @@ async function executeSyncRead(workID: string, outerSignal: AbortSignal): Promis
     // provider wait limit: it is kept like a budget wait, which no press
     // passes, and told as such. The coordinator holds the read in memory
     // until this time, so the limit applies here and not only to the row.
-    const asked = error instanceof ProviderEventWriteError && error.providerStatus === 429 &&
+    const asked = error instanceof ProviderReadUnavailableError && error.providerStatus === 429 &&
       error.retryAfterMs !== undefined && Number.isSafeInteger(error.retryAfterMs) && error.retryAfterMs > 0
       ? { retryAtMs: Date.now() + Math.min(PROVIDER_WAIT_LIMIT_MS, error.retryAfterMs) } : undefined;
     // A server that stops ends its reads with a deferral: no failure of the calendar.
     const deferral = providerDeferral(error) ?? providerDeferral(outerSignal.reason) ?? asked, retryAtMs = deferral?.retryAtMs ?? Date.now() + 15_000;
     // Before the row says "failure", so whoever reads that finds the error.
-    if (!deferral) saveBounded(readFailures, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken, error });
+    if (!deferral) {
+      noteReadFailure(workID, error);
+      saveBounded(readFailures, workID, { generation: capture.capturedGeneration, bindingToken: capture.bindingToken, error });
+    }
     await deferSyncReadWork(capture, retryAtMs, { reason: deferral ? "budget" : "failure" });
     if (deferral) return { kind: "deferred", retryAtMs, changedCalendarIDs: [] };
     throw error;
@@ -948,7 +955,9 @@ async function syncProviderQueued(adapter: CalendarAdapter, userID: string, acco
       report?.lost.push(collection.name);
       return { changedCalendarIDs: [] };
     }
-  }));
+    // The account's record names only the failure that is thrown.
+  }, error => logSyncFailure({ stage: "account", provider, accountId: account.id, error }, userID,
+    (level, event, fields) => logger[level](event, fields))));
   if (receipt.discovery.eventCalendarDiscoveryError) throw receipt.discovery.eventCalendarDiscoveryError;
   return [...new Set(changed)];
 }

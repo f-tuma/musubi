@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { WorkFamily } from "@musubi/sync-runtime";
 import type { SyncReadWorkChangeReason } from "@musubi/db";
-import { ProviderAuthError } from "./errors";
+import { DavReadResponseError } from "./caldav_properties";
+import { ProviderAuthError, ProviderReadUnavailableError } from "./errors";
 import { ReadAttemptInterrupted } from "./read_attempt";
 import { syncDeferral, type SyncDeferralReason } from "./sync_outcome";
 
@@ -87,9 +88,13 @@ function nativeExceptionName(error: unknown): unknown {
   return undefined;
 }
 
+function httpStatusDetail(status: unknown): Pick<SyncWorkFailureFields, "httpStatus"> {
+  return typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? { httpStatus: status } : {};
+}
+
 /** This classification has no scheduling, settlement or authorization effect.
- * Only explicit production deferral classes lower severity. All other failures,
- * including stale read fences, cancellations and provider hiccups, stay errors. */
+ * Only explicit production deferral classes are no failure. What level a
+ * failure is logged with is decided where it is reported. */
 export function describeSyncWorkFailure(error: unknown, context?: SyncWorkFailureContext): Readonly<{
   level: "warn" | "error";
   fields: SyncWorkFailureFields;
@@ -132,12 +137,14 @@ export function describeSyncWorkFailure(error: unknown, context?: SyncWorkFailur
         if (reason === "finished") return failure("read-finished");
       }
       if (cursor instanceof ProviderAuthError) return failure("provider-authentication");
+      // Any unusable answer of a calendar server is its HTTP failure.
+      if (cursor instanceof DavReadResponseError) return failure("provider-http", httpStatusDetail(data(data(cursor, "cause"), "httpStatus")));
+      if (cursor instanceof ProviderReadUnavailableError) return failure("provider-http", httpStatusDetail(data(cursor, "providerStatus")));
     } catch { /* Proxies and malformed exceptions remain unknown. */ }
     if (typeof code === "string" && code.length === 5 && sqlStates.has(code)) return failure("database-error", { sqlState: code });
     if (typeof code === "string" && code.length <= 64 && networkCodes.has(code)) return failure("network-error", { networkCode: code });
     if (typeof name === "string" && name.length <= 64 && httpErrorNames.has(name)) {
-      const status = data(data(cursor, "cause"), "httpStatus");
-      return failure("provider-http", typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? { httpStatus: status } : {});
+      return failure("provider-http", httpStatusDetail(data(data(cursor, "cause"), "httpStatus")));
     }
     if (name === "AbortError") return failure("aborted");
     if (name === "TimeoutError") return failure("deadline");

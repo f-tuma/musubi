@@ -1,5 +1,6 @@
 import { providerDeferral, type BudgetDeferral } from "@musubi/sync-runtime";
-import { isTransientSyncError, providerAuthErrorFields } from "./errors";
+import { providerAuthErrorFields } from "./errors";
+import { claimFailureLevel } from "./read_failure";
 
 export class SyncWorkDeferred extends Error {
   constructor(readonly retryAtMs: number) {
@@ -41,7 +42,7 @@ export type SyncFailureObserver = {
 /** Shared by scheduled and strict account synchronization. Deferral preserves
  * the caller's original rejection and records no successful work or failure. */
 export function observeSyncFailure(failure: SyncFailure, userID: string, observer: SyncFailureObserver) {
-  const { stage, provider, accountId, error } = failure;
+  const { stage, provider, error } = failure;
   const deferred = syncDeferral(error);
   if (deferred) {
     observer.deferred(stage, provider, deferred.reason);
@@ -50,9 +51,13 @@ export function observeSyncFailure(failure: SyncFailure, userID: string, observe
     return;
   }
   observer.failure(stage, provider);
-  // A real network/provider failure is still a failure when the poll can retry
-  // it. Keep its existing warning severity rather than hiding it as deferred.
-  observer.log(isTransientSyncError(error) ? "warn" : "error",
+  logSyncFailure(failure, userID, observer.log);
+}
+
+/** The record of a failed account or discovery, with its cause. A failure that
+ * the poll can retry is still a failure: it is a warning, never a deferral. */
+export function logSyncFailure({ stage, provider, accountId, error }: SyncFailure, userID: string, log: SyncFailureObserver["log"]) {
+  log(claimFailureLevel(error),
     stage === "discovery" ? "sync.provider.failed" : "sync.account.failed",
     { provider, userId: userID, ...(accountId ? { accountId } : {}), error, ...providerAuthErrorFields(error) });
 }

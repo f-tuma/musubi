@@ -62,6 +62,7 @@ import { assertTaskEtag, assertTaskMutationResponse, assertTaskReadResponse, can
 import { assertCompleteEventReadResponse, assertCreatedEventEvidence, caldavEventCreateIdentity } from "../event_create_identity";
 import { createCaldavClient, createGuardedCaldavFetch, fetchCaldavPinned } from "../caldav_client";
 import { createCaldavDiscoveryMaterialCache } from "../caldav_discovery_material";
+import { isMissingAddress } from "../read_failure";
 import { createSdkBudgetHttp, scopeCalendarAdapter, withCaldavBudgetScope, providerDeferral, reserveProviderMutation } from "../provider_budget";
 import { recordProviderHttpRequest } from "../provider_http_metrics";
 import { decryptSecret } from "../crypto";
@@ -80,6 +81,7 @@ import {
   caldavAllows,
   caldavEventPrivileges,
   caldavEventWritePermission,
+  caldavListedCalendarPrivileges,
   caldavReadAccess,
   caldavOrganizerAddresses,
 } from "../caldav_privileges";
@@ -94,7 +96,8 @@ const TASK_STATUS_BY_ICAL: Record<string, TaskStatus> = {
 const discoveryMaterial = createCaldavDiscoveryMaterialCache();
 const discoveryPolicy = () => JSON.stringify(["guarded-caldav-routing-v1", config.security.federationAllowPrivateHosts]);
 
-async function clientForAccount(userID: string, accountId: string, signal?: AbortSignal, refreshDiscovery = false) {
+async function clientForAccount(userID: string, accountId: string, signal?: AbortSignal, refreshDiscovery = false,
+  purpose: "read" | "write" = "read") {
   signal?.throwIfAborted();
   const acc = await getOwnedCaldavAccountBinding(userID, accountId);
   if (!acc) throw new Error("CalDAV account not found");
@@ -125,7 +128,27 @@ async function clientForAccount(userID: string, accountId: string, signal?: Abor
       invalidate: session.invalidate,
     },
     run => withCaldavBudgetScope(acc, run, { signal, ...(refreshDiscovery ? { purpose: "discovery" as const } : {}) }),
+    purpose,
   );
+}
+
+/** The client of a read and the calendar it wants, as the server lists it now.
+ * A remembered route can be out of date: when the server no longer knows it, or
+ * it leads to a list without this calendar, the account is discovered afresh,
+ * once. Only the answer of a fresh discovery is the server's answer. */
+async function listedCalendar(userID: string, accountId: string, externalCalendarId: string) {
+  const read = async (refresh: boolean) => {
+    const client = await clientForAccount(userID, accountId, undefined, refresh);
+    const cals = await client.fetchCalendars().catch((error: unknown) => {
+      if (client.cachedRoute && isMissingAddress(error)) return undefined;
+      throw error;
+    });
+    return { client, cals, cal: cals?.find((c) => c.url === externalCalendarId) };
+  };
+  const first = await read(false);
+  if (first.cal || !first.client.cachedRoute) return first;
+  logger.info("caldav.discovery.route_refreshed", { accountId, externalCalendarId });
+  return read(true);
 }
 
 // Basic-auth header for calendar-level ops (MKCALENDAR / PROPPATCH / DELETE) —
@@ -1809,7 +1832,7 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
     const calendars = classifyCaldavCalendars(cals);
     const authorization = await basicAuthForAccount(accountId);
     for (const calendar of calendars) {
-      const privileges = await caldavEventPrivileges(
+      const privileges = await caldavListedCalendarPrivileges(
         calendar.externalId,
         authorization,
       );
@@ -1834,9 +1857,7 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
     cursor,
   ): Promise<FetchChangesResult> {
     const organizerEventIDs = new Set(await getOrganizerTimeEventIDs(_userID, accountId, externalCalendarId, "caldav"));
-    const client = await clientForAccount(_userID, accountId);
-    const cals = await client.fetchCalendars();
-    const cal = cals.find((c) => c.url === externalCalendarId);
+    const { client, cals = [], cal } = await listedCalendar(_userID, accountId, externalCalendarId);
     if (!cal) {
       client.invalidateDiscoveryMaterial();
       logger.warn("caldav.calendar.not_found", {
@@ -2050,7 +2071,7 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
         icalUid: uid,
       };
     }
-    const client = await clientForAccount(_userID, accountId);
+    const client = await clientForAccount(_userID, accountId, undefined, false, "write");
     const filename = `${event.id}.ics`;
     const res = await client.createCalendarObject({
       calendar: { url: externalCalendarId } as any,
@@ -2155,7 +2176,7 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
   },
 
   async pushTaskCreate(_userID, accountId, externalCalendarId, task: Task, beforeMutation, signal, nativePlan) {
-    const client = await clientForAccount(_userID, accountId, signal);
+    const client = await clientForAccount(_userID, accountId, signal, false, "write");
     const authorization = await basicAuthForAccount(accountId);
     const filename = `${task.id}.ics`;
     const base = externalCalendarId.endsWith("/")
@@ -2191,7 +2212,7 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
     signal,
     nativePlan,
   ) {
-    const client = await clientForAccount(_userID, accountId, signal);
+    const client = await clientForAccount(_userID, accountId, signal, false, "write");
     const { calendarObject, uid: icalUid } = await taskCalendarObjectForUpdate(
       client,
       externalCalendarId,
@@ -2227,7 +2248,7 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
   ) {
     if (!ref?.etag)
       throw new Error("CalDAV task has no ETag; refusing an unsafe delete");
-    const client = await clientForAccount(_userID, accountId, signal);
+    const client = await clientForAccount(_userID, accountId, signal, false, "write");
     await reserveProviderMutation({ url: new URL(externalTaskId).href, method: "DELETE" }, async () => { await ref.beforeMutation?.(); });
     signal?.throwIfAborted();
     const res = await client.deleteCalendarObject({
@@ -2239,7 +2260,7 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
   async createCalendar(_userID, accountId, { name, color }) {
     // Calendar home = parent of an existing calendar's URL (every provisioned
     // account has at least one; discovery re-derives partition hosts on iCloud).
-    const client = await clientForAccount(_userID, accountId, undefined, true);
+    const client = await clientForAccount(_userID, accountId, undefined, true, "write");
     const cals = await client.fetchCalendars();
     if (cals.length === 0)
       throw new Error("CalDAV: no calendar home found on this account");

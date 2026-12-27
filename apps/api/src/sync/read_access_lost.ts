@@ -1,7 +1,7 @@
 import { SyncReadWorkChanged } from "@musubi/db";
 import { BadRequestError, type CaldavConnectedAccount, type CaldavUnreadCalendar, type CaldavUnreadCode } from "@musubi/types";
 import { DavReadResponseError } from "./caldav_properties";
-import { ProviderEventWriteError } from "./event_write";
+import { ProviderReadUnavailableError } from "./errors";
 import { syncDeferral } from "./sync_outcome";
 
 /** What one user-triggered sync read, filled in while its accounts finish:
@@ -61,10 +61,10 @@ const UNAVAILABLE_CODES = new Set(["EAI_AGAIN", "ENOTFOUND", "ECONNRESET", "ECON
   "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_SOCKET"]);
 
 /** The HTTP status a calendar read failed with: a DAV listing that did not
- * answer 207, or a request the provider refused. */
+ * answer 207, or a read that met an outage. */
 function httpStatus(error: unknown): number | undefined {
   if (error instanceof DavReadResponseError) return error.cause.httpStatus;
-  if (error instanceof ProviderEventWriteError) return error.providerStatus;
+  if (error instanceof ProviderReadUnavailableError) return error.providerStatus;
   return undefined;
 }
 
