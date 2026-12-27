@@ -55,7 +55,7 @@ import {
   handlerProviderRsvpEdit,
   handlerProviderOrganizer, handlerOrganizerCalendar,
 } from "./handlers/events";
-import { handlerDiscardEventAlarm, handlerGetEventDeliveryInbox, handlerGetEventDelivery, handlerRetryEventDelivery, handlerGetEventDeliveryConflict, handlerResolveEventDelivery } from "./handlers/event_delivery";
+import { handlerDiscardEventAlarm, handlerDiscardEventChange, handlerGetEventDeliveryInbox, handlerGetEventDelivery, handlerRetryEventDelivery, handlerGetEventDeliveryConflict, handlerResolveEventDelivery } from "./handlers/event_delivery";
 import { registerTaskRoutes } from "./task_routes";
 import { drainTaskOutbox } from "./sync/engine";
 import { requireAuth } from "./middleware/require_auth";
@@ -341,6 +341,7 @@ app.get("/api/v1/events/:eventId/delivery", requireAuth, wrap(handlerGetEventDel
 app.post("/api/v1/events/:eventId/delivery/:operationId/retry", requireAuth, rateLimit(30, 60_000, { byUser: true }), wrap(handlerRetryEventDelivery));
 app.get("/api/v1/events/:eventId/delivery/:operationId/conflict", requireAuth, rateLimit(30, 60_000, { byUser: true }), wrap(handlerGetEventDeliveryConflict));
 app.post("/api/v1/events/:eventId/delivery/:operationId/discard-alarm", requireAuth, rateLimit(30, 60_000, { byUser: true }), wrap(handlerDiscardEventAlarm));
+app.post("/api/v1/events/:eventId/delivery/:operationId/discard", requireAuth, rateLimit(30, 60_000, { byUser: true }), wrap(handlerDiscardEventChange));
 app.post("/api/v1/events/:eventId/delivery/:operationId/resolve", requireAuth, rateLimit(30, 60_000, { byUser: true }), wrap(handlerResolveEventDelivery));
 app.post("/api/v1/events", requireAuth, wrap(handlerCreateEvent));
 app.post("/api/v1/events/time", requireAuth, wrap(handlerCreateEventTime));

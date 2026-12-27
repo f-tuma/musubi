@@ -2,7 +2,9 @@ import { notifyMembersOf } from "../member_notices";
 import { prepareGraphCreateAdoption } from "../sync/graph_create_adoption";
 import { adoptGraphCreatedFamily, graphCreateAdoptionReplay } from "@musubi/db";
 import { GraphCreateAdoptionRequestSchema } from "@musubi/types";
-import { discardCaldavAlarm } from "@musubi/db";
+import { discardCaldavAlarm, EventDiscardError, getEventCalendars } from "@musubi/db";
+import { discardUnsentEventChange } from "../sync/event_discard";
+import { dropEventNotifications } from "../event_notifications";
 import { z } from "zod";
 import type { Request, Response } from "express";
 import {
@@ -17,6 +19,7 @@ import {
 import {
   EventWriteError,
   BadRequestError,
+  EventDiscardRequestSchema,
   ResolveEventDeliveryRequestSchema,
 } from "@musubi/types";
 import { prepareEventDeliveryResolution } from "../sync/event_resolution";
@@ -167,5 +170,29 @@ export async function handlerDiscardEventAlarm(req: Request, res: Response) {
     throw error;
   }
   res.setHeader("Cache-Control", "private, no-store");
+  return res.json(await getEventDeliveryStatus(req.user!.id, eventID));
+}
+
+export async function handlerDiscardEventChange(req: Request, res: Response) {
+  const eventID = requireUUID(req.params.eventId, "eventId"), operationID = requireUUID(req.params.operationId, "operationId");
+  const body = EventDiscardRequestSchema.safeParse(req.body);
+  if (!body.success) throw new BadRequestError("Discard requires the exact saved event revision.");
+  res.setHeader("Cache-Control", "private, no-store");
+  let result;
+  try { result = await discardUnsentEventChange(req.user!.id, eventID, operationID, body.data.expectedRevision); }
+  catch (error) {
+    if (!(error instanceof EventDiscardError)) throw error;
+    return error.code === "stale"
+      ? res.status(409).json({ error: "This change can no longer be discarded. Refresh its status.", code: "event-discard-stale" })
+      : res.status(503).json({ error: "The calendar could not be read. Nothing was changed; try again.", code: "event-discard-unavailable" });
+  }
+  if (result) {
+    // The discard is saved. What follows only tells others and cannot undo it.
+    const { calendarID, left, queued } = result;
+    void notifyMembersOf([calendarID], "external_sync", {}, [req.user!.id]);
+    if (left) void notifyMembersOf(left.calendars, "event_removed", { id: eventID, revision: left.revision }, [], () => getEventCalendars(eventID));
+    if (left?.removed) void dropEventNotifications(eventID);
+    for (const id of queued) void deliverEventOutboxAndNotify(id);
+  }
   return res.json(await getEventDeliveryStatus(req.user!.id, eventID));
 }

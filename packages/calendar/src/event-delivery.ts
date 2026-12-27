@@ -1,7 +1,8 @@
-import type { EventDeliveryTarget } from "@musubi/types";
+import type { EventDeliveryTarget, EventDiscardField } from "@musubi/types";
 
 /** Shared language for the web and native clients; never aggregate receipts. */
 export function eventDeliveryLabel(target: EventDeliveryTarget): string {
+  if (target.discarded) return "Change discarded";
   if (target.organizerPhase && target.status === "cancelled" && target.provider === "microsoft" && target.action === "update") return "Meeting change not applied";
   if (target.caldavRsvpPhase === "observed") return "Response observed in CalDAV";
   if (target.caldavRsvpPhase === "check-only") return "CalDAV response needs verification";
@@ -30,6 +31,7 @@ export function eventDeliveryLabel(target: EventDeliveryTarget): string {
 }
 
 export function eventDeliveryExplanation(target: EventDeliveryTarget): string {
+  if (target.discarded) return target.action === "create" ? "The new event was removed. It was never sent." : "This change was not sent. The event has the calendar's version.";
   if (target.organizerPhase && target.status === "cancelled" && target.provider === "microsoft" && target.action === "update") return "The saved change was not applied in Outlook. Sync and reopen the current meeting before trying again.";
   if (target.caldavRsvpPhase === "observed") return "The current CalDAV response matches your choice. Organizer delivery cannot be verified.";
   if (target.caldavRsvpPhase === "check-only") return "Musubi can check the saved response without sending it again. An earlier attempt may have reached the server, or its dispatch history is unavailable. Organizer delivery cannot be verified.";
@@ -95,7 +97,22 @@ export function eventDeliveryActions(target: EventDeliveryTarget) {
       ["conflict", "blocked", "cancelled", "unconfirmed"].includes(
         target.status,
       ),
+    discard: available && !!target.discard,
   };
+}
+
+const discardFieldName: Record<EventDiscardField, string> = {
+  title: "title", time: "time", description: "description", location: "location", url: "link", repeat: "repetition", response: "response", reminders: "reminder",
+};
+/** What a discard gives back to the calendar's version, by name when known. */
+export function eventDeliveryDiscardDetail({ discard }: EventDeliveryTarget): string | null {
+  if (!discard) return null;
+  switch (discard.effect) {
+    case "remove": return "Discard removes this new event. It was never sent";
+    case "restore": return "Discard brings the event back as the calendar has it";
+    case "move-back": return "Discard returns the event to this calendar as the calendar has it";
+    case "revert": return discard.drops?.length ? `Discard drops your ${discard.drops.map(field => discardFieldName[field]).join(", ")} changes` : "Discard drops the changes waiting for this calendar";
+  }
 }
 
 export function eventDeliveryRetryLabel(target: EventDeliveryTarget): string {

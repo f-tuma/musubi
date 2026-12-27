@@ -68,7 +68,7 @@ export async function graphFamilyContextInTransaction(tx: DbTransaction, address
         and replacement.provider = ${eventOutbox.provider} and replacement.user_id = ${eventOutbox.userID}
         and replacement.account_id = ${eventOutbox.accountID} and replacement.calendar_id = ${eventOutbox.calendarID}
         and replacement.external_calendar_id = ${eventOutbox.externalCalendarID}
-        and replacement.status in ('completed', 'not-needed')
+        and (replacement.status in ('completed', 'not-needed')${excludedOperationID ? sql` or replacement.id = ${excludedOperationID}` : sql``})
         and replacement.payload->'resolution'->'replacedOperationIDs' ? ${eventOutbox.id}::text)
   ))`)).limit(1);
   if (pending.length || new Set(children.map(value => key(value.originalStart!))).size !== children.length) refuse();
@@ -76,10 +76,11 @@ export async function graphFamilyContextInTransaction(tx: DbTransaction, address
 }
 export type GraphFamilyContext = Awaited<ReturnType<typeof graphFamilyContextInTransaction>>;
 
-/** Private tracked-family preparation, not native discovery or create ACK. */
-export async function readGraphFamilyContext(address: Address): Promise<GraphFamilyContext> {
+/** Private tracked-family preparation, not native discovery or create ACK.
+ * `excludedOperationID` is the one open change the caller is about to settle. */
+export async function readGraphFamilyContext(address: Address, excludedOperationID?: string): Promise<GraphFamilyContext> {
   address = { ...address };
-  return db.transaction(async tx => { await lockGraphFamilyAddress(tx, address); return graphFamilyContextInTransaction(tx, address); }).catch(() => { throw new Error("Accepted Graph family could not be read."); });
+  return db.transaction(async tx => { await lockGraphFamilyAddress(tx, address); return graphFamilyContextInTransaction(tx, address, excludedOperationID); }).catch(() => { throw new Error("Accepted Graph family could not be read."); });
 }
 
 /** Atomically replaces a previously accepted, exclusively owned Graph family.
