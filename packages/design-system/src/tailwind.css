@@ -2,10 +2,6 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-@custom-variant block-time (@container event-block (min-height: 30px));
-@custom-variant block-wrap (@container event-block (min-height: 44px));
-@custom-variant block-meta (@container event-block (min-height: 58px));
-
 @theme {
   --color-*: initial;
   --spacing: initial;
@@ -153,6 +149,11 @@
   --color-busy-private-foreground: var(--busy-private-text);
   --color-pigment: var(--pigment, var(--calendar-off));
   --color-pigment-ink: var(--pigment-ink, var(--text-primary));
+  --color-pigment-top: var(--pigment-top, var(--pigment));
+  --color-pigment-bottom: var(--pigment-bottom, var(--pigment));
+  --color-pigment-past: var(--pigment-past, var(--pigment));
+  --color-pigment-past-ink: var(--pigment-past-ink, var(--pigment-ink));
+  --color-pigment-tint: color-mix(in srgb, var(--pigment) 25%, white);
   --color-transparent: transparent;
   --color-current: currentColor;
   --color-inherit: inherit;
@@ -213,4 +214,8 @@
 
 @utility focus-inset {
   outline-offset: -2px;
+}
+
+@utility clip-part {
+  clip-path: var(--clip-part);
 }

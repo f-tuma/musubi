@@ -1,0 +1,37 @@
+{
+  "block": {
+    "busy": "Busy",
+    "outsideProfile": "outside profile",
+    "remaining": "{{time}} left",
+    "until": "until {{day}}",
+    "more_one": "{{count}} more",
+    "more_other": "{{count}} more"
+  },
+  "label": {
+    "event": "{{title}}, {{when}}, {{calendar}}",
+    "eventWithState": "{{title}}, {{when}}, {{calendar}}, {{state}}",
+    "task": "Task, {{title}}, {{when}}, {{calendar}}",
+    "taskWithState": "Task, {{title}}, {{when}}, {{calendar}}, {{state}}",
+    "busy": "Busy, {{when}}",
+    "busyOutside": "Busy outside this profile, {{when}}"
+  },
+  "state": {
+    "invitation": "waiting for your answer",
+    "maybe": "you answered maybe",
+    "cancelled": "cancelled",
+    "attention": "needs your decision",
+    "waiting": "waiting to be sent",
+    "done": "done",
+    "running": "running now",
+    "past": "over"
+  },
+  "time": {
+    "allDay": "All day",
+    "range": "{{start}}–{{end}}",
+    "minutes_one": "{{count}} min",
+    "minutes_other": "{{count}} min",
+    "hours_one": "{{count}} h",
+    "hours_other": "{{count}} h",
+    "hoursMinutes": "{{hours}} h {{minutes}} min"
+  }
+}
