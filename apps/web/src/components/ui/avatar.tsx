@@ -10,7 +10,9 @@ const avatarVariants = cva(
       size: {
         compact: "size-6 text-11",
         default: "size-8 text-12",
+        row: "size-10 text-13",
         profile: "size-16 text-24",
+        card: "size-20 text-28",
       },
     },
     defaultVariants: { size: "default" },
@@ -20,15 +22,17 @@ const avatarVariants = cva(
 type AvatarProps = Omit<React.ComponentProps<"span">, "children"> &
   VariantProps<typeof avatarVariants> & {
     image?: null | string;
+    /** What stands for a missing photo. The first letter of the name by default. */
+    initials?: React.ReactNode;
     name: string;
   };
 
 /** Decorative: the name beside it stays the accessible label. */
-function Avatar({ className, image, name, size, ...props }: AvatarProps) {
-  const initial = name.trim().charAt(0).toLocaleUpperCase() || "M";
+function Avatar({ className, image, initials, name, size, ...props }: AvatarProps) {
+  const shown = initials ?? (name.trim().charAt(0).toLocaleUpperCase() || "M");
   return (
     <span data-slot="avatar" aria-hidden="true" className={cn(avatarVariants({ size }), className)} {...props}>
-      <span>{initial}</span>
+      <span>{shown}</span>
       {image ? <img alt="" className="size-full object-cover" src={image} onError={(event) => event.currentTarget.remove()} /> : null}
     </span>
   );

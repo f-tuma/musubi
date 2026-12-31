@@ -153,6 +153,10 @@
   --color-busy-private-foreground: var(--busy-private-text);
   --color-pigment: var(--pigment, var(--calendar-off));
   --color-pigment-ink: var(--pigment-ink, var(--text-primary));
+  --color-pigment-top: var(--pigment-top, var(--calendar-off));
+  --color-pigment-bottom: var(--pigment-bottom, var(--calendar-off));
+  --color-pigment-past: var(--pigment-past, var(--calendar-off));
+  --color-pigment-past-ink: var(--pigment-past-ink, var(--text-primary));
   --color-transparent: transparent;
   --color-current: currentColor;
   --color-inherit: inherit;
@@ -213,4 +217,9 @@
 
 @utility focus-inset {
   outline-offset: -2px;
+}
+
+@utility long-list-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 52px;
 }

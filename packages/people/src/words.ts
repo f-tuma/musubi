@@ -78,11 +78,3 @@ export function wordsFor({ language, timeZone, hour12 }: Reading) {
 }
 
 export type Words = ReturnType<typeof wordsFor>;
-
-/** Whether a day exists. Without a year, 29 February does. */
-export function isRealDate({ year, month, day }: PartialDate): boolean {
-  if (!month || !day || month > 12 || day < 1) return false;
-  const at = new Date(Date.UTC(2000, 0, 1));
-  at.setUTCFullYear(year ?? 2000, month - 1, day);
-  return at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
-}

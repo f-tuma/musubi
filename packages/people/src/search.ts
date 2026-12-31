@@ -1,4 +1,5 @@
 import type { ContactCard } from "./contact";
+import type { Meeting } from "./model";
 import { workLine } from "./names";
 import { emailKey } from "./reach";
 import { plainText } from "./sort";
@@ -52,4 +53,17 @@ export function searched<Item extends { search: SearchIndex }>(items: readonly I
     })
     .sort((a, b) => a.rank - b.rank)
     .map(({ item }) => item);
+}
+
+/** Meetings by their title, what is ahead first, then the latest past one. */
+export function searchedMeetings(meetings: readonly Meeting[], query: string, now: number): Meeting[] {
+  const words = plainText(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const found = meetings.filter(meeting => {
+    const title = plainText(meeting.title);
+    return words.every(word => title.includes(word));
+  });
+  const ahead = found.filter(meeting => meeting.end.getTime() > now).sort((a, b) => a.start.getTime() - b.start.getTime());
+  const past = found.filter(meeting => meeting.end.getTime() <= now).sort((a, b) => b.start.getTime() - a.start.getTime());
+  return [...ahead, ...past];
 }

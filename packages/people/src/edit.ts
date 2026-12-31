@@ -1,7 +1,7 @@
 import type { Address, CardPatch, ContactCard, Name, NameComponent, PartialDate } from "./contact";
 import type { Person, StoredCard } from "./model";
 import { nameParts, workLine } from "./names";
-import { addressLine, birthday, emailKey, kindMembers, reachKind, type ReachKind } from "./reach";
+import { isEmail, addressLine, birthday, emailKey, kindMembers, reachKind, type ReachKind } from "./reach";
 import { phoneIdentity, sameText, shownCard } from "./join";
 
 export type ReachType = "phone" | "email" | "address";
@@ -21,6 +21,12 @@ export type PersonForm = {
 };
 
 export const emptyForm = (): PersonForm => ({ given: "", surname: "", work: "", reach: [], birthday: null, note: "" });
+
+/** What a new person starts with: a name, one number and one address. The whole name is written into `given`. */
+export const blankForm = (): PersonForm => ({
+  ...emptyForm(),
+  reach: [{ key: "phone-new", type: "phone", kind: "mobile", text: "" }, { key: "email-new", type: "email", kind: "other", text: "" }],
+});
 
 export function formOf(person: Person): PersonForm {
   const card = shownCard(person), { given, surname } = nameParts(card.name);
@@ -201,3 +207,24 @@ export function patched(card: ContactCard, patch: CardPatch): ContactCard {
 export const writableCards = (person: Person, books: readonly { id: string; canWrite: boolean }[]): StoredCard[] =>
   person.cards.filter(stored => books.some(book => book.id === stored.bookID && book.canWrite));
 
+
+export type FormProblem = "email" | "birthday";
+
+/** What stops a form from being saved, by the line it is on. */
+export function formProblems(form: PersonForm): Map<string, FormProblem> {
+  const problems = new Map<string, FormProblem>();
+  for (const entry of form.reach) {
+    // What an account already holds is not ours to refuse.
+    if (entry.type === "email" && entry.text.trim() && entry.text !== entry.was && !isEmail(entry.text)) problems.set(entry.key, "email");
+  }
+  if (form.birthday && !isRealDate(form.birthday)) problems.set("birthday", "birthday");
+  return problems;
+}
+
+/** A day that exists. Without a year, 29 February does. */
+export function isRealDate({ year, month, day }: PartialDate): boolean {
+  if (!month || !day || month > 12 || day < 1) return false;
+  const at = new Date(Date.UTC(2000, 0, 1));
+  at.setUTCFullYear(year ?? 2000, month - 1, day);
+  return at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
+}

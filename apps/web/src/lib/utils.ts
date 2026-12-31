@@ -20,6 +20,7 @@ export const cn = createCn({
     classGroups: {
       duration: [{ duration: ["panel", "fast", "standard", "slow"] }],
       "focus-inset": ["focus-inset"],
+      "long-list-row": ["long-list-row"],
       z: [{ z: ["dialog-overlay", "dialog", "popover", "dialog-overlay-elevated", "dialog-elevated", "popover-elevated"] }],
     },
   },

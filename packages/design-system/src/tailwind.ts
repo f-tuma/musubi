@@ -91,6 +91,12 @@ const colorRoles = {
   // the ten.
   pigment: "var(--pigment, var(--calendar-off))",
   "pigment-ink": "var(--pigment-ink, var(--text-primary))",
+  // The shades of the same calendar: the soft gradient of what is ahead, and
+  // the flat past with its text.
+  "pigment-top": "var(--pigment-top, var(--calendar-off))",
+  "pigment-bottom": "var(--pigment-bottom, var(--calendar-off))",
+  "pigment-past": "var(--pigment-past, var(--calendar-off))",
+  "pigment-past-ink": "var(--pigment-past-ink, var(--text-primary))",
   // Allows `bg-transparent`, `text-current` and friends.
   transparent: "transparent",
   current: "currentColor",
@@ -286,7 +292,10 @@ function renderUtilities(): string {
   // keyboard ring is drawn inward instead of being cut off at the edge.
   const focus = "@utility focus-inset {\n  outline-offset: -2px;\n}";
 
-  return [...motion, ...zLayers, focus].join("\n\n");
+  // A long list lays out and paints only the rows near the viewport.
+  const longList = "@utility long-list-row {\n  content-visibility: auto;\n  contain-intrinsic-block-size: auto 52px;\n}";
+
+  return [...motion, ...zLayers, focus, longList].join("\n\n");
 }
 
 /**

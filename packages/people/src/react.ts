@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { cardPatch, emptyForm, formOf, newCard, writableCards, type PersonForm } from "./edit";
+import { blankForm, cardPatch, formOf, namedForm, newCard, writableCards, type PersonForm } from "./edit";
 import { possiblePairs, type Pair } from "./join";
 import { letterSections, peopleIn, personEntries, personEntry, type PeopleView, type PersonEntry } from "./list";
 import { meetingsByEmail, seeingSoon } from "./meetings";
 import type { PeopleState, Person } from "./model";
 import type { NewMeeting, PeopleSource } from "./source";
-import { wordsFor, type Reading } from "./words";
+import { wordsFor, type Reading, type Words } from "./words";
 
 /** What the place of the card shows. */
 export type CardMode = "card" | "edit" | "new";
@@ -99,7 +99,6 @@ export function usePeopleSpace(source: PeopleSource, options: PeopleSpaceOptions
     soon,
     shown,
     all,
-    /** Everybody in the open group or list, and every meeting by address. */
     byEmail,
     counts: {
       all: state.people.length,
@@ -110,6 +109,11 @@ export function usePeopleSpace(source: PeopleSource, options: PeopleSpaceOptions
     nameOf,
     entryOf,
     writableBooks,
+
+    /** The page as named above the list. */
+    heading: headingOf(view, state, words),
+    /** Who is worth opening first where the card is always in sight. */
+    first: soon[0]?.item ?? shown[0] ?? null,
 
     /** Who is open, or null. */
     open: entryOf(openID),
@@ -137,7 +141,8 @@ export function usePeopleSpace(source: PeopleSource, options: PeopleSpaceOptions
     bookIDs: bookIDs?.filter(id => writableBooks.some(book => book.id === id)) ?? writableBooks.slice(0, 1).map(book => book.id),
     setBookIDs,
     startNew(name = "") {
-      const value = emptyForm();
+      if (writableBooks.length === 0) return;
+      const value = blankForm();
       leaveForm(() => {
         startForm("new", value);
         if (name) setForm({ ...value, given: name });
@@ -149,7 +154,7 @@ export function usePeopleSpace(source: PeopleSource, options: PeopleSpaceOptions
     },
     cancelForm: () => leaveForm(closeForm),
     save(value: PersonForm, toBooks: readonly string[]) {
-      if (mode === "new") setOpenID(source.create(newCard(value), toBooks));
+      if (mode === "new") setOpenID(source.create(newCard(namedForm(value, value.given)), toBooks));
       const person = state.people.find(item => item.id === openID);
       if (mode === "edit" && person && started) {
         const patches = writableCards(person, state.books)
@@ -203,9 +208,15 @@ export function usePeopleSpace(source: PeopleSource, options: PeopleSpaceOptions
   };
 }
 
+function headingOf(view: PeopleView, state: PeopleState, { t }: Words): string {
+  if (view.kind === "group") return state.groups.find(group => group.id === view.id)?.card.name?.trim() || t("noName");
+  if (view.kind === "book") return state.books.find(book => book.id === view.id)?.name ?? "";
+  return t(view.kind === "pairs" ? "twice.title" : view.kind);
+}
+
 export type PeopleSpace = ReturnType<typeof usePeopleSpace>;
 
-const NOTICE_TIME = 8_000;
+const NOTICE_TIME = 9_000;
 
 /** Takes the notice away after a while. The component that shows it calls this. */
 export function useNoticeTimeout(notice: PeopleNotice | null, dismiss: () => void) {
@@ -219,4 +230,28 @@ export function useNoticeTimeout(notice: PeopleNotice | null, dismiss: () => voi
   }, [key]);
 }
 
-export type { PeopleState };
+const MINUTE = 60_000;
+
+/** The time now, renewed as each minute begins. */
+export function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setTimeout(() => setNow(Date.now()), MINUTE - (Date.now() % MINUTE));
+    return () => clearTimeout(timer);
+  }, [now]);
+  return now;
+}
+
+/** True once `waiting` has lasted a second: a short wait is not worth a word. */
+export function useLongWait(waiting: boolean): boolean {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setLong(true), 1_000);
+    return () => {
+      clearTimeout(timer);
+      setLong(false);
+    };
+  }, [waiting]);
+  return waiting && long;
+}

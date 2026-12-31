@@ -1,4 +1,4 @@
-import { busySpans, dayAt, dayStart, eventDays, freeTime, takesTime, type DayNumber, type Span } from "@musubi/calendar/view";
+import { busySpans, dayAt, dayStart, eventBlock, eventDays, freeTime, takesTime, type DayNumber, type Span } from "@musubi/calendar/view";
 import { civilToInstant } from "@musubi/calendar";
 import type { ContactCard } from "./contact";
 import type { Meeting, PeopleState, PlanCalendar } from "./model";
@@ -139,3 +139,24 @@ export function planCalendars(calendars: readonly PlanCalendar[]): PlanCalendar[
 /** The address an invitation goes to, or null when nobody would send one. */
 export const invitedEmail = (card: ContactCard, calendar: PlanCalendar): string | null =>
   calendar.sendsInvitations ? mainEmail(card)?.address ?? null : null;
+
+/** How a block of a meeting looks: the same decision the calendar makes. */
+export type MeetingLook = {
+  /** Null when the viewer has none of its calendars any more. */
+  calendar: PlanCalendar | null;
+  /** The other calendars it is in. */
+  others: PlanCalendar[];
+  look: "certain" | "maybe" | "invitation" | "cancelled";
+  isPast: boolean;
+  /** Only an event still ahead has the soft gradient. */
+  gradient: boolean;
+};
+
+export function meetingLook(meeting: Meeting, calendars: readonly PlanCalendar[], now: number, timeZone: string): MeetingLook {
+  const order = calendars.map(calendar => calendar.id), all = new Set(order);
+  const block = eventBlock(meeting, { order, shown: all, profile: null, takesMyTime: all }, now, { answer: meeting.answer });
+  const isPast = meetingSpan(meeting, timeZone).end <= now;
+  if (block?.kind !== "event") return { calendar: null, others: [], look: "certain", isPast, gradient: false };
+  const calendarOf = (id: string) => calendars.find(calendar => calendar.id === id)!;
+  return { calendar: calendarOf(block.calendarID), others: block.otherIDs.map(calendarOf), look: block.look, isPast, gradient: block.gradient };
+}

@@ -6,18 +6,38 @@ import { cn } from "~/lib/utils";
 /**
  * A group of rows on one sunken plane, divided by hairlines. Settings, lists
  * of calendars, connected accounts: anything that reads as a list of things.
+ *
+ * `tiles` gives each row a plane of its own, for lists of people and things to
+ * pick from. `panel` is one light plane on a sunken surface.
  */
-function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
+const itemGroupVariants = cva("group/item-group flex flex-col", {
+  variants: {
+    variant: {
+      divided: "divide-y divide-border overflow-hidden rounded-control bg-sunken",
+      tiles: "gap-1 rounded-panel bg-sunken p-1.5",
+      panel: "overflow-hidden rounded-control bg-panel",
+    },
+  },
+  defaultVariants: { variant: "divided" },
+});
+
+function ItemGroup({ className, variant, ...props }: React.ComponentProps<"div"> & VariantProps<typeof itemGroupVariants>) {
   return (
     <div
       data-slot="item-group"
-      className={cn(
-        "group/item-group flex flex-col divide-y divide-border overflow-hidden rounded-control bg-sunken",
-        className,
-      )}
+      data-variant={variant ?? "divided"}
+      className={cn(itemGroupVariants({ variant }), className)}
       {...props}
     />
   );
+}
+
+/**
+ * One thing shown beside its list: a sunken plane with its actions and fields.
+ * It carries the slot of a group, so every control on it turns light.
+ */
+function ItemPanel({ className, ...props }: React.ComponentProps<"section">) {
+  return <section data-slot="item-group" className={cn("flex flex-col gap-6 rounded-surface bg-sunken p-5 lg:p-6", className)} {...props} />;
 }
 
 /**
@@ -25,7 +45,7 @@ function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
  * the same slots, so lists line up wherever they appear.
  */
 const itemVariants = cva(
-  "group/item flex w-full min-w-0 items-center gap-3 bg-transparent text-left text-muted-foreground",
+  "group/item flex w-full min-w-0 items-center gap-3 bg-transparent text-left text-muted-foreground in-data-[variant=tiles]:rounded-row in-data-[variant=tiles]:bg-panel",
   {
     variants: {
       size: {
@@ -124,4 +144,4 @@ function ItemActions({ className, ...props }: React.ComponentProps<"span">) {
   return <span data-slot="item-actions" className={cn("flex flex-none items-center gap-1", className)} {...props} />;
 }
 
-export { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle, ItemValue, itemVariants };
+export { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemPanel, ItemTitle, ItemValue, itemVariants };
