@@ -2,7 +2,6 @@ import type { Request, Response } from "express";
 import { config } from "@musubi/config";
 import { appleWebSignInEnabled } from "@musubi/auth";
 import { canSendEmail } from "@musubi/emails";
-import { coreState } from "../core";
 import { MIN_CLIENT_VERSION, PRODUCT_VERSION } from "@musubi/types";
 
 // Which social logins this server can actually perform — a provider counts only
@@ -49,10 +48,8 @@ function enabledSyncProviders(): string[] {
   return providers;
 }
 
-/** `core` only on a server with musubi-syncd. The app is fine without it, so it changes neither `ok` nor the status. */
 export function handlerServerStatus(_: Request, res: Response) {
-  const core = coreState();
-  res.status(200).json({ ok: true, version: PRODUCT_VERSION, ...(core && { core }) });
+  res.status(200).json({ ok: true, version: PRODUCT_VERSION });
 }
 
 export function handlerServer(_: Request, res: Response) {
