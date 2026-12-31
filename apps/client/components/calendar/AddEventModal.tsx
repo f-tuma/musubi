@@ -828,18 +828,21 @@ export function AddEventModal({
             .map((cal) => {
               const active = selectedCals.has(cal.id);
               const isOrigin = originEffective === cal.id;
+              // A saved event stays in its home calendar; its other calendars can change.
+              const isKept = event?.originCalendarID === cal.id && event.calendars.includes(cal.id);
               return (
                 <Tap
                   key={cal.id}
                   haptic="select"
                   onPress={() => toggleCal(cal.id)}
-                  onLongPress={() => {
+                  disabled={isKept}
+                  onLongPress={event?.id ? undefined : () => {
                     // set as home (origin), selecting it if needed
                     setSelectedCals((prev) => new Set(prev).add(cal.id));
                     setOriginCal(cal.id);
                   }}
                   accessibilityLabel={`${cal.name} calendar${isOrigin ? ", Home calendar" : ""}`}
-                  accessibilityHint="Double tap to include. Long press to make it the home calendar."
+                  accessibilityHint={isKept ? undefined : event?.id ? "Double tap to include." : "Double tap to include. Long press to make it the home calendar."}
                   accessibilityState={{ selected: active }}
                   style={[active ? styles.pillActive : styles.pill, isOrigin && styles.pillEmphasized]}
                 >
