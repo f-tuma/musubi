@@ -39,6 +39,38 @@ import { handlerStream } from "./stream";
 
 type Send = (method: string, body?: unknown, path?: string) => Promise<{ status: number; body: any }>;
 
+/** An event may leave its other calendars, but its home only together with all of them. */
+async function checkHomeKept(userID: string, send: Send) {
+  const calendar = async (name: string) => (await createCalendar({ creatorID: userID, name, color: "#112233" })).id;
+  const [home, copy] = [await calendar("Owns it"), await calendar("Shows it")];
+  const add = async (calendars: string[]) => {
+    const created = await send("POST", {
+      id: randomUUID(), creatorID: userID, organizer: userID, title: "Shared", color: "#112233", calendars, originCalendarID: home,
+      start: "2026-09-01T09:00:00Z", end: "2026-09-01T10:00:00Z", isAllDay: false, isCanceled: false, hasAttendees: false,
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    return created.body.id as string;
+  };
+  const id = await add([home, copy]);
+  for (const [method, body] of [
+    ["DELETE", { id, expectedRevision: 1, unlinkCalendarID: home }],
+    ["DELETE", { id, expectedRevision: 1, unlinkCalendarID: home.toUpperCase() }],
+    ["PATCH", { id, expectedRevision: 1, patch: { title: "Homeless", calendars: [copy] } }],
+  ] as const) {
+    const refused = await send(method, body);
+    assert.equal(refused.status, 403, `${method}: ${JSON.stringify(refused.body)}`);
+    assert.match(refused.body.error, /leave its home calendar/);
+    assert.deepEqual((await getEventCalendars(id)).sort(), [home, copy].sort());
+    assert.equal((await getEvent(id)).revision, 1);
+  }
+  const unlinked = await send("DELETE", { id, expectedRevision: 1, unlinkCalendarID: copy });
+  assert.deepEqual([unlinked.status, unlinked.body.removed, unlinked.body.calendars], [200, false, [home]]);
+  const last = await send("DELETE", { id, expectedRevision: 2, unlinkCalendarID: home });
+  assert.deepEqual([last.status, last.body.removed], [200, true], "out of its only calendar is deleted");
+  const whole = await send("DELETE", { id: await add([home, copy]), expectedRevision: 1 });
+  assert.deepEqual([whole.status, whole.body.removed], [200, true]);
+}
+
 /** Occurrences with another home stay when their imported series leaves with its
  * account. Each is then unlinked and deleted like a single event. */
 async function checkLeftBehindOccurrences(userID: string, send: Send, openStream: () => Promise<() => Promise<any>>) {
@@ -440,6 +472,7 @@ async function main() {
     })).status, 200);
     assert.deepEqual((await getEvent(knownTime.id)).timeModel, beforeKnown.timeModel);
 
+    await checkHomeKept(id, send);
     await checkLeftBehindOccurrences(id, send, openStream);
 
     // Ordinary reminder cleanup failure is intentionally best-effort already.
