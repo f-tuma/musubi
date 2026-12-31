@@ -205,17 +205,11 @@ importers:
       '@better-auth/expo':
         specifier: 1.7.27
         version: 1.7.27(a848a69c4f1eb520031f2c1765f8ece8)
-      '@expo-google-fonts/inter-tight':
-        specifier: ^0.4.2
+      '@expo-google-fonts/bricolage-grotesque':
+        specifier: 0.4.2
         version: 0.4.2
-      '@expo-google-fonts/noto-serif':
-        specifier: ^0.4.2
-        version: 0.4.2
-      '@expo-google-fonts/noto-serif-jp':
-        specifier: ^0.4.3
-        version: 0.4.3
-      '@expo-google-fonts/shippori-mincho-b1':
-        specifier: ^0.4.1
+      '@expo-google-fonts/figtree':
+        specifier: 0.4.1
         version: 0.4.1
       '@expo/dom-webview':
         specifier: ^57.0.1
@@ -471,12 +465,12 @@ importers:
 
   apps/web:
     dependencies:
-      '@expo-google-fonts/inter-tight':
+      '@expo-google-fonts/bricolage-grotesque':
         specifier: 0.4.2
         version: 0.4.2
-      '@expo-google-fonts/noto-serif':
-        specifier: 0.4.2
-        version: 0.4.2
+      '@expo-google-fonts/figtree':
+        specifier: 0.4.1
+        version: 0.4.1
       '@musubi/calendar':
         specifier: workspace:*
         version: link:../../packages/calendar
@@ -702,6 +696,10 @@ importers:
         version: 4.23.12
 
   packages/design-system:
+    dependencies:
+      '@musubi/types':
+        specifier: workspace:*
+        version: link:../types
     devDependencies:
       '@types/node':
         specifier: ^25.9.5
@@ -2318,20 +2316,14 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@expo-google-fonts/inter-tight@0.4.2':
-    resolution: {integrity: sha512-/b4YLh8v145nMfrtw0FF2EB8eRhw/SVt/LdhzN1+Faz/uSFvZkF7EtxfipV8iacDSb1PUqyssHd0tZjlzhhf2g==}
+  '@expo-google-fonts/bricolage-grotesque@0.4.2':
+    resolution: {integrity: sha512-3GubQsba64icub09CnJJgpgMGjHKRfUuGNzeGZfX9TNLDJMiMXxt6FpeqkbRq5PuizFUHDBwKgsnRp4zxff4iA==}
+
+  '@expo-google-fonts/figtree@0.4.1':
+    resolution: {integrity: sha512-6IQQddGeR3yZBSwiIjy2kd1gA+5s2esF8JAFw6M1qqU4RUlj4Zxkw9J+gixAtZFgd+QIS875EPHqeYlpaRcCRw==}
 
   '@expo-google-fonts/material-symbols@0.4.44':
     resolution: {integrity: sha512-36JP9Chcy/QEVZ9ZGY4i6zInlyFPbQjkIm6gRNuWWltScIj0WR8rddcD57EIjSC5YKCe2ZKLO6eO/N5r8Jit0A==}
-
-  '@expo-google-fonts/noto-serif-jp@0.4.3':
-    resolution: {integrity: sha512-IxEWO9BPugsyuOf57Bx1qkR4J8EnGnF0ZPBBOPyFa1qJyfW8Dcuwn5OIGa9om+PhFO1/E1dQjZCygqaY6uAubg==}
-
-  '@expo-google-fonts/noto-serif@0.4.2':
-    resolution: {integrity: sha512-1xvAYegrtpCuPPunSyhvhV9FHWEzCWjikEoUJkvHt+WWvt+h7lKr+vkXNpqwFQM4W3KjXOccfLd5s04xLMjjDQ==}
-
-  '@expo-google-fonts/shippori-mincho-b1@0.4.1':
-    resolution: {integrity: sha512-tBKjuprMFUO4QqDMQ4H4rPUkYg+OzUwiYSFc/H1yYcIaTZyvo1CY7er0pvYc7OPiE7YR5s8Jgyv82EXmsO/5gg==}
 
   '@expo/cli@57.0.26':
     resolution: {integrity: sha512-vm769xuEyHMToi3uY66JLzRA2GGK+3WzdH71HNn67FuVhry82dKTvMUoeHYtHiindyeieiWfEvHT8Kr1VyEVPQ==}
@@ -12842,15 +12834,11 @@ snapshots:
     optionalDependencies:
       '@noble/hashes': 2.3.0
 
-  '@expo-google-fonts/inter-tight@0.4.2': {}
+  '@expo-google-fonts/bricolage-grotesque@0.4.2': {}
+
+  '@expo-google-fonts/figtree@0.4.1': {}
 
   '@expo-google-fonts/material-symbols@0.4.44': {}
-
-  '@expo-google-fonts/noto-serif-jp@0.4.3': {}
-
-  '@expo-google-fonts/noto-serif@0.4.2': {}
-
-  '@expo-google-fonts/shippori-mincho-b1@0.4.1': {}
 
   '@expo/cli@57.0.26(@expo/metro-runtime@57.0.16)(expo-constants@57.0.19)(expo-font@57.0.4)(expo-router@57.0.22)(expo@57.0.24)(react-dom@19.2.3(react@19.2.3))(react-native@0.86.3(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)(typescript@5.9.3)':
     dependencies:
