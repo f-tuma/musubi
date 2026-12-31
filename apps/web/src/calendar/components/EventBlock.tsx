@@ -3,7 +3,7 @@ import { blockMarks, ONE_SHAPE_BELOW, type EventBlock as Block } from "@musubi/c
 import { CloudUpload } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "~/lib/utils";
-import { pigmentVars, type CalendarLooks } from "../calendar-looks";
+import { pigmentInTime, type CalendarLooks } from "../calendar-looks";
 import type { BlockText, BlockWhen } from "../use-block-text";
 import { CalendarShape } from "./CalendarShape";
 import { TaskCheck } from "./TaskCheck";
@@ -257,6 +257,7 @@ function BlockSurface({ bar = false, block, children, className, flat = false, l
   task?: TaskCircle;
 }) {
   const color = block.kind === "event" ? looks.get(block.calendarID)?.color : undefined;
+  const pigment = color === undefined ? undefined : pigmentInTime(color);
   const isPast = past ?? block.phase?.is === "past";
   return (
     <span
@@ -270,7 +271,14 @@ function BlockSurface({ bar = false, block, children, className, flat = false, l
       data-block={block.kind === "event" ? block.look : block.kind}
       data-phase={isPast ? "past" : block.phase?.is}
       data-selected={selected || undefined}
-      style={pigmentVars(color)}
+      style={{
+        "--pigment": pigment?.flat,
+        "--pigment-top": pigment?.top,
+        "--pigment-bottom": pigment?.bottom,
+        "--pigment-past": pigment?.past,
+        "--pigment-ink": pigment?.ink,
+        "--pigment-past-ink": pigment?.pastInk,
+      } as CSSProperties}
     >
       {children}
     </span>

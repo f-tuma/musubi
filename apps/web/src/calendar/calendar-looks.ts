@@ -1,6 +1,5 @@
 import { assignCalendarShapes, calendarPigment } from "@musubi/design-system";
 import type { Calendar, CalendarShape } from "@musubi/types";
-import type { CSSProperties } from "react";
 
 /** What a block says about a calendar: its name, its colour and its sign. */
 export type CalendarLook = { name: string; color: string; shape: CalendarShape };
@@ -16,16 +15,15 @@ export function calendarLooks(calendars: readonly Calendar[]): CalendarLooks {
   ]));
 }
 
-/** A calendar's colour in time, for `pigment-*` utilities below this element. */
-export function pigmentVars(color: string | undefined): CSSProperties | undefined {
-  if (color === undefined) return undefined;
-  const { name } = calendarPigment(color);
+/** A calendar's colour in time, for the `--pigment-*` variables of an element. */
+export function pigmentInTime(color: string) {
+  const name = `--calendar-${calendarPigment(color).name}`;
   return {
-    "--pigment": `var(--calendar-${name})`,
-    "--pigment-top": `var(--calendar-${name}-top)`,
-    "--pigment-bottom": `var(--calendar-${name}-bottom)`,
-    "--pigment-past": `var(--calendar-${name}-past)`,
-    "--pigment-ink": `var(--calendar-${name}-ink)`,
-    "--pigment-past-ink": `var(--calendar-${name}-past-ink)`,
-  } as CSSProperties;
+    flat: `var(${name})`,
+    top: `var(${name}-top)`,
+    bottom: `var(${name}-bottom)`,
+    past: `var(${name}-past)`,
+    ink: `var(${name}-ink)`,
+    pastInk: `var(${name}-past-ink)`,
+  };
 }
