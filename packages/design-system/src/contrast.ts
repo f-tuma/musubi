@@ -9,7 +9,7 @@
 
 type Rgb = readonly [number, number, number];
 
-/** Accepts `#rgb`, `#rrggbb` and `rgba(r, g, b, a)`; alpha is returned apart. */
+/** Accepts `#rgb`, `#rrggbb`, `#rrggbbaa` and `rgba(r, g, b, a)`; alpha is returned apart. */
 export function parseColor(value: string): { alpha: number; rgb: Rgb } {
   const rgba = /^rgba?\(([^)]+)\)$/i.exec(value.trim());
 
@@ -31,12 +31,12 @@ export function parseColor(value: string): { alpha: number; rgb: Rgb } {
           .join("")
       : hex;
 
-  if (!/^[\da-f]{6}$/i.test(expanded)) {
+  if (!/^(?:[\da-f]{6}|[\da-f]{8})$/i.test(expanded)) {
     throw new Error(`Not a colour this palette can use: ${value}`);
   }
 
   return {
-    alpha: 1,
+    alpha: expanded.length === 8 ? Number.parseInt(expanded.slice(6), 16) / 255 : 1,
     rgb: [
       Number.parseInt(expanded.slice(0, 2), 16),
       Number.parseInt(expanded.slice(2, 4), 16),

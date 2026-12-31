@@ -11,7 +11,7 @@ import { toDateKey } from "../date-key";
 
 /** A month or year in the period pickers: a calendar cell, not a command. */
 const pickerTile =
-  "flex min-h-16 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-control p-1 text-foreground-secondary tabular-nums transition-colors duration-fast hover:enabled:bg-raised hover:enabled:text-foreground disabled:cursor-not-allowed disabled:opacity-40 aria-pressed:bg-raised aria-pressed:text-foreground";
+  "flex min-h-16 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-button p-1 text-muted-foreground tabular-nums transition-colors duration-fast hover:enabled:bg-hover hover:enabled:text-foreground disabled:cursor-not-allowed disabled:text-calendar-off aria-pressed:bg-primary aria-pressed:text-primary-foreground";
 
 const monthKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}`;
 
@@ -183,7 +183,7 @@ export function MiniCalendar({
                     disabled={Boolean((min && toDateKey(new Date(month.getFullYear(), index + 1, 0)) < min) || (max && toDateKey(new Date(month.getFullYear(), index, 1)) > max))}
                     onClick={() => { showMonth(new Date(month.getFullYear(), index, 1)); setMonthPickerOpen(false); }}>
                     <span className="text-18 tabular-nums">{String(index + 1).padStart(2, "0")}</span>
-                    <span className="text-10">{name}</span>
+                    <span className="text-11">{name}</span>
                   </button>;
                 })}
               </div>
@@ -208,7 +208,7 @@ export function MiniCalendar({
                 </Button>
                 {[browsedYear - 1, browsedYear, browsedYear + 1].map((year, position) => (
                   <button key={position} type="button"
-                    className={cn(pickerTile, "flex-1", year === browsedYear ? "text-24 text-foreground" : "text-13")}
+                    className={cn(pickerTile, "flex-1", year === browsedYear ? "text-24" : "text-13")}
                     aria-label={`Choose ${year}`}
                     aria-pressed={year === month.getFullYear()}
                     disabled={year < minYear || year > maxYear}
@@ -257,7 +257,7 @@ export function MiniCalendar({
       <div className="flex flex-col gap-px" role="grid">
         <div className="grid grid-cols-7 gap-px" role="row">
           {weekdayLabels.map((weekday) => (
-            <abbr key={weekday} className="pb-0.5 text-center text-10 text-muted-foreground no-underline" role="columnheader" title={weekday}>
+            <abbr key={weekday} className="pb-0.5 text-center text-11 text-muted-foreground no-underline" role="columnheader" title={weekday}>
               {weekday.slice(0, 1)}
             </abbr>
           ))}
@@ -278,12 +278,11 @@ export function MiniCalendar({
                   aria-current={dateKey === todayKey ? "date" : undefined}
                   aria-label={getLongDateLabel(day)}
                   aria-selected={dateKey === anchorKey}
-                  className="grid aspect-square cursor-pointer place-items-center rounded-full text-11 text-foreground transition-colors duration-fast hover:enabled:bg-raised disabled:cursor-not-allowed disabled:opacity-40 data-[outside]:text-muted-foreground data-[today]:bg-shu data-[today]:font-medium data-[today]:text-shu-foreground data-[selected]:bg-primary data-[selected]:font-medium data-[selected]:text-primary-foreground data-[selected]:hover:enabled:bg-primary/90"
+                  className="grid aspect-square cursor-pointer place-items-center rounded-full text-11 text-foreground transition-colors duration-fast hover:enabled:bg-hover disabled:cursor-not-allowed disabled:text-calendar-off data-[outside]:text-muted-foreground data-[today]:font-bold data-[today]:ring-2 data-[today]:ring-now data-[today]:ring-inset data-[selected]:bg-primary data-[selected]:font-semibold data-[selected]:text-primary-foreground data-[selected]:hover:enabled:bg-primary-hover"
                   data-outside={
                     day.getMonth() === month.getMonth() ? undefined : ""
                   }
                   data-selected={dateKey === anchorKey ? "" : undefined}
-                  // Filled like Month's today: shu text misses 4.5:1 on dark surfaces.
                   // Off when selected, since `data-[today]` utilities sort after `data-[selected]`.
                   data-today={
                     dateKey === todayKey && dateKey !== anchorKey ? "" : undefined

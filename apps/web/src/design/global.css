@@ -8,22 +8,6 @@
  display: none;
 }
 
-/* Check verdicts. Colour never carries a verdict alone; the icon's shape does. */
-:root {
- --status-pass: #1f5c39;
- --status-pass-fill: rgba(47, 125, 79, 0.18);
- --status-warn: #7a5406;
- --status-warn-fill: rgba(176, 125, 26, 0.2);
- --status-fail: var(--accent-primary);
-}
-
-:root[data-theme="dark"] {
- --status-pass: #7fd6a2;
- --status-pass-fill: rgba(127, 214, 162, 0.16);
- --status-warn: #e8c266;
- --status-warn-fill: rgba(230, 194, 102, 0.16);
-}
-
 html {
  min-width: 320px;
  background: var(--surface-canvas);
@@ -55,7 +39,7 @@ button {
 }
 
 :focus-visible {
- outline: 2px solid var(--accent-primary);
+ outline: var(--focus-ring);
  outline-offset: 3px;
 }
 
@@ -68,7 +52,7 @@ button {
 }
 
 ::selection {
- background: color-mix(in srgb, var(--accent-primary) 24%, transparent);
+ background: color-mix(in srgb, var(--text-primary) 18%, transparent);
 }
 
 .skip-link {
@@ -77,7 +61,7 @@ button {
  top: 12px;
  left: 12px;
  padding: 10px 14px;
- border-radius: var(--radius-md);
+ border-radius: var(--radius-button);
  background: var(--control-fill);
  color: var(--control-on-fill);
  text-decoration: none;
@@ -86,55 +70,6 @@ button {
 
 .skip-link:focus {
  transform: translateY(0);
-}
-
-.foundation {
- display: grid;
- min-height: 100vh;
- place-content: center;
- padding: 32px;
- text-align: center;
-}
-
-.foundation h1 {
- max-width: 720px;
- margin: 0;
- font-family: var(--font-serif);
- font-size: clamp(2rem, 5vw, 4rem);
- font-weight: 400;
- line-height: 1.08;
-}
-
-.foundation p {
- max-width: 580px;
- margin: 0 auto;
- color: var(--text-secondary);
- line-height: 1.6;
-}
-
-.foundation > p:first-of-type {
- color: var(--accent-primary);
- font-size: 0.72rem;
- letter-spacing: 0.2em;
- text-transform: uppercase;
-}
-
-.foundation {
- position: relative;
- gap: 18px;
- overflow: hidden;
-}
-
-.foundation__mark {
- position: absolute;
- right: -0.05em;
- bottom: -0.36em;
- color: var(--text-primary);
- font-family: var(--font-kanji);
- font-size: min(42vw, 36rem);
- line-height: 1;
- opacity: 0.035;
- pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

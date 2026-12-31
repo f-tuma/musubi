@@ -81,7 +81,7 @@ function RowAction({
           icon={icon}
           label={label}
           value={value}
-          trailing={trailing ?? (showChevron ? <ChevronRight aria-hidden="true" className="size-4 text-faint" /> : null)}
+          trailing={trailing ?? (showChevron ? <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" /> : null)}
         />
       </button>
     </Item>
@@ -105,9 +105,9 @@ function RowToggle({ detail, icon, label, size = "default", className, ...props 
           trailing={
             <span
               aria-hidden="true"
-              className="relative inline-flex h-6 w-10 items-center rounded-full border border-border-strong bg-raised transition-colors duration-fast group-data-[state=checked]/item:border-primary group-data-[state=checked]/item:bg-primary"
+              className="relative inline-flex h-6 w-10 items-center rounded-full bg-control-off transition-colors duration-fast group-data-[state=checked]/item:bg-primary"
             >
-              <SwitchPrimitive.Thumb className="block size-4 translate-x-0.5 rounded-full bg-muted-foreground transition-transform duration-fast data-[state=checked]:translate-x-5 data-[state=checked]:bg-primary-foreground" />
+              <SwitchPrimitive.Thumb className="block size-4 translate-x-1 rounded-full bg-primary-foreground transition-transform dark:bg-foreground duration-fast data-[state=checked]:translate-x-5 dark:data-[state=checked]:bg-primary-foreground" />
             </span>
           }
         />

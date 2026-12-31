@@ -4,6 +4,12 @@ export {
   parseColor,
   relativeLuminance,
 } from "./contrast";
+export {
+  calendarPigment,
+  calendarTokens,
+  nearestCalendarColor,
+  type CalendarColorTokens,
+} from "./calendar-tokens";
 export { penpotTokens } from "./penpot-tokens";
 export { widgetThemeTokens, widgetTokens } from "./widget-tokens";
 export {
@@ -17,9 +23,12 @@ export {
   componentDimensions,
   controlHeights,
   fineSpacing,
+  fontFamilies,
   layoutSpacing,
   motionDurations,
+  nativeRadii,
   radii,
+  shadows,
   spacing,
   typeSizes,
   type LayoutSpacingStep,

@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import { CalendarDays, Cloud, CloudCog, Grid2X2 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { BrandMark } from "~/components/BrandMark";
@@ -17,14 +18,14 @@ function MarkFrame({ children, color, flavor, size }: ProviderIconProps & { chil
     <span
       aria-hidden="true"
       className={cn(
-        "grid flex-none place-content-center text-foreground-secondary",
-        size === "compact" ? "size-5" : "size-7 rounded-md border border-border-subtle bg-raised",
+        "grid flex-none place-content-center text-muted-foreground",
+        size === "compact" ? "size-5" : "size-7 rounded-block bg-secondary in-data-[slot=item-group]:bg-panel",
         flavor === "apple" && "text-foreground",
         color && "text-pigment [&_path]:fill-current",
       )}
       data-monochrome={color ? "" : undefined}
       data-provider={flavor ?? "musubi"}
-      style={color ? ({ "--pigment": color } as CSSProperties) : undefined}
+      style={color ? ({ "--pigment": calendarPigment(color).color } as CSSProperties) : undefined}
     >
       {children}
     </span>

@@ -31,7 +31,7 @@ function Example({ initialPresentation = "panel", expanded = false }: { initialP
       </InspectorTrigger>
       <InspectorContent accessibleTitle="Edit event" onFocusOutside={(event) => event.preventDefault()}>
         <header className="flex shrink-0 items-center justify-between gap-4 py-4 pr-4 pl-6" data-inspector-header="">
-          <h2 className="font-serif text-22 leading-tight font-normal text-foreground">Edit event</h2>
+          <h2 className="font-display text-24 leading-tight font-bold text-foreground">Edit event</h2>
           <InspectorHeaderActions>
             <InspectorClose asChild>
               <Button aria-label="Close event editor" size="icon-compact" title="Close event editor" variant="ghost">
@@ -53,7 +53,7 @@ function Example({ initialPresentation = "panel", expanded = false }: { initialP
             </Field>
           </FieldGroup>
         </div>
-        <footer className="flex shrink-0 justify-end gap-2 border-t border-border-subtle px-6 py-4">
+        <footer className="flex shrink-0 justify-end gap-2 border-t border-border px-6 py-4">
           <InspectorClose asChild>
             <Button variant="secondary">Cancel</Button>
           </InspectorClose>

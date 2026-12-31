@@ -57,7 +57,7 @@ export function ProviderReminderEditor({ eventId, connectionId, observation, onC
           {scopeLine ? <DialogDescription>{scopeLine}</DialogDescription> : null}
         </DialogHeader>
         <DialogBody>
-          {notice ? <p role="status" className="text-14 text-foreground-secondary">{notice}</p> : <FieldGroup>
+          {notice ? <p role="status" className="text-14 text-muted-foreground">{notice}</p> : <FieldGroup>
             <Field label="Reminder mode"><Select label="Reminder mode" value={draft.mode} disabled={busy} options={[...(!caldav && (!occurrence || instanceDefaults) ? [{ value: "defaults", label: "Calendar defaults", disabled: occurrence }] : []), { value: "off", label: "Off" }, { value: "custom", label: "Custom" }]} onChange={value => setDraft(current => ({ mode: value as typeof current.mode, overrides: value === "custom" && !current.overrides.length ? [{ method: "popup", minutes: "15" }] : current.overrides }))} /></Field>
             {!caldav && occurrence ? <p className="text-13 text-muted-foreground">Choose Custom or Off to change this occurrence.</p> : null}
             {draft.mode === "custom" ? <>

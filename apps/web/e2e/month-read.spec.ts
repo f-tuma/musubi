@@ -2778,17 +2778,17 @@ test("creates, renames and deletes a calendar", async ({ page }) => {
 	// Create
 	await page.getByPlaceholder("New calendar").fill("Travel");
 	await page
-		.getByRole("button", { name: "New calendar color: #B3A48A" })
+		.getByRole("button", { name: "New calendar color: Sky" })
 		.click();
 	await expect(page.getByRole("dialog", { name: "Choose color" })).toBeVisible();
 	const colorPickerAccessibility = await new AxeBuilder({ page })
 		.include('[data-ui="color-picker-popover"]')
 		.analyze();
 	expect(colorPickerAccessibility.violations).toEqual([]);
-	await page.getByRole("option", { name: "Moss, #A8B5A0" }).click();
+	await page.getByRole("option", { name: "Mint" }).click();
 	await expect(
 		page.getByRole("button", {
-			name: "New calendar color: #A8B5A0",
+			name: "New calendar color: Mint",
 		}),
 	).toBeVisible();
 	const createRequest = page.waitForRequest(
@@ -2798,7 +2798,7 @@ test("creates, renames and deletes a calendar", async ({ page }) => {
 	);
 	await calendarDialog.getByRole("button", { name: "Create", exact: true }).click();
 	expect((await createRequest).postDataJSON()).toMatchObject({
-		color: "#A8B5A0",
+		color: "#87DBB2",
 		name: "Travel",
 	});
 	await expect(page.locator('[data-slot="toast-region"]')).toContainText(
@@ -2808,7 +2808,7 @@ test("creates, renames and deletes a calendar", async ({ page }) => {
 	await expect(travelRow).toBeVisible();
 	await expect(travelRow.locator("[data-calendar-swatch]")).toHaveCSS(
 		"background-color",
-		"rgb(168, 181, 160)",
+		"rgb(135, 219, 178)",
 	);
 
 	// Rename
@@ -4789,7 +4789,7 @@ test("opens the calendar color picker as the top mobile sheet", async ({
 	await page.getByRole("button", { name: "Calendars" }).click();
 	await page.getByRole("button", { name: "New calendar" }).click();
 	const trigger = page.getByRole("button", {
-		name: "New calendar color: #B3A48A",
+		name: "New calendar color: Sky",
 	});
 	await trigger.click();
 
@@ -4804,17 +4804,6 @@ test("opens the calendar color picker as the top mobile sheet", async ({
 		.include('[data-ui="color-picker-popover"]')
 		.analyze();
 	expect(accessibility.violations).toEqual([]);
-
-	await page.getByRole("option", { name: "Custom color" }).click();
-	await expect(page.getByRole("textbox", { name: "Hex color" })).toBeFocused();
-	const expandedBox = (await sheet.boundingBox())!;
-	expect(Math.round(expandedBox.y + expandedBox.height)).toBeLessThanOrEqual(
-		721,
-	);
-	const customAccessibility = await new AxeBuilder({ page })
-		.include('[data-ui="color-picker-popover"]')
-		.analyze();
-	expect(customAccessibility.violations).toEqual([]);
 
 	// Escape dismisses only the top layer and restores the initiating control.
 	await page.keyboard.press("Escape");
@@ -5877,7 +5866,7 @@ test("previews a dragged all-day event across the days it would land on", async 
 		await nextDay
 			.locator("[data-drag-preview]")
 			.evaluate((element) => getComputedStyle(element).backgroundColor),
-	).toBe("rgb(54, 90, 146)");
+	).toBe("rgb(136, 189, 254)");
 
 	await page.keyboard.press("Escape");
 	await page.mouse.up();

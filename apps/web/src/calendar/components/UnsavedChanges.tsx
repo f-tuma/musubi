@@ -154,11 +154,11 @@ export function UnsavedChanges({ entries, onResume, problem, quiet = false, retu
             {problem?.reload ? <DialogDescription>{notice?.message}</DialogDescription> : null}
           </DialogHeader>
           <DialogBody>
-            <ul className="grid divide-y divide-border-subtle">
+            <ul className="grid divide-y divide-border">
               {entries.map((entry) => (
                 <li className="grid gap-3 py-4 first:pt-0 last:pb-0" key={entry.key}>
                   <div className="grid gap-0.5">
-                    <h3 className="text-14 font-medium wrap-break-word text-foreground">{entry.op.patch ? entry.title : `Delete “${entry.title}”`}</h3>
+                    <h3 className="text-14 font-semibold wrap-break-word text-foreground">{entry.op.patch ? entry.title : `Delete “${entry.title}”`}</h3>
                     <p className="text-13 text-muted-foreground">{reasonOf(entry)}</p>
                   </div>
                   <ChangeFields entry={entry} />

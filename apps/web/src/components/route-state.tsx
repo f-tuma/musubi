@@ -1,7 +1,6 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { BrandMark } from "~/components/BrandMark";
-import { PageAmbient } from "~/components/page-ambient";
 
 type RouteStateProps = Omit<ComponentProps<"main">, "children" | "title"> & {
   actions?: ReactNode;
@@ -38,14 +37,13 @@ export function RouteState({
       tabIndex={-1}
       {...props}
     >
-      <PageAmbient />
       <section className="grid w-full max-w-form justify-items-center gap-3">
         <BrandMark aria-hidden="true" className={cn("mb-2 size-16", busy && "animate-pulse motion-reduce:animate-none")} focusable="false" />
-        <h1 id={titleId} className="font-serif text-display leading-tight font-normal text-balance text-foreground">
+        <h1 id={titleId} className="font-display text-32 leading-tight font-bold text-balance text-foreground">
           {title}
         </h1>
         {description ? <p className="max-w-96 text-15 leading-relaxed text-muted-foreground">{description}</p> : null}
-        {requestId ? <p className="font-mono text-11 text-muted-foreground">Request ID: {requestId}</p> : null}
+        {requestId ? <p className="tabular-nums text-11 text-muted-foreground">Request ID: {requestId}</p> : null}
         {actions ? <div className="mt-3 flex flex-wrap justify-center gap-2">{actions}</div> : null}
       </section>
     </main>

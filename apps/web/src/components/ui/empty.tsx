@@ -20,12 +20,12 @@ function Empty({ action, className, description, headingLevel = 3, icon, title, 
       {...props}
     >
       {icon ? (
-        <span aria-hidden="true" className="mb-1 grid size-control place-content-center rounded-full bg-raised text-muted-foreground [&_svg:not([class*='size-'])]:size-5">
+        <span aria-hidden="true" className="mb-1 grid size-control place-content-center rounded-full bg-secondary text-muted-foreground [&_svg:not([class*='size-'])]:size-5">
           {icon}
         </span>
       ) : null}
-      <Heading className="font-serif text-19 font-normal text-foreground">{title}</Heading>
-      {description ? <p className="max-w-80 text-13 leading-normal text-muted-foreground">{description}</p> : null}
+      <Heading className="font-display text-20 font-bold text-foreground">{title}</Heading>
+      {description ? <p className="max-w-80 text-14 leading-normal text-muted-foreground">{description}</p> : null}
       {action ? <div className="mt-2">{action}</div> : null}
     </section>
   );

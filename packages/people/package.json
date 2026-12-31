@@ -1,0 +1,29 @@
+{
+  "name": "@musubi/people",
+  "description": "People without the screen: contacts as musubi-sync stores them, and what the web and the phone show of them.",
+  "private": true,
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./react": "./src/react.ts",
+    "./demo": "./src/demo.ts"
+  },
+  "scripts": {
+    "test": "tsx --test src/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@musubi/calendar": "workspace:*",
+    "@musubi/i18n": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "@types/react": "~19.2.18",
+    "react": "19.2.3",
+    "tsx": "^4.23.12",
+    "typescript": "~6.0.3"
+  }
+}

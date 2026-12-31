@@ -1,10 +1,6 @@
 import { readFileSync } from "node:fs";
 import { paletteFailures } from "../src/palette-rules";
-import {
-  flattenTokens,
-  penpotTokens,
-  toSourceColor,
-} from "../src/penpot-tokens";
+import { flattenTokens, penpotTokens } from "../src/penpot-tokens";
 import { themeTokens, type ThemeScheme } from "../src/theme-tokens";
 
 /**
@@ -16,7 +12,7 @@ import { themeTokens, type ThemeScheme } from "../src/theme-tokens";
  * what changed beside what broke.
  *
  * It never writes the source. `theme-tokens.ts` carries the reasoning for each
- * value — why `textMuted` is exactly 0.64, which surface is the worst case — and
+ * value — what it is for and where it may be used — and
  * a generator would replace all of it with a hex code. Apply the accepted lines
  * by hand; there are never many.
  *
@@ -57,16 +53,13 @@ if (changed.length === 0) {
 
 console.log(`\n${changed.length} change(s):`);
 for (const { from, key, to } of changed) {
-  const source = key.startsWith("light.") || key.startsWith("dark.")
-    ? ` → source: ${toSourceColor(to)}`
-    : "";
-  console.log(`  ${key}: ${from} → ${to}${source}`);
+  console.log(`  ${key}: ${from} → ${to}`);
 }
 
 // ── Alpha that went missing on the way there ────────────────────────────────
 // Penpot resolves every colour token to 6-digit hex, so a translucent one comes
-// home solid. Contrast would not catch it — near-black on cream passes easily —
-// and the palette would be quietly flattened, which is why this runs first.
+// home solid. Contrast does not catch it, so a see-through scrim would quietly
+// become a wall, which is why this runs first.
 const flattened = changed.filter(({ from, to }) => {
   const wasTranslucent = from.replace(/^#/, "").length === 8;
   const isTranslucent = to.replace(/^#/, "").length === 8;
@@ -94,7 +87,7 @@ for (const scheme of ["light", "dark"] as ThemeScheme[]) {
   for (const [key, value] of incoming) {
     const [prefix, name] = key.split(".");
     if (prefix !== scheme || !(name! in candidate)) continue;
-    (candidate as Record<string, string>)[name!] = toSourceColor(value);
+    (candidate as Record<string, string>)[name!] = value;
   }
   failures.push(...paletteFailures(scheme, candidate));
 }

@@ -1,3 +1,5 @@
+import { settings } from "@musubi/i18n/areas/settings";
+import { useText } from "@musubi/i18n/react";
 import type { Calendar } from "@musubi/types";
 import { CalendarDays, ChevronLeft, Info, Link2, SlidersHorizontal, UserRound } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -22,14 +24,14 @@ import {
 
 export type SettingsSectionId = "general" | "calendars" | "connections" | "account" | "about";
 
-type SectionMeta = { icon: ReactNode; id: SettingsSectionId; label: string };
+type SectionMeta = { icon: ReactNode; id: SettingsSectionId };
 
 const SECTIONS: ReadonlyArray<SectionMeta> = [
-  { icon: <SlidersHorizontal />, id: "general", label: "General" },
-  { icon: <CalendarDays />, id: "calendars", label: "Calendars" },
-  { icon: <Link2 />, id: "connections", label: "Connections" },
-  { icon: <UserRound />, id: "account", label: "Account" },
-  { icon: <Info />, id: "about", label: "About" },
+  { icon: <SlidersHorizontal />, id: "general" },
+  { icon: <CalendarDays />, id: "calendars" },
+  { icon: <Link2 />, id: "connections" },
+  { icon: <UserRound />, id: "account" },
+  { icon: <Info />, id: "about" },
 ];
 
 export type SettingsWindowProps = {
@@ -69,6 +71,7 @@ export type SettingsWindowProps = {
  * sheet that works as list → detail.
  */
 export function SettingsWindow({ onOpenChange, open, returnFocus, ...props }: SettingsWindowProps) {
+  const t = useText(settings);
   // Held here, outside the content that mounts per opening, so a development
   // double mount does not read the document twice.
   const document = useSettingsDocument(open, {
@@ -88,7 +91,7 @@ export function SettingsWindow({ onOpenChange, open, returnFocus, ...props }: Se
       <DialogContent
         aria-describedby={undefined}
         className="sm:flex-row"
-        closeLabel="Close settings"
+        closeLabel={t("window.close")}
         returnFocus={returnFocus}
         size="wide"
         tall
@@ -121,6 +124,7 @@ function SettingsWindowContent({
   document: SettingsDocumentState;
   onClose: () => void;
 }) {
+  const t = useText(settings);
   // Mounted only while the window is open, so each opening starts on the
   // requested section rather than on the list it was left at.
   const [view, setView] = useState<"list" | "detail">("detail");
@@ -174,19 +178,19 @@ function SettingsWindowContent({
       >
         <div
           className={cn(
-            "flex min-h-0 flex-col max-sm:flex-1 sm:w-48 sm:flex-none sm:border-r sm:border-border-subtle sm:bg-panel",
+            "flex min-h-0 flex-col max-sm:flex-1 sm:w-48 sm:flex-none sm:border-r sm:border-border sm:bg-panel",
             view === "detail" && "max-sm:hidden",
           )}
         >
           <DialogHeader>
-            <DialogTitle>Settings</DialogTitle>
+            <DialogTitle>{t("window.title")}</DialogTitle>
           </DialogHeader>
           <div className="px-3 pb-4 max-sm:hidden">
-            <TabsList aria-label="Settings sections">
+            <TabsList aria-label={t("window.sections")}>
               {sections.map((item) => (
                 <TabsTrigger key={item.id} value={item.id}>
                   {item.icon}
-                  {item.label}
+                  {t(`section.${item.id}`)}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -197,7 +201,7 @@ function SettingsWindowContent({
                 <RowAction
                   icon={item.icon}
                   key={item.id}
-                  label={item.label}
+                  label={t(`section.${item.id}`)}
                   onClick={() => {
                     onSectionChange(item.id);
                     setView("detail");
@@ -214,9 +218,9 @@ function SettingsWindowContent({
               <DialogHeader>
                 <Button className="-ml-3 self-start sm:hidden" size="compact" variant="ghost" onClick={() => setView("list")}>
                   <ChevronLeft aria-hidden="true" />
-                  Settings
+                  {t("window.title")}
                 </Button>
-                <h2 className="font-serif text-19 leading-tight font-normal text-foreground">{item.label}</h2>
+                <h2 className="font-display text-20 leading-tight font-bold text-foreground">{t(`section.${item.id}`)}</h2>
               </DialogHeader>
               <DialogBody>
                 <div data-settings-panel="" className="flex w-full flex-col gap-8">{panel(item.id)}</div>
