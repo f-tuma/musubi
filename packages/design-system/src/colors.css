@@ -34,6 +34,8 @@
   --busy-outside-text: #33405a;
   --busy-private-fill: #cfd6e0;
   --busy-private-text: #2f3b52;
+  --brand-neutral: #050507;
+  --brand-accent: #c8553d;
   --calendar-sky: #88bdfe;
   --calendar-sky-top: #8fc1fe;
   --calendar-sky-bottom: #82b7f8;
@@ -130,6 +132,8 @@
   --busy-outside-text: #c6d2e6;
   --busy-private-fill: #434c5c;
   --busy-private-text: #dfe4ec;
+  --brand-neutral: #e8e4d9;
+  --brand-accent: #c8553d;
   --calendar-sky: #88bdfe;
   --calendar-sky-top: #88bdfe;
   --calendar-sky-bottom: #7fb3f4;

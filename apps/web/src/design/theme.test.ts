@@ -1,3 +1,4 @@
+import { themeTokens } from "@musubi/design-system";
 import {
   afterEach,
   beforeEach,
@@ -64,7 +65,7 @@ describe("theme", () => {
     expect(getAppliedTheme()).toBe("dark");
     expect(readThemePreference()).toBe("dark");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
-    expect(meta.content).toBe("#0c0c0e");
+    expect(meta.content).toBe(themeTokens.dark.surfaceCanvas);
     expect(listener).toHaveBeenCalledOnce();
   });
 

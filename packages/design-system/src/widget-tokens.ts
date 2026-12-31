@@ -60,6 +60,9 @@ export const widgetTokens = {
     calendarPillHeight: spacing[5],
     calendarPillGap: fineSpacing[0.5],
     calendarPillInset: spacing[1],
+    calendarPillRadius: nativeRadii.weekBar,
+    // A ring, so today never looks like another event.
+    calendarTodayRingWidth: fineSpacing[0.5],
     calendarOverflowHeight: spacing[3],
     yearWidth: spacing[8],
     yearHeight: spacing[6],

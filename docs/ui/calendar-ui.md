@@ -11,8 +11,8 @@
 
 Studie Google Calendar je **referenční úroveň disciplíny, ne vizuální předloha**.
 Kopírujeme způsob skládání vrstev a míru závaznosti akcí. Nekopírujeme paletu,
-ikony, typografii ani microcopy — Musubi má vlastní identitu (sumi tonalita,
-Inter Tight + Noto Serif, kanji akcenty, pigmenty dune/moss/ochre/indigo) a
+ikony, typografii ani microcopy — Musubi má vlastní identitu (klidný modrý podklad,
+Bricolage Grotesque + Figtree, deset jemných barev kalendářů) a
 vlastní doménový koncept **Pages**, který referenční produkt nemá.
 
 ## 1. Jak rozhodovat, když si pravidla odporují

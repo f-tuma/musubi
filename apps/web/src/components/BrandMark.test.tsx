@@ -27,7 +27,7 @@ it("keeps the complete fallback until both arms load and restores it on failure"
   fireEvent.load(ink!);
   const masks = Array.from(svg.querySelectorAll("mask"));
   expect(paths(svg).map((path) => path.getAttribute("mask"))).toEqual(masks.map((mask) => `url(#${mask.id})`));
-  expect(paths(svg).map((path) => path.getAttribute("fill"))).toEqual(["currentColor", "var(--accent-primary)"]);
+  expect(paths(svg).map((path) => path.getAttribute("fill"))).toEqual(["var(--brand-neutral)", "var(--brand-accent)"]);
   expect(ink!.hasAttribute("crossorigin")).toBe(false);
 
   fireEvent.error(accent!);

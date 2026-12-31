@@ -1,4 +1,4 @@
-import type { Calendar, SettingsDocument } from "@musubi/types";
+import { PERSONAL_CALENDAR_COLOR, type Calendar, type SettingsDocument } from "@musubi/types";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { getServerCapabilities } from "~/api/resources";
@@ -54,7 +54,7 @@ export function Onboarding({
   const [step, setStep] = useState(1);
   const [name, setName] = useState(userName);
   const [calendarName, setCalendarName] = useState(personal?.name ?? "Personal");
-  const [color, setColor] = useState(personal?.color ?? "#C8553D");
+  const [color, setColor] = useState(personal?.color ?? PERSONAL_CALENDAR_COLOR);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
