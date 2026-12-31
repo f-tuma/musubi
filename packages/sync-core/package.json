@@ -1,0 +1,22 @@
+{
+  "name": "@musubi/sync-core",
+  "private": true,
+  "description": "Pure translation of events and tasks between musubi-sync's canonical form and Musubi.",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "tsx src/parity.test.ts && tsx src/patch.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@musubi/calendar": "workspace:*",
+    "@musubi/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "tsx": "^4.23.12",
+    "typescript": "~6.0.3"
+  }
+}
