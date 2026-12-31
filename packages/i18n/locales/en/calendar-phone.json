@@ -1,0 +1,70 @@
+{
+  "untitled": "Untitled",
+  "allDay": "all day",
+  "allDayLabel": "{{name}}, all day",
+  "until": "until {{end}}",
+  "untilLeft": "until {{end}} · {{length}} left",
+  "untilPlace": "until {{end}} · {{place}}",
+  "range": "{{start}} to {{end}}",
+  "length": {
+    "minutes": "{{minutes, number}} min",
+    "hours": "{{hours, number}} h",
+    "hoursMinutes": "{{hours, number}} h {{minutes, number}} min"
+  },
+  "state": {
+    "invitation": "needs your answer",
+    "maybe": "maybe",
+    "cancelled": "cancelled",
+    "attention": "needs your decision",
+    "waiting": "waiting to be sent",
+    "running": "now",
+    "past": "over",
+    "done": "done",
+    "task": "task",
+    "today": "today"
+  },
+  "busy": {
+    "private": "Busy",
+    "outside": "Busy, outside profile",
+    "outsideShort": "Outside profile",
+    "outsideUntil": "Busy until {{end}}",
+    "outsideNote": "outside profile"
+  },
+  "free": {
+    "length": "Free {{length}}",
+    "range": "Free {{start}} – {{end}} · {{length}}",
+    "allDay": "Free all day",
+    "unknown": "This day is not loaded yet",
+    "add": "Adds an event here"
+  },
+  "more_one": "{{count, number}} more",
+  "more_other": "{{count, number}} more",
+  "plus": "+{{count, number}}",
+  "fold": "Show less",
+  "hours": {
+    "closed": "{{from}} – {{to}}",
+    "open": "Shows the hours from {{from}} to {{to}}"
+  },
+  "day": {
+    "events_one": "{{day}}, {{count, number}} event",
+    "events_other": "{{day}}, {{count, number}} events",
+    "open": "Opens the day"
+  },
+  "task": {
+    "check": "Mark {{name}} as done",
+    "uncheck": "Mark {{name}} as not done"
+  },
+  "agenda": {
+    "empty": "Nothing planned",
+    "emptyHint": "Add an event with the button below"
+  },
+  "move": {
+    "when": "{{day}} {{start}} – {{end}}",
+    "keep": "Drop here to leave it as it was",
+    "done": "{{name}} is now at {{start}}",
+    "undo": "Undo",
+    "failed": "The event could not be moved.",
+    "undoFailed": "The move could not be undone.",
+    "hint": "Hold and drag to move it"
+  }
+}

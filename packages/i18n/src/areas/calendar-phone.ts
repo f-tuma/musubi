@@ -1,0 +1,56 @@
+// Generated from locales by `pnpm i18n`. Do not edit.
+import source from "../../locales/en/calendar-phone.json";
+import { area } from "../area";
+
+export type CalendarPhoneTexts = {
+  "untitled": {};
+  "allDay": {};
+  "allDayLabel": { name: number | string };
+  "until": { end: number | string };
+  "untilLeft": { end: number | string; length: number | string };
+  "untilPlace": { end: number | string; place: number | string };
+  "range": { end: number | string; start: number | string };
+  "length.minutes": { minutes: number | string };
+  "length.hours": { hours: number | string };
+  "length.hoursMinutes": { hours: number | string; minutes: number | string };
+  "state.invitation": {};
+  "state.maybe": {};
+  "state.cancelled": {};
+  "state.attention": {};
+  "state.waiting": {};
+  "state.running": {};
+  "state.past": {};
+  "state.done": {};
+  "state.task": {};
+  "state.today": {};
+  "busy.private": {};
+  "busy.outside": {};
+  "busy.outsideShort": {};
+  "busy.outsideUntil": { end: number | string };
+  "busy.outsideNote": {};
+  "free.length": { length: number | string };
+  "free.range": { end: number | string; length: number | string; start: number | string };
+  "free.allDay": {};
+  "free.unknown": {};
+  "free.add": {};
+  "more": { count: number };
+  "plus": { count: number };
+  "fold": {};
+  "hours.closed": { from: number | string; to: number | string };
+  "hours.open": { from: number | string; to: number | string };
+  "day.events": { count: number; day: number | string };
+  "day.open": {};
+  "task.check": { name: number | string };
+  "task.uncheck": { name: number | string };
+  "agenda.empty": {};
+  "agenda.emptyHint": {};
+  "move.when": { day: number | string; end: number | string; start: number | string };
+  "move.keep": {};
+  "move.done": { name: number | string; start: number | string };
+  "move.undo": {};
+  "move.failed": {};
+  "move.undoFailed": {};
+  "move.hint": {};
+};
+
+export const calendarPhone = area<CalendarPhoneTexts>("calendar-phone", source);
