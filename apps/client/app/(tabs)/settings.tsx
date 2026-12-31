@@ -135,8 +135,6 @@ export default function SettingsTab() {
   };
 
   /**
-   * i18n-english: we read the report.
-   *
    * Hand the whole report to the share sheet.
    *
    * It used to be a `mailto:` with the diagnostics in the body, and a body is
@@ -157,6 +155,7 @@ export default function SettingsTab() {
       getSession: () => authClient.getSession(),
     }).catch(() => null);
 
+    // i18n-english: we read the report.
     const report = [
       "What happened, and what did you expect instead?",
       "",
@@ -191,7 +190,7 @@ export default function SettingsTab() {
     ].join("\n");
 
     try {
-      await Share.share({ message: report, title: "Musubi problem report" });
+      await Share.share({ message: report, title: "Musubi problem report" }); // i18n-english: we read it.
     } catch {
       warn();
       showToast({

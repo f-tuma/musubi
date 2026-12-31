@@ -4,14 +4,23 @@ import ts from "typescript";
 
 export type HardcodedText = { line: number; text: string };
 
-/** In a comment on the line of a text, or above a statement for all of it. The reason follows. */
-const ENGLISH_ONLY = /i18n-english:\s*\p{L}/u;
+/**
+ * In a comment on the line of a text, or above a statement for all of it but
+ * the functions in it: what is added to a function later needs its own reason.
+ */
+const ENGLISH_ONLY = /i18n-english:\s*\p{L}/gu;
 
 /** Props and fields that show or read out what they hold, so even one lower-case word is a text. */
 const SHOWN = new Set([
   "accessibilityHint", "accessibilityLabel", "actionLabel", "alt", "aria-description", "aria-label", "closeLabel", "confirmLabel",
   "description", "detail", "help", "label", "message", "placeholder", "primary", "subject", "title",
 ]);
+
+/** Calls that show what they are given. */
+const SHOWN_CALLS = /^(toast(\.\w+)?|alert|show(Notice|Toast)|set(Error|Message|Notice))$/;
+
+/** Constants whose values are shown, so a word in them is a text: `const VIEW_LABELS = { week: "week" }`. */
+const SHOWN_HOLDER = /(label|message|text|title)s?$/i;
 
 /** Props that never hold a text. */
 const NOT_SHOWN = /^(className|class|style|key|id|name|type|variant|size|role|href|rel|target|to|testID|autoComplete|data-.*|.*ClassName|aria-(?!label$|description$).*)$/;
@@ -26,7 +35,7 @@ const ADDRESS = /^(https?:\/\/\S+|\S+@\S+)$/;
 const hasLetters = (text: string) => /\p{L}/u.test(text.replace(NAMES, "").replaceAll("{…}", ""));
 
 /** Two words with a space between them, or one that starts a sentence. */
-const readsAsText = (text: string) => /\p{L}[\p{P}]*\s+[\p{P}]*\p{L}/u.test(text) || /^\p{Lu}\p{Ll}+[.!?…]?$/u.test(text.trim());
+const readsAsText = (text: string) => /\p{L}[\p{P}]*\s+[\p{P}]*\p{L}/u.test(text.replaceAll("{…}", "n")) || /^\p{Lu}\p{Ll}+[.!?…]?$/u.test(text.trim());
 
 /** What an email template says once its markup is gone. */
 const withoutMarkup = (html: string) =>
@@ -37,6 +46,10 @@ function nameOf(node: ts.Node) {
   if (ts.isPropertyAssignment(node) && !ts.isComputedPropertyName(node.name)) return node.name.text;
   return undefined;
 }
+
+/** `count === 1 ? "event" : "events"`: a plural written by hand. */
+const picksPlural = (node: ts.ConditionalExpression) =>
+  ts.isBinaryExpression(node.condition) && /^[!=]==?$/.test(node.condition.operatorToken.getText()) && node.condition.right.getText() === "1";
 
 type Place = "shown" | "unknown" | "hidden";
 
@@ -50,9 +63,12 @@ function placeOf(node: ts.Node): Place {
     if (ts.isCaseClause(parent) && parent.expression === child) return "hidden";
     if (ts.isConditionalExpression(parent) && parent.condition === child) return "hidden";
     if (ts.isBinaryExpression(parent) && /^(?:[!=]==?|[<>]=?|in)$/.test(parent.operatorToken.getText())) return "hidden";
+    if (ts.isConditionalExpression(parent) && picksPlural(parent)) return "shown";
+    if (ts.isCallExpression(parent) && child !== parent.expression && SHOWN_CALLS.test(parent.expression.getText())) return "shown";
+    if (ts.isVariableDeclaration(parent) && SHOWN_HOLDER.test(parent.name.getText())) return "shown";
     const name = nameOf(parent);
     if (name && SHOWN.has(name)) return "shown";
-    if (name) return ts.isJsxAttribute(parent) && NOT_SHOWN.test(name) ? "hidden" : "unknown";
+    if (name && ts.isJsxAttribute(parent)) return NOT_SHOWN.test(name) ? "hidden" : "unknown";
     if (ts.isJsxExpression(parent) && !ts.isJsxAttribute(parent.parent)) return "shown";
     if (ts.isStatement(parent) || ts.isFunctionLike(parent)) return "unknown";
   }
@@ -74,19 +90,32 @@ function saidByMistake(node: ts.Node): string | undefined {
 /** Texts written in the code of one file. */
 export function hardcodedTexts(source: string, fileName = "file.tsx"): HardcodedText[] {
   const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, fileName.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
-  const lines = source.split("\n");
+  const lineOf = (position: number) => file.getLineAndCharacterOfPosition(position).line;
   const found: HardcodedText[] = [];
 
-  const visit = (node: ts.Node) => {
-    if (ts.isStatement(node) && ENGLISH_ONLY.test(source.slice(node.getFullStart(), node.getStart()))) return;
-    const text = saidByMistake(node);
-    if (text !== undefined) {
-      const { line } = file.getLineAndCharacterOfPosition(node.getStart());
-      if (!ENGLISH_ONLY.test(lines[line] ?? "")) found.push({ line: line + 1, text: text.replace(/\s+/g, " ").trim() });
-    }
-    ts.forEachChild(node, visit);
+  // Outside a text, the words can only stand in a comment.
+  const texts: ts.Node[] = [];
+  const collect = (node: ts.Node) => {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isJsxText(node)) texts.push(node);
+    ts.forEachChild(node, collect);
   };
-  visit(file);
+  collect(file);
+  const reasons = [...source.matchAll(ENGLISH_ONLY)]
+    .map(({ index }) => index)
+    .filter((index) => !texts.some((node) => node.getStart() <= index && index < node.end));
+  const reasonLines = new Set(reasons.map(lineOf));
+
+  const visit = (node: ts.Node, english: boolean) => {
+    const above = ts.isStatement(node) && reasons.some((index) => node.getFullStart() <= index && index < node.getStart());
+    const allowed = !ts.isFunctionLike(node) && (english || above);
+    const text = allowed ? undefined : saidByMistake(node);
+    if (text !== undefined) {
+      const line = lineOf(node.getStart());
+      if (!reasonLines.has(line)) found.push({ line: line + 1, text: text.replace(/\s+/g, " ").trim() });
+    }
+    ts.forEachChild(node, (child) => visit(child, allowed));
+  };
+  visit(file, false);
   return found;
 }
 

@@ -17,8 +17,8 @@ function openExternal(url: string) {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-/** i18n-english: we read the report. */
 function openProblemReport() {
+  // i18n-english: we read the report.
   const body = [
     `Musubi web ${musubiPackage.version}`,
     `Server: ${window.location.origin}`,
@@ -28,7 +28,7 @@ function openProblemReport() {
     "",
   ].join("\n");
   window.location.href = `mailto:hello@f-tuma.dev?subject=${encodeURIComponent(
-    "Musubi problem report",
+    "Musubi problem report", // i18n-english: we read it.
   )}&body=${encodeURIComponent(body)}`;
 }
 
