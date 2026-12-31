@@ -88,11 +88,11 @@ export default function SignUp() {
         >
           <View style={[{ gap: 28 }, styles.container]}>
             <View>
-              <Text style={{ color: colors.fg3 }}>Create account · 1 of 3</Text>
-              <Text style={{ color: colors.fg, fontFamily: fonts.serif, fontSize: 28 }}>
+              <Text style={{ color: colors.textSecondary }}>Create account · 1 of 3</Text>
+              <Text style={{ color: colors.textPrimary, fontFamily: fonts.display, fontSize: 28 }}>
                 Begin simply
               </Text>
-              <Text style={{ color: colors.fg2, fontFamily: fonts.serif, fontSize: 16 }}>
+              <Text style={{ color: colors.textSecondary, fontFamily: fonts.sans, fontSize: 16 }}>
                 Your email and a passphrase. That is all.
               </Text>
             </View>
@@ -100,13 +100,13 @@ export default function SignUp() {
                 dedicated sign-up screen before the email form. */}
             <SocialAuthButtons separatorLabel="or simply, with email" />
             <View style={{ gap: 16 }}>
-              <View style={{ borderBottomWidth: 1, borderColor: colors.line }}>
-                <Text style={{ color: colors.fg3, fontSize: 12 }}>NAME</Text>
+              <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>NAME</Text>
                 <TextInput
                   value={name}
                   onChangeText={setName}
                   placeholder="John Anon"
-                  placeholderTextColor={colors.fg4}
+                  placeholderTextColor={colors.textSecondary}
                   style={styles.textInput}
                   autoCapitalize="words"
                   autoCorrect={false}
@@ -118,14 +118,14 @@ export default function SignUp() {
                 />
                 {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
               </View>
-              <View style={{ borderBottomWidth: 1, borderColor: colors.line }}>
-                <Text style={{ color: colors.fg3, fontSize: 12 }}>EMAIL</Text>
+              <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>EMAIL</Text>
                 <TextInput
                   ref={emailRef}
                   value={email}
                   onChangeText={setEmail}
                   placeholder="you@example.com"
-                  placeholderTextColor={colors.fg4}
+                  placeholderTextColor={colors.textSecondary}
                   style={styles.textInput}
                   keyboardType="email-address"
                   autoCapitalize="none"
@@ -138,15 +138,15 @@ export default function SignUp() {
                 />
                 {emailError ? <Text style={styles.errorText}>{emailError}</Text> : null}
               </View>
-              <View style={{ borderBottomWidth: 1, borderColor: colors.line }}>
-                <Text style={{ color: colors.fg3, fontSize: 12 }}>PASSPHRASE</Text>
+              <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>PASSPHRASE</Text>
                 <TextInput
                   ref={passwordRef}
                   value={password}
                   onChangeText={setPassword}
                   secureTextEntry={true}
                   placeholder="At least 8 characters"
-                  placeholderTextColor={colors.fg4}
+                  placeholderTextColor={colors.textSecondary}
                   style={styles.textInput}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -158,15 +158,15 @@ export default function SignUp() {
                 />
                 {passwordError ? <Text style={styles.errorText}>{passwordError}</Text> : null}
               </View>
-              <View style={{ borderBottomWidth: 1, borderColor: colors.line }}>
-                <Text style={{ color: colors.fg3, fontSize: 12 }}>CONFIRM PASSPHRASE</Text>
+              <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>CONFIRM PASSPHRASE</Text>
                 <TextInput
                   ref={confirmPasswordRef}
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
                   secureTextEntry={true}
                   placeholder="..."
-                  placeholderTextColor={colors.fg4}
+                  placeholderTextColor={colors.textSecondary}
                   style={styles.textInput}
                   autoCapitalize="none"
                   autoCorrect={false}

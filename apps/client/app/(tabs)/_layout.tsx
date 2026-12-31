@@ -146,8 +146,8 @@ export default function TabLayout() {
         screenOptions={{
           sceneStyle: { paddingBottom: unsavedBar },
           tabBarStyle: {
-            backgroundColor: colors.bg1,
-            borderTopColor: colors.line,
+            backgroundColor: colors.surfacePanel,
+            borderTopColor: colors.borderSubtle,
             borderTopWidth: 1,
             height: tabBarHeight(insets.bottom, tabBarLabels),
             paddingTop: TAB_BAR_TOP_INSET,
@@ -159,8 +159,8 @@ export default function TabLayout() {
           },
           tabBarShowLabel: tabBarLabels,
           tabBarLabelStyle: { fontFamily: fonts.sans, fontSize: TAB_BAR_LABEL_FONT_SIZE },
-          tabBarActiveTintColor: colors.fg,
-          tabBarInactiveTintColor: colors.fg3,
+          tabBarActiveTintColor: colors.textPrimary,
+          tabBarInactiveTintColor: colors.textSecondary,
           headerShown: false,
         }}
       >

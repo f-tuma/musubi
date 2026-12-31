@@ -40,7 +40,7 @@ export function AvailabilityBody({ onClose, onReconnect }: Props) {
   const busy = state.phase === "selecting" || state.phase === "reading";
   const selected = state.sources.filter(source => source.enabled);
   const overLimit = selected.length > AVAILABILITY_SOURCE_LIMIT;
-  const copy = { fontFamily: fonts.sans, fontSize: typeSizes[12], color: colors.fg2 };
+  const copy = { fontFamily: fonts.sans, fontSize: typeSizes[12], color: colors.textSecondary };
   return <ModalPortal visible onRequestClose={close}>
       <BottomSheetFrame motion={motion} onClose={close} header={<View style={styles.modalTitleRow}><Text accessibilityRole="header" style={styles.modalTitle}>Check availability</Text></View>}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing[4], paddingBottom: spacing[4] + insets.bottom, gap: spacing[3] }}>

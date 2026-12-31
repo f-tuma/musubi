@@ -44,7 +44,7 @@ export function OutlookMoveSheet({ eventID, revision, onClose }: { eventID: stri
   return <ModalPortal visible onRequestClose={close}>
     <BottomSheetFrame motion={motion} onClose={close} dismissible={!busy} header={<View style={styles.modalTitleRow}><Text accessibilityRole="header" style={styles.modalTitle}>Move occurrences</Text></View>}>
       {state.phase === "loading" || state.phase === "error" ? <View style={{ padding: spacing[4], gap: spacing[3] }}>
-        <Text accessibilityLiveRegion="polite" style={{ fontFamily: fonts.sans, color: colors.fg2 }}>{state.error ?? "Loading series…"}</Text>
+        <Text accessibilityLiveRegion="polite" style={{ fontFamily: fonts.sans, color: colors.textSecondary }}>{state.error ?? "Loading series…"}</Text>
         {state.error ? <Btn label="Refresh status" variant="secondary" onPress={() => void session.refresh()} /> : null}
         <Btn label="Close" variant="secondary" disabled={busy} onPress={close} />
       </View> : <MoveContent key={state.result ? state.result.operationID : state.options?.version} state={state} session={session} close={close} bottomInset={insets.bottom} />}
@@ -67,10 +67,10 @@ export function MoveContent({ state, session, close, bottomInset }: { state: Out
   const count = result?.items.length ?? selected.length;
   const invalidMinutes = !/^\d+$/.test(minutes) || Number(minutes) < 1 || Number(minutes) > 720;
   const unconfirmed = result?.items.some(item => item.status === "unconfirmed");
-  const copy = { fontFamily: fonts.sans, fontSize: typeSizes[13], color: colors.fg2 };
-  const note = { ...copy, color: colors.fg3 };
+  const copy = { fontFamily: fonts.sans, fontSize: typeSizes[13], color: colors.textSecondary };
+  const note = { ...copy, color: colors.textSecondary };
   const header = <View style={{ gap: spacing[3], paddingBottom: spacing[3] }}>
-    <Text style={[copy, { color: colors.fg, fontSize: typeSizes[16] }]}>{result?.title ?? options?.title}</Text>
+    <Text style={[copy, { color: colors.textPrimary, fontSize: typeSizes[16] }]}>{result?.title ?? options?.title}</Text>
     {!result ? <>
       <View style={{ flexDirection: "row", alignItems: "flex-end", gap: spacing[3] }}>
         <View style={{ flex: 1, gap: spacing[1] }}><Text style={styles.fieldLabel}>Direction</Text><Btn label={direction === "later" ? "Later" : "Earlier"} variant="secondary" disabled={locked} onPress={() => { Keyboard.dismiss(); setPicker(true); }} /></View>
@@ -102,14 +102,14 @@ export function MoveContent({ state, session, close, bottomInset }: { state: Out
       initialNumToRender={12} maxToRenderPerBatch={12} windowSize={5}
       renderItem={({ item }) => {
         const date = format.date(item.start), range = format.range(item.start, item.end);
-        const row = { flexDirection: "row" as const, alignItems: "center" as const, gap: spacing[3], paddingVertical: spacing[3], minHeight: controlHeights.touch.control, borderBottomWidth: 1, borderBottomColor: colors.line };
+        const row = { flexDirection: "row" as const, alignItems: "center" as const, gap: spacing[3], paddingVertical: spacing[3], minHeight: controlHeights.touch.control, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle };
         if ("newStart" in item) return <View style={row}>
           <View style={{ flex: 1, gap: spacing[1] }}><Text style={copy}>{date}</Text><Text style={note}>{range}</Text><Text style={copy}>→ {format.range(item.newStart, item.newEnd)}</Text></View>
           {!previewing ? <Text style={note}>{statusLabels[item.status]}</Text> : null}
         </View>;
         const checked = selected.includes(item.eventID), disabled = locked || (!checked && selected.length >= OUTLOOK_MOVE_LIMIT);
         return <Tap accessibilityRole="checkbox" accessibilityLabel={`${date}, ${range}`} accessibilityState={{ checked, disabled }} disabled={disabled} scaleTo={1} style={row} onPress={() => setSelected(old => checked ? old.filter(id => id !== item.eventID) : [...old, item.eventID])}>
-          <Feather name={checked ? "check-square" : "square"} size={typeSizes[20]} color={checked ? colors.accent : colors.fg3} accessible={false} />
+          <Feather name={checked ? "check-square" : "square"} size={typeSizes[20]} color={checked ? colors.controlFill : colors.textSecondary} accessible={false} />
           <View style={{ flex: 1, gap: spacing[1] }}><Text style={copy}>{date}</Text><Text style={note}>{range}</Text></View>
         </Tap>;
       }}
@@ -119,7 +119,7 @@ export function MoveContent({ state, session, close, bottomInset }: { state: Out
         {result && !previewing ? <Btn label="Refresh result" variant="secondary" disabled={busy} onPress={() => void session.refresh()} /> : null}
       </View>}
     />
-    <View style={{ padding: spacing[4], paddingBottom: spacing[4] + bottomInset, borderTopWidth: 1, borderTopColor: colors.line, gap: spacing[2] }}>
+    <View style={{ padding: spacing[4], paddingBottom: spacing[4] + bottomInset, borderTopWidth: 1, borderTopColor: colors.borderSubtle, gap: spacing[2] }}>
       {!result && options ? <Btn label={`Preview ${count ? counted(count, "occurrence") : "selected occurrences"}`} disabled={!request && (invalidMinutes || !count)} loading={busy} onPress={() => { Keyboard.dismiss(); void session.preview(selected, Number(minutes) * (direction === "earlier" ? -1 : 1)); }} /> : null}
       {previewing ? <Btn label={`Move ${counted(count, "occurrence")}${result.meeting ? " & notify guests" : ""}`} loading={busy} onPress={() => void session.confirm()} /> : null}
       <Btn label={result && !previewing ? "Close" : "Cancel"} variant="secondary" disabled={busy} onPress={close} />

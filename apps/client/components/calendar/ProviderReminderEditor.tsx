@@ -39,7 +39,7 @@ export function ProviderReminderEditor({ event, observation, onClose }: { event:
     } catch (cause) { setError(cause instanceof Error ? cause.message : `Could not save ${label}. Your draft is still here.`); }
     finally { pending.current = false; setBusy(false); }
   }
-  const copy = { fontFamily: fonts.sans, color: colors.fg2 };
+  const copy = { fontFamily: fonts.sans, color: colors.textSecondary };
   const modeLabels = { defaults: "Calendar defaults", off: "Off", custom: "Custom" };
   return <ModalPortal visible onRequestClose={close}>
       <BottomSheetFrame motion={motion} onClose={close} dismissible={!busy} header={<View style={styles.modalTitleRow}><Text accessibilityRole="header" style={styles.modalTitle}>{caldav ? label : event.seriesID ? "Google reminders for this occurrence" : "Google reminders"}</Text></View>}>

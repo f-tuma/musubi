@@ -5,9 +5,9 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 import { activeScheme, applyTheme, colors, styles } from '@/constants/theme';
 import { Stack, SplashScreen, useRouter, usePathname, useNavigationContainerRef } from 'expo-router';
 import { useFonts } from 'expo-font';
-import { InterTight_400Regular, InterTight_500Medium } from '@expo-google-fonts/inter-tight';
-import { NotoSerif_400Regular } from '@expo-google-fonts/noto-serif';
-import { ShipporiMinchoB1_400Regular } from '@expo-google-fonts/shippori-mincho-b1';
+import { Figtree_400Regular } from '@expo-google-fonts/figtree/400Regular';
+import { Figtree_600SemiBold } from '@expo-google-fonts/figtree/600SemiBold';
+import { BricolageGrotesque_700Bold } from '@expo-google-fonts/bricolage-grotesque/700Bold';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { PortalProvider } from '@/components/ui/Portal';
@@ -88,10 +88,9 @@ function AppContent() {
   const router = useRouter();
 
   const [loaded, error] = useFonts({
-    InterTight_400Regular,
-    InterTight_500Medium,
-    NotoSerif_400Regular,
-    ShipporiMinchoB1_400Regular,
+    Figtree_400Regular,
+    Figtree_600SemiBold,
+    BricolageGrotesque_700Bold,
   });
 
   const { data: session, isPending } = authClient.useSession();
@@ -179,7 +178,7 @@ function AppContent() {
 
   return (
     <>
-      <Stack screenOptions={{ statusBarStyle: activeScheme === 'dark' ? 'light' : 'dark', navigationBarHidden: true, headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
+      <Stack screenOptions={{ statusBarStyle: activeScheme === 'dark' ? 'light' : 'dark', navigationBarHidden: true, headerShown: false, contentStyle: { backgroundColor: colors.surfaceCanvas } }} />
       {session ? <NewsAndUpdatesModal /> : null}
     </>
   );
@@ -205,7 +204,7 @@ function AppLoader() {
   applyTheme(scheme);
 
   useEffect(() => {
-    SystemUI.setBackgroundColorAsync(colors.bg);
+    SystemUI.setBackgroundColorAsync(colors.surfaceCanvas);
   }, [scheme]);
 
   return (
@@ -215,7 +214,7 @@ function AppLoader() {
     // RCTStatusBarManager path, which requires the key be NO and conflicts.
     <SafeAreaView key={scheme} style={styles.screen} edges={['top', 'left', 'right']}>
       <NetworkStatusBanner />
-      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <View style={{ flex: 1, backgroundColor: colors.surfaceCanvas }}>
         <AppContent key={apiUrl ?? 'loading'} />
       </View>
     </SafeAreaView>

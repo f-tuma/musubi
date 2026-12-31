@@ -64,7 +64,6 @@ export default function OnboardingProfile() {
   return (
     <OnboardingScaffold
       step={1}
-      kanji="結"
       title="Welcome to Musubi"
       subtitle="First — how should others see you?"
       actions={<Btn label="Continue" style={{ flex: 1 }} onPress={continueNext} loading={busy} />}
@@ -81,30 +80,30 @@ export default function OnboardingProfile() {
             <View style={{
               position: "absolute", right: -2, bottom: -2,
               width: 30, height: 30, borderRadius: 15,
-              backgroundColor: colors.fill, alignItems: "center", justifyContent: "center",
-              borderWidth: 2, borderColor: colors.bg,
+              backgroundColor: colors.controlFill, alignItems: "center", justifyContent: "center",
+              borderWidth: 2, borderColor: colors.surfaceCanvas,
             }}>
-              <Feather name="camera" size={14} color={colors.onFill} />
+              <Feather name="camera" size={14} color={colors.controlOnFill} />
             </View>
           </View>
         </Tap>
-        <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.fg4, marginTop: 10 }}>
+        <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary, marginTop: 10 }}>
           Tap to add a photo (optional)
         </Text>
       </View>
 
       <View style={styles.fieldContainer}>
-        <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Display name</Text>
+        <Text style={styles.fieldLabel}>Display name</Text>
         <TextInput
           value={shownName}
           onChangeText={setName}
           placeholder="Your name"
-          placeholderTextColor={colors.fg4}
+          placeholderTextColor={colors.textSecondary}
           autoCapitalize="words"
           accessibilityLabel="Display name"
-          style={[styles.fieldValueBig, { fontFamily: fonts.sans }]}
+          style={styles.fieldValueBig}
         />
-        <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.fg4, marginTop: 8 }}>
+        <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary, marginTop: 8 }}>
           This is the name calendar members will see.
         </Text>
       </View>
