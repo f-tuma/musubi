@@ -33,7 +33,7 @@ export function validateManifest(value) {
   for (const e of value.entries) {
     if (!identifier(e.id) || ids.has(e.id) || !MODES.includes(e.mode) || !["json", "module"].includes(e.kind) || !localPath(e.file) || e.required !== true || !Number.isSafeInteger(e.timeoutMs) || e.timeoutMs < 100 || e.timeoutMs > 300000) fail("invalid-manifest"); ids.add(e.id);
     if (e.kind === "json" && (!localPath(e.corpus) || !Array.isArray(e.scenarios) || !e.scenarios.length || new Set(e.scenarios).size !== e.scenarios.length || e.scenarios.some(id => !/^[a-z][a-z0-9-]{0,79}$/.test(id)) || typeof e.suite !== "string")) fail("invalid-manifest");
-    if (e.nodeArgs !== undefined && (!Array.isArray(e.nodeArgs) || e.nodeArgs.some(arg => !["--experimental-test-module-mocks", "--experimental-default-type=module"].includes(arg)))) fail("invalid-manifest");
+    if (e.nodeArgs !== undefined && (!Array.isArray(e.nodeArgs) || e.nodeArgs.some(arg => arg !== "--experimental-test-module-mocks"))) fail("invalid-manifest");
     if (e.mode === "reference-db" && (e.kind !== "module" || e.cleanup !== "owned-reference-databases")) fail("invalid-manifest");
     for (const key of ["requiredNodeCases", "requiredLogCases", "requiredCompletionMarkers", "sourceExpandedNodeCases"]) if (e[key] !== undefined && (!Array.isArray(e[key]) || new Set(e[key]).size !== e[key].length || e[key].some(v => typeof v !== "string" || !v || v.length > 512))) fail("invalid-manifest");
     if (e.sourceExpandedNodeCases?.some(name => !e.requiredNodeCases?.includes(name))) fail("invalid-manifest");
@@ -140,8 +140,10 @@ async function runCorpus(options, { root = SOURCE_ROOT, run = execute, env = pro
       if (entry.mode === "host-compat") for (const key of ["ENVIRONMENT", "DATABASE_URL", "REFERENCE_DATABASE_URL"]) if (env[key] !== undefined) childEnv[key] = env[key];
       if (shutdown.interrupted) fail("runner-interrupted");
       const flags = [...(entry.nodeArgs ?? [])];
+      // The suites that replace modules need the repository's TypeScript loaded as ES modules.
+      const asModules = entry.mode === "host-compat" && flags.length ? ["--import", pathToFileURL(await resolveFile(root, "scripts/ts-as-modules.mjs")).href] : [];
       if (entry.mode === "host-compat" && !flags.includes("--experimental-test-module-mocks")) flags.unshift("--experimental-test-module-mocks");
-      const launch = [...flags, "--import", "tsx", ...(entry.mode === "host-compat" ? ["--import", pathToFileURL(await resolveFile(root, "apps/api/src/sync/behavior/host-fixture-preload.mjs")).href] : [])];
+      const launch = [...flags, "--import", "tsx", ...asModules, ...(entry.mode === "host-compat" ? ["--import", pathToFileURL(await resolveFile(root, "apps/api/src/sync/behavior/host-fixture-preload.mjs")).href] : [])];
       const args = entry.kind === "json" ? [...launch, resolve(root, entry.file), "--json", ...(options.scenario ? ["--scenario", entry.scenarios[0]] : [])] :
         [...launch, "--test", `--test-reporter=${pathToFileURL(resolve(root, "apps/sync-reference/conformance/node-reporter.mjs")).href}`, resolve(root, "apps/sync-reference/conformance/module.mjs")];
       child = await run(process.execPath, args, { cwd: root, env: childEnv, timeoutMs: entry.timeoutMs });
