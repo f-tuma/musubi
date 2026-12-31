@@ -10,5 +10,375 @@
     "connections": "Účty",
     "account": "Profil",
     "about": "O aplikaci"
+  },
+  "document": {
+    "loading": "Nastavení se načítá…",
+    "saving": "Nastavení se ukládá…",
+    "saved": "Nastavení uloženo.",
+    "merged": "Nastavení sloučeno a uloženo.",
+    "loadFailed": "Nastavení se nepodařilo načíst.",
+    "changedElsewhere": "Toto nastavení se změnilo na jiném zařízení. Zobrazuje se novější hodnota ze serveru.",
+    "refreshFailed": "Novější nastavení se nepodařilo načíst. Změna se vrátila na původní hodnotu, zkuste to znovu.",
+    "saveFailed": "Nastavení se nepodařilo uložit. Vrátilo se na původní hodnotu, zkuste to znovu.",
+    "withRequest": "{{message}} (požadavek {{id}})"
+  },
+  "appearance": {
+    "title": "Vzhled",
+    "theme": "Motiv",
+    "themes": {
+      "system": "Podle systému",
+      "dark": "Tmavý",
+      "light": "Světlý"
+    },
+    "view": "Výchozí zobrazení",
+    "views": {
+      "day": "Den",
+      "week": "Týden",
+      "month": "Měsíc",
+      "schedule": "Agenda"
+    },
+    "details": "Podrobnosti otevřít jako",
+    "detailsAs": {
+      "panel": "Boční panel",
+      "floating": "Plovoucí okno"
+    },
+    "detailsNotSaved": "Prohlížeč nedokázal uložit volbu okna."
+  },
+  "dateTime": {
+    "title": "Datum a čas",
+    "weekStart": "Týden začíná",
+    "weekStarts": {
+      "sunday": "V neděli",
+      "monday": "V pondělí"
+    },
+    "timeFormat": "Formát času",
+    "timeFormats": {
+      "24h": "24 hodin",
+      "12h": "12 hodin"
+    },
+    "dateFormat": "Formát data",
+    "dateFormats": {
+      "dmy": "D/M/R",
+      "mdy": "M/D/R",
+      "ymd": "R-M-D"
+    }
+  },
+  "reminders": {
+    "title": "Připomenutí",
+    "help": "Výchozí hodnota pro události. Kalendář i událost mohou mít vlastní. Oznámení prohlížeče přijdou, i když je Musubi zavřené.",
+    "timed": "Události s časem",
+    "allDay": "Celodenní události",
+    "push": "Oznámení prohlížeče",
+    "pushBlocked": "Povolte pro tento web oznámení",
+    "pushFailed": "Změna se nezdařila. Zkuste to znovu."
+  },
+  "email": {
+    "title": "Oznámení e-mailem",
+    "help": "E-mail, když se událost, které se účastníte, přesune nebo zruší.",
+    "eventChanged": "Změny událostí"
+  },
+  "about": {
+    "title": "Pomoc a zpětná vazba",
+    "help": "Ve zpětné vazbě a plánech se navrhují nápady a hlasuje se o nich. Hlášení problému obsahuje údaje o prohlížeči a serveru.",
+    "feedback": "Zpětná vazba a plány",
+    "report": "Nahlásit problém",
+    "support": "Podpořte nás",
+    "legal": "Právní informace",
+    "privacy": "Zásady ochrany osobních údajů",
+    "terms": "Podmínky služby",
+    "version": "Verze"
+  },
+  "profile": {
+    "title": "Profil",
+    "help": "Lidé, se kterými sdílíte kalendáře, vidí vaše jméno a fotku.",
+    "unnamed": "Váš profil",
+    "loading": "Účet se načítá…",
+    "name": "Zobrazované jméno",
+    "email": "E-mail",
+    "photo": {
+      "choose": "Změnit profilovou fotku",
+      "change": "Změnit fotku",
+      "type": "Vyberte obrázek PNG, JPEG nebo WebP.",
+      "size": "Vyberte obrázek do 256 kB.",
+      "unreadable": "Obrázek se nepodařilo přečíst.",
+      "updated": "Fotka změněna.",
+      "failed": "Fotku se nepodařilo změnit."
+    }
+  },
+  "editName": {
+    "close": "Zavřít zobrazované jméno",
+    "help": "Podle něj vás lidé poznají ve sdílených kalendářích.",
+    "updated": "Jméno změněno.",
+    "failed": "Jméno se nepodařilo změnit."
+  },
+  "editEmail": {
+    "title": "Změna e-mailu",
+    "close": "Zavřít e-mail",
+    "approvedByCurrent": "Změnu potvrdíte ze současné adresy.",
+    "confirmedByNew": "Změnu potvrdíte odkazem z nové adresy.",
+    "new": "Nový e-mail",
+    "current": "Nyní {{email}}",
+    "send": "Poslat odkaz",
+    "failed": "Změnu e-mailu se nepodařilo zahájit.",
+    "checkCurrent": "Podívejte se do schránky {{email}} a změnu tam potvrďte.",
+    "checkNew": "Podívejte se do schránky {{email}}, najdete tam odkaz k potvrzení nové adresy."
+  },
+  "security": {
+    "title": "Zabezpečení",
+    "reset": "Změnit heslovou frázi",
+    "resetDetail": "Pošle odkaz e-mailem",
+    "resetSent": "Do e-mailu jsme poslali odkaz k nastavení nové heslové fráze.",
+    "resetFailed": "Změnu heslové fráze se nepodařilo zahájit."
+  },
+  "deleteAccount": {
+    "action": "Smazat účet",
+    "detail": "Vyžaduje potvrzení e-mailem",
+    "title": "Smazat účet?",
+    "close": "Zavřít smazání účtu",
+    "description": "Vše se odstraní, jakmile otevřete odkaz, který vám pošleme e-mailem.",
+    "confirm": "Pro potvrzení napište {{name}}",
+    "failed": "Účet se nepodařilo smazat. Je stále aktivní, zkuste to znovu.",
+    "sent": "Účet trvale smažete odkazem, který jsme vám poslali e-mailem."
+  },
+  "calendars": {
+    "new": "Nový kalendář",
+    "import": "Importovat .ics",
+    "export": "Exportovat .ics",
+    "thisServer": "Tento server",
+    "reconnect": "Znovu připojte v části Účty",
+    "role": {
+      "owner": "Vlastník",
+      "editor": "Může upravovat",
+      "viewer": "Jen čtení"
+    },
+    "group": "Kalendáře: {{name}}",
+    "personal": "Osobní",
+    "sharing": "Členové a sdílení",
+    "share": "Sdílet {{name}}",
+    "settingsHint": "Nastavení kalendáře",
+    "settingsFor": "Nastavení: {{name}}"
+  },
+  "calendar": {
+    "name": "Název",
+    "account": "Účet"
+  },
+  "newCalendar": {
+    "title": "Nový kalendář",
+    "close": "Zavřít nový kalendář",
+    "placeholder": "Nový kalendář",
+    "color": "Barva nového kalendáře",
+    "create": "Vytvořit",
+    "unnamed": "Pojmenujte nový kalendář.",
+    "created": "Kalendář {{name}} vytvořen.",
+    "createdIn": "Kalendář {{name}} vytvořen v účtu {{account}}.",
+    "failed": "Kalendář se nepodařilo vytvořit."
+  },
+  "importCalendar": {
+    "title": "Import .ics",
+    "close": "Zavřít import",
+    "import": "Importovat",
+    "file": "Soubor s kalendářem",
+    "placeholder": "Název kalendáře",
+    "color": "Barva importovaného kalendáře",
+    "into": "Importovat do",
+    "intoAccount": "Importovat do účtu",
+    "tooBig": "Vyberte soubor .ics menší než 10 MB.",
+    "incomplete": "Vyberte soubor .ics a název kalendáře.",
+    "failed": "Kalendář se nepodařilo importovat.",
+    "imported_one": "Do kalendáře {{name}} importována {{count}} událost.",
+    "imported_other": "Do kalendáře {{name}} importováno {{count}} událostí.",
+    "imported_few": "Do kalendáře {{name}} importovány {{count}} události.",
+    "imported_many": "Do kalendáře {{name}} importováno {{count}} události."
+  },
+  "exportCalendar": {
+    "title": "Export .ics",
+    "close": "Zavřít export",
+    "export": "Exportovat",
+    "calendar": "Kalendář",
+    "calendarToExport": "Kalendář k exportu",
+    "exported": "Kalendář {{name}} exportován.",
+    "failed": "Kalendář se nepodařilo exportovat."
+  },
+  "editCalendar": {
+    "title": "Nastavení kalendáře",
+    "close": "Zavřít nastavení kalendáře",
+    "color": "Barva: {{name}}",
+    "remindMe": "Připomenout",
+    "followDefault": "Výchozí",
+    "reminderSaved": "Připomenutí uloženo.",
+    "reminderFailed": "Připomenutí se nepodařilo uložit.",
+    "updated": "Kalendář upraven.",
+    "failed": "Kalendář se nepodařilo upravit."
+  },
+  "stopSyncing": {
+    "action": "Přestat synchronizovat",
+    "title": "Přestat synchronizovat „{{name}}“?",
+    "description": "Kalendář u poskytovatele zůstane ({{provider}}) a účet zůstane připojený.",
+    "close": "Zavřít potvrzení",
+    "done": "Kalendář {{name}} se už nesynchronizuje.",
+    "failed": "Synchronizaci kalendáře se nepodařilo ukončit."
+  },
+  "deleteCalendar": {
+    "action": "Smazat kalendář",
+    "title": "Smazat „{{name}}“?",
+    "description": "Události se odstraní všem, se kterými je sdílený.",
+    "close": "Zavřít smazání kalendáře",
+    "done": "Kalendář {{name}} smazán.",
+    "failed": "Kalendář se nepodařilo smazat."
+  },
+  "accounts": {
+    "title": "Připojené účty",
+    "refresh": "Obnovit",
+    "refreshAll": "Obnovit připojené kalendáře",
+    "refreshed": "Připojené kalendáře obnoveny.",
+    "refreshFailed": "Připojené kalendáře se nepodařilo obnovit.",
+    "needsAttention": "Vyžaduje pozornost",
+    "reconnect": "Znovu připojit",
+    "disconnect": "Odpojit",
+    "disconnectNamed": "Odpojit {{name}}",
+    "disconnected": "Odpojeno: {{name}}.",
+    "disconnectFailed": "Účet se nepodařilo odpojit.",
+    "none": "Žádné připojené účty",
+    "addBelow": "Přidejte účet níže",
+    "importing": "Importuje se…",
+    "importingDetail": "Načítají se kalendáře",
+    "importFailed": "Zatím nic neimportováno",
+    "importFailedDetail": "Účet je propojený, ale jeho kalendáře se nepodařilo načíst. {{reason}}",
+    "accessLeft": "Musubi má stále přístup u poskytovatele {{provider}}",
+    "accessLink": {
+      "google": "Odebrat u Googlu",
+      "microsoftPersonal": "Osobní účet",
+      "microsoftWork": "Práce nebo škola"
+    },
+    "newAccount": "nový účet"
+  },
+  "unread": {
+    "group": "Nenačtené kalendáře účtu {{account}}",
+    "retryFailed": "Kalendáře účtu se nepodařilo načíst.",
+    "allRead": "Všechny kalendáře načteny.",
+    "reason": {
+      "not_allowed": "Musubi ho nesmí číst.",
+      "credentials": "Server k němu nepřijal heslo.",
+      "timeout": "Server neodpověděl včas. Zkuste to později.",
+      "busy": "Server požádal Musubi, aby počkalo. Zkuste to později.",
+      "unavailable": "Server není dostupný. Zkuste to později.",
+      "changed": "Během čtení se změnil.",
+      "failed": "Musubi ho nedokázalo načíst."
+    },
+    "none_one": "Kalendář se nepodařilo načíst",
+    "none_other": "Žádný kalendář se nepodařilo načíst",
+    "none_few": "Žádný kalendář se nepodařilo načíst",
+    "none_many": "Žádný kalendář se nepodařilo načíst",
+    "some_one": "{{count}} kalendář se nepodařilo načíst",
+    "some_other": "{{count}} kalendářů se nepodařilo načíst",
+    "some_few": "{{count}} kalendáře se nepodařilo načíst",
+    "some_many": "{{count}} kalendáře se nepodařilo načíst",
+    "notAllowed_one": "Musubi nesmí číst {{count}} kalendář",
+    "notAllowed_other": "Musubi nesmí číst {{count}} kalendářů",
+    "notAllowed_few": "Musubi nesmí číst {{count}} kalendáře",
+    "notAllowed_many": "Musubi nesmí číst {{count}} kalendáře"
+  },
+  "servers": {
+    "title": "Servery Musubi",
+    "list": "Připojené servery Musubi",
+    "version": "Musubi {{version}}",
+    "unknownVersion": "Server Musubi",
+    "needsInvite": "Potřebuje novou pozvánku",
+    "unreachable": "Nedostupný",
+    "retry": "Zkusit znovu {{name}}",
+    "disconnectFailed": "Server se nepodařilo odpojit."
+  },
+  "connect": {
+    "title": "Přidat účet",
+    "loading": "Možnosti připojení se načítají…",
+    "loadFailed": "Možnosti připojení se nepodařilo načíst.",
+    "none": "Tento server nenabízí připojení dalších účtů.",
+    "failed": "Připojení se nepodařilo zahájit.",
+    "connected": "Kalendář připojen."
+  },
+  "caldav": {
+    "titleApple": "Připojit iCloud",
+    "title": "Připojit CalDAV",
+    "close": "Zavřít formulář připojení",
+    "server": "Adresa serveru",
+    "username": "Uživatelské jméno",
+    "appleId": "E-mail k Apple ID",
+    "password": "Heslo",
+    "appPassword": "Heslo pro aplikaci",
+    "appPasswordHelp": "Vytvoříte ho na account.apple.com. Heslo k Apple ID fungovat nebude.",
+    "connect": "Připojit",
+    "incomplete": "Vyplňte server, uživatelské jméno a heslo.",
+    "failed": "Připojení se nezdařilo. Zkontrolujte server a přihlašovací údaje."
+  },
+  "invite": {
+    "title": "Připojit se ke sdílenému kalendáři",
+    "link": "Odkaz s pozvánkou",
+    "open": "Otevřít pozvánku",
+    "notALink": "Vložte odkaz s pozvánkou do Musubi.",
+    "openFailed": "Pozvánku se nepodařilo otevřít, možná vypršela. K ničemu jste se nepřipojili, požádejte o nový odkaz.",
+    "preview": "Náhled pozvánky",
+    "content": "{{members}} · {{events}} tento měsíc",
+    "viewOnly": "Jen čtení",
+    "join": "Připojit se ke kalendáři",
+    "joined": "Připojeno ke kalendáři {{name}}.",
+    "joinFailed": "Ke kalendáři se nepodařilo připojit.",
+    "members_one": "{{count}} člen",
+    "members_other": "{{count}} členů",
+    "members_few": "{{count}} členové",
+    "members_many": "{{count}} člena",
+    "events_one": "{{count}} událost",
+    "events_other": "{{count}} událostí",
+    "events_few": "{{count}} události",
+    "events_many": "{{count}} události"
+  },
+  "availability": {
+    "title": "Dostupnost z Googlu",
+    "help": "Obsazené časy z kalendářů sdílených bez podrobností.",
+    "loading": "Sdílené kalendáře se načítají…",
+    "loadFailed": "Sdílené kalendáře se nepodařilo načíst",
+    "refresh": "Obnovit zdroje dostupnosti",
+    "sourceReconnect": "{{account}} · Znovu připojte Google",
+    "use": "Použít {{name}} pro dostupnost",
+    "none": "Zatím žádné kalendáře s obsazeností",
+    "add": "Přidat sdílený kalendář",
+    "permission": "Je potřeba oprávnění Googlu",
+    "reconnect": "Znovu připojit Google pro dostupnost",
+    "select": "Vyberte kalendář ke kontrole",
+    "check": "Zkontrolovat dostupnost",
+    "limit": "Vyberte nejvýše {{limit}} zdrojů. Vybráno: {{selected}}. Než přidáte další, některý vypněte.",
+    "changeFailed": "Zdroj se nepodařilo změnit. Obnovte jeho stav a zkuste to znovu.",
+    "selected_one": "Vybrán {{count}}",
+    "selected_other": "Vybráno {{count}}",
+    "selected_few": "Vybrány {{count}}",
+    "selected_many": "Vybráno {{count}}",
+    "setup": {
+      "open": "Jak to nastavit",
+      "title": "Nastavení dostupnosti z Googlu",
+      "close": "Zavřít nastavení dostupnosti",
+      "description": "Pro kalendáře sdílené bez podrobností o událostech.",
+      "steps": "Přidání kalendáře",
+      "share": "Požádejte vlastníka, ať ho sdílí s připojeným účtem Google a zvolí {{option}}.",
+      "shareOption": "Zobrazit jen volno/obsazeno (skrýt podrobnosti)",
+      "accept": "Otevřete e-mail o sdílení a pod stejným účtem přejděte na jeho odkaz.",
+      "enable": "Zde obnovte seznam, zapněte nový kalendář a zkontrolujte dostupnost.",
+      "guide": "Návod Googlu ke sdílení"
+    },
+    "busy": {
+      "close": "Zavřít dostupnost",
+      "description": "Časy jsou v UTC. Nedostupné neznamená volné.",
+      "from": "Od (UTC)",
+      "until": "Do (UTC, mimo tento den)",
+      "invalidRange": "Zvolte konec po začátku, nejvýše 42 dní, a alespoň jeden zdroj.",
+      "failed": "Dostupnost se nepodařilo ověřit. Zkuste ji načíst znovu, volný čas není potvrzený.",
+      "title": "Obsazené časy",
+      "observed": "Zjištěno",
+      "unnamedSource": "Zdroj dostupnosti",
+      "intervals": "Obsazeno v těchto časech (UTC)",
+      "noIntervals": "V tomto období není nic obsazeno",
+      "reconnect": "Znovu připojte Google, volný čas není znám",
+      "unavailable": "Nedostupné, volný čas není znám",
+      "busy": "Obsazeno",
+      "read": "Načíst obsazené časy"
+    }
   }
 }

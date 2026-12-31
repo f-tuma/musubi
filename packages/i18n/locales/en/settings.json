@@ -10,5 +10,361 @@
     "connections": "Connections",
     "account": "Account",
     "about": "About"
+  },
+  "document": {
+    "loading": "Loading settings…",
+    "saving": "Saving settings…",
+    "saved": "Settings saved.",
+    "merged": "Settings merged and saved.",
+    "loadFailed": "Settings could not be loaded.",
+    "changedElsewhere": "This setting changed on another device. The newer server value is shown.",
+    "refreshFailed": "The newer settings could not be fetched. Your change went back to its previous value — try again.",
+    "saveFailed": "This setting could not be saved. It went back to its previous value — try again.",
+    "withRequest": "{{message}} (Request {{id}})"
+  },
+  "appearance": {
+    "title": "Appearance",
+    "theme": "Theme",
+    "themes": {
+      "system": "System",
+      "dark": "Dark",
+      "light": "Light"
+    },
+    "view": "Default view",
+    "views": {
+      "day": "Day",
+      "week": "Week",
+      "month": "Month",
+      "schedule": "Agenda"
+    },
+    "details": "Open details as",
+    "detailsAs": {
+      "panel": "Side panel",
+      "floating": "Floating window"
+    },
+    "detailsNotSaved": "Your browser could not save the window preference."
+  },
+  "dateTime": {
+    "title": "Date & time",
+    "weekStart": "Week starts on",
+    "weekStarts": {
+      "sunday": "Sunday",
+      "monday": "Monday"
+    },
+    "timeFormat": "Time format",
+    "timeFormats": {
+      "24h": "24 hour",
+      "12h": "12 hour"
+    },
+    "dateFormat": "Date format",
+    "dateFormats": {
+      "dmy": "D/M/Y",
+      "mdy": "M/D/Y",
+      "ymd": "Y-M-D"
+    }
+  },
+  "reminders": {
+    "title": "Reminders",
+    "help": "The default for events. A calendar or an event can set its own. Browser notifications arrive even with Musubi closed.",
+    "timed": "Timed events",
+    "allDay": "All-day events",
+    "push": "Browser notifications",
+    "pushBlocked": "Allow notifications for this site",
+    "pushFailed": "Could not be changed. Try again."
+  },
+  "email": {
+    "title": "Email notifications",
+    "help": "An email when an event you attend moves or is cancelled.",
+    "eventChanged": "Event changes"
+  },
+  "about": {
+    "title": "Help & feedback",
+    "help": "Feedback & roadmap is where ideas are suggested and voted on. A problem report includes browser and server details.",
+    "feedback": "Feedback & roadmap",
+    "report": "Report a problem",
+    "support": "Support us",
+    "legal": "Legal",
+    "privacy": "Privacy Policy",
+    "terms": "Terms of Service",
+    "version": "Version"
+  },
+  "profile": {
+    "title": "Profile",
+    "help": "People you share calendars with see your name and photo.",
+    "unnamed": "Your profile",
+    "loading": "Loading account…",
+    "name": "Display name",
+    "email": "Email",
+    "photo": {
+      "choose": "Change profile photo",
+      "change": "Change photo",
+      "type": "Choose a PNG, JPEG, or WebP image.",
+      "size": "Choose an image up to 256 KB.",
+      "unreadable": "Could not read the image.",
+      "updated": "Photo updated.",
+      "failed": "Could not update your photo."
+    }
+  },
+  "editName": {
+    "close": "Close display name",
+    "help": "How people recognize you in shared calendars.",
+    "updated": "Name updated.",
+    "failed": "Could not update your name."
+  },
+  "editEmail": {
+    "title": "Change email",
+    "close": "Close email",
+    "approvedByCurrent": "Your current address approves it.",
+    "confirmedByNew": "The new address confirms it by link.",
+    "new": "New email",
+    "current": "Currently {{email}}",
+    "send": "Send the link",
+    "failed": "Could not start the email change.",
+    "checkCurrent": "Check {{email}} — approve the change from there.",
+    "checkNew": "Check {{email}} for a link to confirm the new address."
+  },
+  "security": {
+    "title": "Security",
+    "reset": "Reset passphrase",
+    "resetDetail": "Sends a link by email",
+    "resetSent": "Check your email for a link to set a new passphrase.",
+    "resetFailed": "Could not start a passphrase reset."
+  },
+  "deleteAccount": {
+    "action": "Delete account",
+    "detail": "Needs email confirmation",
+    "title": "Delete account?",
+    "close": "Close account deletion",
+    "description": "Everything is removed once you open the link we email you.",
+    "confirm": "Type {{name}} to confirm",
+    "failed": "Your account could not be deleted. It is still active — try again.",
+    "sent": "Check your email — open the link we sent to permanently delete your account."
+  },
+  "calendars": {
+    "new": "New calendar",
+    "import": "Import .ics",
+    "export": "Export .ics",
+    "thisServer": "This server",
+    "reconnect": "Reconnect in Connections",
+    "role": {
+      "owner": "Owner",
+      "editor": "Can edit",
+      "viewer": "View only"
+    },
+    "group": "{{name}} calendars",
+    "personal": "Personal",
+    "sharing": "Members and sharing",
+    "share": "Share {{name}}",
+    "settingsHint": "Calendar settings",
+    "settingsFor": "Settings for {{name}}"
+  },
+  "calendar": {
+    "name": "Name",
+    "account": "Account"
+  },
+  "newCalendar": {
+    "title": "New calendar",
+    "close": "Close new calendar",
+    "placeholder": "New calendar",
+    "color": "New calendar color",
+    "create": "Create",
+    "unnamed": "Name the new calendar.",
+    "created": "{{name}} created.",
+    "createdIn": "{{name}} created in {{account}}.",
+    "failed": "Could not create the calendar."
+  },
+  "importCalendar": {
+    "title": "Import .ics",
+    "close": "Close import",
+    "import": "Import",
+    "file": "Calendar file",
+    "placeholder": "Calendar name",
+    "color": "Imported calendar color",
+    "into": "Import into",
+    "intoAccount": "Import into account",
+    "tooBig": "Choose an .ics file smaller than 10 MB.",
+    "incomplete": "Choose an .ics file and calendar name.",
+    "failed": "Could not import this calendar.",
+    "imported_one": "Imported {{count}} event into {{name}}.",
+    "imported_other": "Imported {{count}} events into {{name}}."
+  },
+  "exportCalendar": {
+    "title": "Export .ics",
+    "close": "Close export",
+    "export": "Export",
+    "calendar": "Calendar",
+    "calendarToExport": "Calendar to export",
+    "exported": "{{name}} exported.",
+    "failed": "Could not export this calendar."
+  },
+  "editCalendar": {
+    "title": "Calendar settings",
+    "close": "Close calendar settings",
+    "color": "{{name}} color",
+    "remindMe": "Remind me",
+    "followDefault": "Default",
+    "reminderSaved": "Reminder saved.",
+    "reminderFailed": "Could not save the reminder.",
+    "updated": "Calendar updated.",
+    "failed": "Could not update the calendar."
+  },
+  "stopSyncing": {
+    "action": "Stop syncing",
+    "title": "Stop syncing “{{name}}”?",
+    "description": "It stays in {{provider}}, and the account stays connected.",
+    "close": "Close stop syncing confirmation",
+    "done": "Stopped syncing {{name}}.",
+    "failed": "Could not stop syncing this calendar."
+  },
+  "deleteCalendar": {
+    "action": "Delete calendar",
+    "title": "Delete “{{name}}”?",
+    "description": "Its events are removed for everyone it is shared with.",
+    "close": "Close calendar deletion",
+    "done": "{{name}} deleted.",
+    "failed": "Could not delete the calendar."
+  },
+  "accounts": {
+    "title": "Connected accounts",
+    "refresh": "Refresh",
+    "refreshAll": "Refresh connected calendars",
+    "refreshed": "Connected calendars refreshed.",
+    "refreshFailed": "Could not refresh connected calendars.",
+    "needsAttention": "Needs attention",
+    "reconnect": "Reconnect",
+    "disconnect": "Disconnect",
+    "disconnectNamed": "Disconnect {{name}}",
+    "disconnected": "{{name}} disconnected.",
+    "disconnectFailed": "Could not disconnect the account.",
+    "none": "No connected accounts",
+    "addBelow": "Add one below",
+    "importing": "Importing…",
+    "importingDetail": "Fetching its calendars",
+    "importFailed": "Nothing imported yet",
+    "importFailedDetail": "The account is linked, but its calendars could not be fetched. {{reason}}",
+    "accessLeft": "Musubi still has access at {{provider}}",
+    "accessLink": {
+      "google": "Remove at Google",
+      "microsoftPersonal": "Personal account",
+      "microsoftWork": "Work or school"
+    },
+    "newAccount": "the new account"
+  },
+  "unread": {
+    "group": "Calendars of {{account}} not read",
+    "retryFailed": "Its calendars could not be read.",
+    "allRead": "All calendars read.",
+    "reason": {
+      "not_allowed": "Musubi is not allowed to read it.",
+      "credentials": "The server did not accept the password for it.",
+      "timeout": "The server did not answer in time. Try again later.",
+      "busy": "The server asked Musubi to wait. Try again later.",
+      "unavailable": "The server is unavailable. Try again later.",
+      "changed": "It changed while it was being read.",
+      "failed": "Musubi could not read it."
+    },
+    "none_one": "The calendar could not be read",
+    "none_other": "No calendar could be read",
+    "some_one": "{{count}} calendar could not be read",
+    "some_other": "{{count}} calendars could not be read",
+    "notAllowed_one": "Musubi may not read {{count}} calendar",
+    "notAllowed_other": "Musubi may not read {{count}} calendars"
+  },
+  "servers": {
+    "title": "Musubi servers",
+    "list": "Connected Musubi servers",
+    "version": "Musubi {{version}}",
+    "unknownVersion": "Musubi server",
+    "needsInvite": "Needs a new invite",
+    "unreachable": "Unreachable",
+    "retry": "Retry {{name}}",
+    "disconnectFailed": "Could not disconnect the server."
+  },
+  "connect": {
+    "title": "Add a connection",
+    "loading": "Loading connection options…",
+    "loadFailed": "Connection options could not be loaded.",
+    "none": "This server offers no outside connections.",
+    "failed": "Could not start the connection.",
+    "connected": "Calendar connected."
+  },
+  "caldav": {
+    "titleApple": "Connect iCloud",
+    "title": "Connect CalDAV",
+    "close": "Close connection form",
+    "server": "Server address",
+    "username": "Username",
+    "appleId": "Apple ID email",
+    "password": "Password",
+    "appPassword": "App-specific password",
+    "appPasswordHelp": "Create one at account.apple.com. Your Apple ID password will not work.",
+    "connect": "Connect",
+    "incomplete": "Fill in the server, username and password.",
+    "failed": "Could not connect. Check the server and credentials."
+  },
+  "invite": {
+    "title": "Join a shared calendar",
+    "link": "Invite link",
+    "open": "Open invite",
+    "notALink": "Paste a Musubi invite link.",
+    "openFailed": "That invite could not be opened — it may have expired. Nothing was joined; ask for a fresh link.",
+    "preview": "Invite preview",
+    "content": "{{members}} · {{events}} this month",
+    "viewOnly": "View only",
+    "join": "Join calendar",
+    "joined": "Joined {{name}}.",
+    "joinFailed": "Could not join that calendar.",
+    "members_one": "{{count}} member",
+    "members_other": "{{count}} members",
+    "events_one": "{{count}} event",
+    "events_other": "{{count}} events"
+  },
+  "availability": {
+    "title": "Google availability",
+    "help": "Busy times from calendars shared without event details.",
+    "loading": "Loading shared calendars…",
+    "loadFailed": "Shared calendars could not be loaded",
+    "refresh": "Refresh availability sources",
+    "sourceReconnect": "{{account}} · Reconnect Google",
+    "use": "Use {{name}} for availability",
+    "none": "No shared busy-time calendars yet",
+    "add": "Add a shared calendar",
+    "permission": "Google permission needed",
+    "reconnect": "Reconnect Google for availability",
+    "select": "Select a calendar to check",
+    "check": "Check availability",
+    "limit": "Select up to {{limit}} sources. {{selected}} selected; turn a source off before adding another.",
+    "changeFailed": "The source could not be changed. Refresh its current status and try again.",
+    "selected_one": "{{count}} selected",
+    "selected_other": "{{count}} selected",
+    "setup": {
+      "open": "How to set up",
+      "title": "Set up Google availability",
+      "close": "Close availability setup",
+      "description": "For calendars shared without event details.",
+      "steps": "Add a calendar",
+      "share": "Ask the owner to share it with the Google account you connected, choosing {{option}}.",
+      "shareOption": "See only free/busy (hide details)",
+      "accept": "Open the sharing email and follow its link with that same account.",
+      "enable": "Refresh here, switch the new calendar on, then check availability.",
+      "guide": "Google sharing guide"
+    },
+    "busy": {
+      "close": "Close availability",
+      "description": "Times are UTC. Unavailable does not mean free.",
+      "from": "From (UTC)",
+      "until": "Until (UTC, exclusive)",
+      "invalidRange": "Choose an end after the start, up to 42 days, and at least one source.",
+      "failed": "Availability could not be verified. Try reading again; no free time is confirmed.",
+      "title": "Busy intervals",
+      "observed": "Observed",
+      "unnamedSource": "Availability source",
+      "intervals": "Busy during these intervals (UTC)",
+      "noIntervals": "No busy intervals in the requested range",
+      "reconnect": "Reconnect Google — free time is unknown",
+      "unavailable": "Unavailable — free time is unknown",
+      "busy": "Busy",
+      "read": "Read busy intervals"
+    }
   }
 }

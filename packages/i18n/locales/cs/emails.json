@@ -1,0 +1,16 @@
+{
+  "eventChanges": {
+    "cancelled": "Událost byla zrušena",
+    "moved": "Událost se přesunula",
+    "several": "Některé události se změnily",
+    "rowCancelled": "Zrušeno",
+    "rowCancelledWas": "Zrušeno, původně {{was}}",
+    "rowMovedWas": "{{now}}, původně {{was}}",
+    "intro": "Dobrý den, {{name}}, toto se změnilo u událostí, kterých se účastníte.",
+    "why": "E-mail vám přišel, protože jste mezi hosty. Vypnete ho v nastavení, v části s oznámeními e-mailem.",
+    "subject_one": "Změnila se {{count}} událost",
+    "subject_other": "Změnilo se {{count}} událostí",
+    "subject_few": "Změnily se {{count}} události",
+    "subject_many": "Změnilo se {{count}} události"
+  }
+}
