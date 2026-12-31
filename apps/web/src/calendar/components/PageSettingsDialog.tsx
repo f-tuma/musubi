@@ -29,10 +29,12 @@ import { SettingsSection } from "~/components/ui/settings-section";
 import type { Notify } from "../notice";
 import {
   calendarIdsForVisibility,
+  PAGE_ITEM_TYPES,
+  pageItemTypes,
   toggleCalendarVisibility,
   visibilityEquals,
-  type SavePageResult,
-} from "../page-editor";
+} from "@musubi/calendar";
+import type { SavePageResult } from "../page-editor";
 import {
   pageIconChoices,
   pageIconComponent,
@@ -40,7 +42,6 @@ import {
 } from "../page-icons";
 import type { Density } from "../time-geometry";
 import { CalendarVisibilityPill } from "./CalendarVisibilityPill";
-import { PAGE_ITEM_TYPES, pageItemTypes } from "../page-item-filters";
 
 // Steps rather than a free number: every value between 12 and 16 weeks looks
 // the same, and a spinner invites fiddling with a setting nobody tunes twice.

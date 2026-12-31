@@ -169,21 +169,11 @@ export default function TabLayout() {
           headerShown: false,
           tabBarIcon: ({ color }) => <Feather size={20} name='calendar' color={color} />,
         }} />
-        <Tabs.Screen name="calendars" options={{
-          title: "Calendars",
-          headerShown: false,
-          tabBarIcon: ({ color }) => <Feather size={20} name='layers' color={color} />,
-        }} />
         <Tabs.Screen name="agenda" options={{ href: null }} />
         <Tabs.Screen name="tasks" options={{
           title: "Tasks",
           headerShown: false,
           tabBarIcon: ({ color }) => <Feather size={20} name='check-square' color={color} />,
-        }} />
-        <Tabs.Screen name="settings" options={{
-          title: "Settings",
-          headerShown: false,
-          tabBarIcon: ({ color }) => <Feather size={20} name='settings' color={color} />,
         }} />
       </Tabs>
 

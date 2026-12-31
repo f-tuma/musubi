@@ -7,7 +7,7 @@ type Option = { label: string; onPress: () => void };
 type Dialog = { cancel: () => void; message: string; options: Option[]; title: string };
 const h = vi.hoisted(() => ({ dialogs: [] as Dialog[], fetch: vi.fn(), replace: vi.fn(), toast: vi.fn() }));
 vi.mock("@react-native-google-signin/google-signin", () => ({ GoogleSignin: { signOut: vi.fn(async () => {}) } }));
-vi.mock("expo-router", () => ({ router: { replace: h.replace } }));
+vi.mock("expo-router", () => ({ router: { canDismiss: () => false, replace: h.replace } }));
 vi.mock("@/components/ui/Toast", () => ({ showToast: h.toast }));
 vi.mock("@/contexts/ServerContext", () => ({ useServer: () => ({ apiUrl: "https://home.test", authClient: { $fetch: h.fetch } }) }));
 vi.mock("@/hooks/useRefreshData", () => ({ refreshEventData: vi.fn(async () => {}) }));

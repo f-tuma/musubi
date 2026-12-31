@@ -6,7 +6,9 @@
 export const CONVERTED = [
   "apps/api/src/notification_dispatch.ts",
   "apps/api/src/reminder_dispatch.ts",
-  "apps/client/app/(tabs)/settings.tsx",
+  "apps/client/app/settings.tsx",
+  "apps/client/components/frame",
+  "apps/client/components/ui/Sheet.tsx",
   "apps/web/src/calendar/components/AvailabilitySection.tsx",
   "apps/web/src/calendar/components/settings",
   "packages/emails/src/event_changes.ts",

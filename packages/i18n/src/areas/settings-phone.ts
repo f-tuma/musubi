@@ -3,7 +3,6 @@ import source from "../../locales/en/settings-phone.json";
 import { area } from "../area";
 
 export type SettingsPhoneTexts = {
-  "tabLabels": {};
   "defaultView": {};
   "weekStartsOn": {};
   "timeFormat": {};

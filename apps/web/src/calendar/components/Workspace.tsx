@@ -3,8 +3,7 @@ import { calendarTakesTasks, taskCalendarEditable, taskCalendarIDs, uniqueTasks 
 import { MAYBE_SAVED_NEEDS_RELOAD, SAVE_NEEDS_RELOAD, type ReadProblem } from "~/api/failed-read";
 import { DateFormatContext } from "~/components/ui/date-picker";
 import { applyTheme } from "~/design/theme";
-import { pageItemTypes, eventItemType } from "../page-item-filters";
-import { calendarTasks, isCalendarTask } from "@musubi/calendar";
+import { calendarIdsForVisibility, calendarTasks, eventItemType, isCalendarTask, pageItemTypes } from "@musubi/calendar";
 import { CalendarTaskContext, TaskDetails } from "./CalendarTaskDetails";
 import { eventDayKeys, getMonthGrid } from "@musubi/calendar/layout";
 import { getTimeGridDays } from "../time-grid-math";
@@ -84,7 +83,6 @@ import { useSwipePeriod } from "../use-swipe-period";
 import { useNarrowViewport } from "~/design/use-narrow-viewport";
 import { createTimeGeometry, densityFromPageConfig } from "../time-geometry";
 import {
-  calendarIdsForVisibility,
   newPageConfig,
   pageConfigEquals,
   viewConfigFor,
