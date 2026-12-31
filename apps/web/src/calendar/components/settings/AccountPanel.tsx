@@ -140,13 +140,13 @@ export function AccountPanel({ onClose, onNotice }: AccountPanelProps) {
           <Avatar image={user?.image} name={user?.name ?? "Musubi"} size="profile" />
           <span
             aria-hidden="true"
-            className="absolute -right-1 -bottom-1 grid size-7 place-content-center rounded-full border border-border bg-panel text-foreground-secondary transition-colors duration-fast group-hover/avatar:text-foreground"
+            className="absolute -right-1 -bottom-1 grid size-7 place-content-center rounded-full border border-border bg-panel text-muted-foreground transition-colors duration-fast group-hover/avatar:text-foreground"
           >
             <Camera className="size-3.5" strokeWidth={1.7} />
           </span>
         </button>
         <div className="grid min-w-0 gap-0.5">
-          <span className="truncate font-serif text-19 text-foreground">{user?.name ?? "Your profile"}</span>
+          <span className="truncate font-display font-bold text-20 text-foreground">{user?.name ?? "Your profile"}</span>
           <span className="truncate text-13 text-muted-foreground">{user?.email ?? "Loading account…"}</span>
         </div>
       </div>

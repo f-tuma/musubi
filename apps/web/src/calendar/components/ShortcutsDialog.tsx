@@ -25,7 +25,7 @@ export function ShortcutsDialog({
                 <dl className="grid gap-2 text-13">
                   {group.items.map((item) => (
                     <div key={item.action} className="flex items-center justify-between gap-3">
-                      <dt className="text-foreground-secondary">{item.action}</dt>
+                      <dt className="text-muted-foreground">{item.action}</dt>
                       <dd>
                         <Kbd>{item.keys}</Kbd>
                       </dd>

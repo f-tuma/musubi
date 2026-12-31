@@ -41,7 +41,7 @@ function DialogClose(props: React.ComponentProps<typeof DialogPrimitive.Close>) 
  * between standing dialogs never resizes the window.
  */
 const dialogContentVariants = cva(
-  "pointer-events-auto relative flex max-h-full w-full flex-col overflow-hidden border border-border bg-canvas text-foreground shadow-overlay outline-none duration-standard data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 max-sm:rounded-t-sheet max-sm:border-x-0 max-sm:border-b-0 max-sm:pb-safe-bottom sm:rounded-sheet sm:data-[state=open]:zoom-in-95 sm:data-[state=closed]:zoom-out-95",
+  "pointer-events-auto relative flex max-h-full w-full flex-col overflow-hidden bg-overlay text-foreground shadow-floating outline-none duration-standard data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 max-sm:rounded-t-surface max-sm:pb-safe-bottom sm:rounded-surface sm:data-[state=open]:zoom-in-95 sm:data-[state=closed]:zoom-out-95",
   {
     variants: {
       size: {
@@ -57,7 +57,7 @@ const dialogContentVariants = cva(
       side: {
         center: "",
         // The object inspector: docked to the right edge from 1024 px up.
-        right: "md:h-full md:max-h-none md:max-w-inspector md:rounded-none md:rounded-l-sheet md:border-y-0 md:border-r-0",
+        right: "md:h-full md:max-h-none md:max-w-inspector md:rounded-none md:rounded-l-surface",
       },
     },
     defaultVariants: {
@@ -159,7 +159,7 @@ function DialogContent({
              calendar gesture can tell it is buried rather than on the grid. */
           data-dialog-overlay=""
           className={cn(
-            "fixed inset-0 flex items-end justify-center bg-foreground/40 duration-standard data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 sm:items-center sm:p-6 dark:bg-canvas/70",
+            "fixed inset-0 flex items-end justify-center bg-scrim duration-standard data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 sm:items-center sm:p-6",
             side === "right" && "md:items-stretch md:justify-end md:p-0",
             // A child dialog's backdrop replaces this one instead of doubling it.
             "has-[~[data-slot=dialog-overlay][data-state=open]]:bg-transparent",
@@ -211,7 +211,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="dialog-footer"
       className={cn(
-        "flex shrink-0 flex-col-reverse gap-2 border-t border-border-subtle px-6 py-4 sm:flex-row sm:items-center sm:justify-end",
+        "flex shrink-0 flex-col-reverse gap-2 px-6 py-4 sm:flex-row sm:items-center sm:justify-end",
         className,
       )}
       {...props}
@@ -223,7 +223,7 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("font-serif text-22 leading-tight font-normal text-foreground", className)}
+      className={cn("font-display text-24 leading-tight font-bold text-foreground", className)}
       {...props}
     />
   );
@@ -234,7 +234,7 @@ function DialogDescription({ className, ...props }: React.ComponentProps<typeof 
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
-      className={cn("text-13 leading-normal text-muted-foreground", className)}
+      className={cn("text-14 leading-normal text-muted-foreground", className)}
       {...props}
     />
   );

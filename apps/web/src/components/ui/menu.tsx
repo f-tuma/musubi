@@ -60,7 +60,7 @@ export function MenuContent({
       aria-labelledby={titleId}
       className={cn(
         "flex w-64 max-w-(--radix-dropdown-menu-content-available-width) min-w-(--radix-dropdown-menu-trigger-width) flex-col overflow-hidden p-0",
-        "max-sm:data-[mobile-surface=sheet]:w-full max-sm:data-[mobile-surface=sheet]:max-w-full max-sm:data-[mobile-surface=sheet]:rounded-t-sheet max-sm:data-[mobile-surface=sheet]:rounded-b-none max-sm:data-[mobile-surface=sheet]:border-x-0 max-sm:data-[mobile-surface=sheet]:border-b-0 max-sm:data-[mobile-surface=sheet]:pb-safe-bottom",
+        "max-sm:data-[mobile-surface=sheet]:w-full max-sm:data-[mobile-surface=sheet]:max-w-full max-sm:data-[mobile-surface=sheet]:rounded-t-surface max-sm:data-[mobile-surface=sheet]:rounded-b-none max-sm:data-[mobile-surface=sheet]:pb-safe-bottom",
         className,
       )}
       collisionPadding={collisionPadding}
@@ -70,14 +70,14 @@ export function MenuContent({
       sideOffset={sideOffset}
     >
       <DropdownMenuLabel
-        className="sr-only max-sm:in-data-[mobile-surface=sheet]:not-sr-only max-sm:in-data-[mobile-surface=sheet]:border-b max-sm:in-data-[mobile-surface=sheet]:border-border-subtle max-sm:in-data-[mobile-surface=sheet]:px-5 max-sm:in-data-[mobile-surface=sheet]:pt-6 max-sm:in-data-[mobile-surface=sheet]:pb-3 max-sm:in-data-[mobile-surface=sheet]:font-serif max-sm:in-data-[mobile-surface=sheet]:text-19 max-sm:in-data-[mobile-surface=sheet]:leading-tight max-sm:in-data-[mobile-surface=sheet]:font-normal max-sm:in-data-[mobile-surface=sheet]:tracking-normal max-sm:in-data-[mobile-surface=sheet]:text-foreground max-sm:in-data-[mobile-surface=sheet]:normal-case"
+        className="sr-only max-sm:in-data-[mobile-surface=sheet]:not-sr-only max-sm:in-data-[mobile-surface=sheet]:border-b max-sm:in-data-[mobile-surface=sheet]:border-border max-sm:in-data-[mobile-surface=sheet]:px-5 max-sm:in-data-[mobile-surface=sheet]:pt-6 max-sm:in-data-[mobile-surface=sheet]:pb-3 max-sm:in-data-[mobile-surface=sheet]:font-display max-sm:in-data-[mobile-surface=sheet]:text-20 max-sm:in-data-[mobile-surface=sheet]:leading-tight max-sm:in-data-[mobile-surface=sheet]:font-bold max-sm:in-data-[mobile-surface=sheet]:tracking-normal max-sm:in-data-[mobile-surface=sheet]:text-foreground max-sm:in-data-[mobile-surface=sheet]:normal-case"
         id={titleId}
       >
         {label}
       </DropdownMenuLabel>
       <div className="grid min-h-0 gap-0.5 overflow-y-auto overscroll-contain p-1 max-sm:p-2">{children}</div>
       {showArrow ? (
-        <DropdownMenuPrimitive.Arrow aria-hidden="true" className="fill-panel stroke-border max-sm:in-data-[mobile-surface=sheet]:hidden" />
+        <DropdownMenuPrimitive.Arrow aria-hidden="true" className="fill-overlay max-sm:in-data-[mobile-surface=sheet]:hidden" />
       ) : null}
     </DropdownMenuContent>
   );
@@ -95,7 +95,7 @@ export function MenuItem({ children, className, icon, shortcut, tone = "default"
   return (
     <DropdownMenuItem
       {...itemProps}
-      className={cn("gap-2 data-[variant=destructive]:data-[highlighted]:bg-shu/10 max-sm:min-h-12", className)}
+      className={cn("gap-2 data-[variant=destructive]:data-[highlighted]:bg-hover max-sm:min-h-12", className)}
       data-tone={tone}
       variant={tone}
     >
