@@ -22,8 +22,9 @@ async function main() {
 
   const owner = `dav-passing-${randomUUID()}`;
   /** The home that the server knows, how many list requests are answered 404,
-   * and the status of the principal lookup. */
-  const server = { origin: "", home: "/home-a/", missing: 0, emptyOldHome: false, principal: 207 };
+   * the status of the principal lookup and of the permissions, and whether the
+   * home has a second calendar while no calendar lists its events. */
+  const server = { origin: "", home: "/home-a/", missing: 0, emptyOldHome: false, principal: 207, privileges: 207, noListings: false };
   let calls: string[] = [], fixtureFailure: unknown;
   const collection = () => `${server.origin}/calendar/`;
   const row = (href: string, properties: string) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${properties}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
@@ -40,16 +41,20 @@ async function main() {
         if (server.principal !== 207) { res.writeHead(server.principal).end(); return; }
         rows = row(href, "<d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal>");
       } else if (body.includes("calendar-home-set")) rows = row(href, `<c:calendar-home-set><d:href>${server.home}</d:href></c:calendar-home-set>`);
-      else if (body.includes("current-user-privilege-set")) rows = row(href, "<d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege></d:current-user-privilege-set>");
+      else if (body.includes("current-user-privilege-set")) {
+        if (server.privileges !== 207) { res.writeHead(server.privileges, { "retry-after": "120" }).end(); return; }
+        rows = row(href, "<d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege></d:current-user-privilege-set>");
+      }
       else if (body.includes("supported-report-set")) rows = row(href, "<d:supported-report-set/>");
       else if (body.includes("calendar-multiget")) rows = row(`${collection()}event.ics`, `<d:getetag>"v1"</d:getetag><c:calendar-data><![CDATA[${data}]]></c:calendar-data>`);
       else if (body.includes("resourcetype") && req.url!.startsWith("/home-")) {
         calls.push(`list ${req.url}`);
         const old = req.url !== server.home;
         if (server.missing > 0 || (old && !server.emptyOldHome)) { if (!old) server.missing--; res.writeHead(404).end(); return; }
-        rows = row(href, "<d:resourcetype><d:collection/></d:resourcetype>") + (old ? "" : row(collection(),
-          '<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Kept</d:displayname><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>'));
-      } else rows = row(href, '<d:getetag>"c"</d:getetag>') + row(`${collection()}event.ics`, '<d:getetag>"v1"</d:getetag>');
+        rows = row(href, "<d:resourcetype><d:collection/></d:resourcetype>") + (old ? "" : [collection(), ...(server.noListings ? [`${server.origin}/second/`] : [])].map(url => row(url,
+          '<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Kept</d:displayname><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>')).join(""));
+      } else if (server.noListings && ["/calendar/", "/second/"].includes(req.url!)) { calls.push(`events ${req.url}`); res.writeHead(404).end(); return; }
+      else rows = row(href, '<d:getetag>"c"</d:getetag>') + row(`${collection()}event.ics`, '<d:getetag>"v1"</d:getetag>');
       res.writeHead(207, { "content-type": "application/xml" }).end(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${rows}</d:multistatus>`);
     } catch (error) { fixtureFailure = error; res.writeHead(500).end(); }
   });
@@ -158,6 +163,25 @@ async function main() {
     await syncUser(owner);
     assert.deepEqual(failures(), []);
     assert.deepEqual(await kept(), before);
+
+    // 8. The permissions of the calendar list are a read too, with the wait the server asked for.
+    server.privileges = 503;
+    await assert.rejects(caldavAdapter.listCalendars(owner, account.id), error => error instanceof ProviderReadUnavailableError &&
+      error.providerStatus === 503 && error.retryAfterMs === 120_000 &&
+      error.message === "The calendar server answered 503 when Musubi read the permissions of a calendar.");
+    server.privileges = 207;
+
+    // 9. Two calendars that fail in one sync are two records, each with its own cause.
+    server.noListings = true;
+    await failedSync();
+    assert.deepEqual(new Set(calls), new Set(["principal", `list ${server.home}`, "events /calendar/", "events /second/"]));
+    const records = failures().filter(log => log.event === "sync.account.failed");
+    assert.equal(records.length, 2, "The second failed calendar is told as well");
+    assert.equal(new Set(records.map(log => log.fields.error)).size, 2);
+    for (const { fields } of records) {
+      assert.equal(fields.accountId, account.id);
+      assert.ok(fields.error instanceof DavReadResponseError && fields.error.cause.httpStatus === 404);
+    }
     assert.equal(fixtureFailure, undefined);
   } finally {
     Date.now = realNow;

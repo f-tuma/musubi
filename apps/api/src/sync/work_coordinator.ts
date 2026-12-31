@@ -40,7 +40,7 @@ export function initializeSyncWorkCoordinator(options: {
           if ("auxiliary" in reference) { signal.throwIfAborted(); await reference.execute(signal); return { kind: "settled" as const, changedCalendarIDs: [] }; }
           return await options.execute(reference, signal);
         } catch (error) {
-          if (("auxiliary" in reference || (reference.family === "pull" && awaitedReads.has(reference.id))) &&
+          if (!("auxiliary" in reference) && reference.family === "pull" && awaitedReads.has(reference.id) &&
             typeof error === "object" && error !== null) reportedByCaller.add(error);
           throw error;
         }

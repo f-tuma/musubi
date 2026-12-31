@@ -31,11 +31,11 @@ test("actual coordinator reports execution context through the bounded logger po
       for (let turns = 0; logs.length <= failures.indexOf(error) && turns < 20; turns++) await Promise.resolve();
     }
     assert.equal(logs.length, 3);
-    // The caller has the failure and reports it; this record is a note of it.
+    // No sync reports the failure of such work with its account: this record does.
     assert.deepEqual(logs.map(log => [log.level, log.event, log.fields?.phase, log.fields?.family, log.fields?.reason]), [
-      ["warn", "sync.work.failed", "execute", "pull", "read-work-changed"],
+      ["error", "sync.work.failed", "execute", "pull", "read-work-changed"],
       ["info", "sync.work.deferred", "execute", "pull", "deferred"],
-      ["warn", "sync.work.failed", "execute", "pull", "unknown"],
+      ["error", "sync.work.failed", "execute", "pull", "unknown"],
     ]);
     assert.equal(logs[0]!.fields?.readFence, "captured-binding-mismatch");
     assert.equal(logs[1]!.fields?.deferralReason, "credit");
