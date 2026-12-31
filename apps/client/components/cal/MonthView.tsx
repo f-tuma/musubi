@@ -1,3 +1,5 @@
+import { nativeRadii } from "@musubi/design-system";
+import type { EventPigment } from "@/lib/eventPigment";
 import { counted } from "@musubi/calendar/text";
 import { WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "@/components/tasks/TaskStatusIcon";
@@ -17,7 +19,7 @@ import {
   isSameDay,
 } from "@musubi/calendar/layout";
 import {
-  DOW_H, INK, Rect,
+  DOW_H, Rect,
 } from "./layout";
 import { useCurrentDay } from "@/hooks/useCurrentDay";
 
@@ -40,12 +42,12 @@ type Props = {
   base: Date;                       // month shown at page index 0
   events: Event[];                  // expanded + visibility-filtered, sorted by start
   weekStartsOn: 0 | 1;
-  eventColorOf: (e: Event) => string;
+  eventPigmentOf: (e: Event) => EventPigment;
   onDayPress: (date: Date, rect: Rect) => void;   // rect relative to this view — feeds the day zoom
   onPageChange: (monthStart: Date) => void;
 };
 
-export const MonthView = memo(function MonthView({ base, events, weekStartsOn, eventColorOf, onDayPress, onPageChange }: Props) {
+export const MonthView = memo(function MonthView({ base, events, weekStartsOn, eventPigmentOf, onDayPress, onPageChange }: Props) {
   const [size, setSize] = useState({ w: 0, h: 0 });
   const byDay = useMemo(() => bucketByDay(events), [events]);
   const today = useCurrentDay();
@@ -73,7 +75,7 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
       <View style={{ flex: 1 }}>
         <View style={{ height: heights.dow, flexDirection: "row", alignItems: "center" }}>
           {dowLabels.map((l, i) => (
-            <Text key={i} style={{ flex: 1, textAlign: "center", fontFamily: fonts.sans, fontSize: 10, color: colors.fg4, letterSpacing: 1 }}>
+            <Text key={i} style={{ flex: 1, textAlign: "center", fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary }}>
               {l}
             </Text>
           ))}
@@ -113,7 +115,7 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                     accessibilityHint="Opens the day view"
                     style={{
                       flex: 1, paddingTop: 3, paddingHorizontal: 2,
-                      borderTopWidth: 1, borderColor: colors.line,
+                      borderTopWidth: 1, borderColor: colors.borderSubtle,
                       borderRightWidth: c < 6 ? 1 : 0,
                       opacity: inMonth ? 1 : 0.35,
                     }}
@@ -126,34 +128,34 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                         {isToday ? (
                           <View pointerEvents="none" style={{
                             position: "absolute", inset: 0, borderRadius: heights.circle / 2,
-                            backgroundColor: colors.accent,
+                            borderWidth: 2, borderColor: colors.nowLine,
                           }} />
                         ) : null}
                         <Text style={{
                           fontFamily: fonts.sans, fontSize: 12,
-                          color: isToday ? "#f4f1e8" : inMonth ? colors.fg2 : colors.fg4,
+                          color: colors.textPrimary,
                         }}>
                           {day.getDate()}
                         </Text>
                       </View>
                       {compact && overflow > 0 && (
-                        <Text style={{ fontFamily: fonts.sans, fontSize: 8.5, color: colors.fg3, paddingLeft: 3 }}>+{overflow}</Text>
+                        <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary, paddingLeft: 3 }}>+{overflow}</Text>
                       )}
                     </View>
                     {dayLanes > 0 && <View style={{ height: dayLanes * heights.bar }} />}
                     {timed.slice(0, Math.max(chipRows, 0)).map((e, i) => (
                       <View key={e.id + i} style={{
-                        backgroundColor: eventColorOf(e), borderRadius: 3,
+                        backgroundColor: eventPigmentOf(e).color, borderRadius: nativeRadii.weekBar,
                         paddingHorizontal: 3, height: heights.bar - 2, justifyContent: "center", marginBottom: 2,
                       }}>
-                        <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 8.5, color: INK }}>
-                          <WaitingMark color={INK} item={e} size={9} />
-                          {isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}
+                        <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 11, color: eventPigmentOf(e).ink }}>
+                          <WaitingMark color={eventPigmentOf(e).ink} item={e} size={9} />
+                          {isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={10} color={eventPigmentOf(e).ink} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}
                         </Text>
                       </View>
                     ))}
                     {!compact && overflow > 0 && (
-                      <Text style={{ fontFamily: fonts.sans, fontSize: 8.5, color: colors.fg3, paddingLeft: 3 }}>
+                      <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary, paddingLeft: 3 }}>
                         +{overflow}
                       </Text>
                     )}
@@ -171,12 +173,12 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
                     width: (sp.endCol - sp.startCol + 1) * cellW - 4,
                     top: heights.dayNum + sp.lane * heights.bar,
                     height: heights.bar - 2,
-                    backgroundColor: eventColorOf(sp.event),
-                    borderRadius: 3, paddingHorizontal: 3, justifyContent: "center",
+                    backgroundColor: eventPigmentOf(sp.event).color,
+                    borderRadius: nativeRadii.weekBar, paddingHorizontal: 3, justifyContent: "center",
                   }}>
-                    <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 8.5, color: INK }}>
-                      <WaitingMark color={INK} item={sp.event} size={9} />
-                      {isCalendarTask(sp.event) ? <><TaskStatusIcon status={sp.event.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: sp.event.calendarTask.status === "completed" ? "line-through" : "none" }}>{sp.event.title}</Text></> : sp.event.title}
+                    <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 11, color: eventPigmentOf(sp.event).ink }}>
+                      <WaitingMark color={eventPigmentOf(sp.event).ink} item={sp.event} size={9} />
+                      {isCalendarTask(sp.event) ? <><TaskStatusIcon status={sp.event.calendarTask.status} size={10} color={eventPigmentOf(sp.event).ink} />{" "}<Text style={{ textDecorationLine: sp.event.calendarTask.status === "completed" ? "line-through" : "none" }}>{sp.event.title}</Text></> : sp.event.title}
                     </Text>
                   </View>
                 ))}
@@ -186,7 +188,7 @@ export const MonthView = memo(function MonthView({ base, events, weekStartsOn, e
         })}
       </View>
     );
-  }, [base, events, byDay, weekStartsOn, dowLabels, cellW, cellH, heights, rowsPerCell, visibleLanes, compact, eventColorOf, onDayPress, today]);
+  }, [base, events, byDay, weekStartsOn, dowLabels, cellW, cellH, heights, rowsPerCell, visibleLanes, compact, eventPigmentOf, onDayPress, today]);
 
   return (
     <View style={{ flex: 1 }} onLayout={e => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>

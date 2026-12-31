@@ -11,7 +11,7 @@ import { useTaskCollection } from "@/hooks/useTaskCollection";
 import CalendarWidgetSettingsModal from "@/components/calendar/CalendarWidgetSettingsModal";
 import { useWaits, waitingLabel, WaitingMark } from "@/components/WaitingMark";
 import { TaskEditorModal } from "@/components/tasks/TaskEditorModal";
-import { spacing, typeSizes } from "@musubi/design-system";
+import { spacing, typeSizes, calendarPigment } from "@musubi/design-system";
 import { uuidv7 } from "uuidv7";
 import { TaskDetailModal } from "@/components/tasks/TaskDetailModal";
 import { taskPriorityLabel, formatTaskDate } from "@/lib/taskPresentation";
@@ -136,20 +136,20 @@ function TasksTabScreen({ userId }: { userId: string }) {
     <View style={[styles.header, { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }]}>
       <Text style={styles.screenTitle}>Tasks</Text>
       <Tap accessibilityLabel="Refresh tasks" onPress={() => { void refresh(true).catch(() => {}); }} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-        {refreshing ? <ActivityIndicator color={colors.fg3} /> : <Feather name="refresh-cw" size={18} color={colors.fg3} />}
+        {refreshing ? <ActivityIndicator color={colors.textSecondary} /> : <Feather name="refresh-cw" size={18} color={colors.textSecondary} />}
       </Tap>
     </View>
     <CalendarFilterBar calendars={taskCalendars} activeCals={activeCals} soloCalId={soloCalId} onToggle={toggleCal} onSolo={soloCalendar} />
-    <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", paddingHorizontal: spacing[2], backgroundColor: colors.bg1, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+    <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", paddingHorizontal: spacing[2], backgroundColor: colors.surfacePanel, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle }}>
       {phases.map(phase => <Tap key={phase.value} accessibilityRole="tab" accessibilityLabel={`${phase.label}, ${counted(filtered.filter(task => task.status === phase.value).length, "task")}`} accessibilityState={{ selected: phaseFilter === phase.value }}
-        onPress={() => setPhaseFilter(phase.value)} scaleTo={1} style={{ flexGrow: 1, minWidth: "22%", minHeight: 52, padding: spacing[2], alignItems: "center", justifyContent: "center", gap: spacing[1], borderBottomWidth: 2, borderBottomColor: phaseFilter === phase.value ? colors.fg3 : "transparent" }}>
-        <Feather name={phase.icon} size={16} color={phaseFilter === phase.value ? colors.fg : colors.fg3} />
-        <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[11], color: phaseFilter === phase.value ? colors.fg : colors.fg3 }}>{phase.label}</Text>
+        onPress={() => setPhaseFilter(phase.value)} scaleTo={1} style={{ flexGrow: 1, minWidth: "22%", minHeight: 52, padding: spacing[2], alignItems: "center", justifyContent: "center", gap: spacing[1], borderBottomWidth: 2, borderBottomColor: phaseFilter === phase.value ? colors.controlFill : "transparent" }}>
+        <Feather name={phase.icon} size={16} color={phaseFilter === phase.value ? colors.textPrimary : colors.textSecondary} />
+        <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[11], color: phaseFilter === phase.value ? colors.textPrimary : colors.textSecondary }}>{phase.label}</Text>
       </Tap>)}
     </View>
     <ScrollView key={phaseFilter} contentContainerStyle={{ paddingHorizontal: spacing[4], paddingTop: spacing[1], paddingBottom: 96, gap: spacing[4] }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void refresh(true).catch(() => {}); }} />}>
-      {error ? <Text accessibilityRole="alert" style={{ color: colors.fg2 }}>{error}</Text> : null}
-      {ready && !filtered.some(task => task.status === phaseFilter) && !refreshing && !error ? <Empty kanji="静" text="No tasks in this view" /> : null}
+      {error ? <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>{error}</Text> : null}
+      {ready && !filtered.some(task => task.status === phaseFilter) && !refreshing && !error ? <Empty text="No tasks in this view" /> : null}
       {phases.filter(phase => phase.value === phaseFilter).map(phase => {
         const items = filtered.filter(task => task.status === phase.value);
         if (!items.length) return null;
@@ -157,22 +157,22 @@ function TasksTabScreen({ userId }: { userId: string }) {
           {items.map((task, index) => {
             const calendar = taskDisplayCalendar(task, calendars);
             const editable = taskCapabilities(task, calendars).edit;
-            return <View key={task.id} style={{ flexDirection: "row", alignItems: "center", gap: spacing[2], paddingVertical: spacing[3], borderBottomWidth: index < items.length - 1 ? 1 : 0, borderBottomColor: colors.line }}>
+            return <View key={task.id} style={{ flexDirection: "row", alignItems: "center", gap: spacing[2], paddingVertical: spacing[3], borderBottomWidth: index < items.length - 1 ? 1 : 0, borderBottomColor: colors.borderSubtle }}>
               <Tap disabled={!editable || !!saving} accessibilityLabel={`Change status of ${task.title}, ${phase.label}`} onPress={() => setSelected(task)} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-                {saving === task.id ? <ActivityIndicator color={colors.fg3} /> : <Feather name={phase.icon} size={21} color={colors.fg3} />}
+                {saving === task.id ? <ActivityIndicator color={colors.textSecondary} /> : <Feather name={phase.icon} size={21} color={colors.textSecondary} />}
               </Tap>
               <Tap onPress={() => openDetail(task.id)} accessibilityLabel={`Open task: ${task.title}${waitingLabel(waits(task))}`} scaleTo={1} style={{ flex: 1, gap: spacing[1], minHeight: 44, justifyContent: "center" }}>
-                <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[15], color: task.status === "completed" || task.status === "cancelled" ? colors.fg3 : colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}><WaitingMark item={task} />{task.title}</Text>
+                <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[15], color: task.status === "completed" || task.status === "cancelled" ? colors.textSecondary : colors.textPrimary, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}><WaitingMark item={task} />{task.title}</Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <ProviderIcon provider={calendar ? providerFlavor(calendar) : undefined} color={calendar?.color ?? colors.fg3} />
-                  <Text style={{ flexShrink: 1, fontFamily: fonts.sans, fontSize: 12, color: colors.fg3 }}>{calendar?.name ?? "Calendar"}{task.due ? ` · ${formatTaskDate(task.due, task.isAllDay, dateFormat, timeFormat)}` : ""}</Text>
+                  <ProviderIcon provider={calendar ? providerFlavor(calendar) : undefined} color={calendar ? calendarPigment(calendar.color).color : colors.textSecondary} />
+                  <Text style={{ flexShrink: 1, fontFamily: fonts.sans, fontSize: 12, color: colors.textSecondary }}>{calendar?.name ?? "Calendar"}{task.due ? ` · ${formatTaskDate(task.due, task.isAllDay, dateFormat, timeFormat)}` : ""}</Text>
                   {task.priority > 0 && task.priority <= 5 ? <>
-                  <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.fg3 }}>·</Text>
-                  <Feather name="flag" size={13} color={task.priority > 0 && task.priority <= 4 ? colors.accent : colors.fg3} />
-                  <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.fg3 }}>{taskPriorityLabel(task.priority)}</Text>
+                  <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.textSecondary }}>·</Text>
+                  <Feather name="flag" size={13} color={task.priority > 0 && task.priority <= 4 ? colors.accentPrimary : colors.textSecondary} />
+                  <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.textSecondary }}>{taskPriorityLabel(task.priority)}</Text>
                   </> : null}
-                  {task.description ? <Feather name="align-left" size={13} color={colors.fg3} /> : null}
-                  {task.recurrence ? <Feather name="repeat" size={13} color={colors.fg3} /> : null}
+                  {task.description ? <Feather name="align-left" size={13} color={colors.textSecondary} /> : null}
+                  {task.recurrence ? <Feather name="repeat" size={13} color={colors.textSecondary} /> : null}
                 </View>
               </Tap>
             </View>;
@@ -184,7 +184,7 @@ function TasksTabScreen({ userId }: { userId: string }) {
       const editable = calendars.filter(taskCalendarEditable);
       const target = editable.find(calendar => activeCals.has(calendar.id)) ?? editable[0];
       if (target) { newId.current = uuidv7(); setCreating(target.id); }
-    }}><Text style={{ color: colors.onFill, fontSize: 28, lineHeight: 30 }}>+</Text></Tap> : null}
+    }}><Text style={{ color: colors.controlOnFill, fontSize: 28, lineHeight: 30 }}>+</Text></Tap> : null}
     {creationCalendar ? <TaskEditorModal calendarID={creationCalendar} calendars={editableCalendars} onClose={() => { setCreating(undefined); if (widgetAdd) router.setParams({ widgetAdd: "" }); }} onSave={async draft => {
       const saved = await addTask({ ...draft, id: newId.current }, userId, { api: apiRef.current, scope });
       setPhaseFilter(saved.status);

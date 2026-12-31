@@ -161,14 +161,14 @@ export default function InvitesModal({ calendar, visible, onClose }: Props) {
               <View style={styles.fieldContainer}>
                 <View style={{ gap: 14 }}>
                   <View>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Max uses</Text>
+                    <Text style={styles.fieldLabel}>Max uses</Text>
                     <View style={styles.horizontalPillView}>
                       {USES_OPTIONS.map(o => (
                         <Tap key={o.label} haptic="select" onPress={() => setMaxUses(o.value)}
                           accessibilityRole="radio" accessibilityLabel={`Maximum uses ${o.label}`}
                           accessibilityState={{ checked: maxUses === o.value }}
                           style={maxUses === o.value ? styles.pillActive : styles.pill}>
-                          <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: maxUses === o.value ? colors.fg : colors.fg3 }}>
+                          <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: maxUses === o.value ? colors.controlOnFill : colors.textSecondary }}>
                             {o.label}
                           </Text>
                         </Tap>
@@ -176,14 +176,14 @@ export default function InvitesModal({ calendar, visible, onClose }: Props) {
                     </View>
                   </View>
                   <View>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Expires</Text>
+                    <Text style={styles.fieldLabel}>Expires</Text>
                     <View style={styles.horizontalPillView}>
                       {EXPIRY_OPTIONS.map(o => (
                         <Tap key={o.label} haptic="select" onPress={() => setExpiryMs(o.ms)}
                           accessibilityRole="radio" accessibilityLabel={`Expires ${o.label.toLowerCase()}`}
                           accessibilityState={{ checked: expiryMs === o.ms }}
                           style={expiryMs === o.ms ? styles.pillActive : styles.pill}>
-                          <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: expiryMs === o.ms ? colors.fg : colors.fg3 }}>
+                          <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: expiryMs === o.ms ? colors.controlOnFill : colors.textSecondary }}>
                             {o.label}
                           </Text>
                         </Tap>
@@ -193,7 +193,7 @@ export default function InvitesModal({ calendar, visible, onClose }: Props) {
                   <View style={{ marginTop: 8 }}>
                     <Btn
                       label="Create Link"
-                      icon={<Feather size={14} name="link" color={colors.bg3} />}
+                      icon={<Feather size={14} name="link" color={colors.controlOnFill} />}
                       loading={creating}
                       onPress={create}
                     />
@@ -204,7 +204,7 @@ export default function InvitesModal({ calendar, visible, onClose }: Props) {
               {/* Existing links — rule first, usage second; actions tucked right. */}
               {invites.length > 0 && (
                 <View style={[styles.fieldContainer, { borderBottomWidth: 0 }]}>
-                  <Text style={[styles.fieldLabel, { fontFamily: fonts.sans, marginBottom: 12 }]}>
+                  <Text style={[styles.fieldLabel, { marginBottom: 12 }]}>
                     Active links · {invites.length}
                   </Text>
                   <View style={{ gap: 16 }}>
@@ -213,10 +213,10 @@ export default function InvitesModal({ calendar, visible, onClose }: Props) {
                       return (
                         <View key={i.id} style={{ flexDirection: "row", alignItems: "center", gap: 22 }}>
                           <View style={{ flex: 1, gap: 2, opacity: dead ? 0.5 : 1 }}>
-                            <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.fg }}>
+                            <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.textPrimary }}>
                               {ruleLabel(i)}
                             </Text>
-                            <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: dead ? colors.accent : colors.fg3 }}>
+                            <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: dead ? colors.accentPrimary : colors.textSecondary }}>
                               {usageLabel(i)}
                             </Text>
                           </View>
@@ -226,11 +226,11 @@ export default function InvitesModal({ calendar, visible, onClose }: Props) {
                               accessibilityLabel="Share invite link"
                               style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
                             >
-                              <Feather name="share-2" size={18} color={colors.fg2} />
+                              <Feather name="share-2" size={18} color={colors.textSecondary} />
                             </Tap>
                           )}
                           {pending === i.id
-                            ? <ActivityIndicator size="small" color={colors.fg3} />
+                            ? <ActivityIndicator size="small" color={colors.textSecondary} />
                             : (
                               <Tap
                                 haptic="warn"
@@ -238,7 +238,7 @@ export default function InvitesModal({ calendar, visible, onClose }: Props) {
                                 accessibilityLabel="Revoke invite link"
                                 style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
                               >
-                                <Feather name="trash-2" size={18} color={colors.accent} />
+                                <Feather name="trash-2" size={18} color={colors.accentPrimary} />
                               </Tap>
                             )}
                         </View>

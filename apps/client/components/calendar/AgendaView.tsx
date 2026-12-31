@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import { useWaits, waitingLabel, WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "@/components/tasks/TaskStatusIcon";
 import type { useCalendarTasks } from "@/hooks/useCalendarTasks";
@@ -23,7 +24,7 @@ import { Tap } from "@/components/ui/Tap";
 import { Empty } from "@/components/ui/Empty";
 import { YearStamp } from "@/components/calendar/YearStamp";
 import { useRefreshData } from "@/hooks/useRefreshData";
-import { eventColor } from "@/lib/eventColor";
+import { eventPigment } from "@/lib/eventPigment";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { formatTime } from "@/lib/datetimeFormat";
 import { router, useLocalSearchParams } from "expo-router";
@@ -210,11 +211,11 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
             gap: 10,
             paddingTop: 14,
             paddingBottom: 2,
-            backgroundColor: colors.bg,
+            backgroundColor: colors.surfaceCanvas,
           }}
         >
           <YearStamp date={g.date} full />
-          <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
+          <View style={{ flex: 1, height: 1, backgroundColor: colors.borderSubtle }} />
         </View>,
       );
     }
@@ -234,7 +235,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
               style={{
                 fontFamily: fonts.sans,
                 fontSize: 12,
-                color: colors.fg2,
+                color: colors.textSecondary,
               }}
             >
               {g.date.toLocaleString("en-UK", { weekday: "long" })}
@@ -244,7 +245,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
                 style={{
                   fontFamily: fonts.sans,
                   fontSize: 12,
-                  color: colors.fg3,
+                  color: colors.textSecondary,
                 }}
               >
                 TODAY
@@ -269,7 +270,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
                   style={{
                     fontFamily: fonts.sans,
                     fontSize: 12,
-                    color: colors.fg2,
+                    color: colors.textSecondary,
                   }}
                 >
                   {formatTime(e.start, timeFormat)}
@@ -278,7 +279,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
                   style={{
                     fontFamily: fonts.sans,
                     fontSize: 12,
-                    color: colors.fg4,
+                    color: colors.textSecondary,
                   }}
                 >
                   {formatTime(e.end, timeFormat)}
@@ -288,12 +289,12 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
                 <View
                   style={{
                     width: 1,
-                    backgroundColor: eventColor(e, calendarById),
+                    backgroundColor: eventPigment(e, calendarById).color,
                     alignSelf: "stretch",
                   }}
                 />
                 <View style={{ paddingLeft: 16, justifyContent: "center" }}>
-                  <Text style={styles.timelineTitle}><WaitingMark item={e} />{isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={14} color={colors.fg} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}</Text>
+                  <Text style={styles.timelineTitle}><WaitingMark item={e} />{isCalendarTask(e) ? <><TaskStatusIcon status={e.calendarTask.status} size={14} color={colors.textPrimary} />{" "}<Text style={{ textDecorationLine: e.calendarTask.status === "completed" ? "line-through" : "none" }}>{e.title}</Text></> : e.title}</Text>
                   <View
                     style={{
                       flexDirection: "row",
@@ -313,8 +314,8 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
                         <View
                           style={[
                             styles.colorDot,
-                            {
-                              backgroundColor: calendarById.get(c)?.color ?? "",
+                            calendarById.has(c) && {
+                              backgroundColor: calendarPigment(calendarById.get(c)!.color).color,
                             },
                           ]}
                         />
@@ -338,7 +339,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
       {calendarTasks.detail}
       <View style={[styles.header, { zIndex: 30, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }]}>
         <ModeSwitch mode="agenda" onAgenda={() => {}} onChange={view => router.setParams({ view })}
-          trigger={open => <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Text style={styles.screenTitle}>Agenda</Text><Feather name={open ? "chevron-up" : "chevron-down"} size={16} color={colors.fg3} /></View>} />
+          trigger={open => <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Text style={styles.screenTitle}>Agenda</Text><Feather name={open ? "chevron-up" : "chevron-down"} size={16} color={colors.textSecondary} /></View>} />
         <CalendarCoverageNotice calendars={calendars.filter(calendar => activeCals.has(calendar.id))} />
       </View>
       <CalendarFilterBar
@@ -368,7 +369,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
         {expansion.error ? (
           <CalendarExpansionError message={expansion.error} onRetry={onRefresh} refreshing={refreshing} />
         ) : groups.length === 0 ? (
-          <Empty kanji="静" text="No events ahead" />
+          <Empty text="No events ahead" />
         ) : (
           rows
         )}
@@ -383,7 +384,7 @@ export default function AgendaTab({ calendarTasks }: { calendarTasks: ReturnType
             accessibilityLabel="Create event"
           >
             <Text
-              style={{ color: colors.onFill, fontSize: 28, lineHeight: 30 }}
+              style={{ color: colors.controlOnFill, fontSize: 28, lineHeight: 30 }}
             >
               +
             </Text>

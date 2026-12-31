@@ -21,11 +21,11 @@ export function NetworkStatusBanner() {
         alignItems: "center",
         justifyContent: "center",
         gap: 8,
-        backgroundColor: colors.accent,
+        backgroundColor: colors.controlFill,
       }}
     >
-      <Feather name="wifi-off" size={13} color="#f4f1e8" />
-      <Text style={{ color: "#f4f1e8", fontFamily: fonts.sansMedium, fontSize: 12 }}>
+      <Feather name="wifi-off" size={13} color={colors.controlOnFill} />
+      <Text style={{ color: colors.controlOnFill, fontFamily: fonts.sansSemibold, fontSize: 12 }}>
         Offline — cached calendars are still available
       </Text>
     </View>
