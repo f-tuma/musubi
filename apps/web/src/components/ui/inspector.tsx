@@ -205,7 +205,7 @@ function clearPlacement(node: HTMLElement) {
 }
 
 const overlayClassName =
-  "fixed inset-0 z-dialog-overlay bg-foreground/40 duration-standard data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none dark:bg-canvas/70 has-[~[data-slot=dialog-overlay][data-state=open]]:bg-transparent";
+  "fixed inset-0 z-dialog-overlay bg-scrim duration-standard data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none has-[~[data-slot=dialog-overlay][data-state=open]]:bg-transparent";
 
 /**
  * Geometry by presentation. The surface is the Dialog's: canvas, hairline,
@@ -215,17 +215,17 @@ const overlayClassName =
  * same window at workspace size.
  */
 const surfaceClassName =
-  "fixed z-dialog flex flex-col overflow-hidden border border-border bg-canvas text-foreground shadow-overlay outline-none duration-standard data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none max-sm:inset-0 max-sm:h-full max-sm:max-h-full max-sm:rounded-none max-sm:border-0 max-sm:pb-safe-bottom sm:inset-0 sm:m-auto sm:h-dialog sm:w-inspector sm:max-w-full sm:rounded-sheet";
+  "fixed z-dialog flex flex-col overflow-hidden bg-overlay text-foreground shadow-floating outline-none duration-standard data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none max-sm:inset-0 max-sm:h-full max-sm:max-h-full max-sm:rounded-none max-sm:pb-safe-bottom sm:inset-0 sm:m-auto sm:h-dialog sm:w-inspector sm:max-w-full sm:rounded-surface";
 
 const presentationClassName = {
   panel:
-    "md:inset-y-0 md:right-0 md:left-auto md:m-0 md:h-full md:rounded-none md:rounded-l-sheet md:border-y-0 md:border-r-0 md:duration-panel md:data-[state=open]:slide-in-from-right md:data-[state=closed]:slide-out-to-right",
+    "md:inset-y-0 md:right-0 md:left-auto md:m-0 md:h-full md:rounded-none md:rounded-l-surface md:duration-panel md:data-[state=open]:slide-in-from-right md:data-[state=closed]:slide-out-to-right",
   // Placed by script from the first frame: centred, then wherever it is dragged.
   floating:
     "md:inset-0 md:m-auto md:duration-fast md:[&_[data-inspector-header]]:cursor-grab md:[&_[data-inspector-header]]:touch-none md:[&_[data-inspector-move]]:cursor-grab md:[&_[data-inspector-move]]:touch-none data-[dragging]:cursor-grabbing data-[dragging]:select-none data-[dragging]:[&_[data-inspector-header]]:cursor-grabbing",
   // The workspace size matches Dialog's `wide` + `tall`, so expanding reads as the same window growing.
   expanded:
-    "max-sm:top-0 max-sm:h-full max-sm:rounded-none max-sm:border-0 sm:inset-6 sm:mx-auto sm:my-auto sm:w-auto sm:max-w-wide data-[state=open]:animate-none",
+    "max-sm:top-0 max-sm:h-full max-sm:rounded-none sm:inset-6 sm:mx-auto sm:my-auto sm:w-auto sm:max-w-wide data-[state=open]:animate-none",
 } as const;
 
 export function InspectorContent({

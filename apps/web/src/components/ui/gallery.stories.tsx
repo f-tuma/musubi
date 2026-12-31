@@ -57,9 +57,8 @@ function Actions() {
       <div className="flex flex-wrap items-center gap-2">
         <Badge>Personal</Badge>
         <Badge variant="muted">Read only</Badge>
-        <Badge variant="success">Connected</Badge>
-        <Badge variant="warning">Needs attention</Badge>
-        <Badge variant="shu">New</Badge>
+        <Badge variant="accepted">Connected</Badge>
+        <Badge variant="attention">Needs attention</Badge>
       </div>
     </SettingsSection>
   );

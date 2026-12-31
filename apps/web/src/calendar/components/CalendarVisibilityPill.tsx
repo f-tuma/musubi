@@ -1,5 +1,6 @@
-import type { Calendar } from "@musubi/types";
 import type { CSSProperties } from "react";
+import { calendarPigment } from "@musubi/design-system";
+import type { Calendar } from "@musubi/types";
 import { Button } from "~/components/ui/button";
 
 type CalendarVisibilityPillProps = {
@@ -13,7 +14,7 @@ type CalendarVisibilityPillProps = {
  *
  * A Page's saved visibility control. The pressed state answers "is this on" by
  * how it looks rather than by placing a separate switch beside every calendar;
- * the dot dims with it, so colour is never the only signal.
+ * the dot greys with it, so colour is never the only signal.
  */
 export function CalendarVisibilityPill({
   calendar,
@@ -25,13 +26,13 @@ export function CalendarVisibilityPill({
       aria-pressed={visible}
       className="max-w-full"
       size="compact"
-      style={{ "--pigment": calendar.color } as CSSProperties}
+      style={{ "--pigment": calendarPigment(calendar.color).color } as CSSProperties}
       variant="secondary"
       onClick={() => onVisibleChange(!visible)}
     >
       <span
         aria-hidden="true"
-        className="size-2 flex-none rounded-full bg-pigment opacity-40 in-aria-pressed:opacity-100"
+        className="size-2 flex-none rounded-full bg-calendar-off in-aria-pressed:bg-pigment"
       />
       <span className="truncate">{calendar.name}</span>
     </Button>

@@ -9,11 +9,11 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { create } from "zustand";
-import { colors, fonts } from "@/constants/theme";
+import { colors, fonts, nativeShadow } from "@/constants/theme";
 import { Tap } from "@/components/ui/Tap";
 import { usePathname } from "expo-router";
 import { useTabBarInset } from "@/hooks/useTabBarInset";
-import { motionDurations } from "@musubi/design-system";
+import { motionDurations, nativeRadii } from "@musubi/design-system";
 
 // A single bottom toast — transient message with an optional action (e.g. Undo).
 // Imperative API so any code can raise one: `showToast({ message, actionLabel, onAction })`.
@@ -120,14 +120,10 @@ export function ToastHost() {
 						paddingHorizontal: 16,
 						paddingLeft: 24,
 						paddingVertical: 12,
-						backgroundColor: colors.fg,
-						borderRadius: 24, // round at one line, and clear of the words at five
+						backgroundColor: colors.controlFill,
+						borderRadius: nativeRadii.control, // round at one line, and clear of the words at five
 						borderCurve: "continuous",
-						shadowColor: "#000",
-						shadowOpacity: 0.25,
-						shadowRadius: 12,
-						shadowOffset: { width: 0, height: 6 },
-						elevation: 8,
+						boxShadow: nativeShadow("floating"),
 					},
 					reveal,
 				]}
@@ -138,7 +134,7 @@ export function ToastHost() {
 						fontFamily: fonts.sans,
 						fontSize: 13,
 						lineHeight: 18,
-						color: colors.bg,
+						color: colors.controlOnFill,
 					}}
 				>
 					{toast.message}
@@ -153,15 +149,15 @@ export function ToastHost() {
 						style={{
 							paddingHorizontal: 14,
 							paddingVertical: 7,
-							borderRadius: 999,
-							backgroundColor: colors.accent,
+							borderRadius: nativeRadii.pill,
+							backgroundColor: colors.controlOnFill,
 						}}
 					>
 						<Text
 							style={{
-								fontFamily: fonts.sansMedium,
+								fontFamily: fonts.sansSemibold,
 								fontSize: 13,
-								color: "#f4f1e8",
+								color: colors.controlFill,
 							}}
 						>
 							{toast.actionLabel}

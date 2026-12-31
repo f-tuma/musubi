@@ -97,7 +97,7 @@ export function TaskDetails({ taskId, open, onOpenChange, children, returnFocus:
           {!task ? <p className="text-13 text-muted-foreground">This task is no longer available.</p> : <>
             <DetailList>
               <DetailRow icon={<AccountMark flavor={calendar ? providerFlavor(calendar) : null} size="compact" color={calendar?.color} />} label="Calendar">
-                <ul aria-label="Calendars" className="grid gap-1">{memberships.map(member => <li key={member.id} aria-label={`${member.name} · ${member.id === taskHomeCalendarID(task) ? "Home calendar" : "Linked calendar"}`} className="flex items-center gap-2 font-medium"><span>{member.name}{member.id === taskHomeCalendarID(task) ? " · Home" : ""}</span>{member.id !== taskHomeCalendarID(task) && !calendarSupportsTaskLinks(member) ? <><Badge variant="warning">Unsupported link</Badge><HelpTooltip label={`About the unsupported link to ${member.name}`}>This provider cannot safely maintain shared updates or deletion. Make an independent copy in a supported calendar before removing this link; the provider task remains separate.</HelpTooltip></> : null}</li>)}</ul>
+                <ul aria-label="Calendars" className="grid gap-1">{memberships.map(member => <li key={member.id} aria-label={`${member.name} · ${member.id === taskHomeCalendarID(task) ? "Home calendar" : "Linked calendar"}`} className="flex items-center gap-2 font-semibold"><span>{member.name}{member.id === taskHomeCalendarID(task) ? " · Home" : ""}</span>{member.id !== taskHomeCalendarID(task) && !calendarSupportsTaskLinks(member) ? <><Badge variant="attention">Unsupported link</Badge><HelpTooltip label={`About the unsupported link to ${member.name}`}>This provider cannot safely maintain shared updates or deletion. Make an independent copy in a supported calendar before removing this link; the provider task remains separate.</HelpTooltip></> : null}</li>)}</ul>
               </DetailRow>
               <DetailRow icon={<TaskStatusIcon status={task.status} size={17} />} label="Status" trailing={
                 <Select label="Task status" size="compact" value={task.status} options={TASK_STATUSES} disabled={!editable || busy}
@@ -115,13 +115,13 @@ export function TaskDetails({ taskId, open, onOpenChange, children, returnFocus:
               {task.url ? <DetailRow icon={<Link strokeWidth={1.5} />} label="Link">{/^https?:\/\//i.test(task.url) ? <a className={detailLinkClassName} href={task.url} target="_blank" rel="noreferrer">{task.url}</a> : task.url}</DetailRow> : null}
             </DetailList>
             {task.description ? <section className="flex gap-2" aria-label="Notes">
-              <FileText aria-hidden="true" className="mt-0.5 w-5 flex-none text-foreground-secondary" size={18} strokeWidth={1.5} />
-              <p className="min-w-0 flex-1 text-13 leading-normal whitespace-pre-wrap wrap-anywhere text-foreground-secondary">{task.description}</p>
+              <FileText aria-hidden="true" className="mt-0.5 w-5 flex-none text-muted-foreground" size={18} strokeWidth={1.5} />
+              <p className="min-w-0 flex-1 text-13 leading-normal whitespace-pre-wrap wrap-anywhere text-muted-foreground">{task.description}</p>
             </section> : null}
           </>}
           {targetAction ? <section aria-label={targetAction === "link" ? "Link to a calendar" : "Make an independent copy"} className="grid gap-3">
             <div className="flex items-center gap-2"><Button size="icon-compact" variant="ghost" aria-label="Back to task actions" disabled={busy} onClick={() => setTargetAction(undefined)}><ArrowLeft aria-hidden="true" /></Button>
-              <h3 className="font-serif text-15">{targetAction === "link" ? "Link to a calendar" : "Make an independent copy"}</h3>
+              <h3 className="font-display font-bold text-15">{targetAction === "link" ? "Link to a calendar" : "Make an independent copy"}</h3>
               <HelpTooltip label={targetAction === "link" ? "About linking tasks" : "About task copies"}>{targetAction === "link" ? "One task, one completion status. Only its home calendar can change it." : "The copy has its own completion status and can be changed independently."}{task?.recurrence ? " This recurrence is available only in Musubi calendars." : ""}</HelpTooltip></div>
             {targets.length ? <ItemGroup>{targets.map(target => <RowAction key={target.id} label={target.name} aria-label={`${targetAction === "link" ? "Link to" : "Make copy in"} ${target.name}`} disabled={busy} icon={<AccountMark size="compact" flavor={providerFlavor(target)} color={target.color} />} onClick={() => void share(target.id)} />)}</ItemGroup> : <p className="text-13 text-muted-foreground">No available calendars</p>}
           </section> : null}

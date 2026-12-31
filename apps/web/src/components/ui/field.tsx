@@ -77,12 +77,12 @@ function Field({
       )}
       <div className="min-w-0">{control}</div>
       {description ? (
-        <p id={descriptionId} className="col-span-full text-12 leading-normal text-muted-foreground">
+        <p id={descriptionId} className="col-span-full text-13 leading-normal text-muted-foreground">
           {description}
         </p>
       ) : null}
       {error ? (
-        <p id={errorId} role="alert" className="col-span-full text-12 leading-normal text-shu">
+        <p id={errorId} role="alert" className="col-span-full text-13 leading-normal text-destructive">
           {error}
         </p>
       ) : null}
@@ -103,7 +103,7 @@ function FieldLegend({ className, ...props }: React.ComponentProps<"legend">) {
   return (
     <legend
       data-slot="field-legend"
-      className={cn("mb-3 p-0 text-11 leading-none font-medium tracking-label text-muted-foreground uppercase", className)}
+      className={cn("mb-3 p-0 text-13 leading-none font-semibold text-muted-foreground", className)}
       {...props}
     />
   );

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { MUSUBI_CALENDAR_COLORS } from "@musubi/types";
 import {
+  assignCalendarShapes,
   calendarPigment,
   calendarTokens,
   nearestCalendarColor,
@@ -53,5 +54,25 @@ for (let red = 0; red <= 255; red += 51) {
     }
   }
 }
+
+// Shapes are given out in the order of `CALENDAR_SHAPES`, but never the same one
+// twice in a colour while another is free, however the provider wrote the colour.
+const given = (calendars: Parameters<typeof assignCalendarShapes>[0]) =>
+  Object.fromEntries(assignCalendarShapes(calendars));
+assert.deepEqual(
+  given(["#88BDFE", "#FE967D", "#1BADF8"].map((color, index) => ({ id: `${index}`, color }))),
+  { 0: "circle", 1: "flower", 2: "sun" },
+);
+assert.deepEqual(
+  given([
+    { id: "chosen", color: "#88BDFE", shape: "circle" },
+    ...["flower", "sun", "triangle", "square", "diamond"].map((shape) => ({
+      id: shape, color: "#FE967D", shape: shape as "flower",
+    })),
+    { id: "same-colour", color: "#FE967D" },
+    { id: "other-colour", color: "#1BADF8" },
+  ]),
+  { "same-colour": "circle", "other-colour": "flower" },
+);
 
 console.log("calendar colour self-check: OK");

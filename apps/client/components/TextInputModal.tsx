@@ -1,3 +1,4 @@
+import { nativeRadii } from "@musubi/design-system";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import Animated from "react-native-reanimated";
@@ -85,26 +86,24 @@ export default function InputModal({ visible, isDelete, title, placeholder, onCo
         <View
           style={{
             gap: 16,
-            backgroundColor: colors.bg3,
+            backgroundColor: colors.surfaceOverlay,
             padding: 16,
-            borderRadius: 15,
+            borderRadius: nativeRadii.surface,
           }}
         >
-          <Text style={{ color: colors.fg, fontFamily: fonts.serif, fontSize: 18 }}>{title}</Text>
+          <Text style={{ color: colors.textPrimary, fontFamily: fonts.display, fontSize: 18 }}>{title}</Text>
           <TextInput
             style={{
               width: "100%",
               padding: 12,
-              borderWidth: 1,
-              borderColor: colors.line3,
-              borderRadius: 10,
-              backgroundColor: colors.bg2,
-              color: colors.fg,
+              borderRadius: nativeRadii.control,
+              backgroundColor: colors.surfaceSunken,
+              color: colors.textPrimary,
               fontFamily: fonts.sans,
               fontSize: 15,
             }}
             placeholder={placeholder}
-            placeholderTextColor={colors.fg4}
+            placeholderTextColor={colors.textSecondary}
             value={inputValue}
             onChangeText={(t) => {
               setInputValue(t);

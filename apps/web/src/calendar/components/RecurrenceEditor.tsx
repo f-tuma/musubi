@@ -228,12 +228,12 @@ export function RecurrenceEditor({
 			{additional ? <div className="grid min-w-0 gap-2">
 				<Row label={<>Additional series date<HelpTooltip label="About additional series dates">Adds one occurrence. The regular repeat count stays unchanged.</HelpTooltip></>} size="compact" trailing={additional.date ? <Button type="button" disabled={disabled} size="compact" variant="ghost" onClick={() => changeAdditionalDate(null)}>Remove additional date</Button> : undefined} />
 				<DatePicker label="Additional series date" value={additional.date ?? ""} disabled={disabled || !!additional.date} min={rdateMaster!.start.toISOString().slice(0,10)} max={additional.limit} weekStartsOn={weekStartsOn} onChange={changeAdditionalDate} />
-				{dateError ? <p role="alert" className="text-12 leading-snug text-shu">{dateError}</p> : null}
+				{dateError ? <p role="alert" className="text-12 leading-snug text-destructive">{dateError}</p> : null}
 			</div> : null}
 
 			{unsupported ? (
-				<div className="grid justify-items-start gap-3 rounded-control border border-border-subtle border-l-shu bg-raised/50 p-3" role="note">
-					<p className="text-12 leading-snug text-foreground-secondary">
+				<div className="grid justify-items-start gap-3 rounded-control bg-sunken p-3" role="note">
+					<p className="text-12 leading-snug text-muted-foreground">
 						This imported rule uses options Musubi cannot safely change, so
 						it is kept as it is.
 					</p>
@@ -247,8 +247,8 @@ export function RecurrenceEditor({
 					</Button>
 				</div>
 			) : option === "custom" ? (
-				<div className="grid gap-3 rounded-control border border-border-subtle bg-raised/50 p-3">
-					<div className="flex items-center gap-2 text-12 text-foreground-secondary">
+				<div className="grid gap-3 rounded-control bg-sunken p-3">
+					<div className="flex items-center gap-2 text-12 text-muted-foreground">
 						<label htmlFor={intervalId}>Every</label>
 						<Input
 							aria-label="Recurrence interval"
@@ -294,7 +294,7 @@ export function RecurrenceEditor({
 
 					{advanced.freq === "WEEKLY" ? (
 						<fieldset className="m-0 grid gap-2 border-0 p-0">
-							<legend className="mb-2 p-0 text-12 text-foreground-secondary">On</legend>
+							<legend className="mb-2 p-0 text-12 text-muted-foreground">On</legend>
 							<div className="grid grid-cols-7 gap-1">
 								{WEEKDAYS.map(({ day: weekday, label, name }) => {
 									const selected = advanced.days.has(weekday);
@@ -324,7 +324,7 @@ export function RecurrenceEditor({
 						</fieldset>
 					) : null}
 
-					<div className="flex flex-wrap items-center gap-2 text-12 text-foreground-secondary">
+					<div className="flex flex-wrap items-center gap-2 text-12 text-muted-foreground">
 						<span>Ends</span>
 						<Segmented<AdvancedEndType | "until">
 							disabled={disabled}
@@ -399,7 +399,7 @@ export function RecurrenceEditor({
 					</div>
 
 					{advanced.until ? (
-						<p className="border-l-2 border-shu pl-2 text-12 leading-snug text-foreground-secondary">
+						<p className="text-12 leading-snug text-muted-foreground">
 							This series currently ends on {advanced.until.slice(0, 4)}-
 							{advanced.until.slice(4, 6)}-{advanced.until.slice(6, 8)}. Choose
 							Never or After to replace that ending.

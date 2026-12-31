@@ -420,7 +420,7 @@ export default function SettingsTab() {
             gap: 14,
             padding: 20,
             borderBottomWidth: 1,
-            borderColor: colors.line,
+            borderColor: colors.borderSubtle,
           }}
         >
           <Tap
@@ -443,14 +443,14 @@ export default function SettingsTab() {
                   width: 20,
                   height: 20,
                   borderRadius: 10,
-                  backgroundColor: colors.fill,
+                  backgroundColor: colors.controlFill,
                   alignItems: "center",
                   justifyContent: "center",
                   borderWidth: 2,
-                  borderColor: colors.bg1,
+                  borderColor: colors.surfacePanel,
                 }}
               >
-                <Feather name="camera" size={10} color={colors.onFill} />
+                <Feather name="camera" size={10} color={colors.controlOnFill} />
               </View>
             </View>
           </Tap>
@@ -465,20 +465,20 @@ export default function SettingsTab() {
             >
               <Text
                 style={{
-                  fontFamily: fonts.serif,
-                  fontSize: 19,
-                  color: colors.fg,
+                  fontFamily: fonts.display,
+                  fontSize: 20,
+                  color: colors.textPrimary,
                 }}
               >
                 {userSession.data?.user.name}
               </Text>
-              <Feather name="edit-2" size={12} color={colors.fg4} />
+              <Feather name="edit-2" size={12} color={colors.textSecondary} />
             </View>
             <Text
               style={{
                 fontFamily: fonts.sans,
                 fontSize: 12,
-                color: colors.fg3,
+                color: colors.textSecondary,
               }}
             >
               {userSession.data?.user.email}
@@ -487,7 +487,7 @@ export default function SettingsTab() {
               style={{
                 fontFamily: fonts.sans,
                 fontSize: 11,
-                color: colors.fg4,
+                color: colors.textSecondary,
               }}
             >
               {apiUrl?.slice(8)}

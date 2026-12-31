@@ -37,7 +37,7 @@ export function NotificationCenter({ items, readIds, loading, error, eventError,
         <Button aria-label={label} title={label} ref={triggerRef} size="icon-compact" variant="ghost">
           <span className="relative inline-flex">
             <Bell aria-hidden="true" />
-            {count ? <span aria-hidden="true" className="absolute -right-1 -top-1 size-2 rounded-full bg-shu" /> : null}
+            {count ? <span aria-hidden="true" className="absolute -right-1 -top-1 size-2 rounded-full bg-destructive" /> : null}
           </span>
         </Button>
       </PopoverTrigger>
@@ -62,7 +62,7 @@ export function NotificationCenter({ items, readIds, loading, error, eventError,
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {attention ? <Badge variant="warning">{attention} need attention</Badge> : null}
+            {attention ? <Badge variant="attention">{attention} need attention</Badge> : null}
             {unread ? <Button size="compact" variant="ghost" onClick={() => onRead(items.filter(item => !item.needsAttention).map(item => item.id))}>Mark all as read</Button> : null}
           </div>
         </PopoverHeader>

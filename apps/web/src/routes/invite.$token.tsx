@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import { counted } from "@musubi/calendar/text";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -151,7 +152,7 @@ function InviteRoute() {
     >
       <ItemGroup>
         <Item>
-          <span aria-hidden="true" className="h-8 w-2 flex-none rounded-full bg-pigment" style={{ "--pigment": calendar.color } as CSSProperties} />
+          <span aria-hidden="true" className="h-8 w-2 flex-none rounded-full bg-pigment" style={{ "--pigment": calendarPigment(calendar.color).color } as CSSProperties} />
           <ItemContent>
             <ItemTitle>{calendar.name}</ItemTitle>
             <ItemDescription>
@@ -162,7 +163,7 @@ function InviteRoute() {
         {calendar.members.length > 0 ? (
           <ul aria-label="People on this calendar" className="grid gap-2 px-4 py-3">
             {calendar.members.slice(0, 6).map((member) => (
-              <li className="flex min-w-0 items-center gap-2 text-13 text-foreground-secondary" key={member.id}>
+              <li className="flex min-w-0 items-center gap-2 text-13 text-muted-foreground" key={member.id}>
                 <Avatar image={member.image} name={member.name} size="compact" />
                 <span className="min-w-0 wrap-anywhere">{member.name}</span>
               </li>

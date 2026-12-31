@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { AnnouncementsResponseSchema } from "./announcement";
-import { CalendarInvitePreviewSchema, CalendarSchema } from "./calendar";
+import {
+  CalendarInvitePreviewSchema, CalendarMembershipSchema, CalendarSchema, PatchCalendarMembershipRequestSchema,
+} from "./calendar";
 import {
   EventSchema,
   EventCreateRequestSchema,
@@ -56,6 +58,8 @@ export const WIRE_CONTRACT: Record<
     direction: "read",
     schema: CalendarInvitePreviewSchema,
   },
+  CalendarMembership: { direction: "read", schema: CalendarMembershipSchema },
+  PatchCalendarMembershipRequest: { direction: "write", schema: PatchCalendarMembershipRequestSchema },
   Event: { direction: "read", schema: EventSchema },
   EventDeliveryInbox: { direction: "read", schema: EventDeliveryInboxSchema },
   EventDelivery: { direction: "read", schema: EventDeliverySchema },

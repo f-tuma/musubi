@@ -1,11 +1,11 @@
-import { colors, fonts } from "@/constants/theme";
+import { colors, fonts, switchColors } from "@/constants/theme";
 import { Pressable, Switch, View, Text } from "react-native";
 import { Mode } from "@musubi/calendar";
 import { Tap } from "@/components/ui/Tap";
 import { Feather } from "@expo/vector-icons";
 import {
   componentDimensions,
-  radii,
+  nativeRadii,
   spacing,
   typeSizes,
 } from "@musubi/design-system";
@@ -66,7 +66,7 @@ export function SettingRowToggle({ label, toggle, onToggle, disabled }: TogglePr
       onPress={onToggle}
       disabled={disabled}
       scaleTo={1}
-      style={[rowStyle, { borderColor: colors.line }]}
+      style={[rowStyle, { borderColor: colors.borderSubtle }]}
       accessibilityRole="switch"
       accessibilityLabel={label}
       accessibilityState={{ checked: toggle, disabled: !!disabled }}
@@ -77,19 +77,14 @@ export function SettingRowToggle({ label, toggle, onToggle, disabled }: TogglePr
           marginRight: spacing[2],
           fontFamily: fonts.sans,
           fontSize: typeSizes[15],
-          color: colors.fg2,
+          color: colors.textSecondary,
         }}
       >
         {label}
       </Text>
       <Switch
         disabled={disabled}
-        thumbColor={toggle ? colors.accent : colors.bg3}
-        trackColor={{
-          false: colors.line,
-          true: colors.line3,
-        }}
-        ios_backgroundColor={colors.line}
+        {...switchColors(toggle)}
         onValueChange={onToggle}
         value={toggle}
         accessible={false}
@@ -108,19 +103,19 @@ export function SettingRowOptions({
   labels,
 }: OptionsProps) {
   return (
-    <View style={[rowStyle, { borderColor: colors.line }]}>
+    <View style={[rowStyle, { borderColor: colors.borderSubtle }]}>
       <Text
         style={{
           fontFamily: fonts.sans,
           fontSize: typeSizes[15],
-          color: colors.fg2,
+          color: colors.textSecondary,
         }}
       >
         {label}
       </Text>
       <View style={{
         flexDirection: "row",
-        borderWidth: 1, borderColor: colors.line2, borderRadius: radii.pill, padding: 2, gap: 2,
+        backgroundColor: colors.surfaceSunken, borderRadius: nativeRadii.pill, padding: 2, gap: 2,
       }}>
         {options.map((o) => {
           const active = o === value;
@@ -137,20 +132,20 @@ export function SettingRowOptions({
               style={{
                 paddingHorizontal: spacing[3],
                 paddingVertical: 5,
-                borderRadius: radii.pill,
+                borderRadius: nativeRadii.pill,
                 borderCurve: "continuous",
                 overflow: "hidden",
               }}
             >
               {active ? (
                 <View pointerEvents="none" style={{
-                  position: "absolute", inset: 0, borderRadius: radii.pill,
-                  backgroundColor: colors.fill,
+                  position: "absolute", inset: 0, borderRadius: nativeRadii.pill,
+                  backgroundColor: colors.controlFill,
                 }} />
               ) : null}
               <Text style={{
                 fontFamily: fonts.sans, fontSize: typeSizes[11],
-                color: active ? colors.onFill : colors.fg2,
+                color: active ? colors.controlOnFill : colors.textSecondary,
               }}>
                 {displayLabel}
               </Text>
@@ -165,20 +160,20 @@ export function SettingRowOptions({
 export function SettingRowAction({ label, detail, value, external, onPress, secret, disabled, expanded, onInfoPress, subdued = false }: ActionProps) {
   if (onInfoPress && onPress) {
     return (
-      <View style={[rowStyle, { borderColor: colors.line, paddingVertical: 0 }]}>
+      <View style={[rowStyle, { borderColor: colors.borderSubtle, paddingVertical: 0 }]}>
         <Tap onPress={onPress} disabled={disabled} scaleTo={1}
           accessibilityLabel={label} accessibilityState={{ expanded }}
           style={{ flexShrink: 1, minHeight: 44, justifyContent: "center" }}>
-          <Text style={{ fontFamily: fonts.sans, fontSize: subdued ? typeSizes[13] : typeSizes[15], color: subdued ? colors.fg3 : colors.fg2 }}>{label}</Text>
+          <Text style={{ fontFamily: fonts.sans, fontSize: subdued ? typeSizes[13] : typeSizes[15], color: subdued ? colors.textSecondary : colors.textPrimary }}>{label}</Text>
         </Tap>
         <Tap onPress={onInfoPress} accessibilityLabel={`About ${label.toLowerCase()}`}
           style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-          <Feather name="info" size={16} color={colors.fg3} accessible={false} />
+          <Feather name="info" size={16} color={colors.textSecondary} accessible={false} />
         </Tap>
         <Tap onPress={onPress} disabled={disabled} scaleTo={1}
           accessibilityLabel={label} accessibilityState={{ expanded }}
           style={{ flex: 1, minWidth: 44, minHeight: 44, alignItems: "flex-end", justifyContent: "center" }}>
-          <Feather name={expanded ? "chevron-down" : "chevron-right"} size={15} color={colors.fg4} accessible={false} />
+          <Feather name={expanded ? "chevron-down" : "chevron-right"} size={15} color={colors.textSecondary} accessible={false} />
         </Tap>
       </View>
     );
@@ -190,7 +185,7 @@ export function SettingRowAction({ label, detail, value, external, onPress, secr
           style={{
             fontFamily: fonts.sans,
             fontSize: subdued ? typeSizes[13] : typeSizes[15],
-            color: subdued ? colors.fg3 : colors.fg2,
+            color: subdued ? colors.textSecondary : colors.textPrimary,
           }}
         >
           {label}
@@ -200,7 +195,7 @@ export function SettingRowAction({ label, detail, value, external, onPress, secr
             style={{
               fontFamily: fonts.sans,
               fontSize: typeSizes[11],
-              color: colors.fg4,
+              color: colors.textSecondary,
             }}
           >
             {detail}
@@ -212,20 +207,20 @@ export function SettingRowAction({ label, detail, value, external, onPress, secr
           style={{
             fontFamily: fonts.sans,
             fontSize: typeSizes[12],
-            color: colors.fg4,
+            color: colors.textSecondary,
           }}
         >
           {value}
         </Text>
       ) : null}
       {onPress && !secret ? (
-        <Feather name={external ? "external-link" : expanded ? "chevron-down" : "chevron-right"} size={15} color={colors.fg4} />
+        <Feather name={external ? "external-link" : expanded ? "chevron-down" : "chevron-right"} size={15} color={colors.textSecondary} />
       ) : null}
     </>
   );
 
   const plain = (
-    <View style={[rowStyle, { borderColor: colors.line, gap: spacing[3] }]}>
+    <View style={[rowStyle, { borderColor: colors.borderSubtle, gap: spacing[3] }]}>
       {content}
     </View>
   );
@@ -243,7 +238,7 @@ export function SettingRowAction({ label, detail, value, external, onPress, secr
       onPress={onPress}
       disabled={disabled}
       scaleTo={1}
-      style={[rowStyle, { borderColor: colors.line, gap: spacing[3] }]}
+      style={[rowStyle, { borderColor: colors.borderSubtle, gap: spacing[3] }]}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled, ...(expanded === undefined ? {} : { expanded }) }}
       accessibilityLabel={label}

@@ -1,3 +1,4 @@
+import { calendarPigment, nativeRadii } from "@musubi/design-system";
 import { taskCapabilities, taskHomeCalendarID } from "@musubi/calendar";
 import { contentPatch } from "@musubi/calendar/task-fields";
 import { useRef, useState } from "react";
@@ -12,7 +13,7 @@ import { ProviderIcon } from "@/components/calendar/ProviderIcon";
 import { Btn } from "@/components/ui/Btn";
 import { Tap } from "@/components/ui/Tap";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
-import { colors, fonts, styles } from "@/constants/theme";
+import { colors, fonts, styles, switchColors } from "@/constants/theme";
 import { formatDateMedium, formatTime } from "@/lib/datetimeFormat";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { userFacingError } from "@/lib/network";
@@ -85,27 +86,27 @@ export function TaskEditorModal({ task, unsaved, calendarID, calendars, onSave, 
   }
   return <ModalPortal visible onRequestClose={close}>
     <BottomSheetFrame motion={motion} onClose={close} dismissible={!busy}
-      header={<View style={styles.modalTitleRow}><Text style={styles.modalTitle}>{task ? "Edit task" : "New task"}</Text><Tap onPress={close} disabled={busy} accessibilityLabel="Close task editor" style={{ padding: 12, marginLeft: "auto" }}><Feather name="x" size={20} color={colors.fg3} /></Tap></View>}>
+      header={<View style={styles.modalTitleRow}><Text style={styles.modalTitle}>{task ? "Edit task" : "New task"}</Text><Tap onPress={close} disabled={busy} accessibilityLabel="Close task editor" style={{ padding: 12, marginLeft: "auto" }}><Feather name="x" size={20} color={colors.textSecondary} /></Tap></View>}>
       {unsaved ? <UnsavedNote fields={unsaved.fields} /> : null}
       <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
         <View style={styles.fieldContainer}><Text style={styles.fieldLabel}>Title</Text>
-          <TextInput accessibilityLabel="Task title" value={draft.title} editable={!busy && editable} onChangeText={title => patch({ title })} placeholder="What needs to be done?" placeholderTextColor={colors.fg4} multiline style={[styles.fieldValueBig, { fontFamily: fonts.sans }]} />
+          <TextInput accessibilityLabel="Task title" value={draft.title} editable={!busy && editable} onChangeText={title => patch({ title })} placeholder="What needs to be done?" placeholderTextColor={colors.textSecondary} multiline style={styles.fieldValueBig} />
         </View>
         <View style={styles.fieldContainer}><ScrollView horizontal showsHorizontalScrollIndicator={false}><View style={styles.horizontalPillView}>
           {calendars.map(calendar => <Tap key={calendar.id} disabled={!!task || busy} haptic="select" onPress={() => setDraft(previous => withTaskAllDay({ ...previous, calendarID: calendar.id }, calendar.provider === "google" || previous.isAllDay))} accessibilityLabel={`${calendar.name} calendar`} accessibilityState={{ selected: calendar.id === draft.calendarID }} style={[calendar.id === draft.calendarID ? styles.pillActive : styles.pill, calendar.id === draft.calendarID && styles.pillEmphasized]}>
-            {calendar.provider ? <ProviderIcon provider={providerFlavor(calendar)} color={calendar.color} /> : <View style={[styles.colorDot, { backgroundColor: calendar.color }]} />}
-            <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: calendar.id === draft.calendarID ? colors.fg : colors.fg3 }}>{calendar.name}</Text>
+            {calendar.provider ? <ProviderIcon provider={providerFlavor(calendar)} color={calendarPigment(calendar.color).color} /> : <View style={[styles.colorDot, { backgroundColor: calendarPigment(calendar.color).color }]} />}
+            <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: calendar.id === draft.calendarID ? colors.controlOnFill : colors.textSecondary }}>{calendar.name}</Text>
           </Tap>)}
         </View></ScrollView></View>
         <View style={styles.fieldContainer}>
         {(["start", "due"] as const).map(key => <View key={key} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 56, paddingVertical: 6 }}>
-          <Text style={[styles.fieldValueText, { fontFamily: fonts.sans, color: colors.fg2 }]}>{key === "start" ? "Starts" : "Due"}</Text>
+          <Text style={[styles.fieldValueText, { color: colors.textSecondary }]}>{key === "start" ? "Starts" : "Due"}</Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <Tap disabled={busy || !editable} onPress={() => setPicker({ key, mode: "date" })} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.bg3 }} accessibilityLabel={key + " date"}>
+            <Tap disabled={busy || !editable} onPress={() => setPicker({ key, mode: "date" })} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: nativeRadii.free, backgroundColor: colors.surfaceSunken }} accessibilityLabel={key + " date"}>
               <Text style={styles.fieldValueText}>{draft[key] ? formatDateMedium(draft.isAllDay ? new Date(draft[key]!.getUTCFullYear(), draft[key]!.getUTCMonth(), draft[key]!.getUTCDate()) : draft[key]!, dateFormat) : "Add date"}</Text>
             </Tap>
-            {!dateOnly && draft[key] ? <Tap disabled={busy || !editable} onPress={() => setPicker({ key, mode: "time" })} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.bg3 }} accessibilityLabel={key + " time"}><Text style={styles.fieldValueText}>{formatTime(draft[key]!, timeFormat)}</Text></Tap> : null}
-            {draft[key] ? <Tap disabled={busy || !editable} onPress={() => patch({ [key]: null })} style={{ padding: 12 }} accessibilityLabel={"Clear " + key}><Feather name="x" size={18} color={colors.fg3} /></Tap> : null}
+            {!dateOnly && draft[key] ? <Tap disabled={busy || !editable} onPress={() => setPicker({ key, mode: "time" })} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: nativeRadii.free, backgroundColor: colors.surfaceSunken }} accessibilityLabel={key + " time"}><Text style={styles.fieldValueText}>{formatTime(draft[key]!, timeFormat)}</Text></Tap> : null}
+            {draft[key] ? <Tap disabled={busy || !editable} onPress={() => patch({ [key]: null })} style={{ padding: 12 }} accessibilityLabel={"Clear " + key}><Feather name="x" size={18} color={colors.textSecondary} /></Tap> : null}
           </View>
         </View>)}
         {picker && !busy && editable ? <DateTimePicker value={pickerValue} mode={picker.mode} is24Hour={timeFormat === "24h"} presentation={Platform.OS === "ios" ? "inline" : "dialog"}
@@ -116,11 +117,11 @@ export function TaskEditorModal({ task, unsaved, calendarID, calendars, onSave, 
             }));
             setPicker(undefined);
           }} /> : null}
-        {!googleTasks && (draft.start || draft.due) ? <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 56, paddingVertical: 6 }}><Text style={[styles.fieldValueText, { color: colors.fg2 }]}>All-day</Text>
-        <Switch disabled={busy || !editable} accessibilityLabel="All-day task" value={draft.isAllDay} thumbColor={draft.isAllDay ? colors.accent : colors.bg3} trackColor={{ false: colors.line, true: colors.line3 }} onValueChange={allDay => setDraft(previous => withTaskAllDay(previous, allDay))} /></View> : null}</View>
-        {!detailsOpen ? <Tap onPress={() => setDetailsOpen(true)} style={[styles.fieldContainer, { flexDirection: "row", alignItems: "center", gap: 8 }]}><Feather name="plus" size={14} color={colors.fg3} /><Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg3 }}>Add note or link</Text></Tap> : <>
-        <View style={styles.fieldContainer}><View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginBottom: 8 }}><Feather name="file-text" size={16} color={colors.fg3} /><Text style={[styles.fieldValueText, { color: colors.fg2 }]}>Notes</Text></View><TextInput accessibilityLabel="Task notes" placeholder="Add notes" placeholderTextColor={colors.fg4} multiline editable={!busy && editable} value={draft.description ?? ""} onChangeText={description => patch({ description })} style={[styles.fieldValueText, { minHeight: 60, textAlignVertical: "top" }]} /></View>
-        <View style={styles.fieldContainer}><Text style={styles.fieldLabel}>Link</Text><TextInput accessibilityLabel="Task link" placeholder="Add link" placeholderTextColor={colors.fg4} autoCapitalize="none" editable={!busy && editable} value={draft.url ?? ""} onChangeText={url => patch({ url: url || null })} style={styles.fieldValueText} /></View>
+        {!googleTasks && (draft.start || draft.due) ? <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 56, paddingVertical: 6 }}><Text style={[styles.fieldValueText, { color: colors.textSecondary }]}>All-day</Text>
+        <Switch disabled={busy || !editable} accessibilityLabel="All-day task" value={draft.isAllDay} {...switchColors(draft.isAllDay)} onValueChange={allDay => setDraft(previous => withTaskAllDay(previous, allDay))} /></View> : null}</View>
+        {!detailsOpen ? <Tap onPress={() => setDetailsOpen(true)} style={[styles.fieldContainer, { flexDirection: "row", alignItems: "center", gap: 8 }]}><Feather name="plus" size={14} color={colors.textSecondary} /><Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary }}>Add note or link</Text></Tap> : <>
+        <View style={styles.fieldContainer}><View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginBottom: 8 }}><Feather name="file-text" size={16} color={colors.textSecondary} /><Text style={[styles.fieldValueText, { color: colors.textSecondary }]}>Notes</Text></View><TextInput accessibilityLabel="Task notes" placeholder="Add notes" placeholderTextColor={colors.textSecondary} multiline editable={!busy && editable} value={draft.description ?? ""} onChangeText={description => patch({ description })} style={[styles.fieldValueText, { minHeight: 60, textAlignVertical: "top" }]} /></View>
+        <View style={styles.fieldContainer}><Text style={styles.fieldLabel}>Link</Text><TextInput accessibilityLabel="Task link" placeholder="Add link" placeholderTextColor={colors.textSecondary} autoCapitalize="none" editable={!busy && editable} value={draft.url ?? ""} onChangeText={url => patch({ url: url || null })} style={styles.fieldValueText} /></View>
         </>}
         {error || !editable ? <Text accessibilityRole="alert" style={styles.errorText}>{error || "This calendar is no longer editable."}</Text> : null}
       </ScrollView>

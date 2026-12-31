@@ -163,7 +163,7 @@ export function ProviderMeetingCreateDialog({ calendars, initialCalendarID, retu
                 onChange={chooseCalendar}
               />
             </Field>
-            {notice ? <p role="status" className="text-14 text-foreground-secondary">{notice}</p> : <>
+            {notice ? <p role="status" className="text-14 text-muted-foreground">{notice}</p> : <>
               {loading ? <p role="status" className="text-13 text-muted-foreground">Checking calendars…</p> : null}
               {!loading && approved.length === 0 ? <Empty
                 title="No calendars available for meetings"

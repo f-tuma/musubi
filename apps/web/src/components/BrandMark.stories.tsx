@@ -16,7 +16,7 @@ export const ThemeAndSizes: Story = {
       <BrandMark className="size-4" />
       <BrandMark className="size-7" />
       <BrandMark className="size-16" />
-      <BrandMark className="size-16 text-shu [&_path]:fill-current" aria-label="Monochrome Musubi" />
+      <BrandMark className="size-16 text-destructive [&_path]:fill-current" aria-label="Monochrome Musubi" />
     </div>
   ),
 };

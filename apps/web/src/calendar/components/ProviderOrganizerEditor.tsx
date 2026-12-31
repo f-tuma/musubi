@@ -235,7 +235,7 @@ export function ProviderOrganizerEditor({
           </DialogHeader>
           <DialogBody>
             {notice ? (
-              <p role="status" className="text-14 text-foreground-secondary">{notice}</p>
+              <p role="status" className="text-14 text-muted-foreground">{notice}</p>
             ) : (
               <FieldGroup>
                 <ProviderOrganizerFields

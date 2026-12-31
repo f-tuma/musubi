@@ -4,7 +4,6 @@ export const HOUR_H = 64;          // px per hour on the timeline
 export const GUTTER = 46;          // time-label column width
 export const GRID_H = 24 * HOUR_H;
 export const DOW_H = 26;           // weekday initials row in month view
-export const INK = "#26241f";      // text on colored event blocks — palette is muted, ink reads on all
 
 // ── Drag-to-create / draft manipulation tuning ──────────────────────────────
 export const SNAP_DRAG_MIN = 15;   // minutes — drag resize/move snap
