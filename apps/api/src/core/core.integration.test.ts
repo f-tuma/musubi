@@ -18,6 +18,7 @@ async function main() {
   const { coreLinks, coreTenants, db, user } = await import("@musubi/db");
   const { count, eq, isNull } = await import("drizzle-orm");
   const { metricsRegistry } = await import("../metrics");
+  const { handlerServerStatus } = await import("../handlers/server");
   const { handlerConfirmDeleteUser } = await import("../handlers/users");
   const { decryptSecret } = await import("../sync/crypto");
   const { checkCoreHealth } = await import("./health");
@@ -217,8 +218,15 @@ async function main() {
     assert.equal(await metric("musubi_core_tenants_awaiting_deletion"), 1);
     assert.match(logged, /core\.tenant_deletion_waiting/);
 
-    // ── The health of the core ──
+    // ── The health of the server ──
+    const status = () => {
+      let answer: unknown[] = [];
+      const res = { status(code: number) { answer = [code]; return this; }, json(body: unknown) { answer.push(body); return this; } };
+      handlerServerStatus({} as never, res as never);
+      return answer as [number, { ok: boolean; core: string }];
+    };
     assert.equal(await checkCoreHealth(), "unavailable");
+    assert.deepEqual([status()[0], status()[1].ok, status()[1].core], [200, true, "unavailable"]);
     assert.equal(await metric("musubi_core_up"), 0);
     await deleteReleasedTenants(new AbortController().signal);
     assert.equal(await waiting(), 1, "still away, still recorded");
@@ -231,6 +239,7 @@ async function main() {
     assert.equal(await waiting(), 2);
 
     assert.equal(await checkCoreHealth(), "ready");
+    assert.deepEqual([status()[1].ok, status()[1].core], [true, "ready"]);
     await deleteReleasedTenants(new AbortController().signal);
     assert.equal(await waiting(), 0);
     assert.deepEqual([await inCore(danTenant.id), await inCore(eveTenant.id)], [false, false]);

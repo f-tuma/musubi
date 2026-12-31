@@ -111,7 +111,7 @@ ignores the expected user and does not send it. Compare the value with the
 | Method and path | Purpose | Rate limit |
 | --- | --- | --- |
 | `GET /api/v1/server` | API `version`, minimum client version, and configured capabilities | — |
-| `GET /api/v1/server/ok` | Liveness and product version, for example `{ "ok": true, "version": "0.2.2" }`; not a DB/image audit | — |
+| `GET /api/v1/server/ok` | Liveness and product version, for example `{ "ok": true, "version": "0.2.2" }`; not a DB/image audit. A server with musubi-syncd adds `"core": "ready"` or `"unavailable"`, which changes neither `ok` nor the status | — |
 | `GET /api/v1/calendars/tokens/:token` | Invite preview; token is the capability | 30 / 15 min / IP |
 | `POST /api/v1/federation/accept` | Accept invite as a remote-server shadow user | 10 / 15 min / IP |
 | `POST /api/v1/users/delete/confirm` | Complete email-token account deletion | 10 / 15 min / IP |
@@ -137,7 +137,7 @@ regression self-check also verifies that neither protected read runs.
 | Method and path | Auth | Response |
 | --- | ---: | --- |
 | `GET /api/v1/server` | Public | `{ version, minClientVersion, socials, socialsWeb, syncProviders, googleAvailability, email, emailVerificationRequired, signUp, pushPublicKey, sentry }`; `sentry` is `{ dsn, environment, tracesSampleRate }` for browser error tracking, or `null` |
-| `GET /api/v1/server/ok` | Public | `{ ok: true, version }` |
+| `GET /api/v1/server/ok` | Public | `{ ok: true, version, core? }` |
 | `GET /api/stream` | Required | Long-lived `text/event-stream`; the server closes it when its session ends |
 
 SSE frames contain one JSON object:
