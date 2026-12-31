@@ -107,7 +107,7 @@ struct MusubiWidgetView: View {
   @ScaledMetric(relativeTo: .body) private var rowHeight = WidgetTokens.Layout.iosRowHeight
   private var small: Bool { family == .systemSmall }
   private var ink: Color { WidgetTokens.foreground(scheme) }
-  private var muted: Color { WidgetTokens.foregroundMuted(scheme) }
+  private var muted: Color { WidgetTokens.foregroundSecondary(scheme) }
   private var selectedEvents: [WidgetEvent] {
     guard let snapshot = entry.snapshot, snapshot.eventsUsable(at: entry.date, zone: .current) else { return [] }
     return snapshot.events.filter { event in
@@ -212,7 +212,7 @@ struct MusubiWidgetView: View {
             rowLink(musubiLinkURL("tasks", ["taskId": task.id])) {
               VStack(alignment: .leading, spacing: 0) {
                 Text(task.title).font(.system(size: titleSize, weight: .medium)).lineLimit(1)
-                Text(taskMeta(task)).font(.system(size: metaSize)).foregroundStyle(taskOverdue(task) ? WidgetTokens.accentText(scheme) : muted).lineLimit(1)
+                Text(taskMeta(task)).font(.system(size: metaSize)).foregroundStyle(taskOverdue(task) ? WidgetTokens.accent(scheme) : muted).lineLimit(1)
               }.frame(maxWidth: .infinity, alignment: .leading)
             }
             if task.shared {
@@ -287,7 +287,7 @@ struct MusubiWidgetView: View {
   }
   private var todayCard: some View {
     VStack(alignment: .leading, spacing: WidgetTokens.Layout.contentGap) {
-      Text(entry.date.formatted(.dateTime.day())).font(.system(size: WidgetTokens.Typography.markSize, weight: .semibold, design: .serif)).foregroundStyle(WidgetTokens.accentText(scheme))
+      Text(entry.date.formatted(.dateTime.day())).font(.system(size: WidgetTokens.Typography.markSize, weight: .semibold, design: .serif)).foregroundStyle(WidgetTokens.accent(scheme))
       Text(entry.date.formatted(.dateTime.weekday(.wide))).font(.system(size: titleSize)).lineLimit(1)
       Text(selectedEvents.first?.title ?? empty(entry.snapshot?.eventsStatus, tasks: false)).font(.system(size: metaSize)).foregroundStyle(muted).lineLimit(1)
       Spacer(minLength: 0)
@@ -312,7 +312,7 @@ struct MusubiWidgetView: View {
               Link(destination: musubiLinkURL("", ["time": String(Int64(date.timeIntervalSince1970 * 1000))])) {
                 VStack(spacing: 0) {
                   Text(date.formatted(.dateTime.day())).font(.system(size: titleSize, weight: Calendar.current.isDate(date, inSameDayAs: entry.date) ? .semibold : .regular))
-                    .foregroundStyle(Calendar.current.isDate(date, inSameDayAs: entry.date) ? WidgetTokens.onAccent(scheme) : Calendar.current.isDate(date, equalTo: entry.date, toGranularity: .month) ? ink : muted)
+                    .foregroundStyle(Calendar.current.isDate(date, inSameDayAs: entry.date) ? WidgetTokens.onControl(scheme) : Calendar.current.isDate(date, equalTo: entry.date, toGranularity: .month) ? ink : muted)
                     .frame(width: titleSize + WidgetTokens.Layout.contentGap, height: titleSize + WidgetTokens.Layout.contentGap)
                     .background { if Calendar.current.isDate(date, inSameDayAs: entry.date) { Circle().fill(WidgetTokens.accent(scheme)) } }
                     .frame(maxHeight: .infinity)

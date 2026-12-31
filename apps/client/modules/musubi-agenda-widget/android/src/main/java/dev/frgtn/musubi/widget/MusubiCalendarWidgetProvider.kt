@@ -802,10 +802,10 @@ class MusubiCalendarWidgetProvider : AppWidgetProvider() {
       val themed = context.createConfigurationContext(configuration)
       return WidgetPalette(
         foreground = themed.getColor(R.color.musubi_widget_foreground),
-        muted = themed.getColor(R.color.musubi_widget_foreground_muted),
+        muted = themed.getColor(R.color.musubi_widget_foreground_secondary),
         accent = themed.getColor(R.color.musubi_widget_accent),
-        accentText = themed.getColor(R.color.musubi_widget_accent_text),
-        onAccent = themed.getColor(R.color.musubi_widget_on_accent),
+        accentText = themed.getColor(R.color.musubi_widget_accent),
+        onAccent = themed.getColor(R.color.musubi_widget_on_control),
       )
     }
 
