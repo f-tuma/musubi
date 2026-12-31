@@ -14,8 +14,8 @@ import {
   type EventDeliveryResolutionRequest,
   eventCreateOperation,
   type EventWriteRequest,
-  eventUpdateOperation,
   requireEventRevision,
+  sendEventUpdate,
 } from "@musubi/types";
 import {
   AttendeesResponseSchema,
@@ -620,13 +620,12 @@ function attemptHeaders(attempt?: WriteAttempt) {
 }
 
 export function updateEvent(event: Event, connectionId?: string, attempt?: WriteAttempt) {
-  const operation = eventUpdateOperation(event);
-  return apiRequest(route(connectionId, `/api/v1${operation.path}`), {
+  return sendEventUpdate(event, (operation) => apiRequest(route(connectionId, `/api/v1${operation.path}`), {
     ...attemptHeaders(attempt),
     body: operation.body,
     method: operation.method,
     responseSchema: EventSchema,
-  });
+  }), (error) => error instanceof ApiError ? error.status : undefined);
 }
 
 export function removeEvent(event: Event, connectionId?: string, attempt?: WriteAttempt) {

@@ -116,6 +116,23 @@ it("routes the same atomic time draft through home and federated transports", as
   }
 });
 
+it("sends the loaded calendars, and leaves them out for a server that does not know them", async () => {
+  const { editedEvent, EventSchema } = await import("@musubi/types");
+  const { updateEvent } = await import("./resources");
+  const [home, other] = ["00000000-0000-4000-8000-000000000153", "00000000-0000-4000-8000-000000000154"];
+  const event = EventSchema.parse({ calendars: [home, other], color: "red", creatorID: "owner", end: new Date(), id: "00000000-0000-4000-8000-000000000151", isAllDay: false, isCanceled: false, organizer: "owner", revision: 1, start: new Date(), title: "Old" });
+  const edited = editedEvent(event, { ...event, calendars: [home] });
+  const json = (body: object, status: number) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" }, status });
+  const fetch = vi.fn<(url: RequestInfo | URL, options?: RequestInit) => Promise<Response>>()
+    .mockResolvedValueOnce(json({ error: "Request contains invalid data." }, 400))
+    .mockResolvedValueOnce(json({ ...event, calendars: [home], revision: 2 }, 200));
+  vi.stubGlobal("fetch", fetch);
+  expect((await updateEvent(edited, undefined, { key: "attempt", userId: "user" })).calendars).toEqual([home]);
+  const [first, second] = fetch.mock.calls.map(([, options]) => JSON.parse(options!.body as string));
+  expect(first).toEqual({ ...second, knownCalendars: [home, other] });
+  expect(second).toEqual({ expectedRevision: 1, id: event.id, patch: { calendars: [home] } });
+});
+
 it("sends each kind of event change with its key and the user it was made for", async () => {
   const { applyEventScope, removeEvent, updateEvent } = await import("./resources");
   const event = { calendars: ["home"], color: "red", end: new Date(), id: "00000000-0000-4000-8000-000000000151", revision: 1, start: new Date(), title: "Old" } as unknown as Event;

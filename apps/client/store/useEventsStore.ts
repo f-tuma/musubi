@@ -123,6 +123,7 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
     const {
       scopeEdit: _intent,
       contentPatch: _patch,
+      knownCalendars: _known,
       timeEdit: _time,
       ...snapshot
     } = event as EventWriteRequest;
@@ -335,6 +336,7 @@ export const useEventsStore = create<EventsStore>((set, get) => ({
     const {
       scopeEdit: _intent,
       contentPatch: _patch,
+      knownCalendars: _known,
       timeEdit: _time,
       ...snapshot
     } = event as EventWriteRequest;

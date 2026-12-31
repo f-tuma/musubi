@@ -8,6 +8,9 @@ import type { DbTransaction } from "./calendars";
  * created later. Between them the server remembers which series it comes from. */
 export type SeriesSplit = { actorID: string; partID: string };
 
+/** A split with the calendars its author's client had loaded, if it says so. */
+export type SeriesCut = SeriesSplit & { knownCalendars?: string[] };
+
 /** The row shares a table with the answers to keyed requests. Its ID is derived,
  * so that no request, whose key a client picks, ever finds it. */
 function rowOf({ actorID, partID }: SeriesSplit) {
@@ -21,16 +24,16 @@ function isRowOf(split: SeriesSplit) {
 }
 
 /** Call in the transaction that saves the cut. A repeated cut names the part anew. */
-export async function recordSeriesSplit(tx: DbTransaction, split: SeriesSplit, seriesID: string) {
-  const saved = { result: { kind: SERIES_SPLIT, seriesID }, createdAt: new Date() };
+export async function recordSeriesSplit(tx: DbTransaction, split: SeriesCut, seriesID: string) {
+  const saved = { result: { kind: SERIES_SPLIT, seriesID, knownCalendars: split.knownCalendars }, createdAt: new Date() };
   await tx.insert(eventMutations).values({ ...rowOf(split), fingerprint: SERIES_SPLIT, ...saved })
     .onConflictDoUpdate({ target: [eventMutations.actorID, eventMutations.mutationID], set: saved });
 }
 
 /** The series this person cut to make the part, until the part is created. */
-export async function getSplitSeriesID(split: SeriesSplit) {
+export async function getSeriesSplit(split: SeriesSplit) {
   const [row] = await db.select({ result: eventMutations.result }).from(eventMutations).where(isRowOf(split));
-  return row && "seriesID" in row.result ? row.result.seriesID : undefined;
+  return row && "seriesID" in row.result ? row.result : undefined;
 }
 
 /** Call in the transaction that creates the part: a cut serves one create. */

@@ -162,6 +162,8 @@ export function seriesEditWrites<T extends SeriesEditable>(
   const writes = planSeriesEditWrites(input);
   const master = EventSchema.safeParse(input.master);
   if (!master.success) return writes;
+  // What the form or the drag began with; the master may know more by now.
+  const knownCalendars = candidate.knownCalendars ?? EventSchema.parse(input.occurrence).calendars;
   return {
     ...writes,
     updates: writes.updates.map((update) => {
@@ -174,6 +176,7 @@ export function seriesEditWrites<T extends SeriesEditable>(
         ...(unchangedTime && master.data.timeModel ? { timeModel: master.data.timeModel } : {}),
         revision: master.data.revision,
         contentPatch,
+        knownCalendars,
       };
     }),
   };

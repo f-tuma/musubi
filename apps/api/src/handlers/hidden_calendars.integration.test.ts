@@ -137,13 +137,13 @@ async function main() {
     // A series is split by two requests: the cut names the new part, then the
     // part is created with the calendars its author sees.
     const rule = "RRULE:FREQ=DAILY;COUNT=2";
-    const split = async (name: Name, calendars: string[], sent: string[], extra: object = {}) => {
+    const split = async (name: Name, calendars: string[], sent: string[], extra: object = {}, knownCalendars?: string[]) => {
       const seriesID = await newEvent(calendars, { recurrence: "RRULE:FREQ=DAILY;COUNT=6" });
       const part = {
         id: randomUUID(), creatorID: id("owner"), title: "Part", color: "#112233", organizer: id("owner"), isCanceled: false, hasAttendees: false, isAllDay: false,
         start: "2026-09-03T09:00:00.000Z", end: "2026-09-03T10:00:00.000Z", recurrence: "RRULE:FREQ=DAILY;COUNT=4", calendars: sent, originCalendarID: sent[0], ...extra,
       };
-      const update = { id: seriesID, expectedRevision: 1, patch: { recurrence: rule } };
+      const update = { id: seriesID, expectedRevision: 1, patch: { recurrence: rule }, knownCalendars };
       const cut = await send(name, "PATCH", "/events", { ...update, scopeEdit: { updates: [update], creates: [part] } }, randomUUID());
       assert.equal(cut.status, 200, JSON.stringify(cut.body));
       hides(cut.body, [secret], "cut");
@@ -171,6 +171,36 @@ async function main() {
     const narrowed = await split("author", all, [home]);
     assert.equal((await send("author", "POST", "/events", narrowed.part)).status, 201);
     assert.deepEqual(await saved(narrowed.part.id), sorted([home, secret]));
+
+    // Unless the author's client had not loaded Shared and could not offer it.
+    const unloaded = await split("author", all, [home], {}, [home]);
+    const made = await send("author", "POST", "/events", unloaded.part);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    assert.deepEqual(await saved(unloaded.part.id), sorted(all));
+    hides(made.body, [secret], "create with an unloaded calendar");
+    const remade = await send("author", "POST", "/events", unloaded.part);
+    assert.deepEqual([remade.status, remade.body.replayed], [202, true], JSON.stringify(remade.body));
+    hides(remade.body, [secret], "repeated create with an unloaded calendar");
+
+    // An edit takes an event out only of the calendars its client had loaded.
+    const edits: [string, string[] | undefined, string[], string[]][] = [
+      ["an older client", undefined, [home], [home, secret]],
+      ["everything loaded", [home, shared, own], [home], [home, secret]],
+      ["Own not loaded", [home, shared], [home], [home, own, secret]],
+      ["Own not loaded, nothing removed", [home, shared], [home, shared], [home, own, secret, shared]],
+      ["home not loaded", [shared, own], [own], [home, own, secret]],
+      ["a hidden calendar claimed", [home, shared, own, secret], [home], [home, secret]],
+    ];
+    for (const [label, knownCalendars, calendars, left] of edits) {
+      const eventID = await newEvent([...all, own]);
+      const body = { id: eventID, expectedRevision: 1, patch: { calendars }, knownCalendars }, key = randomUUID();
+      for (const answer of [await send("author", "PATCH", "/events", body, key), await send("author", "PATCH", "/events", body, key)]) {
+        assert.equal(answer.status, 200, `${label}: ${JSON.stringify(answer.body)}`);
+        assert.deepEqual(sorted(answer.body.calendars), sorted(left.filter((calendarID) => calendarID !== secret)), label);
+        hides(answer.body, [secret], label);
+      }
+      assert.deepEqual(await saved(eventID), sorted(left), label);
+    }
 
     // What counts is the series at the time of the create, not of the cut.
     const left = await split("author", all, [home, shared]);

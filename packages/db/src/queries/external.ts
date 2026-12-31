@@ -18,7 +18,7 @@ import { appendTaskOutbox, prepareTaskOutboxInTransaction, finishTaskOutboxInTra
 import { assertLegacyEventTimePatch } from "./event-time-write";
 import { resendLinkedTaskConflictInTransaction } from "./task-linked-conflict";
 import { recordEventMutation, reserveKeyedEventMutation, type EventMutation } from "./event-mutations";
-import { recordSeriesSplit, type SeriesSplit } from "./series-split";
+import { recordSeriesSplit, type SeriesCut } from "./series-split";
 import { appendEventOutbox, reserveEventMutation, type EventOutboxIntent } from "./event-outbox";
 import { retainPendingEventPull, retainUnmappedCreatePull, retainUnsupportedEventPull } from "./event-outbox-pull";
 import { appendInboundEventFanout } from "./event-outbox-fanout";
@@ -533,7 +533,7 @@ export async function patchEventAndCalendarLinks(
   tombstoneIfOrphaned = false,
   outbox: readonly EventOutboxIntent[] = [],
   mutation?: EventMutation,
-  split?: SeriesSplit,
+  split?: SeriesCut,
 ): Promise<EventRevisionMutationResult> {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
     throw new TypeError("A positive expected event revision is required");

@@ -1336,7 +1336,7 @@ export type EventMutationResult = {
 /** The fingerprint of a row that is no answer, but a series waiting for the
  * create of its split part. A fingerprint of a request is a SHA-256 in hex. */
 export const SERIES_SPLIT = "series-split" as const;
-export type SeriesSplitResult = { kind: typeof SERIES_SPLIT; seriesID: string };
+export type SeriesSplitResult = { kind: typeof SERIES_SPLIT; seriesID: string; knownCalendars?: string[] };
 
 // One saved event write that carried an Idempotency-Key. IDs and revisions only:
 // the answer to a repeat reads the event itself, under the reader's access.

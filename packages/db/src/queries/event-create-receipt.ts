@@ -40,8 +40,9 @@ export async function readEventCreateReceipt(actorID: string, input: Event) {
     const history = await tx.select({ payload: eventOutbox.payload }).from(eventOutbox).where(eq(eventOutbox.eventID, expected.id));
     if (history.some(row => row.payload.graphSeriesCreate)) throw new BadRequestError("This event identity already has provider history. No changes were saved.");
     const event = EventSchema.parse({ ...current, calendars: links.map(row => row.calendarID) });
-    // The request cannot have named the calendars its author does not see.
-    const named = event.calendars.filter(id => expected.calendars.includes(id) || grants.some(grant => grant.calendarID === id));
+    // The request cannot have named the calendars its author does not see, and
+    // until the first change any other it did not name was added by its creation.
+    const named = event.calendars.filter(id => expected.calendars.includes(id) || (current.revision > 1 && grants.some(grant => grant.calendarID === id)));
     return { kind: isDeepStrictEqual(comparable({ ...event, calendars: named }), expected) ? "matching" as const : "changed" as const, event };
   });
 }

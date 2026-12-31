@@ -31,7 +31,7 @@ import {
   getEventSnapshot,
   readEventCreateReceipt,
   getExternalLinkForCalendar,
-  getSplitSeriesID,
+  getSeriesSplit,
   readGraphSeriesCreateReceipt,
   getOwnProviderEventObservation,
   getEventAttendees,
@@ -65,7 +65,7 @@ import {
   prepareEventWrites,
   type CalendarEventWrite,
 } from "../sync/engine";
-import { calendarsHiddenFrom, shownTo, shownWith, type NamesCalendars } from "../event_visibility";
+import { calendarsUnknownTo, shownTo, shownWith, type NamesCalendars } from "../event_visibility";
 import { committedFailure } from "./event_commit";
 import { assertCanViewEvent } from "../permissions";
 import {
@@ -182,11 +182,11 @@ function plannedWrites(
   ];
 }
 
-/** The calendars a split part stays in although its author does not see them.
+/** The calendars a split part stays in although its author does not know of them.
  * A part with another home than the series is an event of its own. */
-async function calendarsKeptBySplit(userID: string, series: (Event & { deletedAt?: Date | null }) | undefined, part: Event) {
+async function calendarsKeptBySplit(userID: string, series: (Event & { deletedAt?: Date | null }) | undefined, part: Event, known?: string[]) {
   if (!series?.originCalendarID || series.deletedAt || series.originCalendarID !== (part.originCalendarID ?? part.calendars[0])) return [];
-  return calendarsHiddenFrom(userID, series.calendars);
+  return (await calendarsUnknownTo(userID, series.calendars, known)).filter((id) => !part.calendars.includes(id));
 }
 
 async function prepareUpdate(
@@ -239,7 +239,7 @@ async function prepareUpdate(
         ...writes,
         {
           event: create,
-          calendarIDs: [...create.calendars, ...await calendarsKeptBySplit(userID, event, create)],
+          calendarIDs: [...create.calendars, ...await calendarsKeptBySplit(userID, event, create, request.knownCalendars)],
           action: "create" as const,
         },
       ]
@@ -272,15 +272,15 @@ export async function handlerCreateEvent(req: Request, res: Response) {
     await assertEventCalendarAccess(req.user!.id, id);
   // Its author may edit the home, which was just checked as one of the calendars.
   const split = { actorID: req.user!.id, partID: event.id };
-  const seriesID = await getSplitSeriesID(split);
-  const kept = seriesID ? await calendarsKeptBySplit(req.user!.id, await getEventSnapshot(seriesID), event) : [];
+  const cut = await getSeriesSplit(split);
+  const kept = cut ? await calendarsKeptBySplit(req.user!.id, await getEventSnapshot(cut.seriesID), event, cut.knownCalendars) : [];
   const calendars = [...event.calendars, ...kept];
   const deliver = await prepareEventWrites([
     { event: { ...event, calendars }, calendarIDs: calendars, action: "create" },
   ], identity);
   let created;
   try {
-    created = await createEvent({ ...event, creatorID: req.user!.id }, calendars, deliver.outbox, seriesID ? split : undefined);
+    created = await createEvent({ ...event, creatorID: req.user!.id }, calendars, deliver.outbox, cut ? split : undefined);
   } catch (error) {
     // A concurrent first request may have committed after the initial lookup.
     if (await sendExistingCreate(res, req.user!.id, { ...event, creatorID: req.user!.id })) return;
@@ -353,10 +353,9 @@ async function updateEvent(
   const previous = await currentEvent(request.id);
   if (previous.revision !== request.expectedRevision || previous.deletedAt)
     throw new EventRevisionConflict(previous);
-  // A client can only send the calendars its person sees. The others stay.
-  const hidden = await calendarsHiddenFrom(req.user!.id, previous.calendars);
+  // A client can only choose among the calendars it knows. The others stay.
   const patch = request.patch.calendars?.length
-    ? { ...request.patch, calendars: [...request.patch.calendars, ...hidden] }
+    ? { ...request.patch, calendars: [...new Set([...request.patch.calendars, ...await calendarsUnknownTo(req.user!.id, previous.calendars, request.knownCalendars)])] }
     : request.patch;
   const deliver = await prepareUpdate(req.user!.id, request, patch, previous, identity);
   const part = request.scopeEdit?.creates[0];
@@ -367,7 +366,7 @@ async function updateEvent(
     false,
     deliver.outbox,
     identity.keyed,
-    part && { actorID: req.user!.id, partID: part.id },
+    part && { actorID: req.user!.id, partID: part.id, knownCalendars: request.knownCalendars },
   );
 
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");

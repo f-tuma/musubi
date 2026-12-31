@@ -18,6 +18,15 @@ export async function calendarsHiddenFrom(userID: string, calendarIDs: string[])
   return calendarIDs.filter((_id, index) => !roles[index]);
 }
 
+/** The calendars among these that a person choosing calendars could not have
+ * meant: they are not in them, or their client had not loaded them. A client
+ * from before `knownCalendars` does not say what it had loaded. */
+export async function calendarsUnknownTo(userID: string, calendarIDs: string[], known?: string[]) {
+  const hidden = await calendarsHiddenFrom(userID, calendarIDs);
+  const loaded = known && new Set(known.map((id) => id.toLowerCase()));
+  return calendarIDs.filter((id) => hidden.includes(id) || (loaded && !loaded.has(id)));
+}
+
 /** An event, or an answer that carries one, as this person may see it. */
 export async function shownTo<T extends NamesCalendars>(userID: string, told: T): Promise<T> {
   const named = [...new Set([...told.calendars, ...(told.event?.calendars ?? [])])];

@@ -590,7 +590,8 @@ export function AddEventModal({
     if (!editedPrivateFields.current.has("description")) setNewDescription(value => refreshedPrivateField(value, before.description, privacyEvent.description));
     if (!editedPrivateFields.current.has("location")) setNewLocation(value => refreshedPrivateField(value, before.location, privacyEvent.location));
     if (!editedPrivateFields.current.has("url")) setNewUrl(value => refreshedPrivateField(value, before.url, privacyEvent.url));
-    baseline.current = privacyEvent;
+    // The calendars on the form are still the ones it opened with.
+    baseline.current = { ...privacyEvent, calendars: before.calendars };
   }, [visible, privacyEvent]);
 
   useEffect(() => {

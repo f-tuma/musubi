@@ -936,6 +936,27 @@ it("new native composer retains its creation UUID through failed and edited retr
 });
 
 
+it("says which calendars the form was opened with, although the event is in more by now", async () => {
+  state.persistent = true;
+  const later = "00000000-0000-4000-8000-000000000199";
+  const event = { ...master, recurrence: null };
+  const props = { visible: true, calendars: useCalendarsStore.getState().calendars, event, onClose: vi.fn(), onSave: vi.fn(), onEdit: vi.fn().mockResolvedValue(false) };
+  const render = (privacyEvent?: typeof event) => {
+    state.index = 0; state.refIndex = 0; state.effectIndex = 0;
+    const tree = AddEventModal({ ...props, privacyEvent });
+    state.effects.splice(0).forEach(effect => effect());
+    return tree;
+  };
+  render();
+  titleInput(render())!.onChangeText("New title");
+  const refreshed = { ...event, calendars: [...event.calendars, later], description: "Refreshed" };
+  render(refreshed);
+  await saveButton(render(refreshed))!.onPress!();
+  const [sent] = props.onEdit.mock.calls[0]!;
+  expect(sent.knownCalendars).toEqual(event.calendars);
+  expect(sent.contentPatch).toEqual({ title: "New title" });
+});
+
 it.each([false, true])("privacy refresh preserves field deltas and accepted revision (all private fields edited: %s)", async (editExtras) => {
   state.persistent = true;
   const before = { ...master, recurrence: null, description: "Provider note", location: "Private room", url: "https://private.example" };
