@@ -157,10 +157,10 @@ const expoConfig: ExpoConfig = {
         "image": "./assets/images/splash-icon-light.png",
         "imageWidth": 200,
         "resizeMode": "contain",
-        "backgroundColor": "#f4f1e8",
+        "backgroundColor": "#dce6f2" /* surfaceCanvas, light */,
         "dark": {
           "image": "./assets/images/splash-icon.png",
-          "backgroundColor": "#050507"
+          "backgroundColor": "#0b1322" /* surfaceCanvas, dark */
         }
       }
     ],

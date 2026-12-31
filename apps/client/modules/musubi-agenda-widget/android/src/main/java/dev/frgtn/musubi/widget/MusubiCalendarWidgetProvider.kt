@@ -572,9 +572,9 @@ class MusubiCalendarWidgetProvider : AppWidgetProvider() {
         setAdaptiveTextColor(
           views,
           id,
-          lightPalette.muted,
-          darkPalette.muted,
-          currentPalette.muted,
+          lightPalette.secondary,
+          darkPalette.secondary,
+          currentPalette.secondary,
         )
       }
 
@@ -665,25 +665,22 @@ class MusubiCalendarWidgetProvider : AppWidgetProvider() {
             views,
             day.number,
             when {
-              isToday -> lightPalette.onAccent
-              inMonth -> lightPalette.foreground
-              else -> lightPalette.muted
+              isToday || inMonth -> lightPalette.foreground
+              else -> lightPalette.secondary
             },
             when {
-              isToday -> darkPalette.onAccent
-              inMonth -> darkPalette.foreground
-              else -> darkPalette.muted
+              isToday || inMonth -> darkPalette.foreground
+              else -> darkPalette.secondary
             },
             when {
-              isToday -> currentPalette.onAccent
-              inMonth -> currentPalette.foreground
-              else -> currentPalette.muted
+              isToday || inMonth -> currentPalette.foreground
+              else -> currentPalette.secondary
             },
           )
           views.setInt(
             day.number,
             "setBackgroundResource",
-            if (isToday) R.drawable.musubi_calendar_today_filled else 0,
+            if (isToday) R.drawable.musubi_calendar_today_large else 0,
           )
           views.setOnClickPendingIntent(day.container, click)
           views.setContentDescription(day.container, description)
@@ -756,9 +753,9 @@ class MusubiCalendarWidgetProvider : AppWidgetProvider() {
           val colors = visibleEvents.map { it.color }.distinct().take(if (showCompactDots) 3 else 0)
           val label = SpannableString(number)
           setAdaptiveTextColor(views, numberId,
-            if (isToday) lightPalette.accentText else if (inMonth) lightPalette.foreground else lightPalette.muted,
-            if (isToday) darkPalette.accentText else if (inMonth) darkPalette.foreground else darkPalette.muted,
-            if (isToday) currentPalette.accentText else if (inMonth) currentPalette.foreground else currentPalette.muted)
+            if (isToday || inMonth) lightPalette.foreground else lightPalette.secondary,
+            if (isToday || inMonth) darkPalette.foreground else darkPalette.secondary,
+            if (isToday || inMonth) currentPalette.foreground else currentPalette.secondary)
           if (isToday) label.setSpan(StyleSpan(Typeface.BOLD), 0, number.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
           views.setTextViewText(numberId, label)
           if (colors.isNotEmpty()) views.setImageViewBitmap(dotsId, dotBitmap(context, colors))
@@ -802,10 +799,7 @@ class MusubiCalendarWidgetProvider : AppWidgetProvider() {
       val themed = context.createConfigurationContext(configuration)
       return WidgetPalette(
         foreground = themed.getColor(R.color.musubi_widget_foreground),
-        muted = themed.getColor(R.color.musubi_widget_foreground_muted),
-        accent = themed.getColor(R.color.musubi_widget_accent),
-        accentText = themed.getColor(R.color.musubi_widget_accent_text),
-        onAccent = themed.getColor(R.color.musubi_widget_on_accent),
+        secondary = themed.getColor(R.color.musubi_widget_foreground_secondary),
       )
     }
 
@@ -923,8 +917,5 @@ private data class LargeDayViews(
 
 private data class WidgetPalette(
   val foreground: Int,
-  val muted: Int,
-  val accent: Int,
-  val accentText: Int,
-  val onAccent: Int,
+  val secondary: Int,
 )

@@ -4,6 +4,7 @@ import {
   type ICalendarEventBase,
 } from "@musubi/calendar";
 import { occurrenceKey, type Calendar, type Event, type Task } from "@musubi/types";
+import { calendarPigment } from "@musubi/design-system";
 
 export const WIDGET_BUDGET = {
   events: 4096, tasks: 2048, days: 450, references: 32768,
@@ -68,7 +69,7 @@ export function buildWidgetSnapshot(input: Input): WidgetSnapshot {
     version: 2, scope: input.scope, lifecycle: input.lifecycle, generation: input.generation,
     signedIn: true, generatedAt: input.now.getTime(), timeZone: input.timeZone,
     readableCalendarIds: [...byCalendar.keys()],
-    calendars: input.calendars.map(({ id, name, color }) => ({ id, name: shorten(name), color })),
+    calendars: input.calendars.map(({ id, name, color }) => ({ id, name: shorten(name), color: calendarPigment(color).color })),
     timeFormat: input.timeFormat, weekStartsOn: input.weekStartsOn,
     eventsStatus: { ...section(input.eventsError ? "error" : input.eventsReady ? "ready" : "loading", input.eventsLastSyncAt), preservePrevious: !input.eventsReady,
       coverageStart: start.instant.getTime(), coverageEnd: end.instant.getTime() },
@@ -90,7 +91,7 @@ export function buildWidgetSnapshot(input: Input): WidgetSnapshot {
       .map(task => {
         const calendar = taskDisplayCalendar(task, input.calendars)!;
         return { id: task.id, title: shorten(task.title), status: task.status, priority: task.priority,
-          color: calendar.color, calendarName: shorten(calendar.name),
+          color: calendarPigment(calendar.color).color, calendarName: shorten(calendar.name),
           calendarIds: taskCalendarIDs(task).filter(id => byCalendar.has(id)),
           due: task.due?.getTime() ?? null, dueDateOnly: task.isAllDay,
           revision: task.revision ?? 0, providerReadRetiredGeneration: task.providerReadRetiredGeneration ?? 0, canComplete: taskCapabilities(task, input.calendars).edit,
@@ -153,7 +154,7 @@ export function buildWidgetSnapshot(input: Input): WidgetSnapshot {
       const taskId = "calendarTask" in event ? (event.calendarTask as Task).id : undefined;
       snapshot.events.push({ key, id: taskId ?? event.widgetSourceId, title: shorten(event.title),
         start: event.start.getTime(), end: event.end.getTime(), allDay: event.isAllDay,
-        color: calendar?.color ?? "", calendarName: shorten(calendar?.name ?? ""),
+        color: calendar ? calendarPigment(calendar.color).color : "", calendarName: shorten(calendar?.name ?? ""),
         calendarIds: event.calendars.filter(id => byCalendar.has(id)), location: shorten(event.location ?? ""),
         startKey, endKey, ...(taskId ? { taskId } : {}) });
       seen.add(key); references += span;

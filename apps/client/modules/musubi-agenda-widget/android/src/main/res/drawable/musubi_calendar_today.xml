@@ -1,5 +1,5 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
   <item android:width="@dimen/musubi_widget_calendar_today_size" android:height="@dimen/musubi_widget_calendar_today_size" android:gravity="center">
-    <shape android:shape="oval"><solid android:color="@color/musubi_widget_surface_raised" /></shape>
+    <shape android:shape="oval"><stroke android:width="@dimen/musubi_widget_calendar_today_ring_width" android:color="@color/musubi_widget_today" /></shape>
   </item>
 </layer-list>

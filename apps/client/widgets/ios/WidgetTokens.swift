@@ -40,6 +40,8 @@ enum WidgetTokens {
     static let calendarPillHeight: CGFloat = 20
     static let calendarPillGap: CGFloat = 2
     static let calendarPillInset: CGFloat = 4
+    static let calendarPillRadius: CGFloat = 7
+    static let calendarTodayRingWidth: CGFloat = 2
     static let calendarOverflowHeight: CGFloat = 12
     static let yearWidth: CGFloat = 32
     static let yearHeight: CGFloat = 24
