@@ -474,6 +474,13 @@ phone app rings its own reminders, so it has to follow `hiddenPartsPhone`
 itself. `visibleParts` in `packages/types/src/parts.ts` combines both lists with
 the services of the server.
 
+`defaultEventCalendar` and `defaultTaskCalendar` name the calendar a new event and a
+new task start in, or are `null` when nothing is chosen. The server saves the id as it
+gets it, because the calendar can live on another Musubi server. Use it only while
+that calendar is in the list, may be written to and holds that kind of item;
+otherwise start where you would without a choice. Both are missing in answers of
+older servers.
+
 `timezone` and `defaultReminder` were added for reminders. The server keeps
 `notificationsOnByDefault` in step with `defaultReminder` in both directions, so
 an older client that knows only the boolean still turns reminders on and off for

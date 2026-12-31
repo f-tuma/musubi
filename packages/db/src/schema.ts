@@ -242,6 +242,10 @@ export const userSettings = pgTable("user_settings", {
   // The parts of Musubi this person turned off, one list per kind of device.
   hiddenPartsWeb: jsonb("hidden_parts_web").$type<string[]>().notNull().default([]),
   hiddenPartsPhone: jsonb("hidden_parts_phone").$type<string[]>().notNull().default([]),
+  // Where a new event and a new task start; null is no choice. No foreign key:
+  // like calendarOrder, they may name a calendar on another Musubi server.
+  defaultEventCalendar: text("default_event_calendar"),
+  defaultTaskCalendar: text("default_task_calendar"),
 });
 
 export type NewSettings = typeof userSettings.$inferInsert;

@@ -36,9 +36,22 @@ async function parts(userID: string, other: string) {
   others.close();
 
   // A phone from before the fields saves its whole settings.
-  const { hiddenPartsWeb: _web, hiddenPartsPhone: _phone, ...old } = SettingsSchema.parse(await getUserSettings(userID));
+  const { hiddenPartsWeb: _web, hiddenPartsPhone: _phone, defaultEventCalendar: _event, defaultTaskCalendar: _task, ...old } = SettingsSchema.parse(await getUserSettings(userID));
   assert.equal((await call(handlerSaveSettings, userID, { body: { ...old, theme: "dark" } })).status, 200);
   assert.deepEqual(await hidden(userID), { web: ["people"], phone: ["calendar", "people"] });
+
+  const defaults = async () => {
+    const { defaultEventCalendar, defaultTaskCalendar } = SettingsSchema.parse((await call(handlerGetSettings, userID)).body);
+    return [defaultEventCalendar, defaultTaskCalendar];
+  };
+  assert.deepEqual(await defaults(), [null, null], "Settings from before the columns name no calendar");
+  const [forEvents, elsewhere] = [randomUUID(), randomUUID()];
+  assert.equal((await patch({ defaultEventCalendar: forEvents })).status, 200);
+  assert.deepEqual((await patch({ defaultTaskCalendar: elsewhere })).body.value.defaultTaskCalendar, elsewhere, "A calendar on another server is saved too");
+  await call(handlerSaveSettings, userID, { body: { ...old, theme: "dark" } });
+  assert.deepEqual(await defaults(), [forEvents, elsewhere], "An old phone's whole settings keep them");
+  await patch({ defaultEventCalendar: null });
+  assert.deepEqual(await defaults(), [null, elsewhere]);
 
   await assert.rejects(patch({ hiddenPartsWeb: ["calendar", "tasks", "people"] }), { kind: "BadRequest" });
   config.api.services = ["calendar", "tasks"];
