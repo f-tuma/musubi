@@ -1,4 +1,5 @@
 import * as React from "react";
+import { CircleAlert } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Label } from "~/components/ui/label";
 import { HelpTooltip } from "~/components/ui/help-tooltip";
@@ -82,11 +83,24 @@ function Field({
         </p>
       ) : null}
       {error ? (
-        <p id={errorId} role="alert" className="col-span-full text-13 leading-normal text-destructive">
+        <FieldError id={errorId} className="col-span-full">
           {error}
-        </p>
+        </FieldError>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * What is wrong with the value above. An icon and plain text: red belongs to
+ * now and today, and would not be readable on the sunken planes.
+ */
+function FieldError({ children, className, ...props }: React.ComponentProps<"p">) {
+  return (
+    <p data-slot="field-error" role="alert" className={cn("flex gap-1.5 text-13 leading-normal text-foreground", className)} {...props}>
+      <CircleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none" strokeWidth={1.8} />
+      <span className="min-w-0">{children}</span>
+    </p>
   );
 }
 
@@ -109,4 +123,4 @@ function FieldLegend({ className, ...props }: React.ComponentProps<"legend">) {
   );
 }
 
-export { Field, FieldGroup, FieldLegend, FieldSet, type FieldProps };
+export { Field, FieldError, FieldGroup, FieldLegend, FieldSet, type FieldProps };

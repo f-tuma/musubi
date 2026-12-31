@@ -6,6 +6,7 @@ import { MiniCalendar } from "~/calendar/components/MiniCalendar";
 import { toDateKey } from "~/calendar/date-key";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
+import { FieldError } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 
@@ -198,13 +199,13 @@ export function DatePicker({
         </div>
         {/* Only when it is wrong: the calendar above is the instruction. */}
         {draft.length > 0 && !draftValid ? (
-          <p className="px-4 pb-3 text-12 leading-snug text-destructive" role="alert">
+          <FieldError className="px-4 pb-3">
             {min && parsedDraft && parsedDraft < min
               ? `Choose ${formatEntry(min, dateFormat)} or later.`
               : max && parsedDraft && parsedDraft > max
                 ? `Choose ${formatEntry(max, dateFormat)} or earlier.`
                 : `Use the format ${entryPlaceholder}.`}
-          </p>
+          </FieldError>
         ) : null}
       </PopoverContent>
     </Popover>

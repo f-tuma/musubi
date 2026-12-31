@@ -162,9 +162,9 @@ export const Colors: Story = {
   },
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body);
-    await userEvent.click(body.getByRole("button", { name: "Studio color: #C8553D" }));
-    await userEvent.click(await body.findByRole("option", { name: "Custom color" }));
-    await userEvent.type(body.getByRole("textbox", { name: "Hex color" }), "{Backspace>7}#12");
-    await expect(body.getByRole("alert")).toHaveTextContent("six hexadecimal characters");
+    // A stored color from outside the ten shows as the nearest one.
+    await userEvent.click(body.getByRole("button", { name: "Studio color: Coral" }));
+    await userEvent.click(await body.findByRole("option", { name: "Mint" }));
+    await expect(body.getByRole("button", { name: "Studio color: Mint" })).toBeVisible();
   },
 };

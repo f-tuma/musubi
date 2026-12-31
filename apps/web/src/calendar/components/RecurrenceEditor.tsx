@@ -18,6 +18,7 @@ import {
 } from "@musubi/calendar/rrule-editor";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
+import { FieldError } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Segmented } from "~/components/ui/segmented";
 import { Select } from "~/components/ui/select";
@@ -228,7 +229,7 @@ export function RecurrenceEditor({
 			{additional ? <div className="grid min-w-0 gap-2">
 				<Row label={<>Additional series date<HelpTooltip label="About additional series dates">Adds one occurrence. The regular repeat count stays unchanged.</HelpTooltip></>} size="compact" trailing={additional.date ? <Button type="button" disabled={disabled} size="compact" variant="ghost" onClick={() => changeAdditionalDate(null)}>Remove additional date</Button> : undefined} />
 				<DatePicker label="Additional series date" value={additional.date ?? ""} disabled={disabled || !!additional.date} min={rdateMaster!.start.toISOString().slice(0,10)} max={additional.limit} weekStartsOn={weekStartsOn} onChange={changeAdditionalDate} />
-				{dateError ? <p role="alert" className="text-12 leading-snug text-destructive">{dateError}</p> : null}
+				{dateError ? <FieldError>{dateError}</FieldError> : null}
 			</div> : null}
 
 			{unsupported ? (

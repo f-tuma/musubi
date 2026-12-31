@@ -58,7 +58,8 @@ is an unknown class, not quiet drift.
   `bg-overlay`; ink `text-foreground`, `text-foreground-secondary`; rules
   `border-border`, `border-border-medium`, `border-border-strong`; action
   `bg-primary` / `text-primary-foreground`, the same fill as a selection;
-  `destructive` for red text and the red button; `now` for the present moment
+  `destructive` for deleting only, never for an error: an error is an icon
+  and plain text (`FieldError`, `InlineError`); `now` for the present moment
   only; `accepted`; a calendar colour is `bg-pigment` / `text-pigment-ink` with
   the values of `calendarPigment(color)`. The shadcn names (`background`,
   `card`, `popover`, `muted`, `accent`, `destructive`, `ring`, `input`) map onto

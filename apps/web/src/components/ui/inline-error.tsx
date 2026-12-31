@@ -16,7 +16,7 @@ function InlineError({ actions, children, className, requestId, ...props }: Inli
       className={cn("flex items-center gap-3 rounded-column bg-secondary px-4 py-3 text-14 in-data-[slot=item-group]:bg-panel leading-normal text-foreground", className)}
       {...props}
     >
-      <CircleAlert aria-hidden="true" className="size-4 flex-none text-destructive" strokeWidth={1.8} />
+      <CircleAlert aria-hidden="true" className="size-4 flex-none" strokeWidth={1.8} />
       <div className="grid min-w-0 flex-1 gap-1">
         <p>{children}</p>
         {requestId ? <span className="tabular-nums text-12 text-muted-foreground">Request ID: {requestId}</span> : null}

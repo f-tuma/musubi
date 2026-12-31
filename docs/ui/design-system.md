@@ -19,7 +19,8 @@ picture, dark ink for the main action and the selection, Bricolage Grotesque for
 headings and Figtree for everything else, and rounded shapes without outlines.
 
 - Colour belongs to calendars. Everything around them is neutral.
-- Red small text is `accentPrimary`; `nowLine` is only for the present moment.
+- `nowLine` is only for the present moment. Red small text (`accentPrimary`) is
+  only for deleting, on a white plane. An error has no colour: an icon and text.
 - What is closer is lighter in the dark scheme. Only floating layers cast a
   shadow; cards and rows do not.
 - An outline means something: focus, a selection, an uncertain event, a task's

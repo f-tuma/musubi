@@ -441,7 +441,7 @@ export function Sidebar({
           <div className="ml-2.5 flex items-center gap-2">
           <p
             aria-live="polite"
-            className="flex min-h-5 min-w-0 flex-1 items-center gap-2 text-11 text-muted-foreground data-[tone=offline]:text-destructive [&>svg]:size-3.5 [&>svg]:flex-none"
+            className="flex min-h-5 min-w-0 flex-1 items-center gap-2 text-11 text-muted-foreground data-[tone=offline]:text-foreground [&>svg]:size-3.5 [&>svg]:flex-none"
             data-tone={syncTone}
             title={syncLabel}
           >

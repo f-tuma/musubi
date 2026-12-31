@@ -33,8 +33,7 @@ function StatusIcon({ status }: { status: CheckStatus }) {
       className={cn(
         "inline-flex",
         status === "pass" && "text-accepted",
-        status === "warn" && "text-foreground",
-        status === "fail" && "text-destructive",
+        (status === "warn" || status === "fail") && "text-foreground",
       )}
       data-status={status}
     >
