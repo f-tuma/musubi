@@ -1,7 +1,7 @@
 import type { Task } from "@musubi/types";
 import {
-  instantOf, musubiZone, occurrenceOf, pointer, unknownMembers,
-  type CoreTask, type Frame, type Unmapped,
+  instantOf, musubiZone, occurrenceOf, pointer, UNTITLED, unknownMembers,
+  type CoreTask, type Frame, type PatchObject, type Unmapped,
 } from "./core";
 import { dateLine } from "./recurrence";
 
@@ -25,6 +25,9 @@ const KNOWN: ReadonlySet<string> = new Set([
 ]);
 const STATUSES: ReadonlySet<string> = new Set<Task["status"]>(["needs-action", "in-process", "completed", "cancelled"]);
 const isStatus = (value: string): value is Task["status"] => STATUSES.has(value);
+
+/** The status Musubi shows; one it does not know is an open task. */
+export const statusOf = ({ progress = "needs-action" }: CoreTask): Task["status"] => isStatus(progress) ? progress : "needs-action";
 
 /** The clock the times of `doc` are on; null for a zone Musubi does not know. */
 export function taskFrame(doc: CoreTask): Frame | null {
@@ -53,9 +56,9 @@ export function taskFromCore(doc: CoreTask): MusubiTaskRead {
   return {
     task: {
       icalUid: doc.uid,
-      title: doc.title ?? "",
+      title: doc.title ?? UNTITLED,
       description: doc.description || null,
-      status: isStatus(progress) ? progress : "needs-action",
+      status: statusOf(doc),
       start: date(doc.start),
       due: date(doc.due),
       isAllDay: timed && !!doc.showWithoutTime,
@@ -71,6 +74,21 @@ export function taskFromCore(doc: CoreTask): MusubiTaskRead {
   };
 }
 
+/** An occurrence the core stores under `key` that is at `at` now; `own` is what
+ * it has besides its time. */
+export type MovedDate = { key: string; at: string; own: PatchObject };
+export function changedDates(doc: CoreTask): MovedDate[] {
+  const anchor = doc.start === undefined ? "due" : "start";
+  const lag = (from?: string, to?: string) => from && to ? instantOf(to, null).getTime() - instantOf(from, null).getTime() : null;
+  return Object.entries(doc.recurrenceOverrides ?? {})
+    .filter(([, override]) => override.excluded !== true && Object.keys(override).length)
+    .map(([key, override]) => {
+      const occurrence = occurrenceOf(doc, key, override, anchor), at = occurrence[anchor] ?? key;
+      const isTime = (member: string) => member === anchor || (member === "due" && lag(at, occurrence.due) === lag(doc.start, doc.due));
+      return { key, at, own: Object.fromEntries(Object.entries(override).filter(([member]) => !isTime(member))) };
+    });
+}
+
 /** Musubi has no occurrence of a task with content of its own. One that moved
  * is an excluded and an added date; anything else of it is reported. */
 export function recurrenceText(doc: CoreTask, frame: Frame | null, unmapped: Unmapped[] = []): string | null {
@@ -83,18 +101,14 @@ export function recurrenceText(doc: CoreTask, frame: Frame | null, unmapped: Unm
     unmapped.push({ field: rules.length ? "recurrenceRules" : "recurrenceOverrides", reason: "Musubi cannot place the dates of a series in a zone it does not know." });
     return null;
   }
-  const anchor = doc.start === undefined ? "due" : "start";
   const line = (name: "EXDATE" | "RDATE", civil: string) => dateLine(name, civil, frame, "utc");
+  const changed = new Map(changedDates(doc).map(date => [date.key, date]));
   const dates = overrides.flatMap(([key, override]) => {
     if (override.excluded === true) return [line("EXDATE", key)];
-    if (!Object.keys(override).length) return [line("RDATE", key)];
-    const occurrence = occurrenceOf(doc, key, override, anchor);
-    const at = occurrence[anchor] ?? key;
-    const lag = (from?: string, to?: string) => from && to ? instantOf(to, null).getTime() - instantOf(from, null).getTime() : null;
-    for (const member of Object.keys(override)) {
-      if (member === anchor || (member === "due" && lag(at, occurrence.due) === lag(doc.start, doc.due))) continue;
+    const { at, own } = changed.get(key) ?? {};
+    if (!at) return [line("RDATE", key)];
+    for (const member of Object.keys(own!))
       unmapped.push({ field: `${pointer("recurrenceOverrides", key)}/${member}`, reason: "Musubi has no occurrence of a task with content of its own." });
-    }
     return at === key ? [] : [line("EXDATE", key), line("RDATE", at)];
   });
   return [...rules, ...dates].join("\n") || null;

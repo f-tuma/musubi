@@ -55,12 +55,16 @@ refuses something it should not. **Accepted**: both are right, or the limit is k
 | 7 | Zone that only the file defines (`zone_custom`, `zone_fixed_offset`, `zone_unconvertible`) | Refused | Title and content without a time; `timeZone`, and `recurrenceRules` of a series, are reported | Accepted: Musubi stores IANA zones only, and another zone would be a guess |
 | 8 | Repeating task with one completed occurrence (`recurring`) | That date is excluded and added again; that it is completed is dropped silently | The rule alone; the completion of that date is reported | Accepted: Musubi has no occurrence of a task |
 | 9 | Change of "this and all following" (`RANGE=THISANDFUTURE`, `this_and_future`) | Refused | No canonical form, so there is nothing to read | Core wrong: the item has no view |
+| 10 | Private Google event without a title, read with a reader's rights (no fixture) | "Busy" | "(untitled)", like any item without a title | Accepted: the title depends on the rights to the calendar, which the document does not hold. The caller has to choose it |
+| 11 | Participant with an `EMAIL` parameter beside an address that is no `mailto:` (no fixture) | The e-mail | The address itself, such as `urn:uuid:...`. The parameter is not in the canonical form | Core wrong: the e-mail is lost, and cannot be reported |
+| 12 | `URL` and `CONFERENCE` of an iCalendar event (no fixture) | No link | The link, once the core gives `links` and `virtualLocations` | Ours wrong |
 
 ### Canonical members Musubi cannot show (reported)
 
 - Second and further locations, links or organizers, and roles Musubi does not know.
 - More than one rule, and `EXRULE`: kept in the text, but Musubi does not expand them.
 - A series with times whose length is in days: Musubi repeats a length in hours.
+- That an answer is expected of a participant (`expectReply`).
 - An all-day event with a zone or a part of a day.
 - Tasks: `alerts`, `keywords`, the zone (Musubi shows the instant), a floating time (read as UTC),
   unknown statuses, content of a single occurrence.
@@ -82,6 +86,7 @@ Verdict: accepted. Musubi does not show any of it from a provider.
 | Link of a task | Written | Same as today in a DAV list; Google refuses it |
 | One date of a series to another zone, or to all day | `time` is reported. The core refuses it in iCalendar | Accepted |
 | First date of an invitation to several dates: its zone, all-day form, or cancelling it | Reported. The document is named after that date, and the core refuses the change | Core wrong: the other dates can be changed this way, the first one cannot |
+| One date, or the repetition, of a task in a zone Musubi does not know | Reported, nothing is written. Musubi shows no dates of it, so an empty date sent back is not an edit; two new dates replace the old ones | Accepted: a kept date and a new one cannot be in two zones |
 | Dates and the time of a series in one edit | The time is written, `recurrence` is reported. The core moves the dates with the time | Accepted: two edits |
 | `RDATE` with a period, or a date form other than that of the series | `recurrence` is reported | Accepted |
 | "This and all following" | No function. The core has no operation that splits a series | Open: needs a decision |

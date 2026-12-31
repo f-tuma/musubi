@@ -126,7 +126,8 @@ const GOOGLE_SERIES: Case = {
   ],
 };
 const ICAL: Record<string, Case> = {
-  all_day: {}, dst_crossing: {}, floating: {}, timed: {}, utc: {},
+  all_day: {}, dst_crossing: {}, floating: {}, utc: {},
+  timed: { unmapped: ["participants/blake@example.com/expectReply"] },
   exceptions_only: { number: 3, refused: /masterless overrides/, drawn: ["2026-12-03T15:00:00.000Z 2026-12-03T15:30:00.000Z Sync", "2026-12-10T16:00:00.000Z 2026-12-10T16:30:00.000Z Sync (later)"] },
   rdate_moved: { number: 4, different: { "rows 2026-11-16T09:00:00.000Z": "only today" } },
   rdate_period: {

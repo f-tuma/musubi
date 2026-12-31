@@ -1,12 +1,12 @@
 import { instantToCivil, resolveEventTimeEdit } from "@musubi/calendar";
 import type { EventTimeContentPatch, EventTimeEdit, OccurrenceStart, TaskContentPatch } from "@musubi/types";
 import {
-  addDuration, applyPatch, coreCivil, coreZone, exactDuration, instantOf, occurrenceKey, occurrenceOf, parseDuration, pointer,
+  addDuration, applyPatch, coreCivil, coreZone, exactDuration, instantOf, occurrenceKey, occurrenceOf, parseDuration, pointer, UNTITLED,
   type CoreEvent, type CoreTask, type Frame, type PatchObject, type Unmapped,
 } from "./core";
-import { frameOf, identityOf, recurrenceText as eventRecurrence, urlOf } from "./event";
+import { daysOf, frameOf, identityOf, recurrenceText as eventRecurrence, timeOf, urlOf } from "./event";
 import { recurrencePatch } from "./recurrence";
-import { recurrenceText as taskRecurrence, taskFrame } from "./task";
+import { changedDates, recurrenceText as taskRecurrence, statusOf, taskFrame, type MovedDate } from "./task";
 
 /** `patch` is the body of a core mutation; `{}` when nothing changed. Edited
  * values the core has no member for are in `unmapped`, not in `patch`. */
@@ -82,7 +82,7 @@ function keyOf(doc: CoreEvent, occurrence: OccurrenceStart): string {
 
 function contentPatch(doc: CoreEvent, { patch: edited = {} }: EventEdit): PatchObject {
   const patch: PatchObject = {};
-  if (edited.title !== undefined && edited.title !== (doc.title ?? "")) patch.title = edited.title;
+  if (edited.title !== undefined && edited.title !== (doc.title ?? UNTITLED)) patch.title = edited.title;
   setText(patch, "description", doc.description, edited.description);
   if (edited.location !== undefined) setFirst(patch, "locations", "name", "location", doc.locations, edited.location);
   return patch;
@@ -101,7 +101,18 @@ function setFirst(patch: PatchObject, member: string, part: string, newId: strin
   else patch[others.length ? pointer(member, first[0]) : member] = null;
 }
 
+/** Whether `edit` is the time Musubi shows of `doc`. Its wall times need not
+ * give the stored length back: the clocks may repeat the hour it ends in. */
+function isShownTime(doc: CoreEvent, edit: EventTimeEdit): boolean {
+  const shown = timeOf(doc);
+  if (!shown || shown.timeModel.kind !== edit.kind) return false;
+  if (edit.kind === "all-day") return shown.start.toISOString().slice(0, 10) === edit.startDate && shown.end.toISOString().slice(0, 10) === edit.endDate;
+  const model = shown.timeModel as Exclude<EventTimeEdit, { kind: "all-day" }>;
+  return coreCivil(model.startLocal) === coreCivil(edit.startLocal) && coreCivil(model.endLocal) === coreCivil(edit.endLocal) &&
+    (model.kind === "zoned" ? model.timeZone : null) === (edit.kind === "zoned" ? edit.timeZone : null);
+}
 function timePatch(doc: CoreEvent, edit: EventTimeEdit): PatchObject {
+  if (isShownTime(doc, edit)) return {};
   const { start, end } = resolveEventTimeEdit(edit);
   const allDay = edit.kind === "all-day";
   const local = allDay ? `${edit.startDate}T00:00:00` : coreCivil(edit.startLocal);
@@ -117,7 +128,7 @@ function timePatch(doc: CoreEvent, edit: EventTimeEdit): PatchObject {
   const span = parseDuration(doc.duration ?? "PT0S");
   if (allDay) {
     const days = (end.getTime() - start.getTime()) / 86_400_000 + 1;
-    if (span.ms || span.days !== days) patch.duration = `P${days}D`;
+    if (daysOf(span) !== days || (span.ms && !doc.showWithoutTime)) patch.duration = `P${days}D`;
   } else if (addDuration(local, zone, span).getTime() !== end.getTime()) patch.duration = exactDuration(end.getTime() - start.getTime());
   return patch;
 }
@@ -127,12 +138,14 @@ function eventRecurrencePatch(doc: CoreEvent, edit: EventEdit, patch: PatchObjec
   const moved = ["start", "timeZone", "showWithoutTime"].some(member => member in patch);
   return textPatch(doc, frameOf(doc), next, moved, eventRecurrence(doc), edit.patch!.recurrence ?? null, unmapped);
 }
-function textPatch(doc: CoreEvent | CoreTask, frame: Frame | null, next: Frame | null, moved: boolean, before: string | null, after: string | null, unmapped: Unmapped[]): PatchObject {
+function textPatch(doc: CoreEvent | CoreTask, frame: Frame | null, next: Frame | null, moved: boolean, before: string | null, after: string | null, unmapped: Unmapped[], movedDates?: MovedDate[]): PatchObject {
+  // No repetition is what Musubi shows of a series it cannot place.
+  if (!frame && !after) return {};
   if (!frame || !next) {
     unmapped.push({ field: "recurrence", reason: "Musubi cannot place the dates of a series in a zone it does not know." });
     return {};
   }
-  return recurrencePatch(doc, before, after || null, frame, moved, unmapped);
+  return recurrencePatch(doc, before, after || null, frame, moved, unmapped, movedDates);
 }
 
 function setOverride(doc: CoreEvent, key: string, value: PatchObject): PatchObject {
@@ -185,9 +198,9 @@ function overridePatch(doc: CoreEvent, key: string, edit: EventEdit, unmapped: U
 export function taskPatch(doc: CoreTask, edit: TaskContentPatch): CorePatch {
   const unmapped: Unmapped[] = [];
   const patch: PatchObject = {};
-  if (edit.title !== undefined && edit.title !== (doc.title ?? "")) patch.title = edit.title;
+  if (edit.title !== undefined && edit.title !== (doc.title ?? UNTITLED)) patch.title = edit.title;
   setText(patch, "description", doc.description, edit.description);
-  if (edit.status !== undefined && edit.status !== (doc.progress ?? "needs-action")) patch.progress = edit.status;
+  if (edit.status !== undefined && edit.status !== statusOf(doc)) patch.progress = edit.status;
   if (edit.completedAt !== undefined) {
     const shown = doc.progress === "completed" && doc.progressUpdated ? Date.parse(doc.progressUpdated) : null;
     if ((edit.completedAt?.getTime() ?? null) !== shown) patch.progressUpdated = edit.completedAt ? edit.completedAt.toISOString().replace(".000Z", "Z") : null;
@@ -202,7 +215,7 @@ export function taskPatch(doc: CoreTask, edit: TaskContentPatch): CorePatch {
   Object.assign(patch, taskTimePatch(doc, edit, unmapped));
   if (edit.recurrence !== undefined) {
     const moved = ["start", "due", "timeZone", "showWithoutTime"].some(member => member in patch);
-    Object.assign(patch, textPatch(doc, taskFrame(doc), taskFrame(applyPatch(doc, patch)), moved, taskRecurrence(doc, taskFrame(doc)), edit.recurrence, unmapped));
+    Object.assign(patch, textPatch(doc, taskFrame(doc), taskFrame(applyPatch(doc, patch)), moved, taskRecurrence(doc, taskFrame(doc)), edit.recurrence, unmapped, changedDates(doc).filter(({ key, at }) => at !== key)));
   }
   return { patch, unmapped };
 }
@@ -212,6 +225,17 @@ function taskTimePatch(doc: CoreTask, edit: TaskContentPatch, unmapped: Unmapped
   const timed = doc.start !== undefined || doc.due !== undefined;
   const allDay = edit.isAllDay ?? !!doc.showWithoutTime;
   const frame = taskFrame(doc);
+  if (timed && !frame) {
+    // Musubi shows no dates of this task, so an empty one is not an edit.
+    const set = (["start", "due"] as const).filter(member => edit[member]);
+    const unseen = (["start", "due"] as const).filter(member => doc[member] !== undefined && !edit[member]);
+    if (!set.length && !allDay) return {};
+    if (set.length && unseen.length) {
+      for (const field of [...set, ...(allDay ? ["isAllDay"] : [])]) unmapped.push({ field, reason: "The other date of the task is in a zone Musubi does not know; set both." });
+      return {};
+    }
+    edit = { ...edit, start: edit.start ?? undefined, due: edit.due ?? undefined };
+  }
   // A task that had a time keeps its zone; Musubi has no other to give it.
   const zone = allDay ? null : timed && frame && !frame.allDay ? frame.zone : "UTC";
   const patch: PatchObject = {};
@@ -222,11 +246,7 @@ function taskTimePatch(doc: CoreTask, edit: TaskContentPatch, unmapped: Unmapped
     if (edited) local = allDay ? `${edited.toISOString().slice(0, 10)}T00:00:00` : coreCivil(instantToCivil(edited, zone ?? "UTC"));
     else if (edited === null || kept === undefined) local = null;
     else if (allDay) local = `${kept.slice(0, 10)}T00:00:00`;
-    else if (frame) local = coreCivil(instantToCivil(instantOf(kept, frame.zone), zone ?? "UTC"));
-    else {
-      unmapped.push({ field: member, reason: "This time of the task is in a zone Musubi does not know; set both times." });
-      return {};
-    }
+    else local = coreCivil(instantToCivil(instantOf(kept, frame!.zone), zone ?? "UTC"));
     dated ||= local !== null;
     if (local !== (kept ?? null)) patch[member] = local;
   }

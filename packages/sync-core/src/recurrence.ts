@@ -1,5 +1,6 @@
 import { instantToCivil } from "@musubi/calendar";
 import { recurrenceLines, recurrenceRuleValue } from "@musubi/types";
+import type { MovedDate } from "./task";
 import { coreCivil, instantOf, pointer, type Frame, type PatchObject, type Unmapped } from "./core";
 
 /** `utc` writes the dates of a zoned series as instants, which is the only
@@ -55,10 +56,11 @@ const same = (a: string[], b: string[]) => a.length === b.length && a.every((val
 
 /** What changed between two recurrence texts of `doc`. Occurrences with a
  * content of their own are not in the text and stay, except on dates the
- * person excluded. */
+ * person excluded. `movedDates` are in the text, as an excluded and an added
+ * date, though the core holds each under the date it came from. */
 export function recurrencePatch(
   doc: { recurrenceRules?: string[]; excludedRecurrenceRules?: string[]; recurrenceOverrides?: Record<string, PatchObject> },
-  before: string | null, after: string | null, frame: Frame, moved: boolean, unmapped: Unmapped[],
+  before: string | null, after: string | null, frame: Frame, moved: boolean, unmapped: Unmapped[], movedDates: MovedDate[] = [],
 ): PatchObject {
   const old = parse(before, frame, []);
   const next = parse(after, frame, unmapped);
@@ -70,7 +72,7 @@ export function recurrencePatch(
     return patch;
   }
   // An occurrence that has content of its own is already there: adding its date changes nothing.
-  const there = (key: string) => { const own = doc.recurrenceOverrides?.[key]; return !!own && own.excluded !== true; };
+  const there = (key: string) => { const own = doc.recurrenceOverrides?.[key]; return !!own && own.excluded !== true && !movedDates.some(date => date.key === key); };
   const changed = [...new Set([...old.dates.keys(), ...next.dates.keys()])]
     .filter(key => old.dates.get(key) !== next.dates.get(key) && !(next.dates.get(key) === "RDATE" && there(key)));
   if (!changed.length) return patch;
@@ -78,7 +80,15 @@ export function recurrencePatch(
     unmapped.push({ field: "recurrence", reason: "The core moves the dates of a series with its time; change dates and time in two edits." });
     return patch;
   }
-  const values = changed.map(key => [key, !next.dates.has(key) ? null : next.dates.get(key) === "EXDATE" ? { excluded: true } : {}] as const);
+  const values = new Map<string, PatchObject | null>(changed.map(key => [key, !next.dates.has(key) ? null : next.dates.get(key) === "EXDATE" ? { excluded: true } : {}]));
+  for (const { key, at, own } of movedDates) {
+    const away = next.dates.get(key) === "EXDATE", kept = next.dates.get(at) === "RDATE";
+    if (away && kept) continue;
+    // Back on its own date it keeps what else it has; without the new date it is gone.
+    values.set(key, away ? { excluded: true } : Object.keys(own).length ? own : null);
+    if (kept) values.set(at, {});
+    else if (!next.dates.has(at)) values.delete(at);
+  }
   if (!doc.recurrenceOverrides) patch.recurrenceOverrides = Object.fromEntries(values);
   else for (const [key, value] of values) patch[pointer("recurrenceOverrides", key)] = value;
   return patch;

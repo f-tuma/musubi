@@ -48,13 +48,13 @@ one("place renamed", timed, { patch: { location: "Room 5" } }, { "locations/loca
 one("place removed", timed, { patch: { location: null } }, { locations: null });
 one("place added", utc, { patch: { location: "Room 5" } }, { locations: { location: { name: "Room 5" } } });
 const twoPlaces = { ...timed, locations: { a: { name: "Room 4" }, b: { name: "Online" } } };
-assert.deepEqual(eventFromCore(twoPlaces).unmapped.map(({ field }) => field), ["locations/b"]);
+assert.deepEqual(eventFromCore(twoPlaces).unmapped.map(({ field }) => field), ["locations/b", "participants/blake@example.com/expectReply"]);
 one("the place Musubi does not show stays", twoPlaces, { patch: { location: null } }, { "locations/a": null });
 one("no member for a colour, and a link that is only read", timed, { patch: { title: "Planning", color: "red", url: "https://example.com" } }, { title: "Planning" }, ["color", "url"]);
 
 const meeting: CoreEvent = { ...timed, virtualLocations: { 1: { uri: "https://meet.example/a" }, 2: { uri: "https://meet.example/b" } }, links: { 1: { href: "https://example.com/plan" } } };
 assert.equal(eventFromCore(meeting).event!.url, "https://meet.example/a");
-assert.deepEqual(eventFromCore(meeting).unmapped.map(({ field }) => field), ["virtualLocations/2", "links/1"]);
+assert.deepEqual(eventFromCore(meeting).unmapped.map(({ field }) => field), ["virtualLocations/2", "links/1", "participants/blake@example.com/expectReply"]);
 assert.equal(eventFromCore({ ...timed, links: meeting.links }).event!.url, "https://example.com/plan");
 one("a link sent back as it was is no edit", meeting, { patch: { title: "Planning", url: "https://meet.example/a" } }, { title: "Planning" });
 one("a removed link is reported", meeting, { patch: { url: null } }, {}, ["url"]);
@@ -72,6 +72,37 @@ one("UTC keeps the name the core has for it", utc, { time: zoned("2026-11-12T15:
 one("a new UTC time", timed, { time: zoned("2026-11-10T17:00:00.000", "2026-11-10T18:30:00.000", "UTC") }, { timeZone: "Etc/UTC" });
 one("a title in a custom zone leaves the zone alone", custom, { patch: { title: "Review" } }, { title: "Review" });
 one("a time chosen in a known zone replaces a custom one", custom, { time: zoned("2026-11-02T09:00:00.000", "2026-11-02T10:00:00.000") }, { timeZone: "Europe/Prague", timeZones: null });
+
+const overnight: CoreEvent = { ...timed, start: "2026-10-24T23:30:00", duration: "PT4H" }, noLength: CoreEvent = { ...allDay, duration: "P0D" };
+assert.equal(eventFromCore(overnight).event!.time!.end.toISOString(), "2026-10-25T01:30:00.000Z");
+one("an end in the hour the clocks repeat, sent back", overnight, { time: zoned("2026-10-24T23:30:00.000", "2026-10-25T02:30:00.000") }, {});
+one("an all-day event without a length, sent back", noLength, { time: { kind: "all-day", startDate: "2026-11-20", endDate: "2026-11-20" } }, {});
+one("a whole day over the clock change", { ...timed, start: "2026-10-24T20:00:00", duration: "P1DT1H" }, { time: zoned("2026-10-24T20:00:00.000", "2026-10-25T21:00:00.000") }, {});
+assert.equal(eventFromCore({ ...timed, start: "2026-10-24T20:00:00", duration: "P1DT1H" }).event!.time!.end.toISOString(), "2026-10-25T20:00:00.000Z", "days are nominal, hours exact");
+
+// What an event has besides its text and time.
+const bare: CoreEvent = { uid: "bare", start: "2026-11-10T17:00:00", timeZone: "Europe/Prague", duration: "PT1H" };
+const { title: noTitle, availability, privacy, reminders } = eventFromCore(bare).event!;
+assert.deepEqual({ noTitle, availability, privacy, reminders }, { noTitle: "(untitled)", availability: "busy", privacy: "public", reminders: { useDefault: false, list: [] } });
+one("the missing title sent back", bare, { patch: { title: "(untitled)" } }, {});
+const full = eventFromCore({
+  ...bare, freeBusyStatus: "free", privacy: "private", useDefaultAlerts: true,
+  alerts: { 1: { trigger: { "@type": "OffsetTrigger", offset: "-PT10M" } }, 2: { action: "email", trigger: { "@type": "OffsetTrigger", offset: "PT0S", relativeTo: "end" } }, 3: { trigger: { "@type": "AbsoluteTrigger", when: "2026-11-10T08:00:00Z" } } },
+  participants: {
+    "urn:uuid:room": { name: "Room 4", roles: { attendee: true }, participationStatus: "accepted" }, "/principal/ada": { roles: { owner: true } },
+    "attendee-2": { name: "Blake", roles: { attendee: true }, expectReply: true },
+  },
+});
+assert.deepEqual([full.event!.availability, full.event!.privacy], ["free", "private"]);
+assert.deepEqual(full.event!.reminders, { useDefault: true, list: [
+  { action: "display", relativeTo: "start", offset: "-PT10M" }, { action: "email", relativeTo: "end", offset: "PT0S" }, { action: "display", at: new Date("2026-11-10T08:00:00Z") },
+] });
+assert.deepEqual(full.event!.attendees.map(({ address, name }) => [address, name]), [["urn:uuid:room", "Room 4"], [null, "Blake"]]);
+assert.deepEqual(full.event!.organizer, { address: "/principal/ada", name: null });
+assert.deepEqual(full.unmapped.map(({ field }) => field), ["participants/attendee-2/expectReply"]);
+const twoRules = eventFromCore({ ...bare, recurrenceRules: ["FREQ=DAILY;COUNT=2", "FREQ=WEEKLY;COUNT=2"] });
+assert.equal(twoRules.event!.recurrence, "RRULE:FREQ=DAILY;COUNT=2\nRRULE:FREQ=WEEKLY;COUNT=2");
+assert.deepEqual(twoRules.unmapped.map(({ field }) => field), ["recurrenceRules"]);
 
 // A series.
 const series = ical.event("series"), text = eventFromCore(series).event!.recurrence!;
@@ -138,6 +169,43 @@ assert.deepEqual(taskPatch({ ...child, links: { 1: { href: "https://example.com/
 assert.deepEqual(taskPatch(weekly, { recurrence: "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=5" }).patch, { recurrenceRules: ["FREQ=WEEKLY;BYDAY=MO;COUNT=5"] });
 assert.deepEqual(taskFromCore({ ...weekly, recurrenceOverrides: { "2026-11-16T08:00:00": { start: "2026-11-17T08:00:00", due: "2026-11-17T20:00:00" } } }).task.recurrence,
   "RRULE:FREQ=WEEKLY;BYDAY=MO\nEXDATE:20261116T080000Z\nRDATE:20261117T080000Z", "a moved date of a task");
+assert.deepEqual(taskFromCore({ uid: "bare" }).task.title, "(untitled)");
+assert.deepEqual(taskPatch({ uid: "bare" }, { title: "(untitled)" }).patch, {});
+assert.deepEqual(taskPatch({ ...due, progress: "failed" }, { status: "needs-action", percentComplete: 40 }).patch, { percentComplete: 40 }, "a status Musubi does not show stays");
+
+// A date of a repeating task that the core holds under the date it came from.
+const day16 = "recurrenceOverrides/2026-11-16T08:00:00", day17 = "recurrenceOverrides/2026-11-17T08:00:00";
+const time17 = { start: "2026-11-17T08:00:00", due: "2026-11-17T20:00:00" };
+const shifted = (own: PatchObject = {}) => ({ ...weekly, recurrenceOverrides: { "2026-11-16T08:00:00": { ...time17, ...own } } });
+const dates = (name: string, lines: string[], patch: PatchObject, own?: PatchObject) => {
+  const doc = shifted(own), recurrence = ["RRULE:FREQ=WEEKLY;BYDAY=MO", ...lines].join("\n");
+  assert.deepEqual(taskPatch(doc, { recurrence }), { patch, unmapped: [] }, name);
+  assert.equal(taskFromCore(applyPatch(doc, patch)).task.recurrence, recurrence, `${name}: read again`);
+};
+dates("sent back", ["EXDATE:20261116T080000Z", "RDATE:20261117T080000Z"], {});
+dates("removed", ["EXDATE:20261116T080000Z"], { [day16]: { excluded: true } });
+dates("moved on", ["EXDATE:20261116T080000Z", "RDATE:20261118T080000Z"], { [day16]: { excluded: true }, "recurrenceOverrides/2026-11-18T08:00:00": {} });
+dates("moved back", [], { [day16]: null });
+dates("moved back, with what else it has", [], { [day16]: { progress: "completed" } }, { progress: "completed" });
+dates("the usual date besides the new one", ["RDATE:20261117T080000Z"], { [day16]: null, [day17]: {} });
+dates("another date beside a changed one", ["EXDATE:20261116T080000Z", "RDATE:20261117T080000Z", "EXDATE:20261123T080000Z"], { "recurrenceOverrides/2026-11-23T08:00:00": { excluded: true } }, { progress: "completed" });
+assert.deepEqual(taskPatch({ ...weekly, recurrenceOverrides: { "2026-11-16T08:00:00": { progress: "completed" } } }, { recurrence: "RRULE:FREQ=WEEKLY;BYDAY=MO\nEXDATE:20261123T080000Z" }).patch,
+  { "recurrenceOverrides/2026-11-23T08:00:00": { excluded: true } }, "one that is not moved stays");
+
+// A task in a zone Musubi does not know shows no dates, so an empty date is not an edit.
+const local = { ...weekly, timeZone: "/custom", timeZones: { "/custom": "XYZ-5" } }, noDates = { start: null, due: null, isAllDay: false };
+const inCustomZone = (name: string, edit: Parameters<typeof taskPatch>[1], patch: PatchObject, unmapped: string[]) => {
+  const result = taskPatch(local, edit);
+  assert.deepEqual([result.patch, result.unmapped.map(({ field }) => field)], [patch, unmapped], name);
+};
+assert.deepEqual([taskFromCore(local).task.start, taskFromCore(local).task.due], [null, null]);
+assert.deepEqual(taskFromCore(local).unmapped.map(({ field }) => field).slice(0, 2), ["timeZone", "recurrenceRules"]);
+inCustomZone("sent back", { ...noDates, recurrence: null }, {}, []);
+inCustomZone("only the due date", { ...noDates, due: new Date("2026-11-20T10:00:00Z") }, {}, ["due"]);
+inCustomZone("only the due date, all day", { ...noDates, isAllDay: true, due: new Date("2026-11-20T00:00:00Z") }, {}, ["due", "isAllDay"]);
+inCustomZone("only the repetition", { ...noDates, recurrence: "RRULE:FREQ=DAILY" }, {}, ["recurrence"]);
+inCustomZone("both dates", { ...noDates, start: new Date("2026-11-20T09:00:00Z"), due: new Date("2026-11-20T10:00:00Z") },
+  { start: "2026-11-20T09:00:00", due: "2026-11-20T10:00:00", timeZone: "Etc/UTC", timeZones: null }, []);
 assert.deepEqual(taskFromCore({ ...done, progress: "failed", estimatedDuration: "PT1H" }).unmapped.map(({ field }) => field), ["estimatedDuration", "progress", "progressUpdated"]);
 
 console.log("A patch holds what the person changed and nothing else: OK");

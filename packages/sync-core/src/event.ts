@@ -1,8 +1,8 @@
 import { instantToCivil } from "@musubi/calendar";
 import type { EventTimeModel, OccurrenceStart } from "@musubi/types";
 import {
-  addDuration, instantOf, musubiZone, occurrenceOf, occurrenceStart, parseDuration, pointer, unknownMembers,
-  type CoreEvent, type CoreParticipant, type Frame, type Unmapped,
+  addDuration, instantOf, musubiZone, occurrenceOf, occurrenceStart, parseDuration, pointer, UNTITLED, unknownMembers,
+  type CoreEvent, type CoreParticipant, type Frame, type Span, type Unmapped,
 } from "./core";
 import { dateLine } from "./recurrence";
 
@@ -146,17 +146,20 @@ function fields(doc: CoreEvent, at: string, unmapped: Unmapped[], series?: CoreE
   const people = Object.entries(doc.participants ?? {});
   const attendees = people.flatMap(([id, participant]) => {
     const { roles, unknown } = rolesOf(participant);
-    if (!inherited("participants")) for (const role of unknown) report(pointer("participants", id, "roles", role), "Musubi does not know this role.");
+    if (!inherited("participants")) {
+      for (const role of unknown) report(pointer("participants", id, "roles", role), "Musubi does not know this role.");
+      if (participant.expectReply) report(pointer("participants", id, "expectReply"), "Musubi has no field for it.");
+    }
     // An organizer is an attendee only when the event says so.
     return roles.length || !participant.roles?.owner
-      ? [{ ...person(participant), role: roles[0] ?? "attendee", response: participant.participationStatus ?? "needs-action" }] : [];
+      ? [{ ...person(id, participant), role: roles[0] ?? "attendee", response: participant.participationStatus ?? "needs-action" }] : [];
   });
   const owners = people.filter(([, participant]) => participant.roles?.owner);
   if (!inherited("participants")) for (const [id] of owners.slice(1)) report(pointer("participants", id), "Musubi shows one organizer.");
 
   return {
     icalUid: doc.uid,
-    title: doc.title ?? "",
+    title: doc.title ?? UNTITLED,
     description: doc.description || null,
     location: location?.[1].name ?? null,
     url: urlOf(doc),
@@ -165,7 +168,7 @@ function fields(doc: CoreEvent, at: string, unmapped: Unmapped[], series?: CoreE
     originalStart: null,
     isCanceled: doc.status === "cancelled",
     status: doc.status ?? "confirmed",
-    organizer: owners[0] ? person(owners[0][1]) : null,
+    organizer: owners[0] ? person(...owners[0]) : null,
     attendees,
     availability: doc.freeBusyStatus ?? "busy",
     privacy: doc.privacy ?? "public",
@@ -190,17 +193,22 @@ function rolesOf(participant: CoreParticipant) {
   const held = Object.entries(participant.roles ?? {}).filter(([, holds]) => holds).map(([role]) => role);
   return { roles: ROLES.filter(role => held.includes(role)), unknown: held.filter(role => role !== "owner" && !ROLES.includes(role)) };
 }
-const person = ({ email, name }: CoreParticipant): MusubiPerson => ({ address: email || null, name: name || null });
+/** The core names a participant without an e-mail after its address (such as
+ * `urn:uuid:...`), and one without any address by these. */
+const NAMELESS = /^(attendee-\d+|organizer)$/;
+const person = (id: string, { email, name }: CoreParticipant): MusubiPerson => ({ address: email || (NAMELESS.test(id) ? null : id), name: name || null });
 
-function timeOf(doc: CoreEvent, report: (field: string, reason: string) => void): MusubiTime | null {
+/** The days an all-day event takes up. */
+export const daysOf = ({ days, ms }: Span) => Math.max(1, days + Math.ceil(ms / 86_400_000));
+
+export function timeOf(doc: CoreEvent, report: (field: string, reason: string) => void = () => {}): MusubiTime | null {
   const duration = parseDuration(doc.duration ?? "PT0S");
   if (doc.showWithoutTime) {
     if (duration.ms || !doc.start.endsWith("T00:00:00")) report("duration", "Musubi stores an all-day event in whole days.");
     if (doc.timeZone != null) report("timeZone", "Musubi stores no zone for an all-day event.");
     const start = new Date(`${doc.start.slice(0, 10)}T00:00:00.000Z`);
     // Musubi's end is the last day itself.
-    const days = Math.max(1, duration.days + Math.ceil(duration.ms / 86_400_000));
-    return { start, end: new Date(start.getTime() + (days - 1) * 86_400_000), isAllDay: true, timeModel: { kind: "all-day" } };
+    return { start, end: new Date(start.getTime() + (daysOf(duration) - 1) * 86_400_000), isAllDay: true, timeModel: { kind: "all-day" } };
   }
   const zone = musubiZone(doc.timeZone);
   if (zone === undefined) {

@@ -67,6 +67,8 @@ export type CoreTask = CoreItem & {
 export type Unmapped = { field: string; reason: string };
 
 export const UTC = "Etc/UTC";
+/** What Musubi stores for an item that has no title. */
+export const UNTITLED = "(untitled)";
 
 /** The zone Musubi stores for a core zone: null floating, undefined when
  * Musubi has no such zone (a custom one). `Z` times are "UTC" in Musubi. */
@@ -87,7 +89,7 @@ export const coreCivil = (civil: string) => civil.replace(/\.(\d*?)0*$/, (_, dig
 export const instantOf = (civil: string, zone: string | null) => civilToInstant(civil, zone ?? "UTC", "explicit")!;
 
 const DAY = 86_400_000;
-type Span = { days: number; ms: number };
+export type Span = { days: number; ms: number };
 const DURATION = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.(\d{1,3})\d*)?S)?)?$/;
 
 export function parseDuration(text: string): Span {
