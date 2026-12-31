@@ -30,7 +30,7 @@ const SLOT = { kind: "instant", value: "2027-03-30T07:00:00.000Z" };
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Use a disposable test database");
-  let data: string | null = null, version = 0, meanwhile: string | null | undefined, lost = false;
+  let data: string | null = null, version = 0, meanwhile: string | null | undefined, lost = false, missing = 0;
   const writes: string[] = [], etag = () => `"v${version}"`;
   /** The calendar holds another version, or null once the event was deleted. */
   const hold = (value: string | null) => { data = value; version++; };
@@ -43,6 +43,7 @@ async function main() {
       return void res.end(`<d:multistatus xmlns:d="DAV:"><d:response><d:href>${req.url}</d:href><d:propstat><d:prop><d:current-user-privilege-set>${["read", "write-content", "bind", "unbind"].map(name => `<d:privilege><d:${name}/></d:privilege>`).join("")}</d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`);
     }
     if (req.method === "GET") {
+      if (missing) { missing--; res.writeHead(404); return void res.end(); }
       if (data === null || !req.url!.endsWith("/family.ics")) { res.writeHead(404); return void res.end(); }
       res.writeHead(200, { "content-type": "text/calendar", etag: etag() }); return void res.end(data);
     }
@@ -63,7 +64,7 @@ async function main() {
 
   /** A person whose calendar holds one resource, already pulled. */
   async function setup(held: string) {
-    writes.length = 0; lost = false; meanwhile = undefined; hold(held);
+    writes.length = 0; lost = false; missing = 0; meanwhile = undefined; hold(held);
     const owner = `discard-caldav-${randomUUID()}`, token = issueMemberToken(); owners.push(owner);
     await db.insert(user).values({ id: owner, name: "Owner", email: `${owner}@federated.invalid`, isExternal: true }); await replaceMemberToken(owner, token.tokenHash);
     const account = await saveCaldavAccount(owner, `${provider}/`, "fixture", encryptSecret("fixture")), collection = `${provider}/collection/`, resource = `${collection}family.ics`;
@@ -132,9 +133,13 @@ async function main() {
       const state = async () => [await f.shown(), await db.select().from(eventOutbox).where(eq(eventOutbox.userID, f.owner))];
       const target = EventDeliverySchema.parse((await f.ask("GET", `/events/${id}/delivery`)).body).targets[0]!, before = await state(); assert.ok(target.discard, JSON.stringify(before[1]));
       const press = () => f.ask("POST", `/events/${id}/delivery/${target.operationId}/discard`, { expectedRevision: target.discard!.revision });
-      lost = true; const answer = await press(); assert.deepEqual([answer.status, answer.body.code], [503, "event-discard-unavailable"], change);
-      assert.deepEqual(await state(), before, change);
-      lost = false; assert.equal((await press()).status, 200, change);
+      // Nothing holds a new event, so only a change to an existing one can be seen again by the second read.
+      for (const once of change === "create" ? [false] : [false, true]) {
+        if (once) missing = 1; else lost = true;
+        const answer = await press(); assert.deepEqual([answer.status, answer.body.code], [503, "event-discard-unavailable"], `${change} ${once}`);
+        assert.deepEqual(await state(), before, `${change} ${once}`); lost = false; missing = 0;
+      }
+      assert.equal((await press()).status, 200, change);
       assert.deepEqual(await f.titles(), [change === "create" ? "Before" : "Theirs"]);
     }
     // A whole series, with the exception the calendar has meanwhile.

@@ -29,8 +29,8 @@ const SCOPE = "https://www.googleapis.com/auth/calendar.events https://www.googl
 function fakeGoogle() {
   let version = 0;
   const calendars = new Map<string, Map<string, Item>>(), writes: string[] = [], mails: string[] = [];
-  /** `refuse`: the status every write gets. `down`: event reads fail. `revoked`: the access is gone. `lost`: the account can no longer see any calendar, so everything about them is a 404. `meanwhile`: runs once, just before a write is judged. */
-  const state = { refuse: 0, down: false, revoked: false, lost: false, meanwhile: undefined as (() => void) | undefined, reading: undefined as (() => Promise<unknown>) | undefined };
+  /** `refuse`: the status every write gets. `down`: event reads fail. `revoked`: the access is gone. `lost`: the account can no longer see any calendar, so everything about them is a 404. `missing`: how many next reads of an event are a 404. `entry`: what the calendar list says otherwise about a calendar. `meanwhile`: runs once, just before a write is judged. */
+  const state = { refuse: 0, down: false, revoked: false, lost: false, missing: 0, entry: {} as Item, meanwhile: undefined as (() => void) | undefined, reading: undefined as (() => Promise<unknown>) | undefined };
   const tag = () => `"v${++version}"`;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://fixture.test"); let body = ""; for await (const chunk of req) body += chunk;
@@ -39,7 +39,7 @@ function fakeGoogle() {
     if (state.revoked) return json({}, 401);
     if (url.pathname.endsWith("/users/@me/lists")) return json({ items: [] });
     if (state.lost) return json({ error: { code: 404, errors: [{ reason: "notFound" }] } }, 404);
-    const listed = (id: string) => ({ id, summary: id, backgroundColor: "#112233", accessRole: "owner", primary: id === HOME });
+    const listed = (id: string) => ({ id, summary: id, backgroundColor: "#112233", accessRole: "owner", primary: id === HOME, ...state.entry });
     if (url.pathname.endsWith("/calendarList")) return json({ items: [...calendars.keys()].map(listed) });
     if (url.pathname.includes("/calendarList/")) return json(listed(url.pathname.endsWith("/primary") ? HOME : decodeURIComponent(url.pathname.split("/").pop()!)));
     const [, calendar, id, instances] = /\/calendars\/([^/]+)\/events(?:\/([^/]+))?(\/instances)?$/.exec(url.pathname) ?? [];
@@ -49,6 +49,7 @@ function fakeGoogle() {
       if (state.down && id) return json({}, 503);
       if (!id) return json({ items: [...items.values()], nextSyncToken: "cursor" });
       if (instances) return json({ items: [...items.values()].filter(item => item.recurringEventId === id && Date.parse(item.originalStartTime.dateTime) === Date.parse(url.searchParams.get("originalStart")!)) });
+      if (state.missing) { state.missing--; return json({}, 404); }
       return items.has(id) ? json(items.get(id)) : json({}, 404);
     }
     writes.push(req.method!); if (url.searchParams.get("sendUpdates") === "all") mails.push(req.method!);
@@ -95,7 +96,7 @@ async function main() {
 
   /** A person with two Google calendars. `typed`: events carry the time model that occurrence edits need. */
   async function setup({ typed = false } = {}) {
-    Object.assign(google.state, { refuse: 0, down: false, revoked: false, lost: false, meanwhile: undefined, reading: undefined }); google.calendars.clear();
+    Object.assign(google.state, { refuse: 0, down: false, revoked: false, lost: false, missing: 0, entry: {}, meanwhile: undefined, reading: undefined }); google.calendars.clear();
     config.api.eventTimeEditsEnabled = typed;
     const owner = await person("owner"), accountID = randomUUID();
     const tokens = () => ({ accessToken: "access", refreshToken: "refresh", accessTokenExpiresAt: new Date(Date.now() + HOUR), scope: SCOPE });
@@ -219,10 +220,19 @@ async function main() {
         if (change === "edit") await f.change({ title: "Mine" }, id); else await f.owner.ask("DELETE", "/events", { id, expectedRevision: (await f.event(id)).revision });
       }
       const { operationId, discard } = await f.target(id), before = [await f.event(id), await f.row(operationId!), await f.calendarsOf(id)]; assert.ok(discard);
-      google.state.lost = true; const answer = await f.press(id, operationId!, discard.revision);
-      assert.deepEqual([answer.status, answer.body.code], [503, "event-discard-unavailable"], change);
-      assert.deepEqual([await f.event(id), await f.row(operationId!), await f.calendarsOf(id)], before, change);
-      google.state.lost = false; assert.equal((await f.press(id, operationId!, discard.revision)).status, 200, change);
+      const unproven: Record<string, Partial<typeof google.state>> = {
+        "lost": { lost: true }, "only free/busy left": { missing: 2, entry: { accessRole: "freeBusyReader" } }, "an unknown role": { missing: 2, entry: { accessRole: "other" } },
+        "removed from the list": { missing: 2, entry: { deleted: true } }, "another calendar": { missing: 2, entry: { id: "another" } },
+        // Nothing holds a new event, so only a change to an existing one can be seen again.
+        ...(change === "create" ? {} : { "seen again by the second read": { missing: 1 } }),
+      };
+      for (const [name, state] of Object.entries(unproven)) {
+        Object.assign(google.state, state); const answer = await f.press(id, operationId!, discard.revision);
+        assert.deepEqual([answer.status, answer.body.code], [503, "event-discard-unavailable"], `${change}: ${name}`);
+        assert.deepEqual([await f.event(id), await f.row(operationId!), await f.calendarsOf(id)], before, `${change}: ${name}`);
+        Object.assign(google.state, { lost: false, missing: 0, entry: {} });
+      }
+      assert.equal((await f.press(id, operationId!, discard.revision)).status, 200, change);
     }
     // A delete that met a newer version brings the event back; one whose event is gone at Google stays deleted.
     for (const gone of [false, true]) {
