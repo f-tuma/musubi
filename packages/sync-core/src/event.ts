@@ -17,6 +17,8 @@ export type MusubiEvent = {
   title: string;
   description: string | null;
   location: string | null;
+  /** The link to join the online meeting, else the event's own link. */
+  url: string | null;
   /** null when Musubi has no such time zone; `unmapped` then says so. */
   time: MusubiTime | null;
   /** RRULE, EXRULE, EXDATE and RDATE lines; null for a single event. */
@@ -44,6 +46,7 @@ const KNOWN: ReadonlySet<string> = new Set([
   "uid", "title", "description", "locations", "start", "duration", "timeZone", "timeZones", "showWithoutTime",
   "recurrenceId", "recurrenceIdTimeZone", "recurrenceRules", "excludedRecurrenceRules", "recurrenceOverrides",
   "status", "freeBusyStatus", "privacy", "participants", "alerts", "useDefaultAlerts",
+  "virtualLocations", "links",
   // Bookkeeping of the core and the provider, not content (see README).
   "created", "updated", "sequence",
 ]);
@@ -138,6 +141,8 @@ function fields(doc: CoreEvent, at: string, unmapped: Unmapped[], series?: CoreE
   const [location, ...otherLocations] = Object.entries(doc.locations ?? {});
   if (!inherited("locations")) for (const [id] of otherLocations) report(pointer("locations", id), "Musubi shows one location.");
 
+  for (const { member, id } of linksOf(doc).slice(1)) if (!inherited(member)) report(pointer(member, id), "Musubi shows one link.");
+
   const people = Object.entries(doc.participants ?? {});
   const attendees = people.flatMap(([id, participant]) => {
     const { roles, unknown } = rolesOf(participant);
@@ -154,6 +159,7 @@ function fields(doc: CoreEvent, at: string, unmapped: Unmapped[], series?: CoreE
     title: doc.title ?? "",
     description: doc.description || null,
     location: location?.[1].name ?? null,
+    url: urlOf(doc),
     time: timeOf(doc, report),
     recurrence: null,
     originalStart: null,
@@ -171,6 +177,13 @@ function fields(doc: CoreEvent, at: string, unmapped: Unmapped[], series?: CoreE
     },
   };
 }
+
+const linksOf = (doc: CoreEvent) => [
+  ...Object.entries(doc.virtualLocations ?? {}).map(([id, { uri }]) => ({ member: "virtualLocations" as const, id, url: uri })),
+  ...Object.entries(doc.links ?? {}).map(([id, { href }]) => ({ member: "links" as const, id, url: href })),
+];
+/** The one link Musubi shows of an event. */
+export const urlOf = (doc: CoreEvent) => linksOf(doc)[0]?.url ?? null;
 
 const ROLES = ["chair", "optional", "informational", "attendee"];
 function rolesOf(participant: CoreParticipant) {

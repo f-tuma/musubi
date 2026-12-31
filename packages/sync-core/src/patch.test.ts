@@ -12,7 +12,7 @@ function sameTime({ time }: MusubiEvent): EventTimeEdit | undefined {
   return time.timeModel.kind === "all-day"
     ? { kind: "all-day", startDate: time.start.toISOString().slice(0, 10), endDate: time.end.toISOString().slice(0, 10) } : time.timeModel;
 }
-const content = ({ title, description, location }: MusubiEvent) => ({ title, description, location });
+const content = ({ title, description, location, url }: MusubiEvent) => ({ title, description, location, url });
 
 // Saving what is shown, unchanged, writes nothing: the event, its occurrences and tasks.
 const events: Record<string, CoreEvent> = Object.fromEntries([
@@ -50,7 +50,14 @@ one("place added", utc, { patch: { location: "Room 5" } }, { locations: { locati
 const twoPlaces = { ...timed, locations: { a: { name: "Room 4" }, b: { name: "Online" } } };
 assert.deepEqual(eventFromCore(twoPlaces).unmapped.map(({ field }) => field), ["locations/b"]);
 one("the place Musubi does not show stays", twoPlaces, { patch: { location: null } }, { "locations/a": null });
-one("no member for a colour or an address", timed, { patch: { title: "Planning", color: "red", url: "https://example.com" } }, { title: "Planning" }, ["color", "url"]);
+one("no member for a colour, and a link that is only read", timed, { patch: { title: "Planning", color: "red", url: "https://example.com" } }, { title: "Planning" }, ["color", "url"]);
+
+const meeting: CoreEvent = { ...timed, virtualLocations: { 1: { uri: "https://meet.example/a" }, 2: { uri: "https://meet.example/b" } }, links: { 1: { href: "https://example.com/plan" } } };
+assert.equal(eventFromCore(meeting).event!.url, "https://meet.example/a");
+assert.deepEqual(eventFromCore(meeting).unmapped.map(({ field }) => field), ["virtualLocations/2", "links/1"]);
+assert.equal(eventFromCore({ ...timed, links: meeting.links }).event!.url, "https://example.com/plan");
+one("a link sent back as it was is no edit", meeting, { patch: { title: "Planning", url: "https://meet.example/a" } }, { title: "Planning" });
+one("a removed link is reported", meeting, { patch: { url: null } }, {}, ["url"]);
 
 // Time.
 one("moved, same length", timed, { time: zoned("2026-11-10T18:00:00.000", "2026-11-10T19:30:00.000") }, { start: "2026-11-10T18:00:00" });
@@ -122,7 +129,12 @@ assert.deepEqual(taskPatch(due, { due: new Date("2026-11-21T00:00:00Z") }).patch
 assert.deepEqual(taskPatch(due, { due: null }).patch, { due: null });
 assert.deepEqual(taskPatch(due, { due: new Date("2026-11-20T09:00:00Z"), isAllDay: false }).patch, { due: "2026-11-20T09:00:00", timeZone: "Etc/UTC", showWithoutTime: false });
 assert.deepEqual(taskPatch(child, { due: new Date("2026-11-13T17:00:00Z") }).patch, { due: "2026-11-13T18:00:00" }, "a task keeps its zone");
-assert.deepEqual(taskPatch(child, { relatedTo: null, priority: 0, url: "https://example.com" }), { patch: { relatedTo: null, priority: 0 }, unmapped: [{ field: "url", reason: "The core has no member for it." }] });
+assert.deepEqual(taskPatch(child, { relatedTo: null, priority: 0, url: "https://example.com" }), { patch: { relatedTo: null, priority: 0, links: { 1: { href: "https://example.com" } } }, unmapped: [] });
+const linked = { ...child, links: { 1: { href: "https://example.com/a" }, 2: { href: "https://example.com/b" } } };
+assert.equal(taskFromCore(linked).task.url, "https://example.com/a");
+assert.deepEqual(taskPatch(linked, { url: "https://example.com/c" }).patch, { "links/1/href": "https://example.com/c" });
+assert.deepEqual(taskPatch(linked, { url: null }).patch, { "links/1": null });
+assert.deepEqual(taskPatch({ ...child, links: { 1: { href: "https://example.com/a" } } }, { url: "" }).patch, { links: null });
 assert.deepEqual(taskPatch(weekly, { recurrence: "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=5" }).patch, { recurrenceRules: ["FREQ=WEEKLY;BYDAY=MO;COUNT=5"] });
 assert.deepEqual(taskFromCore({ ...weekly, recurrenceOverrides: { "2026-11-16T08:00:00": { start: "2026-11-17T08:00:00", due: "2026-11-17T20:00:00" } } }).task.recurrence,
   "RRULE:FREQ=WEEKLY;BYDAY=MO\nEXDATE:20261116T080000Z\nRDATE:20261117T080000Z", "a moved date of a task");

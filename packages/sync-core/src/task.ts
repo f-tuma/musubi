@@ -13,12 +13,13 @@ export type MusubiTask = Required<Pick<Task, "title" | "status" | "isAllDay" | "
   completedAt: Date | null;
   recurrence: string | null;
   relatedTo: string | null;
+  url: string | null;
 };
 export type MusubiTaskRead = { task: MusubiTask; unmapped: Unmapped[] };
 
 const KNOWN: ReadonlySet<string> = new Set([
   "uid", "title", "description", "start", "due", "timeZone", "timeZones", "showWithoutTime", "progress", "progressUpdated",
-  "percentComplete", "priority", "relatedTo", "recurrenceRules", "excludedRecurrenceRules", "recurrenceOverrides", "sequence",
+  "percentComplete", "priority", "relatedTo", "recurrenceRules", "excludedRecurrenceRules", "recurrenceOverrides", "sequence", "links",
   // Bookkeeping of the core and the provider, not content (see README).
   "created", "updated",
 ]);
@@ -35,6 +36,8 @@ export function taskFrame(doc: CoreTask): Frame | null {
 /** What Musubi shows of a core task. */
 export function taskFromCore(doc: CoreTask): MusubiTaskRead {
   const unmapped = unknownMembers(doc, KNOWN);
+  const [link, ...otherLinks] = Object.entries(doc.links ?? {});
+  for (const [id] of otherLinks) unmapped.push({ field: pointer("links", id), reason: "Musubi shows one link." });
   const frame = taskFrame(doc);
   const timed = doc.start !== undefined || doc.due !== undefined;
   if (timed && !frame) unmapped.push({ field: "timeZone", reason: "Musubi stores IANA time zones only; this one is defined by the task itself." });
@@ -61,6 +64,7 @@ export function taskFromCore(doc: CoreTask): MusubiTaskRead {
       priority: doc.priority ?? 0,
       recurrence: recurrenceText(doc, frame, unmapped),
       relatedTo: doc.relatedTo ?? null,
+      url: link?.[1].href ?? null,
       sequence: doc.sequence ?? 0,
     },
     unmapped,

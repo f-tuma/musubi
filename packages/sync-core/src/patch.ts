@@ -4,7 +4,7 @@ import {
   addDuration, applyPatch, coreCivil, coreZone, exactDuration, instantOf, occurrenceKey, occurrenceOf, parseDuration, pointer,
   type CoreEvent, type CoreTask, type Frame, type PatchObject, type Unmapped,
 } from "./core";
-import { frameOf, identityOf, recurrenceText as eventRecurrence } from "./event";
+import { frameOf, identityOf, recurrenceText as eventRecurrence, urlOf } from "./event";
 import { recurrencePatch } from "./recurrence";
 import { recurrenceText as taskRecurrence, taskFrame } from "./task";
 
@@ -17,7 +17,10 @@ export type EventEdit = { patch?: EventTimeContentPatch; time?: EventTimeEdit };
 /** The core patch for an edit of the whole event or, with `occurrence`, of one
  * date of a series. Values equal to what the event already has are left out. */
 export function eventPatch(doc: CoreEvent, edit: EventEdit, occurrence?: OccurrenceStart): CorePatch {
-  const unmapped = withoutMember(edit.patch, ["color", "url"]);
+  const unmapped: Unmapped[] = [];
+  if (edit.patch?.color !== undefined) unmapped.push({ field: "color", reason: "The core has no member for it." });
+  const shown = occurrence && !isItself(doc, occurrence) ? shownDate(doc, keyOf(doc, occurrence)) : doc;
+  if (edit.patch?.url !== undefined && (edit.patch.url || null) !== urlOf(shown)) unmapped.push({ field: "url", reason: "The core only reads the link of an event." });
   if (!occurrence || isItself(doc, occurrence)) {
     const time = edit.time ? timePatch(doc, edit.time) : {};
     const others = otherDates(doc);
@@ -77,28 +80,25 @@ function keyOf(doc: CoreEvent, occurrence: OccurrenceStart): string {
   return occurrenceKey(occurrence, frame);
 }
 
-function withoutMember(patch: Record<string, unknown> | undefined, fields: string[]): Unmapped[] {
-  return fields.filter(field => patch?.[field] !== undefined).map(field => ({ field, reason: "The core has no member for it." }));
-}
-
 function contentPatch(doc: CoreEvent, { patch: edited = {} }: EventEdit): PatchObject {
   const patch: PatchObject = {};
   if (edited.title !== undefined && edited.title !== (doc.title ?? "")) patch.title = edited.title;
   setText(patch, "description", doc.description, edited.description);
-  if (edited.location !== undefined) {
-    // Musubi shows the first location; any others stay as they are.
-    const [first, ...others] = Object.entries(doc.locations ?? {});
-    const name = edited.location || null;
-    if (name !== (first?.[1].name ?? null)) {
-      if (!first) patch.locations = { location: { name } };
-      else if (name !== null) patch[pointer("locations", first[0], "name")] = name;
-      else patch[others.length ? pointer("locations", first[0]) : "locations"] = null;
-    }
-  }
+  if (edited.location !== undefined) setFirst(patch, "locations", "name", "location", doc.locations, edited.location);
   return patch;
 }
 function setText(patch: PatchObject, member: string, before: string | undefined, after: string | null | undefined) {
   if (after !== undefined && (after || null) !== (before || null)) patch[member] = after || null;
+}
+
+/** Musubi shows the first entry of `member`; any others stay as they are. */
+function setFirst(patch: PatchObject, member: string, part: string, newId: string, before: Record<string, object> | undefined, after: string | null) {
+  const [first, ...others] = Object.entries(before ?? {}) as [string, Record<string, unknown>][];
+  const value = after || null;
+  if (value === (first?.[1][part] ?? null)) return;
+  if (!first) patch[member] = { [newId]: { [part]: value } };
+  else if (value !== null) patch[pointer(member, first[0], part)] = value;
+  else patch[others.length ? pointer(member, first[0]) : member] = null;
 }
 
 function timePatch(doc: CoreEvent, edit: EventTimeEdit): PatchObject {
@@ -139,12 +139,18 @@ function setOverride(doc: CoreEvent, key: string, value: PatchObject): PatchObje
   return doc.recurrenceOverrides ? { [pointer("recurrenceOverrides", key)]: value } : { recurrenceOverrides: { [key]: value } };
 }
 
+/** One date as it is now; an excluded one is what the series says of it. */
+function shownDate(doc: CoreEvent, key: string): CoreEvent {
+  const stored = doc.recurrenceOverrides?.[key];
+  return occurrenceOf(doc, key, stored && stored.excluded !== true ? stored : {});
+}
+
 /** An edit of one date, as a change of what the series holds for that date. */
 function overridePatch(doc: CoreEvent, key: string, edit: EventEdit, unmapped: Unmapped[]): PatchObject {
   const stored = doc.recurrenceOverrides?.[key];
   const before = stored && stored.excluded !== true ? stored : undefined;
   const plain = occurrenceOf(doc, key, {});
-  const now = occurrenceOf(doc, key, before ?? {});
+  const now = shownDate(doc, key);
   let time = edit.time ? timePatch(now, edit.time) : {};
   if ("timeZone" in time || "showWithoutTime" in time) {
     unmapped.push({ field: "time", reason: "One date has the time zone of its series, and is all day only when the series is." });
@@ -177,7 +183,7 @@ function overridePatch(doc: CoreEvent, key: string, edit: EventEdit, unmapped: U
 
 /** The core patch for an edit of a task (the whole series of a repeating one). */
 export function taskPatch(doc: CoreTask, edit: TaskContentPatch): CorePatch {
-  const unmapped = withoutMember(edit, ["url"]);
+  const unmapped: Unmapped[] = [];
   const patch: PatchObject = {};
   if (edit.title !== undefined && edit.title !== (doc.title ?? "")) patch.title = edit.title;
   setText(patch, "description", doc.description, edit.description);
@@ -192,6 +198,7 @@ export function taskPatch(doc: CoreTask, edit: TaskContentPatch): CorePatch {
   if (edit.percentComplete !== undefined && edit.percentComplete !== percent) patch.percentComplete = edit.percentComplete;
   if (edit.priority !== undefined && edit.priority !== (doc.priority ?? 0)) patch.priority = edit.priority;
   setText(patch, "relatedTo", doc.relatedTo, edit.relatedTo);
+  if (edit.url !== undefined) setFirst(patch, "links", "href", "1", doc.links, edit.url);
   Object.assign(patch, taskTimePatch(doc, edit, unmapped));
   if (edit.recurrence !== undefined) {
     const moved = ["start", "due", "timeZone", "showWithoutTime"].some(member => member in patch);

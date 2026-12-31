@@ -33,7 +33,9 @@ as an item of its own; a cancelled one has no title or length without it.
 `fixtures/` is copied unchanged from musubi-sync at
 `fe3ecce459f9aa3e2bf3fb8df264f676409658b2`: `crates/musubi-google/tests/{fixtures,snapshots}` and
 `crates/musubi-ical/tests/{fixtures,snapshots}`, events and tasks only. All of it is synthetic. To
-update, copy both directories from one newer commit and change the hash here.
+update, copy both directories from one newer commit and change the hash here. This commit is older
+than `virtualLocations` and `links`: `patch.test.ts` covers them on made-up documents, and the
+link of the Google task `subtask` is a listed difference until the next copy.
 
 ## Differences
 
@@ -56,7 +58,7 @@ refuses something it should not. **Accepted**: both are right, or the limit is k
 
 ### Canonical members Musubi cannot show (reported)
 
-- Second and further locations or organizers, and roles Musubi does not know.
+- Second and further locations, links or organizers, and roles Musubi does not know.
 - More than one rule, and `EXRULE`: kept in the text, but Musubi does not expand them.
 - A series with times whose length is in days: Musubi repeats a length in hours.
 - An all-day event with a zone or a part of a day.
@@ -66,17 +68,18 @@ refuses something it should not. **Accepted**: both are right, or the limit is k
 
 ### Data the canonical form leaves out
 
-It stays in the raw object of the core, so these functions cannot see or report it: colour, link,
-conference, categories and attachments of an event; position and links of a Google task; Google
+It stays in the raw object of the core, so these functions cannot see or report it: colour,
+categories and attachments of an event; position of a Google task; Google
 reminders other than popup and email. Google's `confidential` and `private` are both `private`.
-Verdict: accepted for this package. Musubi shows some of it today, so it needs a decision before
-the core replaces the adapters.
+Verdict: accepted. Musubi does not show any of it from a provider.
 
 ### Writing
 
 | Edit | Result | Verdict |
 | --- | --- | --- |
-| Colour or link of an event, link of a task | Reported; the core has no member for it | Core wrong: Musubi edits these today |
+| Colour of an event | Reported; the core has no member for it | Accepted: Musubi draws the colour of the calendar, and today's adapters do not write it either |
+| Link of an event | Reported; the core only reads it | Accepted: today's Google adapter does not send it either |
+| Link of a task | Written | Same as today in a DAV list; Google refuses it |
 | One date of a series to another zone, or to all day | `time` is reported. The core refuses it in iCalendar | Accepted |
 | First date of an invitation to several dates: its zone, all-day form, or cancelling it | Reported. The document is named after that date, and the core refuses the change | Core wrong: the other dates can be changed this way, the first one cannot |
 | Dates and the time of a series in one edit | The time is written, `recurrence` is reported. The core moves the dates with the time | Accepted: two edits |

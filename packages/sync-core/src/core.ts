@@ -30,6 +30,8 @@ type CoreItem = {
   excludedRecurrenceRules?: string[];
   recurrenceOverrides?: Record<string, PatchObject>;
   alerts?: Record<string, CoreAlert>;
+  /** The item's own links, in the order of the provider. */
+  links?: Record<string, { href: string }>;
   created?: string;
   updated?: string;
   sequence?: number;
@@ -43,6 +45,8 @@ export type CoreEvent = CoreItem & {
   freeBusyStatus?: string;
   privacy?: string;
   participants?: Record<string, CoreParticipant>;
+  /** Where to join an online meeting. */
+  virtualLocations?: Record<string, { uri: string }>;
   useDefaultAlerts?: boolean;
 };
 /** `canonical` of a task as musubi-sync serves it. */

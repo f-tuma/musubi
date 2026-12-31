@@ -21,7 +21,7 @@ let today: Awaited<ReturnType<typeof adapters>>;
 type Person = { address: string | null; name: string | null };
 type Row = {
   title: string; start: string; end: string; isAllDay: boolean; timeModel: EventTimeModel | null; rule: string[];
-  description: string | null; location: string | null; organizer: Person | null;
+  description: string | null; location: string | null; url: string | null; organizer: Person | null;
   attendees: (Person & { role: string; response: string | null })[]; status: string; isCanceled: boolean;
 };
 /** One event or series: its rows by original start, and what a calendar draws of it. */
@@ -59,7 +59,7 @@ function fromToday(events: Today[]): View {
   return view(events.map(event => ({
     row: {
       title: event.title, start: event.start.toISOString(), end: event.end.toISOString(), isAllDay: event.isAllDay, timeModel: event.timeModel ?? null,
-      rule: rules(event.recurrence), description: event.description ?? null, location: event.location ?? null,
+      rule: rules(event.recurrence), description: event.description ?? null, location: event.location ?? null, url: event.url ?? null,
       organizer: event.providerState?.organizer ? plain(event.providerState.organizer) : null,
       attendees: byAddress((event.providerState?.attendees ?? []).map(person => ({ ...plain(person), role: word(person.role, "attendee"), response: word(person.response, "needs-action") }))),
       status: event.isCanceled ? "cancelled" : word(event.providerState?.status, "confirmed"), isCanceled: !!event.isCanceled,
@@ -81,7 +81,7 @@ function fromCore(...reads: MusubiEventRead[]): View {
     row: {
       title: event.title, start: event.time?.start.toISOString() ?? "none", end: event.time?.end.toISOString() ?? "none",
       isAllDay: event.time?.isAllDay ?? false, timeModel: event.time?.timeModel ?? null, rule: rules(event.recurrence),
-      description: event.description, location: event.location, organizer: event.organizer, attendees: byAddress(event.attendees),
+      description: event.description, location: event.location, url: event.url, organizer: event.organizer, attendees: byAddress(event.attendees),
       status: event.status, isCanceled: event.isCanceled,
     },
     originalStart: event.originalStart, start: event.time?.start ?? new Date(NaN), end: event.time?.end ?? new Date(NaN), recurrence: event.recurrence,
@@ -158,7 +158,9 @@ async function check(name: string, expected: Case, now: () => View | Promise<Vie
 
 type TaskCase = Pick<Case, "number" | "different" | "unmapped">;
 const TASKS: Record<string, TaskCase> = {
-  "google due": {}, "google subtask": {}, "google unknown_field": {},
+  "google due": {}, "google unknown_field": {},
+  // The copied canonical forms are older than the member `links`.
+  "google subtask": { different: { url: "https://mail.google.com/mail/#all/abc | null" } },
   "ical completed": {},
   "ical apple_reminder": { unmapped: ["alerts"] }, "ical child": { unmapped: ["alerts", "keywords", "timeZone"] },
   "ical recurring": {
@@ -166,7 +168,7 @@ const TASKS: Record<string, TaskCase> = {
     different: { recurrence: "RRULE:FREQ=WEEKLY;BYDAY=MO\nEXDATE:20261116T080000Z\nRDATE:20261116T080000Z | RRULE:FREQ=WEEKLY;BYDAY=MO" },
   },
 };
-const TASK_FIELDS = ["title", "description", "status", "start", "due", "isAllDay", "completedAt", "percentComplete", "priority", "recurrence", "relatedTo", "sequence"] as const;
+const TASK_FIELDS = ["title", "description", "status", "start", "due", "isAllDay", "completedAt", "percentComplete", "priority", "recurrence", "relatedTo", "url", "sequence"] as const;
 type ShownTask = Pick<MusubiTask, typeof TASK_FIELDS[number]>;
 const shown = (task: ShownTask) => Object.fromEntries(TASK_FIELDS.map(field => {
   const value = task[field];
