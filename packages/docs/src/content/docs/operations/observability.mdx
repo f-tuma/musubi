@@ -125,6 +125,15 @@ CalDAV credentials live outside Better Auth and have no OAuth account status, so
 they appear with `status="unmonitored"`. Use the failure counter and logs for their
 health.
 
+### musubi-syncd
+
+Only with `SYNCD_URL` set:
+
+| Metric | Meaning |
+|---|---|
+| `musubi_core_up` | 1 while musubi-syncd says it is ready, otherwise 0; asked every 30 seconds. `core.unavailable` in the log has the reason |
+| `musubi_core_tenants_awaiting_deletion` | Deleted accounts whose data in musubi-syncd is not confirmed deleted. Repeated every hour and when the service comes back; above zero for longer, look for `core.tenant_deletion_waiting` in the log |
+
 ### Process and live connections
 
 `prom-client` Node/process defaults are exported under the same prefix. SSE

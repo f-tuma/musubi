@@ -52,7 +52,7 @@ test("only the gateway joins the shared Dokploy network", () => {
 
 test("the API meets Prometheus on its own network under the metrics alias", () => {
   const { networks } = compose.services.api;
-  assert.deepEqual(Object.keys(networks).sort(), ["default", "metrics"]);
+  assert.deepEqual(Object.keys(networks).sort(), ["default", "metrics", "syncd"]);
   assert.deepEqual(networks.metrics.aliases, ["musubi-api"]);
   assert.deepEqual(networks.default.aliases, ["musubi-api-internal"]);
   // Nobody else in the project needs the metrics network.
@@ -67,4 +67,19 @@ test("the metrics network has a fixed name, is created here and has no route out
     internal: "true",
   });
   assert.deepEqual(compose.networks["dokploy-network"], { external: "true" });
+});
+
+test("only the API reaches musubi-syncd, which is off by default", () => {
+  for (const file of ["docker-compose.yml", "docker-compose.api.yml", "docker-compose.dokploy.yml"]) {
+    const { services, networks } = readBlocks(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"));
+    const { syncd } = services;
+    assert.equal(syncd.profiles, "[syncd]", file);
+    assert.ok(!syncd.ports && !syncd.env_file, file);
+    assert.deepEqual(Object.keys(syncd.networks), ["syncd", "syncd-egress"], file);
+    assert.deepEqual(networks.syncd, { internal: "true" }, file);
+    const beside = Object.keys(services).filter((name) => name !== "syncd" && Object.keys(services[name].networks ?? {})
+      .some((network) => network.startsWith("syncd")));
+    assert.deepEqual(beside, ["api"], file);
+    assert.ok("default" in services.api.networks, file);
+  }
 });
