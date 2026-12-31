@@ -269,6 +269,7 @@ export async function handlerGetCalendars(req: Request, res: Response) {
 					? link.syncStatus
 					: null,
 			syncErrorCode: ownsExternalAccount ? (link?.syncErrorCode ?? null) : null,
+			...(ownsExternalAccount ? { readAt: link.readAt } : {}),
 			providerDefaultCalendar: link?.providerDefaultCalendar ?? null,
 			supportsTasks: link?.supportsTasks ?? true,
 			supportsTaskLinks: calendarSupportsTaskLinks({ provider: link?.provider, supportsTasks: link?.supportsTasks }),

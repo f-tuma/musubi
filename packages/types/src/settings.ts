@@ -26,6 +26,9 @@ export const TimezoneSchema = z
     { message: "Not a time zone this runtime knows." },
   );
 
+/** A calendar's id as its server gives it, or null for no choice. */
+const DefaultCalendarSchema = z.string().min(1).max(64).nullable();
+
 export const SettingsSchema = z.object({
   notificationsOnByDefault: z.boolean(),
   defaultCalendarView: CalendarViewSchema,
@@ -63,6 +66,11 @@ export const SettingsSchema = z.object({
   // Optional: a client that does not know them must not turn them back on.
   hiddenPartsWeb: HiddenPartsSchema.optional(),
   hiddenPartsPhone: HiddenPartsSchema.optional(),
+  // Where a new event and a new task start. The calendar may live on another
+  // Musubi server, so nobody checks the id here: a client uses it only while it
+  // lists that calendar, may write to it and it holds that kind of item.
+  defaultEventCalendar: DefaultCalendarSchema.optional(),
+  defaultTaskCalendar: DefaultCalendarSchema.optional(),
 });
 
 export type Settings = z.infer<typeof SettingsSchema>;
@@ -72,7 +80,9 @@ export const SettingsPatchSchema = z
     calendarOrder: z.array(z.string()).max(500).optional(),
     dateFormat: z.enum(["dmy", "mdy", "ymd"]).optional(),
     defaultCalendarView: CalendarViewSchema.optional(),
+    defaultEventCalendar: DefaultCalendarSchema.optional(),
     defaultReminder: ReminderRuleSchema.optional(),
+    defaultTaskCalendar: DefaultCalendarSchema.optional(),
     hiddenPartsPhone: HiddenPartsSchema.optional(),
     hiddenPartsWeb: HiddenPartsSchema.optional(),
     lastSeenAnnouncement: z.string().max(64).optional(),

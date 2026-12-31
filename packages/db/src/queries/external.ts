@@ -205,7 +205,7 @@ export async function disableExternalCalendar(
     await lockCalendarLifecycle(tx, [calendarID], "exclusive");
     const [row] = await tx
       .update(externalCalendars)
-      .set({ disabled: true, calendarID: null, cursor: null, readCoverage: null,
+      .set({ disabled: true, calendarID: null, cursor: null, readCoverage: null, readAt: null,
         sourceGeneration: sql`${externalCalendars.sourceGeneration} + 1`,
         checkpointRevision: sql`${externalCalendars.checkpointRevision} + 1` })
       .where(
@@ -320,7 +320,10 @@ export async function setExternalCalendarCapabilities(
   });
 }
 
-export async function setCursor(calendarID: string, cursor: string | null, context?: ExternalCalendarAccessContext, readWork?: SyncReadWorkExecution) {
+/** Saves where the next read starts, and with it that this one reached the end.
+ * `unread` settles work that read nothing. */
+export async function setCursor(calendarID: string, cursor: string | null, context?: ExternalCalendarAccessContext, readWork?: SyncReadWorkExecution, { unread = false } = {}) {
+  const checkpoint = { cursor, checkpointRevision: sql`${externalCalendars.checkpointRevision} + 1`, ...(unread ? {} : { readAt: sql`clock_timestamp()` }) };
   if (readWork) return db.transaction(async tx => {
     const capture = structuredClone(readWork.capture);
     readWork.signal.throwIfAborted();
@@ -329,7 +332,7 @@ export async function setCursor(calendarID: string, cursor: string | null, conte
     await lockUserLifecycle(tx, [capture.binding.userID], "shared");
     await lockCalendarLifecycle(tx, [calendarID], "shared");
     await assertExternalCalendarAccess(tx, capture.binding.provider, calendarID, context);
-    const [accepted] = await tx.update(externalCalendars).set({ cursor, checkpointRevision: sql`${externalCalendars.checkpointRevision} + 1` })
+    const [accepted] = await tx.update(externalCalendars).set(checkpoint)
       .where(and(eq(externalCalendars.id, source.id), eq(externalCalendars.calendarID, calendarID),
         eq(externalCalendars.sourceGeneration, source.generation), eq(externalCalendars.providerAccessRevision, source.accessRevision),
         eq(externalCalendars.checkpointRevision, source.checkpointRevision),
@@ -346,11 +349,11 @@ export async function setCursor(calendarID: string, cursor: string | null, conte
   if (context) return db.transaction(async tx => {
     await lockCalendarLifecycle(tx, [calendarID], "shared");
     await assertExternalCalendarAccess(tx, context.provider ?? "google", calendarID, context);
-    await tx.update(externalCalendars).set({ cursor, checkpointRevision: sql`${externalCalendars.checkpointRevision} + 1` }).where(eq(externalCalendars.calendarID, calendarID));
+    await tx.update(externalCalendars).set(checkpoint).where(eq(externalCalendars.calendarID, calendarID));
   });
   await db
     .update(externalCalendars)
-    .set({ cursor, checkpointRevision: sql`${externalCalendars.checkpointRevision} + 1` })
+    .set(checkpoint)
     .where(eq(externalCalendars.calendarID, calendarID));
 }
 
@@ -368,6 +371,7 @@ export async function getExternalLinkForCalendar(calendarID: string) {
       supportsEvents: externalCalendars.supportsEvents,
       supportsTasks: externalCalendars.supportsTasks,
       providerDefaultCalendar: externalCalendars.providerDefaultCalendar,
+      readAt: externalCalendars.readAt,
       userID: externalCalendars.userID,
       accountID: externalCalendars.accountID,
       accountLabel: externalCalendars.accountLabel,

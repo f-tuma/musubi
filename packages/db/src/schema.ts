@@ -242,6 +242,10 @@ export const userSettings = pgTable("user_settings", {
   // The parts of Musubi this person turned off, one list per kind of device.
   hiddenPartsWeb: jsonb("hidden_parts_web").$type<string[]>().notNull().default([]),
   hiddenPartsPhone: jsonb("hidden_parts_phone").$type<string[]>().notNull().default([]),
+  // Where a new event and a new task start; null is no choice. No foreign key:
+  // like calendarOrder, they may name a calendar on another Musubi server.
+  defaultEventCalendar: text("default_event_calendar"),
+  defaultTaskCalendar: text("default_task_calendar"),
 });
 
 export type NewSettings = typeof userSettings.$inferInsert;
@@ -903,6 +907,9 @@ export const externalCalendars = pgTable(
     checkpointRevision: integer("checkpoint_revision").notNull().default(0),
     readConfigurationFingerprint: text("read_configuration_fingerprint"),
     readCoverage: jsonb("read_coverage").$type<SyncCoverage>(),
+    // When the last whole read of the collection was saved; null while its
+    // current mirror was never read to the end.
+    readAt: timestamp("read_at", { withTimezone: true }),
     supportsEvents: boolean("supports_events").notNull().default(true),
     supportsTasks: boolean("supports_tasks").notNull().default(false),
     providerDefaultCalendar: boolean("provider_default_calendar"),

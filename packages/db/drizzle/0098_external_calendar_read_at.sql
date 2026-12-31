@@ -1,0 +1,1 @@
+ALTER TABLE "external_calendars" ADD COLUMN "read_at" timestamp with time zone;

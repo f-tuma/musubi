@@ -438,6 +438,13 @@ ignores them and the `.ics` export leaves them out. The colour stays shared.
 - A change reaches only the caller's devices, as `calendar_updated`.
 - Both fields are missing in answers of older servers.
 
+`readAt` in `GET /api/v1/calendars` is when this server last finished reading a
+connected calendar, also when nothing in it had changed. Only the person whose
+account connects the calendar gets it. It is `null` until the first whole read, and
+missing for everyone else, for a calendar that lives only in Musubi and from older
+servers. A read that failed does not move it, and neither does a service that is
+switched off. No realtime message announces it.
+
 New invite members start as `viewer`. An invite can have nullable `expiresAt`
 (never expires) and nullable `maxUses` (unlimited); `uses` increments only for a
 new membership.
@@ -466,6 +473,13 @@ browsers; with it hidden on both, no emails about changed events are sent. The
 phone app rings its own reminders, so it has to follow `hiddenPartsPhone`
 itself. `visibleParts` in `packages/types/src/parts.ts` combines both lists with
 the services of the server.
+
+`defaultEventCalendar` and `defaultTaskCalendar` name the calendar a new event and a
+new task start in, or are `null` when nothing is chosen. The server saves the id as it
+gets it, because the calendar can live on another Musubi server. Use it only while
+that calendar is in the list, may be written to and holds that kind of item;
+otherwise start where you would without a choice. Both are missing in answers of
+older servers.
 
 `timezone` and `defaultReminder` were added for reminders. The server keeps
 `notificationsOnByDefault` in step with `defaultReminder` in both directions, so
