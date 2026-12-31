@@ -18,6 +18,7 @@
     "@musubi/calendar": "workspace:*",
     "@musubi/config": "workspace:*",
     "@musubi/db": "workspace:*",
+    "@musubi/design-system": "workspace:*",
     "@musubi/emails": "workspace:*",
     "@musubi/optimistic": "workspace:*",
     "@musubi/provider-caldav": "workspace:*",

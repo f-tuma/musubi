@@ -1,0 +1,1 @@
+ALTER TABLE "calendar_members" ADD COLUMN "takes_my_time" boolean;
