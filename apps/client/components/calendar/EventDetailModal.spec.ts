@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   reminders: vi.fn(),
   provider: undefined as string | undefined,
   role: "owner",
+  calendars: () => ["calendar", "copy", "readable"].map(id => ({ id, creatorID: "owner", role: id === "readable" ? "viewer" : mocks.role, name: id, provider: mocks.provider })),
 }));
 vi.mock("zustand", async original => ({ ...await original<typeof import("zustand")>(), useStore: (store: { getState: () => unknown }) => store.getState() }));
 vi.mock("react", async (original) => ({
@@ -63,8 +64,8 @@ vi.mock("@/lib/confirm", () => ({
   confirm: mocks.confirm,
 }));
 vi.mock("@/store/useCalendarsStore", () => ({
-  useCalendarsStore: Object.assign(() => ({ calendars: [{ id: "calendar", creatorID: "owner", role: mocks.role, name: "Calendar", provider: mocks.provider }] }), {
-    getState: () => ({ calendars: [{ id: "calendar", creatorID: "owner", role: mocks.role, name: "Calendar", provider: mocks.provider }] }),
+  useCalendarsStore: Object.assign(() => ({ calendars: mocks.calendars() }), {
+    getState: () => ({ calendars: mocks.calendars() }),
   }),
 }));
 vi.mock("@/store/useSettingsStore", () => ({
@@ -149,6 +150,16 @@ beforeEach(() => {
   mocks.request.mockReset();
   useEventsStore.setState({ events: [master] });
   mocks.reminders.mockResolvedValue(undefined);
+});
+it.each([
+  ["in its home", ["calendar", "copy"], "This removes the event from all calendars."],
+  ["in its home and a calendar they only read", ["calendar", "readable"], "This removes the event from all calendars."],
+  ["outside its home", ["copy"], "This removes the event from the calendars you can edit."],
+])("says where deleting takes an event %s from", (_where, calendars, message) => {
+  const event = { ...master, calendars, recurrence: null };
+  useEventsStore.setState({ events: [event] });
+  deleteButton(EventDetailModal({ visible: true, event, onClose: mocks.close, onEdit: vi.fn() }))!();
+  expect(mocks.confirm.mock.lastCall![0].message).toBe(message);
 });
 it.each(["denied", "unknown", "unsupported"])(
   "native scope callback serializes all steps but never persists intent after %s",
