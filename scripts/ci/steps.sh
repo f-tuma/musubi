@@ -113,6 +113,7 @@ step_prometheus_config() { promtool /etc/prometheus check config /etc/prometheus
 
 # --- Typecheck, test, lint, docs, and migrations -----------------------------
 
+step_texts() { pnpm i18n:check; }
 step_check() { use_test_environment; pnpm check; }
 
 step_migrations_committed() {

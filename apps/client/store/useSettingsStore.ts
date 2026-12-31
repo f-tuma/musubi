@@ -30,6 +30,7 @@ type SettingsStore = {
   setTabBarLabels: (value: boolean) => void,
   onboarded: boolean,
   setOnboarded: (value: boolean) => void,
+  hiddenPartsPhone?: string[],
   calendarOrder: string[],
   setCalendarOrder: (ids: string[]) => void,
 }
@@ -94,9 +95,9 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
 // — no flash of the system theme while waiting for the server.
 useSettingsStore.subscribe((s) => {
   const { notificationsOnByDefault, defaultCalendarView, weekStartsOn,
-    timeFormat, dateFormat, theme, onboarded, calendarOrder, tabBarLabels } = s;
+    timeFormat, dateFormat, theme, onboarded, calendarOrder, tabBarLabels, hiddenPartsPhone } = s;
   cacheSetSettings({
     notificationsOnByDefault, defaultCalendarView, weekStartsOn,
-    timeFormat, dateFormat, theme, onboarded, calendarOrder, tabBarLabels,
+    timeFormat, dateFormat, theme, onboarded, calendarOrder, tabBarLabels, hiddenPartsPhone,
   }).catch(() => { }); // fresh install: the table appears once migrations run
 });

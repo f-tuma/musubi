@@ -1,8 +1,11 @@
+import { reminders as remindersArea } from "@musubi/i18n/areas/reminders";
+import { settings as settingsArea } from "@musubi/i18n/areas/settings";
+import { useText } from "@musubi/i18n/react";
+import { reminderOptions } from "@musubi/i18n/reminders";
 import {
   allDayValue,
   DEFAULT_NOTIFICATION_EMAILS,
   DEFAULT_REMINDER_RULE,
-  optionsFor,
   timedValue,
   withAllDay,
   withTimed,
@@ -19,39 +22,15 @@ import { Spinner } from "~/components/ui/spinner";
 import { useInspectorPreference } from "~/components/ui/inspector-preferences";
 import type { SettingsDocumentState } from "./use-settings-document";
 
-const THEME_OPTIONS = [
-  { label: "System", value: "system" },
-  { label: "Dark", value: "dark" },
-  { label: "Light", value: "light" },
-] as const;
+const THEMES = ["system", "dark", "light"] as const;
+const VIEWS = ["day", "week", "month", "schedule"] as const;
+const DETAILS_AS = ["panel", "floating"] as const;
+const WEEK_STARTS = ["sunday", "monday"] as const;
+const TIME_FORMATS = ["24h", "12h"] as const;
+const DATE_FORMATS = ["dmy", "mdy", "ymd"] as const;
 
-const VIEW_OPTIONS = [
-  { label: "Day", value: "day" },
-  { label: "Week", value: "week" },
-  { label: "Month", value: "month" },
-  { label: "Agenda", value: "schedule" },
-] as const;
-
-const INSPECTOR_OPTIONS = [
-  { label: "Side panel", value: "panel" },
-  { label: "Floating window", value: "floating" },
-] as const;
-
-const WEEK_START_OPTIONS = [
-  { label: "Sunday", value: "sunday" },
-  { label: "Monday", value: "monday" },
-] as const;
-
-const TIME_FORMAT_OPTIONS = [
-  { label: "24 hour", value: "24h" },
-  { label: "12 hour", value: "12h" },
-] as const;
-
-const DATE_FORMAT_OPTIONS = [
-  { label: "D/M/Y", value: "dmy" },
-  { label: "M/D/Y", value: "mdy" },
-  { label: "Y-M-D", value: "ymd" },
-] as const;
+const choices = <Value extends string>(values: readonly Value[], label: (value: Value) => string) =>
+  values.map((value) => ({ label: label(value), value }));
 
 export type GeneralPanelProps = {
   document: SettingsDocumentState;
@@ -61,6 +40,8 @@ export type GeneralPanelProps = {
 
 /** Appearance, date and time, reminders and email: the synced preferences. */
 export function GeneralPanel({ document, reminders }: GeneralPanelProps) {
+  const t = useText(settingsArea);
+  const tReminders = useText(remindersArea);
   const { error, loadFailed, retry, save, saving, settings } = document;
   const [inspectorPresentation, setInspectorPresentation] = useInspectorPreference();
   const [layoutError, setLayoutError] = useState("");
@@ -75,9 +56,9 @@ export function GeneralPanel({ document, reminders }: GeneralPanelProps) {
       const enabled = await reminders.push.set(wanted);
       // A refused prompt is an answer, not an error. Saying where to change it
       // beats a toggle that springs back with no explanation.
-      if (wanted && !enabled) setPushMessage("Allow notifications for this site");
+      if (wanted && !enabled) setPushMessage(t("reminders.pushBlocked"));
     } catch {
-      setPushMessage("Could not be changed. Try again.");
+      setPushMessage(t("reminders.pushFailed"));
     } finally {
       setPushBusy(false);
     }
@@ -88,7 +69,7 @@ export function GeneralPanel({ document, reminders }: GeneralPanelProps) {
       <div className="flex flex-col items-start gap-3">
         <InlineError className="w-full">{error}</InlineError>
         <Button variant="secondary" onClick={retry}>
-          Retry
+          {t("common.retry")}
         </Button>
       </div>
     );
@@ -98,7 +79,7 @@ export function GeneralPanel({ document, reminders }: GeneralPanelProps) {
     return (
       <div aria-live="polite" className="flex items-center gap-3 text-13 text-muted-foreground" role="status">
         <Spinner />
-        Loading settings…
+        {t("document.loading")}
       </div>
     );
   }
@@ -112,77 +93,77 @@ export function GeneralPanel({ document, reminders }: GeneralPanelProps) {
   return (
     <>
       <span className="sr-only" role="status">
-        {saving ? "Saving settings…" : ""}
+        {saving ? t("document.saving") : ""}
       </span>
       {error ? <InlineError>{error}</InlineError> : null}
 
-      <SettingsSection title="Appearance" aria-busy={saving || undefined}>
+      <SettingsSection title={t("appearance.title")} aria-busy={saving || undefined}>
         <RowOptions
           disabled={saving}
-          label="Theme"
-          options={THEME_OPTIONS}
+          label={t("appearance.theme")}
+          options={choices(THEMES, (value) => t(`appearance.themes.${value}`))}
           value={settings.value.theme}
           onChange={(theme) => void save({ theme })}
         />
         <RowOptions
           disabled={saving}
-          label="Default view"
-          options={VIEW_OPTIONS}
+          label={t("appearance.view")}
+          options={choices(VIEWS, (value) => t(`appearance.views.${value}`))}
           value={settings.value.defaultCalendarView}
           onChange={(defaultCalendarView) => void save({ defaultCalendarView })}
         />
         <RowOptions
-          label="Open details as"
-          options={INSPECTOR_OPTIONS}
+          label={t("appearance.details")}
+          options={choices(DETAILS_AS, (value) => t(`appearance.detailsAs.${value}`))}
           value={inspectorPresentation}
           onChange={(value) => {
             try {
               setInspectorPresentation(value);
               setLayoutError("");
             } catch {
-              setLayoutError("Your browser could not save the window preference.");
+              setLayoutError(t("appearance.detailsNotSaved"));
             }
           }}
         />
       </SettingsSection>
       {layoutError ? <InlineError>{layoutError}</InlineError> : null}
 
-      <SettingsSection title="Date & time">
+      <SettingsSection title={t("dateTime.title")}>
         <RowOptions
           disabled={saving}
-          label="Week starts on"
-          options={WEEK_START_OPTIONS}
+          label={t("dateTime.weekStart")}
+          options={choices(WEEK_STARTS, (value) => t(`dateTime.weekStarts.${value}`))}
           value={settings.value.weekStartsOn}
           onChange={(weekStartsOn) => void save({ weekStartsOn })}
         />
         <RowOptions
           disabled={saving}
-          label="Time format"
-          options={TIME_FORMAT_OPTIONS}
+          label={t("dateTime.timeFormat")}
+          options={choices(TIME_FORMATS, (value) => t(`dateTime.timeFormats.${value}`))}
           value={settings.value.timeFormat}
           onChange={(timeFormat) => void save({ timeFormat })}
         />
         <RowOptions
           disabled={saving}
-          label="Date format"
-          options={DATE_FORMAT_OPTIONS}
+          label={t("dateTime.dateFormat")}
+          options={choices(DATE_FORMATS, (value) => t(`dateTime.dateFormats.${value}`))}
           value={settings.value.dateFormat}
           onChange={(dateFormat) => void save({ dateFormat })}
         />
       </SettingsSection>
 
       <SettingsSection
-        title="Reminders"
-        help="The default for events. A calendar or an event can set its own. Browser notifications arrive even with Musubi closed."
+        title={t("reminders.title")}
+        help={t("reminders.help")}
       >
         <Row
-          label="Timed events"
+          label={t("reminders.timed")}
           layout="responsive-actions"
           trailing={
             <Select
               disabled={saving}
-              label="Timed events"
-              options={optionsFor(defaultReminder, "timed")}
+              label={t("reminders.timed")}
+              options={reminderOptions(tReminders, defaultReminder, "timed")}
               size="compact"
               value={timedValue(defaultReminder)}
               onChange={(value) => void saveDefaultReminder(withTimed(defaultReminder, value))}
@@ -190,13 +171,13 @@ export function GeneralPanel({ document, reminders }: GeneralPanelProps) {
           }
         />
         <Row
-          label="All-day events"
+          label={t("reminders.allDay")}
           layout="responsive-actions"
           trailing={
             <Select
               disabled={saving}
-              label="All-day events"
-              options={optionsFor(defaultReminder, "allDay")}
+              label={t("reminders.allDay")}
+              options={reminderOptions(tReminders, defaultReminder, "allDay")}
               size="compact"
               value={allDayValue(defaultReminder)}
               onChange={(value) => void saveDefaultReminder(withAllDay(defaultReminder, value))}
@@ -208,17 +189,17 @@ export function GeneralPanel({ document, reminders }: GeneralPanelProps) {
             checked={reminders.push.enabled}
             detail={pushMessage || undefined}
             disabled={saving || pushBusy}
-            label="Browser notifications"
+            label={t("reminders.push")}
             onCheckedChange={(wanted) => void togglePush(wanted)}
           />
         ) : null}
       </SettingsSection>
 
-      <SettingsSection title="Email notifications" help="An email when an event you attend moves or is cancelled.">
+      <SettingsSection title={t("email.title")} help={t("email.help")}>
         <RowToggle
           checked={notificationEmails.eventChanged}
           disabled={saving}
-          label="Event changes"
+          label={t("email.eventChanged")}
           onCheckedChange={(eventChanged) =>
             void save({ notificationEmails: { ...notificationEmails, eventChanged } })
           }

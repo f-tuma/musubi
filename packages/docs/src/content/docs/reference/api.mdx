@@ -136,7 +136,7 @@ regression self-check also verifies that neither protected read runs.
 
 | Method and path | Auth | Response |
 | --- | ---: | --- |
-| `GET /api/v1/server` | Public | `{ version, minClientVersion, socials, socialsWeb, syncProviders, googleAvailability, email, emailVerificationRequired, signUp, pushPublicKey, sentry }`; `sentry` is `{ dsn, environment, tracesSampleRate }` for browser error tracking, or `null` |
+| `GET /api/v1/server` | Public | `{ version, minClientVersion, services, socials, socialsWeb, syncProviders, googleAvailability, email, emailVerificationRequired, signUp, pushPublicKey, sentry }`; `sentry` is `{ dsn, environment, tracesSampleRate }` for browser error tracking, or `null`. `services` lists what the operator offers of `calendar`, `tasks` and `people`; a server without the field offers all three |
 | `GET /api/v1/server/ok` | Public | `{ ok: true, version }` |
 | `GET /api/stream` | Required | Long-lived `text/event-stream`; the server closes it when its session ends |
 
@@ -446,6 +446,15 @@ new membership.
 
 `Settings` is defined in `packages/types/src/settings.ts`. Optional fields are
 intentional so older clients cannot reset newer settings when saving.
+
+`hiddenPartsWeb` and `hiddenPartsPhone` list the parts (`calendar`, `tasks`,
+`people`) the person turned off in the browser and in the phone app. A list
+that leaves nothing this server offers is refused with `400`. Hiding a part
+deletes nothing. With the calendar hidden on the web, no reminders are pushed to
+browsers; with it hidden on both, no emails about changed events are sent. The
+phone app rings its own reminders, so it has to follow `hiddenPartsPhone`
+itself. `visibleParts` in `packages/types/src/parts.ts` combines both lists with
+the services of the server.
 
 `timezone` and `defaultReminder` were added for reminders. The server keeps
 `notificationsOnByDefault` in step with `defaultReminder` in both directions, so

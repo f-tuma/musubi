@@ -1,8 +1,11 @@
 // Writes the typed modules from the texts in `locales`: one per area, and one
-// per translated language. `--check` fails when a file is out of date or a
-// translation does not fit its source text.
+// per translated language. `--check` fails when a file is out of date, a
+// translation does not fit its source text, or converted code holds a text.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { LANGUAGES, SOURCE_LANGUAGE, type Language } from "../src/languages";
+import { CONVERTED } from "./converted";
+import { hardcodedProblems } from "./hardcoded";
 import { areasOf, PACKAGE, problems, readArea, shapes } from "./catalogue";
 
 const HEADER = "// Generated from locales by `pnpm i18n`. Do not edit.\n";
@@ -62,9 +65,10 @@ if (process.argv.includes("--check")) {
       if (!files.has(`${folder}/${file}`)) wrong.push(`${folder}/${file} has no texts: delete it`);
     }
   }
+  wrong.push(...hardcodedProblems(resolve(PACKAGE, "../.."), CONVERTED));
   for (const line of wrong) console.error(line);
   if (wrong.length) process.exit(1);
-  console.log(`${files.size} generated files match their texts.`);
+  console.log(`${files.size} generated files match their texts, and ${CONVERTED.length} converted places hold none.`);
 } else {
   for (const [file, text] of files) {
     mkdirSync(`${PACKAGE}/${file}`.replace(/\/[^/]+$/, ""), { recursive: true });

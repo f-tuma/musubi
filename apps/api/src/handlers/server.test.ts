@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { MIN_CLIENT_VERSION, PRODUCT_VERSION } from "@musubi/types";
+import { MIN_CLIENT_VERSION, PARTS, PRODUCT_VERSION } from "@musubi/types";
 import { handlerServer, handlerServerStatus } from "./server";
 
 function response() {
@@ -25,9 +25,11 @@ const discovery = response();
 handlerServer({} as never, discovery.res as never);
 const identity = discovery.result().body as {
   minClientVersion: string;
+  services: string[];
   version: string;
 };
 assert.equal(identity.version, PRODUCT_VERSION);
 assert.equal(identity.minClientVersion, MIN_CLIENT_VERSION);
+assert.deepEqual(identity.services, [...PARTS], "A server offers every part unless its operator says otherwise");
 
 console.log("server identity tests passed");

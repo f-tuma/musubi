@@ -30,7 +30,7 @@ test("every list agrees with Intl, which the phone does not have", async () => {
 test("dates and numbers follow the language", () => {
   const day = new Date(Date.UTC(2026, 11, 30, 14, 5));
   const options = { dateStyle: "long", timeZone: "UTC" } as const;
-  assert.equal(formatFor("en").date(day, options), "December 30, 2026");
+  assert.equal(formatFor("en").date(day, options), "30 December 2026");
   assert.equal(formatFor("cs").date(day, options), "30. prosince 2026");
   assert.equal(formatFor("en").number(1234.5), "1,234.5");
   assert.equal(formatFor("cs").number(1234.5), "1\u00a0234,5");

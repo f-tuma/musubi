@@ -1,3 +1,6 @@
+import { settings as settingsArea, type SettingsTexts } from "@musubi/i18n/areas/settings";
+import type { Text } from "@musubi/i18n";
+import { useText } from "@musubi/i18n/react";
 import type { Settings, SettingsDocument, SettingsPatch } from "@musubi/types";
 import { useEffect, useState } from "react";
 import { ApiError } from "~/api/http";
@@ -29,9 +32,9 @@ function sameValue(left: unknown, right: unknown) {
  * code ("server", "conflict"); showing that answers none of the four questions
  * an error has to. The request id is the part worth passing on.
  */
-function withRequestId(message: string, error: unknown) {
-  const requestId = error instanceof ApiError ? error.requestId : undefined;
-  return requestId ? `${message} (Request ${requestId})` : message;
+function withRequestId(t: Text<SettingsTexts>, message: string, error: unknown) {
+  const id = error instanceof ApiError ? error.requestId : undefined;
+  return id ? t("document.withRequest", { id, message }) : message;
 }
 
 /**
@@ -45,6 +48,7 @@ export function useSettingsDocument(
   open: boolean,
   { onAdopt, onLoad, onNotice, onPatch }: SettingsDocumentSource,
 ): SettingsDocumentState & { reset: () => void } {
+  const t = useText(settingsArea);
   const [settings, setSettings] = useState<SettingsDocument>();
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -65,13 +69,13 @@ export function useSettingsDocument(
       .catch((loadError: unknown) => {
         if (!active) return;
         setLoadFailed(true);
-        setError(withRequestId("Settings could not be loaded.", loadError));
+        setError(withRequestId(t, t("document.loadFailed"), loadError));
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [loadAttempt, onLoad, open]);
+  }, [loadAttempt, onLoad, open, t]);
 
   function reset() {
     setError("");
@@ -97,7 +101,7 @@ export function useSettingsDocument(
     try {
       const updated = await onPatch({ baseRevision: base.revision, patch });
       setSettings(updated);
-      onNotice("Settings saved.");
+      onNotice(t("document.saved"));
     } catch (saveError) {
       if (saveError instanceof ApiError && saveError.status === 409) {
         try {
@@ -110,23 +114,20 @@ export function useSettingsDocument(
           if (!sameFieldChanged) {
             const retried = await onPatch({ baseRevision: current.revision, patch });
             setSettings(retried);
-            onNotice("Settings merged and saved.");
+            onNotice(t("document.merged"));
             return;
           }
 
           setSettings(current);
           onAdopt(current);
           if (patch.theme) applyTheme(current.value.theme);
-          setError("This setting changed on another device. The newer server value is shown.");
+          setError(t("document.changedElsewhere"));
           return;
         } catch (refreshError) {
           setSettings(base);
           if (patch.theme) applyTheme(base.value.theme);
           setError(
-            withRequestId(
-              "The newer settings could not be fetched. Your change went back to its previous value — try again.",
-              refreshError,
-            ),
+            withRequestId(t, t("document.refreshFailed"), refreshError),
           );
           return;
         }
@@ -135,7 +136,7 @@ export function useSettingsDocument(
       setSettings(base);
       if (patch.theme) applyTheme(base.value.theme);
       setError(
-        withRequestId("This setting could not be saved. It went back to its previous value — try again.", saveError),
+        withRequestId(t, t("document.saveFailed"), saveError),
       );
     } finally {
       setSaving(false);

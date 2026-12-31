@@ -7,6 +7,8 @@
     ".": "./src/index.ts",
     "./react": "./src/react.ts",
     "./load": "./src/load.ts",
+    "./providers": "./src/providers.ts",
+    "./reminders": "./src/reminders.ts",
     "./areas/*": "./src/areas/*.ts"
   },
   "scripts": {
@@ -15,8 +17,16 @@
     "test": "tsx --test src/*.test.ts src/*.test.tsx scripts/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
+  "dependencies": {
+    "@musubi/types": "workspace:*"
+  },
   "peerDependencies": {
     "react": "*"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^25.9.5",

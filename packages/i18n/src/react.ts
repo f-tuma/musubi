@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, createElement, Fragment, useContext, type ReactNode } from "react";
 import type { Area } from "./area";
 import { formatFor } from "./format";
 import { SOURCE_LANGUAGE, type Language } from "./languages";
@@ -16,3 +16,14 @@ export const useText = <Texts>(area: Area<Texts>) => textFor(useContext(Language
 
 /** Dates, times, numbers and lists in the language on show. */
 export const useFormat = () => formatFor(useContext(LanguageContext));
+
+const SLOT = "\u0000";
+
+/**
+ * A sentence with an element inside, so a language can put it where it belongs:
+ * `withNode((option) => t("share", { option }), <strong>…</strong>)`.
+ */
+export function withNode(text: (slot: string) => string, node: ReactNode) {
+  const [before, after] = text(SLOT).split(SLOT);
+  return createElement(Fragment, null, before, node, after);
+}

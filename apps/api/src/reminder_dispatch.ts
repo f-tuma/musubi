@@ -12,8 +12,11 @@ import {
   markPushSubscriptionsSeen,
   setDispatchCursor,
 } from "@musubi/db";
+import { formatFor } from "@musubi/i18n";
 import webpush from "web-push";
 import { recordReminderPush } from "./metrics";
+import { READER_LANGUAGE } from "./reader_language";
+import { notifiesAbout } from "./services";
 
 /**
  * Send event reminders to browsers that are not open.
@@ -73,11 +76,12 @@ function formatWhen(start: Date, isAllDay: boolean, timezone: string) {
     timeZone: isAllDay ? "UTC" : timezone,
     ...(isAllDay ? {} : { timeStyle: "short" as const }),
   };
+  const format = formatFor(READER_LANGUAGE);
   try {
-    return new Intl.DateTimeFormat("en-GB", options).format(start);
+    return format.date(start, options);
   } catch {
     // A zone Intl does not know: wrong by hours beats a thrown dispatcher.
-    return new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" }).format(start);
+    return format.date(start, { ...options, timeZone: "UTC" });
   }
 }
 
@@ -159,6 +163,9 @@ export async function dispatchDueReminders(now = new Date()) {
           new Date(window.to.getTime() + 31 * 24 * 3_600_000),
         ),
       ]);
+
+      // Only browsers subscribe to these pushes, so the choice for the web decides.
+      if (!notifiesAbout("calendar", settings.hiddenPartsWeb)) continue;
 
       timezone = settings.timezone;
       due = resolveReminders({

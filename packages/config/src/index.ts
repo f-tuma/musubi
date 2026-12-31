@@ -229,7 +229,22 @@ export function parseTelemetrySetting(env: Record<string, string | undefined>): 
   return { on: doNotTrack !== "1" && doNotTrack !== "true" };
 }
 
+const SERVICES = ["calendar", "tasks", "people"] as const;
+export type Service = (typeof SERVICES)[number];
+
+/** ENABLED_SERVICES names what this server offers its people. At least one stays
+ * on; a typo fails boot instead of quietly switching a service off. */
+export function parseServices(value: string | undefined): Service[] {
+  if (!value?.trim()) return [...SERVICES];
+  const named = value.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean);
+  if (!named.length || named.some((entry) => !SERVICES.some((service) => service === entry)))
+    throw new Error("Invalid ENABLED_SERVICES. Expected a list of calendar, tasks and people, such as calendar,tasks. Remove the line to offer all three.");
+  return SERVICES.filter((service) => named.includes(service));
+}
+
 type APIConfig = {
+  // The services the operator offers; one left out does not sync.
+  services: Service[];
   androidAppLinksSha256: string[];
   providerBudgetLimits: ProviderBudgetLimits;
   providerBudgetContinuationWindowMs: number;
@@ -409,6 +424,7 @@ export function parseMediaConfig(
 const mediaConfig = parseMediaConfig(process.env);
 
 const apiConfig: APIConfig = {
+  services: parseServices(process.env.ENABLED_SERVICES),
   androidAppLinksSha256: parseAndroidAppLinksSha256(process.env.ANDROID_APP_LINKS_SHA256),
   // Upgrade every deployed consumer before accepting the new v1 format.
   syncOperationV1EncoderEnabled: parseSyncOperationV1EncoderEnabled(process.env.SYNC_OPERATION_V1_ENCODER_ENABLED),

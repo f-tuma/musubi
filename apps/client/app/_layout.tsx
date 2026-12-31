@@ -22,6 +22,7 @@ import { apiVersion } from '@/constants/url';
 import * as Linking from 'expo-linking';
 import { File } from 'expo-file-system';
 import { parseICS } from '@/lib/ics';
+import { useServicesStore } from '@/store/useServicesStore';
 import { useImportStore } from '@/store/useImportStore';
 import { useUpdateRequiredStore } from '@/store/useUpdateRequiredStore';
 import { useAccountCacheReady } from '@/hooks/useAccountCacheReady';
@@ -107,7 +108,9 @@ function AppContent() {
     }
     fetchWithTimeout(`${apiUrl}/api/${apiVersion}/server`)
       .then(r => r.json())
-      .then(({ minClientVersion }: { minClientVersion: string }) => {
+      .then(({ minClientVersion, services }: { minClientVersion: string; services?: string[] }) => {
+        // An answer without the version is an error page, not a server that offers everything.
+        if (minClientVersion) useServicesStore.getState().learn(apiUrl, services);
         const clientVersion = Constants.expoConfig?.version ?? "0.0.0";
         if (semver.lt(clientVersion, minClientVersion)) {
           useUpdateRequiredStore.getState().require({ apiUrl, minClientVersion });

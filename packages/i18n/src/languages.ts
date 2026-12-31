@@ -3,6 +3,8 @@ type PluralForm = Intl.LDMLPluralRule;
 type LanguageDefinition = {
   /** What the language calls itself. */
   name: string;
+  /** How dates and numbers are written. */
+  locale: string;
   /**
    * The CLDR cardinal rule. Written out because Hermes on the phone has no
    * `Intl.PluralRules`; languages.test.ts compares it with the one in Node.
@@ -12,9 +14,10 @@ type LanguageDefinition = {
 
 /** Every language with files in `locales`. Being listed does not offer it to anybody. */
 export const LANGUAGES = {
-  en: { name: "English", plural: (count) => (count === 1 ? "one" : "other") },
+  en: { name: "English", locale: "en-GB", plural: (count) => (count === 1 ? "one" : "other") },
   cs: {
     name: "Čeština",
+    locale: "cs-CZ",
     plural: (count) => {
       if (!Number.isInteger(count)) return "many";
       if (count === 1) return "one";
@@ -29,5 +32,5 @@ export type Language = keyof typeof LANGUAGES;
 export const SOURCE_LANGUAGE = "en" satisfies Language;
 
 export function isLanguage(value: unknown): value is Language {
-  return typeof value === "string" && Object.hasOwn(LANGUAGES, value);
+  return typeof value === "string" && Object.keys(LANGUAGES).includes(value);
 }

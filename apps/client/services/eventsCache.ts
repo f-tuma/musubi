@@ -278,6 +278,21 @@ export function cacheGetSettingsSync(): Settings | null {
   }
 }
 
+// What a server offers, read back synchronously for the same reason: a tab that
+// is off must not show for a moment at start.
+export async function cacheSetServices(known: { apiUrl: string; services?: string[] }) {
+  await setMeta("services", JSON.stringify(known));
+}
+
+export function cacheGetServicesSync(): { apiUrl: string; services?: string[] } | null {
+  try {
+    const row = sqlite.getFirstSync<{ value: string }>("SELECT value FROM sync_meta WHERE key = 'services'");
+    return row ? JSON.parse(row.value) : null;
+  } catch {
+    return null; // fresh install: the table appears once migrations run
+  }
+}
+
 // Reminder rules (same blob pattern). Cached so a cold, offline start can still
 // reschedule from the local event mirror — a reminder that only works once the
 // network answers is not a reminder.

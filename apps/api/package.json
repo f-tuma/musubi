@@ -20,6 +20,7 @@
     "@musubi/db": "workspace:*",
     "@musubi/design-system": "workspace:*",
     "@musubi/emails": "workspace:*",
+    "@musubi/i18n": "workspace:*",
     "@musubi/optimistic": "workspace:*",
     "@musubi/provider-caldav": "workspace:*",
     "@musubi/provider-google": "workspace:*",

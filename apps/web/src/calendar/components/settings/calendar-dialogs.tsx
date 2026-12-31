@@ -1,11 +1,13 @@
-import { counted } from "@musubi/calendar/text";
+import { reminders as remindersArea } from "@musubi/i18n/areas/reminders";
+import { settings } from "@musubi/i18n/areas/settings";
+import { providerName } from "@musubi/i18n/providers";
+import { useLanguage, useText } from "@musubi/i18n/react";
+import { calendarReminderOptions } from "@musubi/i18n/reminders";
 import {
   can,
   DEFAULT_CALENDAR_COLOR,
-  presetOptions,
   presetRule,
   presetValue,
-  providerDisplayName,
   type Calendar,
   type ReminderRule,
 } from "@musubi/types";
@@ -100,6 +102,7 @@ function FormDialog({
   returnFocus?: FocusTarget;
   title: string;
 }) {
+  const t = useText(settings);
   return (
     <Dialog open onOpenChange={(next) => (busy && !next ? undefined : onOpenChange(next))}>
       <DialogContent
@@ -116,7 +119,7 @@ function FormDialog({
         <DialogFooter>
           <DialogClose asChild>
             <Button disabled={busy} variant="secondary">
-              Cancel
+              {t("common.cancel")}
             </Button>
           </DialogClose>
           <Button form={formId} loading={busy} type="submit">
@@ -143,6 +146,7 @@ export function NewCalendarDialog({
   onOpenChange: (open: boolean) => void;
   returnFocus?: FocusTarget;
 }) {
+  const t = useText(settings);
   const formId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
@@ -156,7 +160,7 @@ export function NewCalendarDialog({
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name.trim()) {
-      setError({ message: "Name the new calendar." });
+      setError({ message: t("newCalendar.unnamed") });
       return;
     }
     setBusy(true);
@@ -168,10 +172,14 @@ export function NewCalendarDialog({
         name: name.trim(),
         provider: destination?.provider,
       });
-      onNotice(destination ? `${calendar.name} created in ${destination.label}.` : `${calendar.name} created.`);
+      onNotice(
+        destination
+          ? t("newCalendar.createdIn", { account: destination.label, name: calendar.name })
+          : t("newCalendar.created", { name: calendar.name }),
+      );
       onOpenChange(false);
     } catch (failure) {
-      setError(transferError(failure, "Could not create the calendar."));
+      setError(transferError(failure, t("newCalendar.failed")));
     } finally {
       setBusy(false);
     }
@@ -180,22 +188,22 @@ export function NewCalendarDialog({
   return (
     <FormDialog
       busy={busy}
-      closeLabel="Close new calendar"
+      closeLabel={t("newCalendar.close")}
       formId={formId}
       initialFocus={inputRef}
       onOpenChange={onOpenChange}
-      primary="Create"
+      primary={t("newCalendar.create")}
       returnFocus={returnFocus}
-      title="New calendar"
+      title={t("newCalendar.title")}
     >
       <form id={formId} noValidate onSubmit={(event) => void handleCreate(event)}>
         <FieldGroup>
           <div className="flex items-end gap-3">
-            <Field className="flex-1" label="Name">
+            <Field className="flex-1" label={t("calendar.name")}>
               <Input
                 disabled={busy}
                 maxLength={80}
-                placeholder="New calendar"
+                placeholder={t("newCalendar.placeholder")}
                 ref={inputRef}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
@@ -203,7 +211,7 @@ export function NewCalendarDialog({
             </Field>
             <ColorPicker
               disabled={busy}
-              label="New calendar color"
+              label={t("newCalendar.color")}
               /* Match the destination provider's supported palette. */
               provider={destination?.provider ?? null}
               value={color}
@@ -211,10 +219,10 @@ export function NewCalendarDialog({
             />
           </div>
           {destinations.length > 0 ? (
-            <Field label="Account">
+            <Field label={t("calendar.account")}>
               <Select
                 disabled={busy}
-                label="Account"
+                label={t("calendar.account")}
                 options={destinationOptions}
                 value={destinationKey}
                 onChange={setDestinationKey}
@@ -243,6 +251,7 @@ export function ImportCalendarDialog({
   onOpenChange: (open: boolean) => void;
   returnFocus?: FocusTarget;
 }) {
+  const t = useText(settings);
   const formId = useId();
   const [name, setName] = useState("");
   const [color, setColor] = useState<string>(DEFAULT_CALENDAR_COLOR);
@@ -260,7 +269,7 @@ export function ImportCalendarDialog({
       return;
     }
     if (file.size > MAX_IMPORT_BYTES) {
-      setError({ message: "Choose an .ics file smaller than 10 MB." });
+      setError({ message: t("importCalendar.tooBig") });
       changeEvent.target.value = "";
       return;
     }
@@ -273,7 +282,7 @@ export function ImportCalendarDialog({
   async function handleImport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ics.trim() || !name.trim()) {
-      setError({ message: "Choose an .ics file and calendar name." });
+      setError({ message: t("importCalendar.incomplete") });
       return;
     }
     setBusy(true);
@@ -286,10 +295,10 @@ export function ImportCalendarDialog({
         name: name.trim(),
         provider: destination?.provider,
       });
-      onNotice(`Imported ${counted(calendar.imported, "event")} into ${calendar.name}.`);
+      onNotice(t("importCalendar.imported", { count: calendar.imported, name: calendar.name }));
       onOpenChange(false);
     } catch (importError) {
-      setError(transferError(importError, "Could not import this calendar."));
+      setError(transferError(importError, t("importCalendar.failed")));
     } finally {
       setBusy(false);
     }
@@ -298,16 +307,16 @@ export function ImportCalendarDialog({
   return (
     <FormDialog
       busy={busy}
-      closeLabel="Close import"
+      closeLabel={t("importCalendar.close")}
       formId={formId}
       onOpenChange={onOpenChange}
-      primary="Import"
+      primary={t("importCalendar.import")}
       returnFocus={returnFocus}
-      title="Import .ics"
+      title={t("importCalendar.title")}
     >
       <form id={formId} noValidate onSubmit={(event) => void handleImport(event)}>
         <FieldGroup>
-          <Field label="Calendar file">
+          <Field label={t("importCalendar.file")}>
             <Input
               accept=".ics,text/calendar"
               data-calendar-file-control=""
@@ -317,28 +326,28 @@ export function ImportCalendarDialog({
             />
           </Field>
           <div className="flex items-end gap-3">
-            <Field className="flex-1" label="Name">
+            <Field className="flex-1" label={t("calendar.name")}>
               <Input
                 disabled={busy}
                 maxLength={80}
-                placeholder="Calendar name"
+                placeholder={t("importCalendar.placeholder")}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
               />
             </Field>
             <ColorPicker
               disabled={busy}
-              label="Imported calendar color"
+              label={t("importCalendar.color")}
               provider={destination?.provider ?? null}
               value={color}
               onChange={setColor}
             />
           </div>
           {destinations.length > 0 ? (
-            <Field label="Import into">
+            <Field label={t("importCalendar.into")}>
               <Select
                 disabled={busy}
-                label="Import into account"
+                label={t("importCalendar.intoAccount")}
                 options={destinationOptions}
                 value={destinationKey}
                 onChange={setDestinationKey}
@@ -365,6 +374,7 @@ export function ExportCalendarDialog({
   onOpenChange: (open: boolean) => void;
   returnFocus?: FocusTarget;
 }) {
+  const t = useText(settings);
   const formId = useId();
   const [calendarId, setCalendarId] = useState(calendars[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
@@ -387,10 +397,10 @@ export function ExportCalendarDialog({
       anchor.click();
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
-      onNotice(`${calendar.name} exported.`);
+      onNotice(t("exportCalendar.exported", { name: calendar.name }));
       onOpenChange(false);
     } catch (exportError) {
-      setError(transferError(exportError, "Could not export this calendar."));
+      setError(transferError(exportError, t("exportCalendar.failed")));
     } finally {
       setBusy(false);
     }
@@ -399,19 +409,19 @@ export function ExportCalendarDialog({
   return (
     <FormDialog
       busy={busy}
-      closeLabel="Close export"
+      closeLabel={t("exportCalendar.close")}
       formId={formId}
       onOpenChange={onOpenChange}
-      primary="Export"
+      primary={t("exportCalendar.export")}
       returnFocus={returnFocus}
-      title="Export .ics"
+      title={t("exportCalendar.title")}
     >
       <form id={formId} onSubmit={(event) => void handleExport(event)}>
         <FieldGroup>
-          <Field label="Calendar">
+          <Field label={t("exportCalendar.calendar")}>
             <Select
               disabled={busy}
-              label="Calendar to export"
+              label={t("exportCalendar.calendarToExport")}
               options={calendars.map((calendar) => ({
                 icon: <CalendarDot color={calendar.color} />,
                 label: calendar.name,
@@ -454,6 +464,7 @@ export function CalendarSettingsDialog({
   reminders?: ReminderControl;
   returnFocus: RefObject<HTMLElement | null>;
 }) {
+  const t = useText(settings);
   const formId = useId();
   const [name, setName] = useState(calendar.name);
   const [color, setColor] = useState(calendar.color);
@@ -472,7 +483,8 @@ export function CalendarSettingsDialog({
   // Deleting a synced calendar deletes it on the provider. "Stop syncing" is
   // the reversible thing to offer in its place.
   const deletable = editable && !external && !calendar.isDefault && can(calendar.role, "deleteCalendar");
-  const provider = providerDisplayName(calendar);
+  const provider = providerName(useLanguage(), calendar);
+  const tReminders = useText(remindersArea);
   const rule = reminders?.document.calendars[calendar.id];
   const canSave = editable && Boolean(name.trim()) && (name.trim() !== calendar.name || color !== calendar.color);
 
@@ -481,9 +493,9 @@ export function CalendarSettingsDialog({
     setError(undefined);
     try {
       await reminders.onCalendarChange(calendar.id, next);
-      onNotice("Reminder saved.");
+      onNotice(t("editCalendar.reminderSaved"));
     } catch (saveError) {
-      setError(transferError(saveError, "Could not save the reminder."));
+      setError(transferError(saveError, t("editCalendar.reminderFailed")));
     }
   }
 
@@ -494,10 +506,10 @@ export function CalendarSettingsDialog({
     setError(undefined);
     try {
       await onUpdate({ ...calendar, color, name: name.trim() });
-      onNotice("Calendar updated.");
+      onNotice(t("editCalendar.updated"));
       onOpenChange(false);
     } catch (saveError) {
-      setError(transferError(saveError, "Could not update the calendar."));
+      setError(transferError(saveError, t("editCalendar.failed")));
     } finally {
       setBusy(false);
     }
@@ -509,17 +521,17 @@ export function CalendarSettingsDialog({
     try {
       if (external) {
         await onDisconnect(calendar);
-        onNotice(`Stopped syncing ${calendar.name}.`);
+        onNotice(t("stopSyncing.done", { name: calendar.name }));
       } else {
         await onRemove(calendar);
-        onNotice(`${calendar.name} deleted.`);
+        onNotice(t("deleteCalendar.done", { name: calendar.name }));
       }
       setConfirming(false);
       onRemoved();
       onOpenChange(false);
     } catch (failure) {
       setRemoveError(
-        transferError(failure, external ? "Could not stop syncing this calendar." : "Could not delete the calendar."),
+        transferError(failure, external ? t("stopSyncing.failed") : t("deleteCalendar.failed")),
       );
     } finally {
       setRemoving(false);
@@ -531,13 +543,13 @@ export function CalendarSettingsDialog({
       <Dialog open onOpenChange={onOpenChange}>
         <DialogContent
           aria-describedby={undefined}
-          closeLabel="Close calendar settings"
+          closeLabel={t("editCalendar.close")}
           initialFocus={editable ? inputRef : undefined}
           returnFocus={returnFocus}
           size="compact"
         >
           <DialogHeader>
-            <DialogTitle>Calendar settings</DialogTitle>
+            <DialogTitle>{t("editCalendar.title")}</DialogTitle>
           </DialogHeader>
           <DialogBody>
             <form id={formId} onSubmit={(event) => void handleSubmit(event)}>
@@ -546,7 +558,7 @@ export function CalendarSettingsDialog({
                     looks like in a list — so they share one line. */}
                 {editable ? (
                   <div className="flex items-end gap-3">
-                    <Field className="flex-1" label="Name">
+                    <Field className="flex-1" label={t("calendar.name")}>
                       <Input
                         disabled={busy}
                         maxLength={80}
@@ -557,7 +569,7 @@ export function CalendarSettingsDialog({
                     </Field>
                     <ColorPicker
                       disabled={busy}
-                      label={`${calendar.name} color`}
+                      label={t("editCalendar.color", { name: calendar.name })}
                       provider={calendar.provider}
                       value={color}
                       onChange={setColor}
@@ -571,9 +583,12 @@ export function CalendarSettingsDialog({
                   <ItemGroup>
                     <RowOptions
                       disabled={busy}
-                      label="Remind me"
+                      label={t("editCalendar.remindMe")}
                       stacked
-                      options={[{ label: "Default", value: FOLLOW_DEFAULT }, ...presetOptions(rule)]}
+                      options={[
+                        { label: t("editCalendar.followDefault"), value: FOLLOW_DEFAULT },
+                        ...calendarReminderOptions(tReminders, rule),
+                      ]}
                       value={rule ? presetValue(rule) : FOLLOW_DEFAULT}
                       onChange={(value) =>
                         void saveReminder(value === FOLLOW_DEFAULT ? null : (presetRule(value) ?? rule ?? null))
@@ -589,7 +604,7 @@ export function CalendarSettingsDialog({
                 <RowAction
                   disabled={busy}
                   icon={external ? <Unlink /> : <Trash2 />}
-                  label={external ? "Stop syncing" : "Delete calendar"}
+                  label={external ? t("stopSyncing.action") : t("deleteCalendar.action")}
                   ref={removeActionRef}
                   showChevron={false}
                   tone="destructive"
@@ -604,7 +619,7 @@ export function CalendarSettingsDialog({
           {editable ? (
             <DialogFooter>
               <Button disabled={!canSave} form={formId} loading={busy} type="submit">
-                Save
+                {t("common.save")}
               </Button>
             </DialogFooter>
           ) : null}
@@ -613,17 +628,17 @@ export function CalendarSettingsDialog({
 
       {confirming ? (
         <ConfirmationDialog
-          closeLabel={external ? "Close stop syncing confirmation" : "Close calendar deletion"}
-          confirmLabel={external ? "Stop syncing" : "Delete calendar"}
+          closeLabel={external ? t("stopSyncing.close") : t("deleteCalendar.close")}
+          confirmLabel={external ? t("stopSyncing.action") : t("deleteCalendar.action")}
           description={
             external
-              ? `It stays in ${provider}, and the account stays connected.`
-              : "Its events are removed for everyone it is shared with."
+              ? t("stopSyncing.description", { provider })
+              : t("deleteCalendar.description")
           }
           loading={removing}
           open
           returnFocus={removeActionRef}
-          title={external ? `Stop syncing “${calendar.name}”?` : `Delete “${calendar.name}”?`}
+          title={external ? t("stopSyncing.title", { name: calendar.name }) : t("deleteCalendar.title", { name: calendar.name })}
           onConfirm={() => void handleRemove()}
           onOpenChange={(next) => {
             if (!next && !removing) {

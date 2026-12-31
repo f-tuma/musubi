@@ -1,0 +1,2 @@
+ALTER TABLE "user_settings" ADD COLUMN "hidden_parts_web" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "user_settings" ADD COLUMN "hidden_parts_phone" jsonb DEFAULT '[]'::jsonb NOT NULL;

@@ -76,6 +76,7 @@ Edit the `.env` you just downloaded and set your production values. Key variable
 | `BETTER_AUTH_URL` | The public URL of your API, e.g. `https://musubi.yourdomain.com` |
 | `ENVIRONMENT` | Set to `prod` for production; only `dev`, `test`, and `prod` are accepted |
 | `LOG_LEVEL` | Server verbosity: `debug`, `info`, `warn`, `error`, or `silent`; defaults to `info` |
+| `ENABLED_SERVICES` | The services you offer: `calendar`, `tasks`, `people`; defaults to all three. One left out does not sync and its data stays. See [Services](/docs/reference/environment/#services) |
 | `EXTERNAL_SYNC_INTERVAL_MIN` | Provider polling in minutes; defaults to `5`. `0` disables scheduled pulls |
 | `EXTERNAL_DELIVERY_RECOVERY_MODE` | Defaults to `independent`: event/task/move recovery runs at boot and every 15 seconds, including when polling is `0`. `legacy` restores recovery only with a positive polling interval; `disabled` stops scheduled recovery. Request-triggered delivery remains enabled |
 | `METRICS_PORT` | Internal Prometheus listener; defaults to `9464`, set `0` to disable |

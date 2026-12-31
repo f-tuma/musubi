@@ -123,6 +123,9 @@ importers:
       '@musubi/emails':
         specifier: workspace:*
         version: link:../../packages/emails
+      '@musubi/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@musubi/optimistic':
         specifier: workspace:*
         version: link:../../packages/optimistic
@@ -740,6 +743,9 @@ importers:
       '@musubi/config':
         specifier: workspace:*
         version: link:../config
+      '@musubi/i18n':
+        specifier: workspace:*
+        version: link:../i18n
       nodemailer:
         specifier: ^10.1.4
         version: 10.2.1
@@ -752,6 +758,10 @@ importers:
         version: 4.23.12
 
   packages/i18n:
+    dependencies:
+      '@musubi/types':
+        specifier: workspace:*
+        version: link:../types
     devDependencies:
       '@types/node':
         specifier: ^25.9.5

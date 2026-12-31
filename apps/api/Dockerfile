@@ -26,6 +26,7 @@ COPY packages/provider-microsoft packages/provider-microsoft
 COPY packages/sync-runtime packages/sync-runtime
 COPY packages/config packages/config
 COPY packages/emails packages/emails
+COPY packages/i18n packages/i18n
 RUN pnpm --config.inject-workspace-packages=true --filter @musubi/api \
       deploy --prod --frozen-lockfile /prod/api
 
