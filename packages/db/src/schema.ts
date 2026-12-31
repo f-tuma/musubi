@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_NOTIFICATION_EMAILS,
   DEFAULT_REMINDER_RULE,
+  type CalendarShape,
   type NotificationEmails,
   type ReminderRule,
   type TaskStatus,
@@ -657,6 +658,11 @@ export const calendarMembers = pgTable(
     // user's global default. Deliberately on the membership: letting a calendar
     // owner set this would be a way to make somebody else's phone buzz.
     reminder: jsonb("reminder").$type<ReminderRule>(),
+    // Also mine alone, for the same reason. The colour is shared and lives on
+    // the calendar; these two never go to a provider. null = not chosen: a shape
+    // is then given out and saved, `takesMyTimeByDefault` answers the other.
+    shape: text("shape").$type<CalendarShape>(),
+    takesMyTime: boolean("takes_my_time"),
   },
   (t) => [unique().on(t.userID, t.calendarID)],
 ); // re-join hits onConflictDoNothing instead of duplicating the membership
