@@ -1,17 +1,8 @@
-import type { Calendar } from "@musubi/types";
 import type { Span } from "./days";
 import { takesTime, type BlockEvent, type EventFacts } from "./event-block";
 
 /** `unknown` is time whose events are not loaded. It is never offered as free. */
 export type TimeSpan = Span & { kind: "free" | "busy" | "unknown" };
-
-/**
- * Whether a calendar takes its viewer's time while no choice of theirs is stored:
- * their own do, those shared with them and read-only ones do not.
- */
-export function takesMyTimeByDefault(calendar: Pick<Calendar, "role">): boolean {
-  return calendar.role === "owner";
-}
 
 /** Joins spans that touch or overlap. One without length takes no time. */
 export function joinSpans(spans: readonly Span[]): Span[] {

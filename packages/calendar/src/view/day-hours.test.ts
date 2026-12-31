@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { assignShapes, CALENDAR_SHAPES } from "./calendar-shapes";
 import { openHours } from "./day-hours";
 import { dayStart } from "./days";
 
@@ -23,15 +22,4 @@ assert.deepEqual(openHours([{ start: midnight + 5 * HOUR, end: midnight + 6 * HO
 const october = Date.UTC(2027, 9, 31) / 86_400_000, repeated = dayStart(october, PRAGUE);
 assert.deepEqual(openHours([{ start: repeated + 2.9 * HOUR, end: repeated + 3.1 * HOUR }], { startDay: october, days: 1 }, PRAGUE), { from: 2, to: 22 });
 
-// Shapes: in the given order, the same for every device, the default calendar first.
-const calendars = ["d", "a", "f", "c", "e", "b"].map(id => ({ id, color: "#88BDFE", isDefault: id === "e" }));
-const shapes = assignShapes(calendars);
-assert.deepEqual(["e", "a", "b", "c", "d", "f"].map(id => shapes.get(id)), [...CALENDAR_SHAPES]);
-assert.deepEqual(new Map([...assignShapes([...calendars].reverse())].sort()), new Map([...shapes].sort()));
-// A chosen shape stays, and the same colour takes another one before any shape repeats in it.
-const chosen = assignShapes([{ id: "z", color: "#88bdfe", shape: "circle" }, { id: "a", color: "#88BDFE" }, { id: "b", color: "#FE967D" }]);
-assert.deepEqual([chosen.get("z"), chosen.get("a"), chosen.get("b")], ["circle", "flower", "sun"]);
-const many = assignShapes(Array.from({ length: 60 }, (_, index) => ({ id: String(index).padStart(2, "0"), color: `#00000${index % 10}` })));
-assert.equal(new Set([...many].map(([id, shape]) => `${Number(id) % 10} ${shape}`)).size, 60, "ten colours and six shapes make sixty pairs");
-
-console.log("view day hours and shapes: ok");
+console.log("view day hours: ok");

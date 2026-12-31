@@ -1,4 +1,3 @@
-export * from "./calendar-shapes";
 export * from "./day-bars";
 export * from "./day-hours";
 export * from "./day-run";
