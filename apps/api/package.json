@@ -25,6 +25,7 @@
     "@musubi/provider-microsoft": "workspace:*",
     "@musubi/sync-codec": "workspace:*",
     "@musubi/sync-runtime": "workspace:*",
+    "@musubi/syncd-client": "workspace:*",
     "@musubi/types": "workspace:*",
     "@sentry/node": "11.16.0",
     "@types/cors": "^2.8.19",
