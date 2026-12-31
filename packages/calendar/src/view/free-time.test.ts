@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { dayRun } from "./day-run";
 import { daySpan } from "./days";
 import type { BlockEvent } from "./event-block";
-import { busySpans, freeTime, joinOutsideProfile, joinSpans, takesMyTimeByDefault, type TimeSpan } from "./free-time";
+import { busySpans, freeTime, joinOutsideProfile, joinSpans, type TimeSpan } from "./free-time";
 import type { OverlapItem } from "./overlaps";
 
 const HOUR = 3_600_000, PRAGUE = "Europe/Prague";
@@ -34,8 +34,6 @@ assert.deepEqual(busySpans([event(9, 10, ["prace"], { isCanceled: true })], mine
 assert.deepEqual(hours(freeTime(thursday, taken, [])).filter(span => span.startsWith("free")), []);
 assert.deepEqual(hours(freeTime(thursday, [{ start: at(9), end: at(12) }], [{ start: at(-5), end: at(10) }])), ["free 0-9", "busy 9-12", "unknown 12-24"]);
 assert.throws(() => freeTime(thursday, [{ start: Number.NaN, end: at(3) }], [thursday]), RangeError);
-assert.equal(takesMyTimeByDefault({ role: "owner" }), true);
-for (const role of ["editor", "viewer", "", null, undefined]) assert.equal(takesMyTimeByDefault({ role }), false);
 
 // The clock change: a free day has 23 and 25 hours, and a night event its real length.
 for (const [month, day, length] of [[2, 28, 23], [9, 31, 25]] as const) {

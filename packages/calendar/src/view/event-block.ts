@@ -10,7 +10,7 @@ export type ViewerCalendars = {
   shown: ReadonlySet<string>;
   /** The calendars of the open profile, or null when the viewer has no choice of profiles. */
   profile: ReadonlySet<string> | null;
-  /** The ones that take the viewer's time. Not stored yet: `takesMyTimeByDefault` fills it. */
+  /** The ones that take the viewer's time, by the choice stored on the server. */
   takesMyTime: ReadonlySet<string>;
 };
 
