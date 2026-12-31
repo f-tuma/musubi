@@ -1,3 +1,5 @@
+import { themeTokens } from "@musubi/design-system";
+
 export type AppliedTheme = "dark" | "light";
 export type ThemePreference = AppliedTheme | "system";
 
@@ -6,8 +8,8 @@ export const THEME_STORAGE_KEY = "musubi-theme";
 
 const DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
 const THEME_COLORS: Record<AppliedTheme, string> = {
-  dark: "#0c0c0e",
-  light: "#f4f1e8",
+  dark: themeTokens.dark.surfaceCanvas,
+  light: themeTokens.light.surfaceCanvas,
 };
 
 function isThemePreference(value: string | null): value is ThemePreference {

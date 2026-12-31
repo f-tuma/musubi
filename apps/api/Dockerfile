@@ -18,6 +18,7 @@ COPY packages/db packages/db
 COPY packages/design-system packages/design-system
 COPY packages/auth packages/auth
 COPY packages/types packages/types
+COPY packages/design-system packages/design-system
 COPY packages/optimistic packages/optimistic
 COPY packages/sync-codec packages/sync-codec
 COPY packages/provider-google packages/provider-google

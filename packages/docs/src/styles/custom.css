@@ -1,65 +1,52 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Noto+Serif:ital,wght@0,400;0,700;1,400&display=swap');
-
-/* Force dark theme regardless of system preference */
-:root {
-  color-scheme: dark;
-}
+@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=Figtree:ital,wght@0,400;0,600;0,700;1,400&display=swap');
 
 /*
-  Musubi color palette:
-    bone    #E8E4D9  — primary foreground
-    shu     #C8553D  — accent (brick red)
-    moss    #A8B5A0  — muted green
-    ochre   #D4A574  — golden brown
-    indigo  #7A8BA3  — blue-gray
-
-  Backgrounds:
-    bg      #0c0c0e
-    bg1     #131316
-    bg2     #1a1a1e
-    bg3     #222226
+  The values of `packages/design-system`, repeated here because this site is
+  built from its own folder alone.
 */
-
 :root {
-  --sl-font: 'Inter Tight', system-ui, sans-serif;
-  --sl-font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+  color-scheme: dark;
+  --sl-font: 'Figtree', system-ui, sans-serif;
+  --sl-font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 }
 
 /* ── Light theme ── */
 :root[data-theme='light'] {
-  --sl-color-accent-low:  #fde9e5;
-  --sl-color-accent:      #c8553d;
-  --sl-color-accent-high: #8c2e1e;
+  color-scheme: light;
+  --sl-color-accent-low:  #dce6f2;
+  --sl-color-accent:      #14213d;
+  --sl-color-accent-high: #14213d;
 
-  --sl-color-white: #0c0c0e;
-  --sl-color-gray-1: #1a1a1e;
-  --sl-color-gray-2: #3a3a3e;
-  --sl-color-gray-3: #6a6a6e;
-  --sl-color-gray-4: #b8b4a9;
-  --sl-color-gray-5: #d8d4c9;
-  --sl-color-gray-6: #eeebe4;
-  --sl-color-black: #faf9f6;
+  --sl-color-white: #14213d;
+  --sl-color-gray-1: #14213d;
+  --sl-color-gray-2: #4d5a73;
+  --sl-color-gray-3: #4d5a73;
+  --sl-color-gray-4: #8391a8;
+  --sl-color-gray-5: #cfdae7;
+  --sl-color-gray-6: #e6edf6;
+  --sl-color-gray-7: #f1f5fa;
+  --sl-color-black: #ffffff;
 }
 
-/* ── Dark theme — mirrors the app exactly ── */
+/* ── Dark theme ── */
 :root[data-theme='dark'] {
-  --sl-color-accent-low:  #3d1a13;
-  --sl-color-accent:      #c8553d;
-  --sl-color-accent-high: #e8907a;
+  --sl-color-accent-low:  #26365a;
+  --sl-color-accent:      #3a4c74;
+  --sl-color-accent-high: #eef3fb;
 
-  --sl-color-white: #e8e4d9;
-  --sl-color-gray-1: rgba(232, 228, 217, 0.80);
-  --sl-color-gray-2: rgba(232, 228, 217, 0.60);
-  --sl-color-gray-3: rgba(232, 228, 217, 0.40);
-  --sl-color-gray-4: #222226;
-  --sl-color-gray-5: #1a1a1e;
-  --sl-color-gray-6: #131316;
-  --sl-color-black: #0c0c0e;
+  --sl-color-white: #eef3fb;
+  --sl-color-gray-1: #eef3fb;
+  --sl-color-gray-2: #a9b7cf;
+  --sl-color-gray-3: #a9b7cf;
+  --sl-color-gray-4: #3a4c74;
+  --sl-color-gray-5: #2a3958;
+  --sl-color-gray-6: #141f34;
+  --sl-color-black: #0b1322;
 }
 
 /* ── Typography ── */
 h1, h2, h3, h4, h5, h6 {
-  font-family: 'Noto Serif', serif;
+  font-family: 'Bricolage Grotesque', system-ui, sans-serif;
   letter-spacing: -0.02em;
 }
 
@@ -72,7 +59,7 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .hero h1 {
-  font-family: 'Noto Serif', serif;
+  font-family: 'Bricolage Grotesque', system-ui, sans-serif;
   font-size: clamp(2rem, 6vw, 3.5rem);
   letter-spacing: -0.03em;
 }
@@ -89,43 +76,43 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 nav.sidebar a[aria-current='page'] {
-  font-weight: 500;
+  font-weight: 600;
 }
 
 /* ── Code blocks ── */
 :root[data-theme='dark'] .astro-code,
 :root[data-theme='dark'] pre {
-  background-color: #131316 !important;
-  border: 1px solid rgba(232, 228, 217, 0.06);
-  border-radius: 6px;
+  background-color: #141f34 !important;
+  border: 0;
+  border-radius: 13px;
 }
 
 /* ── Inline code ── */
 code:not(pre > code) {
   background-color: var(--sl-color-gray-6);
-  color: #D4A574; /* ochre */
+  color: var(--sl-color-white);
   padding: 0.1em 0.35em;
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: 0.875em;
 }
 
 /* ── Callout/aside accent ── */
 .starlight-aside--note {
-  border-color: #7A8BA3; /* indigo */
+  border-color: #7fb3f4; /* sky */
 }
 .starlight-aside--tip {
-  border-color: #A8B5A0; /* moss */
+  border-color: #7dd1a9; /* mint */
 }
 .starlight-aside--caution {
-  border-color: #D4A574; /* ochre */
+  border-color: #f5c83c; /* sun */
 }
 .starlight-aside--danger {
-  border-color: #c8553d; /* shu */
+  border-color: #d8533a;
 }
 
 /* ── Search ── */
 site-search button {
-  border-radius: 6px;
+  border-radius: 12px;
 }
 
 /* ── Mermaid diagrams ── */
@@ -279,10 +266,10 @@ pre.mermaid svg {
 
 /* ── Card grid ── */
 :root[data-theme='dark'] .card {
-  background: #131316;
-  border-color: rgba(232, 228, 217, 0.06);
+  background: #141f34;
+  border-color: transparent;
 }
 
 :root[data-theme='dark'] .card:hover {
-  border-color: rgba(232, 228, 217, 0.18);
+  border-color: #3a4c74;
 }

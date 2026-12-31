@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CalendarSchema, EventSchema, TaskSchema, type Event, type Task } from "@musubi/types";
 import { civilToInstant } from "@musubi/calendar";
@@ -172,7 +173,7 @@ describe("covered widget projection", () => {
     })] });
     expect(result.events).toHaveLength(1);
     expect(result.events[0]).toMatchObject({
-      color: mirror.color, calendarName: mirror.name, calendarIds: [mirror.id],
+      color: calendarPigment(mirror.color).color, calendarName: mirror.name, calendarIds: [mirror.id],
     });
     expect(result.eventsStatus).toMatchObject({ state: "ready", complete: true });
   });

@@ -41,7 +41,7 @@ internal object WidgetRows {
       setTextViewText(R.id.musubi_widget_title, title)
       setTextViewText(R.id.musubi_widget_meta, listOf(due, task.calendarName).filter { it.isNotBlank() }.joinToString(" · "))
       WidgetPresentation.textColor(context, this, R.id.musubi_widget_meta, if (AgendaWidgetData.taskBucket(task) == 0)
-        R.color.musubi_widget_accent_text else R.color.musubi_widget_foreground_muted)
+        R.color.musubi_widget_accent else R.color.musubi_widget_foreground_secondary)
       setViewVisibility(R.id.musubi_widget_task_shared, if (task.shared) View.VISIBLE else View.GONE)
       setImageViewResource(R.id.musubi_widget_task_check, if (token != null) R.drawable.musubi_widget_check else R.drawable.musubi_widget_lock)
       setContentDescription(R.id.musubi_widget_task_check, context.getString(if (token != null)

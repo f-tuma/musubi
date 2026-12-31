@@ -12,6 +12,7 @@ export {
   type CalendarColorTokens,
 } from "./calendar-tokens";
 export { CALENDAR_SHAPE_BOX, calendarShapePaths } from "./calendar-shapes";
+export { brandMarkColors } from "./brand-tokens";
 export { penpotTokens } from "./penpot-tokens";
 export { widgetThemeTokens, widgetTokens } from "./widget-tokens";
 export {

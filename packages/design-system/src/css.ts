@@ -4,6 +4,7 @@ import {
   type ThemeScheme,
   type ThemeTokenName,
 } from "./theme-tokens";
+import { brandMarkColors } from "./brand-tokens";
 import { calendarTokens } from "./calendar-tokens";
 import {
   componentDimensions,
@@ -46,7 +47,11 @@ function renderThemeBlock(selector: string, scheme: ThemeScheme): string {
       (name) =>
         `  ${themeTokenCssVariables[name]}: ${themeTokens[scheme][name]};`,
     )
-    .concat(calendarDeclarations(scheme))
+    .concat(
+      `  --brand-neutral: ${brandMarkColors[scheme].neutral};`,
+      `  --brand-accent: ${brandMarkColors[scheme].accent};`,
+      calendarDeclarations(scheme),
+    )
     .join("\n");
 
   return `${selector} {\n  color-scheme: ${scheme};\n${declarations}\n}`;

@@ -1,5 +1,6 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
+import { themeTokens } from "@musubi/design-system";
 import {
   DEFAULT_REMINDER_RULE,
   Event,
@@ -138,7 +139,7 @@ async function ensureReminderChannel(kind: keyof typeof REMINDER_CHANNELS) {
 
   await Notifications.setNotificationChannelAsync(channel.id, {
     importance: channel.importance(),
-    lightColor: "#C8553D",
+    lightColor: themeTokens.light.nowLine,
     name: channel.name,
     vibrationPattern: [...channel.vibrationPattern],
   });

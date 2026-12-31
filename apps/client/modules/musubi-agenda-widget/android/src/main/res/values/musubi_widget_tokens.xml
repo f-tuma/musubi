@@ -52,6 +52,8 @@
   <dimen name="musubi_widget_calendar_pill_height">20dp</dimen>
   <dimen name="musubi_widget_calendar_pill_gap">2dp</dimen>
   <dimen name="musubi_widget_calendar_pill_inset">4dp</dimen>
+  <dimen name="musubi_widget_calendar_pill_radius">7dp</dimen>
+  <dimen name="musubi_widget_calendar_today_ring_width">2dp</dimen>
   <dimen name="musubi_widget_calendar_overflow_height">12dp</dimen>
   <dimen name="musubi_widget_year_width">32dp</dimen>
   <dimen name="musubi_widget_year_height">24dp</dimen>

@@ -107,7 +107,7 @@ struct MusubiWidgetView: View {
   @ScaledMetric(relativeTo: .body) private var rowHeight = WidgetTokens.Layout.iosRowHeight
   private var small: Bool { family == .systemSmall }
   private var ink: Color { WidgetTokens.foreground(scheme) }
-  private var muted: Color { WidgetTokens.foregroundMuted(scheme) }
+  private var secondary: Color { WidgetTokens.foregroundSecondary(scheme) }
   private var selectedEvents: [WidgetEvent] {
     guard let snapshot = entry.snapshot, snapshot.eventsUsable(at: entry.date, zone: .current) else { return [] }
     return snapshot.events.filter { event in
@@ -124,7 +124,7 @@ struct MusubiWidgetView: View {
       VStack(alignment: .leading, spacing: WidgetTokens.Layout.rowGap) {
         header
         if let problem = problem {
-          Text(problem).font(.system(size: titleSize)).foregroundStyle(muted)
+          Text(problem).font(.system(size: titleSize)).foregroundStyle(secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         } else if kind == .calendar && !small && family != .systemMedium {
           monthGrid(height: geometry.size.height - WidgetTokens.Layout.iosHeaderHeight - WidgetTokens.Layout.iosFooterHeight)
@@ -158,7 +158,7 @@ struct MusubiWidgetView: View {
   private var header: some View {
     HStack(alignment: .center, spacing: WidgetTokens.Layout.contentGap) {
       Text(kind == .tasks ? "Tasks \(selectedTasks.count)" : kind == .calendar ? entry.date.formatted(.dateTime.month(.wide).year()) : entry.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
-        .font(.system(size: headerSize, weight: .semibold, design: kind == .tasks ? .default : .serif))
+        .font(.system(size: headerSize, weight: .semibold))
         .lineLimit(1)
       Spacer(minLength: 0)
       if !small && entry.snapshot != nil && !dynamicType.isAccessibilitySize {
@@ -179,7 +179,7 @@ struct MusubiWidgetView: View {
           else if !status.complete || status.truncated { Text("Open Musubi for more") }
           else if let synced = status.lastSyncAt { Text("Updated ") + Text(Date(timeIntervalSince1970: synced / 1000), style: .relative) }
           else { Text("Cached data") }
-        }.font(.system(size: metaSize)).foregroundStyle(muted).lineLimit(1)
+        }.font(.system(size: metaSize)).foregroundStyle(secondary).lineLimit(1)
       }
       Spacer(minLength: 0)
       if !small {
@@ -199,8 +199,8 @@ struct MusubiWidgetView: View {
   }
   private func taskRows(count: Int) -> some View {
     VStack(alignment: .leading, spacing: WidgetTokens.Layout.rowGap) {
-      if count == 0 { Text("Open Musubi to see tasks").font(.system(size: titleSize)).foregroundStyle(muted) }
-      else if selectedTasks.isEmpty { Text(empty(entry.snapshot?.tasksStatus, tasks: true)).font(.system(size: titleSize)).foregroundStyle(muted) }
+      if count == 0 { Text("Open Musubi to see tasks").font(.system(size: titleSize)).foregroundStyle(secondary) }
+      else if selectedTasks.isEmpty { Text(empty(entry.snapshot?.tasksStatus, tasks: true)).font(.system(size: titleSize)).foregroundStyle(secondary) }
       else {
         ForEach(Array(selectedTasks.prefix(count))) { task in
           HStack(spacing: WidgetTokens.Layout.contentGap) {
@@ -212,12 +212,12 @@ struct MusubiWidgetView: View {
             rowLink(musubiLinkURL("tasks", ["taskId": task.id])) {
               VStack(alignment: .leading, spacing: 0) {
                 Text(task.title).font(.system(size: titleSize, weight: .medium)).lineLimit(1)
-                Text(taskMeta(task)).font(.system(size: metaSize)).foregroundStyle(taskOverdue(task) ? WidgetTokens.accentText(scheme) : muted).lineLimit(1)
+                Text(taskMeta(task)).font(.system(size: metaSize)).foregroundStyle(taskOverdue(task) ? WidgetTokens.accent(scheme) : secondary).lineLimit(1)
               }.frame(maxWidth: .infinity, alignment: .leading)
             }
             if task.shared {
               Image(systemName: "person.2").font(.system(size: WidgetTokens.Layout.metaIconSize))
-                .foregroundStyle(muted).frame(width: WidgetTokens.Layout.controlSize)
+                .foregroundStyle(secondary).frame(width: WidgetTokens.Layout.controlSize)
                 .accessibilityLabel("Shared task")
             }
           }.frame(height: rowHeight)
@@ -229,7 +229,7 @@ struct MusubiWidgetView: View {
   private func taskSymbol(_ task: WidgetTask) -> some View {
     Image(systemName: task.canComplete ? "circle" : "lock")
       .font(.system(size: WidgetTokens.Layout.taskCheckSize))
-      .foregroundStyle(task.canComplete ? pigment(task.color, fallback: WidgetTokens.accent(scheme)) : muted)
+      .foregroundStyle(task.canComplete ? pigment(task.color, fallback: secondary) : secondary)
       .frame(width: WidgetTokens.Layout.controlSize, height: rowHeight)
   }
   private func taskOverdue(_ task: WidgetTask) -> Bool {
@@ -252,22 +252,22 @@ struct MusubiWidgetView: View {
   }
   private func agendaRows(count: Int) -> some View {
     VStack(alignment: .leading, spacing: WidgetTokens.Layout.rowGap) {
-      if count == 0 { Text("Open Musubi to see events").font(.system(size: titleSize)).foregroundStyle(muted) }
-      else if selectedEvents.isEmpty { Text(empty(entry.snapshot?.eventsStatus, tasks: false)).font(.system(size: titleSize)).foregroundStyle(muted) }
+      if count == 0 { Text("Open Musubi to see events").font(.system(size: titleSize)).foregroundStyle(secondary) }
+      else if selectedEvents.isEmpty { Text(empty(entry.snapshot?.eventsStatus, tasks: false)).font(.system(size: titleSize)).foregroundStyle(secondary) }
       else {
         ForEach(Array(selectedEvents.prefix(count)), id: \.key) { event in
           rowLink(eventURL(event)) {
             HStack(spacing: WidgetTokens.Layout.contentGap) {
               if !small {
                 Text(event.allDay ? "All day" : time(event.start)).font(.system(size: metaSize))
-                  .foregroundStyle(muted).frame(width: WidgetTokens.Layout.timeColumnWidth, alignment: .leading)
+                  .foregroundStyle(secondary).frame(width: WidgetTokens.Layout.timeColumnWidth, alignment: .leading)
               }
               RoundedRectangle(cornerRadius: WidgetTokens.Layout.stripeWidth)
-                .fill(pigment(event.color, fallback: WidgetTokens.accent(scheme))).frame(width: WidgetTokens.Layout.stripeWidth)
+                .fill(pigment(event.color, fallback: secondary)).frame(width: WidgetTokens.Layout.stripeWidth)
               VStack(alignment: .leading, spacing: 0) {
                 Text(event.title).font(.system(size: titleSize, weight: .medium)).lineLimit(1)
                 Text(event.allDay ? event.calendarName : (small ? time(event.start) : event.location.isEmpty ? event.calendarName : event.location))
-                  .font(.system(size: metaSize)).foregroundStyle(muted).lineLimit(1)
+                  .font(.system(size: metaSize)).foregroundStyle(secondary).lineLimit(1)
               }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(height: rowHeight)
           }.accessibilityLabel("\(event.title), \(event.allDay ? "all day" : time(event.start))")
@@ -287,9 +287,9 @@ struct MusubiWidgetView: View {
   }
   private var todayCard: some View {
     VStack(alignment: .leading, spacing: WidgetTokens.Layout.contentGap) {
-      Text(entry.date.formatted(.dateTime.day())).font(.system(size: WidgetTokens.Typography.markSize, weight: .semibold, design: .serif)).foregroundStyle(WidgetTokens.accentText(scheme))
+      Text(entry.date.formatted(.dateTime.day())).font(.system(size: WidgetTokens.Typography.markSize, weight: .semibold)).foregroundStyle(WidgetTokens.today(scheme))
       Text(entry.date.formatted(.dateTime.weekday(.wide))).font(.system(size: titleSize)).lineLimit(1)
-      Text(selectedEvents.first?.title ?? empty(entry.snapshot?.eventsStatus, tasks: false)).font(.system(size: metaSize)).foregroundStyle(muted).lineLimit(1)
+      Text(selectedEvents.first?.title ?? empty(entry.snapshot?.eventsStatus, tasks: false)).font(.system(size: metaSize)).foregroundStyle(secondary).lineLimit(1)
       Spacer(minLength: 0)
     }.frame(maxHeight: .infinity, alignment: .topLeading)
   }
@@ -300,10 +300,10 @@ struct MusubiWidgetView: View {
     let cellHeight = (height - WidgetTokens.Layout.calendarWeekdayHeight - WidgetTokens.Layout.contentGap) / 6
     return VStack(spacing: 0) {
       if cellHeight < titleSize + WidgetTokens.Layout.contentGap + WidgetTokens.Layout.calendarDotRowHeight {
-        Text("Open Musubi to see dates").font(.system(size: titleSize)).foregroundStyle(muted).frame(maxHeight: .infinity)
+        Text("Open Musubi to see dates").font(.system(size: titleSize)).foregroundStyle(secondary).frame(maxHeight: .infinity)
       } else {
         HStack(spacing: 0) {
-          ForEach(0..<7, id: \.self) { index in Text(symbols[(index + first - 1) % 7]).font(.system(size: metaSize)).foregroundStyle(muted).frame(maxWidth: .infinity) }
+          ForEach(0..<7, id: \.self) { index in Text(symbols[(index + first - 1) % 7]).font(.system(size: metaSize)).foregroundStyle(secondary).frame(maxWidth: .infinity) }
         }.frame(height: WidgetTokens.Layout.calendarWeekdayHeight)
         ForEach(0..<6, id: \.self) { row in
           HStack(spacing: 0) {
@@ -312,12 +312,12 @@ struct MusubiWidgetView: View {
               Link(destination: musubiLinkURL("", ["time": String(Int64(date.timeIntervalSince1970 * 1000))])) {
                 VStack(spacing: 0) {
                   Text(date.formatted(.dateTime.day())).font(.system(size: titleSize, weight: Calendar.current.isDate(date, inSameDayAs: entry.date) ? .semibold : .regular))
-                    .foregroundStyle(Calendar.current.isDate(date, inSameDayAs: entry.date) ? WidgetTokens.onAccent(scheme) : Calendar.current.isDate(date, equalTo: entry.date, toGranularity: .month) ? ink : muted)
+                    .foregroundStyle(Calendar.current.isDate(date, equalTo: entry.date, toGranularity: .month) ? ink : secondary)
                     .frame(width: titleSize + WidgetTokens.Layout.contentGap, height: titleSize + WidgetTokens.Layout.contentGap)
-                    .background { if Calendar.current.isDate(date, inSameDayAs: entry.date) { Circle().fill(WidgetTokens.accent(scheme)) } }
+                    .background { if Calendar.current.isDate(date, inSameDayAs: entry.date) { Circle().strokeBorder(WidgetTokens.today(scheme), lineWidth: WidgetTokens.Layout.calendarTodayRingWidth) } }
                     .frame(maxHeight: .infinity)
                   HStack(spacing: WidgetTokens.Layout.calendarDotGap) {
-                    ForEach(Array(dayEvents(date).prefix(3)), id: \.key) { event in Circle().fill(pigment(event.color, fallback: WidgetTokens.accent(scheme))).frame(width: WidgetTokens.Layout.calendarDotSize, height: WidgetTokens.Layout.calendarDotSize) }
+                    ForEach(Array(dayEvents(date).prefix(3)), id: \.key) { event in Circle().fill(pigment(event.color, fallback: secondary)).frame(width: WidgetTokens.Layout.calendarDotSize, height: WidgetTokens.Layout.calendarDotSize) }
                   }.frame(height: WidgetTokens.Layout.calendarDotRowHeight)
                 }.frame(maxWidth: .infinity).frame(height: cellHeight)
               }.accessibilityLabel("\(date.formatted(date: .complete, time: .omitted)), \(dayEvents(date).count) events")

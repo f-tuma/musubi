@@ -1,4 +1,5 @@
 import { ACCOUNT_NOT_READY } from "@musubi/auth";
+import { radii, themeTokens } from "@musubi/design-system";
 import { Request, Response } from "express";
 
 // Self-hosted auth pages, served by the API from its own origin (like the
@@ -8,32 +9,34 @@ import { Request, Response } from "express";
 // into server HTML (no XSS), and the POSTs are same-origin (no CORS; Better
 // Auth trusts its own baseURL origin).
 
+const colors = themeTokens.dark;
+
 const SHELL = (title: string, body: string, script: string) => `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
 <style>
-  :root{--bg:#0c0c0e;--card:#141416;--fg:#e8e4d9;--muted:#a09c92;--faint:#6b6b75;--line:#26262b;--accent:#c8553d;--moss:#a8b5a0}
+  :root{color-scheme:dark;--bg:${colors.surfaceCanvas};--fg:${colors.textPrimary};--muted:${colors.textSecondary};--field:${colors.surfaceSunken};--fill:${colors.controlFill};--on-fill:${colors.controlOnFill};--accent:${colors.accentPrimary};--on-accent:${colors.accentOnPrimary};--ok:${colors.statusAccepted}}
   *{box-sizing:border-box}
   body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--fg);margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;line-height:1.6}
   .card{width:100%;max-width:420px}
-  .eyebrow{font-family:ui-monospace,monospace;font-size:11px;letter-spacing:.18em;color:var(--faint);text-transform:uppercase;margin-bottom:14px}
   h1{font-size:26px;font-weight:600;margin:0 0 12px}
   p.lead{color:var(--muted);font-size:14px;margin:0 0 28px}
-  label{display:block;font-size:12px;letter-spacing:.04em;color:var(--muted);margin-bottom:8px}
-  input{width:100%;background:#0e0e12;border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-size:14px;color:var(--fg);outline:none;margin-bottom:18px}
-  input:focus{border-color:var(--muted)}
-  button{width:100%;border:none;border-radius:8px;padding:13px;font-size:14px;font-weight:500;cursor:pointer;color:#fff}
-  button.go{background:var(--fg);color:var(--bg)}
-  button.danger{background:var(--accent)}
-  button:disabled{opacity:.5;cursor:default}
-  a.btn{display:block;text-align:center;background:var(--fg);color:var(--bg);border-radius:8px;padding:13px;font-size:14px;font-weight:500;text-decoration:none}
+  label{display:block;font-size:13px;color:var(--muted);margin-bottom:8px}
+  input{width:100%;background:var(--field);border:0;border-radius:${radii.control}px;padding:12px 14px;font-size:14px;color:var(--fg);margin-bottom:18px}
+  input::placeholder{color:var(--muted)}
+  input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+  button{font:inherit;width:100%;border:none;border-radius:${radii.button}px;padding:13px;font-size:14px;font-weight:600;cursor:pointer}
+  button.go{background:var(--fill);color:var(--on-fill)}
+  button.danger{background:var(--accent);color:var(--on-accent)}
+  button:disabled{background:var(--field);color:var(--muted);cursor:default}
+  a.btn{display:block;text-align:center;background:var(--fill);color:var(--on-fill);border-radius:${radii.button}px;padding:13px;font-size:14px;font-weight:600;text-decoration:none}
   .err{color:var(--accent);font-size:13px;margin:0 0 16px}
-  .warn{background:#0e0e12;border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin:0 0 24px;font-size:14px;color:var(--fg)}
+  .warn{background:var(--field);border-radius:${radii.control}px;padding:16px 18px;margin:0 0 24px;font-size:14px;color:var(--fg)}
   .warn ul{margin:8px 0 0;padding-left:18px;color:var(--muted)}
-  .ok{color:var(--moss);font-size:15px}
+  .ok{color:var(--ok);font-size:15px}
   .hidden{display:none!important}
-  footer{margin-top:32px;font-size:13px;color:var(--faint)}
+  footer{margin-top:32px;font-size:13px;color:var(--muted)}
   footer a{color:var(--muted)}
   .warn a{color:var(--fg)}
 </style></head>
@@ -91,7 +94,6 @@ const PROVIDER_RESULT_SCRIPT = `
 
 export function handlerResetPasswordPage(_req: Request, res: Response) {
   const body = `
-    <div class="eyebrow">パスワード · Account</div>
     <h1>Reset your password</h1>
     <p class="lead" id="lead">Choose a new password for your Musubi account. This link expires after 1 hour.</p>
     <form id="form">
@@ -126,7 +128,6 @@ export function handlerResetPasswordPage(_req: Request, res: Response) {
 
 export function handlerDeleteAccountPage(_req: Request, res: Response) {
   const body = `
-    <div class="eyebrow">アカウント削除 · Account</div>
     <h1>Confirm account deletion</h1>
     <p class="lead" id="lead">Deleting your Musubi account is permanent and cannot be undone. This link expires after 1 hour.</p>
     <div class="warn" id="warn">What gets deleted:
@@ -180,7 +181,6 @@ export function handlerDeleteAccountPage(_req: Request, res: Response) {
 export function handlerEmailVerifiedPage(req: Request, res: Response) {
   if (req.query.error === ACCOUNT_NOT_READY.code) {
     const body = `
-    <div class="eyebrow">準備中 · Account</div>
     <h1>Your account is not ready yet</h1>
     <p class="lead">${ACCOUNT_NOT_READY.message} Until it expires, the link in your email still works.</p>`;
     res.status(423).type("html").send(SHELL("Account not ready — Musubi", body, ""));
@@ -188,7 +188,6 @@ export function handlerEmailVerifiedPage(req: Request, res: Response) {
   }
   if (req.query.error !== undefined) {
     const body = `
-    <div class="eyebrow">無効 · Account</div>
     <h1>This link no longer works</h1>
     <p class="lead">Nothing was changed. Sign in to Musubi and ask for a new link.</p>
     <a class="btn" href="/">Open Musubi</a>
@@ -200,7 +199,6 @@ export function handlerEmailVerifiedPage(req: Request, res: Response) {
     ? "This address was used to sign up more than once, so neither password works now. Set a new one with “Forgot password”."
     : "Open Musubi to continue.";
   const body = `
-    <div class="eyebrow">確認済み · Account</div>
     <h1>Email confirmed</h1>
     <p class="lead">Your address is verified. ${next}</p>
     <a class="btn" href="/">Open Musubi</a>

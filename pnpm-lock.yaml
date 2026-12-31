@@ -743,6 +743,9 @@ importers:
       '@musubi/config':
         specifier: workspace:*
         version: link:../config
+      '@musubi/design-system':
+        specifier: workspace:*
+        version: link:../design-system
       '@musubi/i18n':
         specifier: workspace:*
         version: link:../i18n
