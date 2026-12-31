@@ -133,6 +133,38 @@ export function parseCaldavEncKey(value: string | undefined): string {
   return key;
 }
 
+export type CoreConfig = {
+  /** Address of the musubi-syncd node, without a slash at the end. */
+  url: string;
+  /** Its instance admin key: creates and deletes tenants. Never logged. */
+  adminKey: string;
+};
+
+/** The musubi-syncd node beside this server, or null when there is none. */
+export function parseCoreConfig(
+  env: { SYNCD_URL?: string; SYNCD_ADMIN_KEY?: string },
+  caldavEncKey: string,
+): CoreConfig | null {
+  const address = env.SYNCD_URL?.trim() ?? "";
+  const adminKey = env.SYNCD_ADMIN_KEY?.trim() ?? "";
+  if (!address && !adminKey) return null;
+  if (!address || !adminKey) {
+    throw new Error("SYNCD_URL and SYNCD_ADMIN_KEY must be set together; leave both empty to run without musubi-syncd.");
+  }
+  const url = URL.parse(address);
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error("Invalid SYNCD_URL. Expected an http or https address without credentials, such as http://musubi-syncd-internal:8080.");
+  }
+  // The length musubi-syncd itself asks for.
+  if (adminKey.length < 32) {
+    throw new Error("Invalid SYNCD_ADMIN_KEY. Expected the MUSUBI_ADMIN_KEY of musubi-syncd, at least 32 characters; generate it with: openssl rand -hex 32.");
+  }
+  if (!caldavEncKey) {
+    throw new Error("SYNCD_URL needs CALDAV_ENC_KEY, which seals the key of each person's data in musubi-syncd. Generate it with: openssl rand -hex 32.");
+  }
+  return { url: url.href.replace(/\/+$/, ""), adminKey };
+}
+
 function parseMetricsPort(value: string | undefined) {
   if (value === undefined) return 9464;
 
@@ -347,6 +379,7 @@ type SecurityConfig = {
 
 type Config = {
   api: APIConfig;
+  core: CoreConfig | null;
   db: DBConfig;
   media: MediaConfig;
   push: PushConfig;
@@ -582,6 +615,7 @@ const securityConfig: SecurityConfig = {
 
 export const config: Config = {
   api: apiConfig,
+  core: parseCoreConfig(process.env, securityConfig.caldavEncKey),
   db: dbConfig,
   media: mediaConfig,
   push: pushConfig,
