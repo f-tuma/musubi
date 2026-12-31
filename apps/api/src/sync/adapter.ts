@@ -69,8 +69,10 @@ export type CalendarEventVersion = {
 export type { ExternalEventRef } from "@musubi/sync-runtime";
 import type { ExternalEventRef } from "@musubi/sync-runtime";
 
-/** Identity of one persisted create intent, never a new ID on retry. */
-export type EventCreateIdentity = { operationID: string; signal?: AbortSignal };
+/** Identity of one persisted create intent, never a new ID on retry.
+ * `proveAbsence`: null is returned only when the calendar itself answers this
+ * account and still has no such event; a single miss is not enough. */
+export type EventCreateIdentity = { operationID: string; signal?: AbortSignal; proveAbsence?: boolean };
 export type { CreatedEventEvidence } from "@musubi/sync-runtime";
 import type { CreatedEventEvidence } from "@musubi/sync-runtime";
 
@@ -338,7 +340,8 @@ export type CalendarAdapter = {
     acceptedUpdate?: AcceptedEventUpdateContext,
   ): Promise<CreatedEventEvidence | null>;
   /** One event or whole CalDAV resource, read now and projected exactly as a
-   * pull projects it. null is proven absence; anything unclear throws. */
+   * pull projects it. null is proven absence: the calendar itself answers this
+   * account and has no such event. Anything unclear throws. */
   readCalendarVersion?(
     userID: string,
     accountId: string,

@@ -10,7 +10,7 @@ import {
 import { CLIENT_VERSION_HEADER, EventDeliverySchema, PRODUCT_VERSION, type EventDiscardEffect, type EventDiscardField } from "@musubi/types";
 import { issueMemberToken } from "../federation_tokens";
 import { handlerDiscardEventChange, handlerGetEventDelivery } from "../handlers/event_delivery";
-import { handlerEventScope, handlerRemoveEvent } from "../handlers/events";
+import { handlerCreateEvent, handlerEventScope, handlerRemoveEvent } from "../handlers/events";
 import { middlewareErrorHandler } from "../middleware/error_handler";
 import { requireAuth } from "../middleware/require_auth";
 import { caldavAdapter } from "./adapters/caldav";
@@ -30,18 +30,20 @@ const SLOT = { kind: "instant", value: "2027-03-30T07:00:00.000Z" };
 
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Use a disposable test database");
-  let data: string | null = null, version = 0, meanwhile: string | null | undefined;
+  let data: string | null = null, version = 0, meanwhile: string | null | undefined, lost = false;
   const writes: string[] = [], etag = () => `"v${version}"`;
   /** The calendar holds another version, or null once the event was deleted. */
   const hold = (value: string | null) => { data = value; version++; };
   const server = createServer(async (req, res) => {
     let body = ""; for await (const chunk of req) body += chunk;
+    // A collection that was lost, moved or renamed has no address left, nor have its resources.
+    if (lost) { res.writeHead(404); return void res.end(); }
     if (req.method === "PROPFIND") {
       res.writeHead(207, { "content-type": "application/xml" });
-      return void res.end(`<d:multistatus xmlns:d="DAV:"><d:response><d:href>${req.url}</d:href><d:propstat><d:prop><d:current-user-privilege-set>${["write-content", "bind", "unbind"].map(name => `<d:privilege><d:${name}/></d:privilege>`).join("")}</d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`);
+      return void res.end(`<d:multistatus xmlns:d="DAV:"><d:response><d:href>${req.url}</d:href><d:propstat><d:prop><d:current-user-privilege-set>${["read", "write-content", "bind", "unbind"].map(name => `<d:privilege><d:${name}/></d:privilege>`).join("")}</d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`);
     }
     if (req.method === "GET") {
-      if (data === null) { res.writeHead(404); return void res.end(); }
+      if (data === null || !req.url!.endsWith("/family.ics")) { res.writeHead(404); return void res.end(); }
       res.writeHead(200, { "content-type": "text/calendar", etag: etag() }); return void res.end(data);
     }
     writes.push(req.method!);
@@ -52,7 +54,7 @@ async function main() {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const provider = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const app = express(); app.use(express.json()); app.use(requireAuth);
-  app.delete("/events", handlerRemoveEvent); app.post("/events/:eventId/scope", handlerEventScope);
+  app.post("/events", handlerCreateEvent); app.delete("/events", handlerRemoveEvent); app.post("/events/:eventId/scope", handlerEventScope);
   app.get("/events/:eventId/delivery", handlerGetEventDelivery); app.post("/events/:eventId/delivery/:operationId/discard", handlerDiscardEventChange);
   app.use(middlewareErrorHandler);
   const api = app.listen(0, "127.0.0.1"); await new Promise<void>(resolve => api.once("listening", resolve));
@@ -61,7 +63,7 @@ async function main() {
 
   /** A person whose calendar holds one resource, already pulled. */
   async function setup(held: string) {
-    writes.length = 0; meanwhile = undefined; hold(held);
+    writes.length = 0; lost = false; meanwhile = undefined; hold(held);
     const owner = `discard-caldav-${randomUUID()}`, token = issueMemberToken(); owners.push(owner);
     await db.insert(user).values({ id: owner, name: "Owner", email: `${owner}@federated.invalid`, isExternal: true }); await replaceMemberToken(owner, token.tokenHash);
     const account = await saveCaldavAccount(owner, `${provider}/`, "fixture", encryptSecret("fixture")), collection = `${provider}/collection/`, resource = `${collection}family.ics`;
@@ -97,7 +99,7 @@ async function main() {
       if (data !== null) { await pull(); assert.deepEqual((await shown()).map(event => event.revision), settled.map(event => event.revision), "the next pull has nothing to change"); }
     };
     const change = (patch: object) => scope({ scope: "series", action: "update", patch });
-    await pull(); return { owner, send, pull, shown, titles, root, one, scope, occurrence, discard, change };
+    await pull(); return { owner, calendarID: calendar.id, ask, send, pull, shown, titles, root, one, scope, occurrence, discard, change };
   }
 
   try {
@@ -120,6 +122,21 @@ async function main() {
       assert.deepEqual(await f.titles(), []);
       if (gone) hold(null); await f.discard("restore", null); assert.deepEqual(await f.titles(), gone ? [] : ["Theirs"]);
     }
+    // A collection that is lost answers 404 for its resources too: that is no deletion, whatever the change was.
+    for (const change of ["edit", "series", "create"]) {
+      const f = await setup((change === "series" ? series : single)("Before")); let { id } = await f.root();
+      if (change === "create") {
+        id = randomUUID(); const time = { start: "2027-04-02T07:00:00.000Z", end: "2027-04-02T08:00:00.000Z" };
+        await f.send("POST", "/events", { id, creatorID: f.owner, isCanceled: false, title: "New", color: "#7A8BA3", ...time, isAllDay: false, description: null, location: null, organizer: "", recurrence: null, url: null, calendars: [f.calendarID], originCalendarID: f.calendarID });
+      } else { meanwhile = (change === "series" ? series : single)("Theirs"); await f.change({ title: "Mine" }); }
+      const state = async () => [await f.shown(), await db.select().from(eventOutbox).where(eq(eventOutbox.userID, f.owner))];
+      const target = EventDeliverySchema.parse((await f.ask("GET", `/events/${id}/delivery`)).body).targets[0]!, before = await state(); assert.ok(target.discard, JSON.stringify(before[1]));
+      const press = () => f.ask("POST", `/events/${id}/delivery/${target.operationId}/discard`, { expectedRevision: target.discard!.revision });
+      lost = true; const answer = await press(); assert.deepEqual([answer.status, answer.body.code], [503, "event-discard-unavailable"], change);
+      assert.deepEqual(await state(), before, change);
+      lost = false; assert.equal((await press()).status, 200, change);
+      assert.deepEqual(await f.titles(), [change === "create" ? "Before" : "Theirs"]);
+    }
     // A whole series, with the exception the calendar has meanwhile.
     {
       const f = await setup(series("Before")); meanwhile = series("Theirs", child("Moved"));
@@ -133,6 +150,18 @@ async function main() {
       await f.occurrence(deletes ? { action: "delete" } : { action: "update", patch: { title: "Mine" } });
       await (deletes ? f.discard("restore", null) : f.discard("revert", ["title"])); assert.deepEqual(await f.titles(), ["Before", "one Theirs"]);
       await f.occurrence({ action: "update", patch: { title: "Next" } }); assert.match(data!, /SUMMARY:Next/);
+    }
+    // Every occurrence is in the same file: a change that waits for another one keeps the stopped one from being dropped, until it is settled.
+    {
+      const f = await setup(series("Before", child("Moved"))); meanwhile = series("Theirs", child("Moved")); await f.change({ title: "Mine" });
+      const [row] = await db.select().from(eventOutbox).where(and(eq(eventOutbox.userID, f.owner), eq(eventOutbox.status, "conflict"))), { id } = (await f.one())!; assert.notEqual(row!.eventID, id);
+      const target = async () => EventDeliverySchema.parse((await f.ask("GET", `/events/${row!.eventID}/delivery`)).body).targets.find(item => item.operationId === row!.id)!, { discard } = await target(); assert.ok(discard);
+      // Edits refuse to queue this pair, so the waiting row is stored directly.
+      const waiting = randomUUID(); await db.insert(eventOutbox).values({ ...row!, id: waiting, mutationID: randomUUID(), eventID: id, status: "pending", errorCode: null });
+      const before = await f.titles(); assert.equal((await target()).discard, undefined);
+      assert.equal((await f.ask("POST", `/events/${row!.eventID}/delivery/${row!.id}/discard`, { expectedRevision: discard.revision })).status, 409); assert.deepEqual(await f.titles(), before);
+      await db.update(eventOutbox).set({ status: "completed" }).where(eq(eventOutbox.id, waiting));
+      await f.discard("revert", ["title"]); assert.deepEqual(await f.titles(), ["Theirs", "one Moved"]);
     }
     // One occurrence only this change set apart: the series fills it again, and a later pull or edit can set it apart.
     for (const [deletes, later] of [[false, "pull"], [false, "edit"], [true, "pull"], [true, "edit"]] as const) {

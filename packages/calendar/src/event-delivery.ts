@@ -1,4 +1,5 @@
 import type { EventDeliveryTarget, EventDiscardField } from "@musubi/types";
+import { discardDropsDetail } from "./discard-detail";
 
 /** Shared language for the web and native clients; never aggregate receipts. */
 export function eventDeliveryLabel(target: EventDeliveryTarget): string {
@@ -111,7 +112,7 @@ export function eventDeliveryDiscardDetail({ discard }: EventDeliveryTarget): st
     case "remove": return "Discard removes this new event. It was never sent";
     case "restore": return "Discard brings the event back as the calendar has it";
     case "move-back": return "Discard returns the event to this calendar as the calendar has it";
-    case "revert": return discard.drops?.length ? `Discard drops your ${discard.drops.map(field => discardFieldName[field]).join(", ")} changes` : "Discard drops the changes waiting for this calendar";
+    case "revert": return discard.drops?.length ? discardDropsDetail(discard.drops.map(field => discardFieldName[field])) : "Discard drops the changes waiting for this calendar";
   }
 }
 

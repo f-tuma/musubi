@@ -1,4 +1,5 @@
 import type { TaskDeliveryTarget } from "@musubi/types";
+import { discardDropsDetail } from "./discard-detail";
 
 export const taskDeliveryLabel: Record<TaskDeliveryTarget["status"], string> = {
   pending: "Pending", attempting: "Sending", completed: "Delivered", "not-needed": "No change needed",
@@ -39,7 +40,7 @@ export function taskDeliveryDiscardDetail(target: TaskDeliveryTarget) {
   if (target.actions.includes("drop")) return "Discard stops sending this change. The next sync decides what the task shows";
   if (target.action === "delete") return "Discard brings the task back as the calendar has it";
   const fields = target.discardDrops;
-  return fields?.length ? `Discard drops your ${fields.map(field => fieldName[field]).join(", ")} changes` : "Discard drops the changes waiting for this calendar";
+  return fields?.length ? discardDropsDetail(fields.map(field => fieldName[field])) : "Discard drops the changes waiting for this calendar";
 }
 /** A CREATE that may already have put the task in the calendar, but Musubi
  * cannot confirm it there: the person removes it (deleted there when its

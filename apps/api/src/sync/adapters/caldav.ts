@@ -1388,6 +1388,17 @@ function icloudPersonalContentEligible(accountServerURL: string, externalCalenda
     && isCaldavPersonalContentOperation(operation)
     && isIcloudPersonalContentDestination(accountServerURL, externalCalendarId, resourceURL);
 }
+/** A lost, moved or renamed collection answers 404 for its resources too. After
+ * a first miss the resource is absent only when the collection itself answers,
+ * without denying this account to read it, and a second read misses it too. */
+async function assertCaldavResourceAbsent(accountId: string, collection: string, resource: string, signal?: AbortSignal) {
+  const authorization = await basicAuthForAccount(accountId);
+  const permission = await caldavEventWritePermission(collection, authorization, signal, "error");
+  if (!permission.missing && caldavReadAccess(permission.privileges).read !== true) throw new ProviderEventWriteError("provider-conflict");
+  const again = await caldavFetch(resource, { headers: { authorization, accept: "text/calendar", "Cache-Control": "no-cache" }, signal });
+  if (again.status !== 404) throw new ProviderEventWriteError("provider-conflict");
+}
+
 /** Only an explicit empty 404 propstat is "missing"; never a grant by itself. */
 function icloudResourceAclMissing(permission: { privileges: Set<string> | undefined; missing: boolean }) {
   return caldavAllows(permission.privileges, "update") === undefined && permission.missing;
@@ -2002,7 +2013,10 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
     const response = await caldavFetch(externalEventId, {
       headers: { authorization: await basicAuthForAccount(accountId), accept: "text/calendar", "Cache-Control": "no-cache" }, signal,
     });
-    if (response.status === 404) return null;
+    if (response.status === 404) {
+      await assertCaldavResourceAbsent(accountId, externalCalendarId, externalEventId, signal);
+      return null;
+    }
     assertCompleteEventReadResponse(response);
     const etag = strongEventEtag(response.headers.get("etag"));
     const data = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await response.arrayBuffer());
@@ -2025,7 +2039,10 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
         "Cache-Control": "no-cache",
       },
     });
-    if (response.status === 404) return null;
+    if (response.status === 404) {
+      if (identity.proveAbsence) await assertCaldavResourceAbsent(accountId, externalCalendarId, url, identity.signal);
+      return null;
+    }
     assertCompleteEventReadResponse(response);
     const data = new TextDecoder("utf-8", {
       fatal: true,

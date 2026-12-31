@@ -725,7 +725,7 @@ it("discards an unsent change with one press, shows the answer, reads the events
   }));
   const { client } = mount(), invalidate = vi.spyOn(client, "invalidateQueries");
   const press = await screen.findByRole("button", { name: "Discard change" });
-  expect(screen.getByText(/Discard drops your title, time changes\./)).toBeTruthy();
+  expect(screen.getByText(/Discard drops your title and time changes\./)).toBeTruthy();
   press.focus(); fireEvent.click(press); fireEvent.click(press);
   await screen.findByText(/Change discarded\./);
   expect(writes).toEqual([{ expectedRevision: 7 }]);

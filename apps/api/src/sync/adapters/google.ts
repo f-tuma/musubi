@@ -581,6 +581,21 @@ type GoogleReadOptions = {
   rsvpEvidence?: boolean;
 };
 
+/** Google answers 404 for every event of a calendar the account lost. After a
+ * first miss the event is absent only when the account can still read the
+ * calendar's events and a second read misses it too. Anything else throws. */
+async function assertGoogleEventAbsent(fetchImpl: typeof fetch, authorization: Record<string, string>, externalCalendarId: string, externalEventId: string, signal?: AbortSignal) {
+  const init: RequestInit = { headers: { ...authorization, "Cache-Control": "no-cache" }, redirect: "error", signal };
+  const calendar = encodeURIComponent(externalCalendarId);
+  const listed = await fetchImpl(`${GCAL}/users/me/calendarList/${calendar}`, init);
+  assertCompleteEventReadResponse(listed);
+  const entry = await listed.json();
+  if (entry.id !== externalCalendarId || entry.deleted || !["owner", "writer", "reader"].includes(entry.accessRole))
+    throw new ProviderEventWriteError("provider-conflict");
+  const again = await fetchImpl(`${GCAL}/calendars/${calendar}/events/${encodeURIComponent(externalEventId)}`, init);
+  if (![404, 410].includes(again.status)) throw new ProviderEventWriteError("provider-conflict");
+}
+
 /** One native item as a pull stores it. An occurrence needs its complete series
  * master when time models are on. */
 function pulledGoogleEvent(item: any, master: any, accessRole: string | undefined, options: GoogleReadOptions): NormalizedEvent {
@@ -1022,8 +1037,12 @@ export const googleAdapter: CalendarAdapter = scopeCalendarAdapter({
     };
     const event = (id: string) => read(`/calendars/${calendar}/events/${encodeURIComponent(id)}`, id);
     const item = await event(externalEventId);
+    if (!item) {
+      await assertGoogleEventAbsent(fetchImpl, {}, externalCalendarId, externalEventId, signal);
+      return null;
+    }
     // A cancelled occurrence is still one the series holds, as cancelled.
-    if (!item || item.status === "cancelled" && !item.recurringEventId) return null;
+    if (item.status === "cancelled" && !item.recurringEventId) return null;
     const master = item.recurringEventId ? await event(item.recurringEventId) : undefined;
     if (master === null || master?.status === "cancelled") throw new ProviderEventWriteError("provider-conflict");
     const list = await read(`/users/me/calendarList/${calendar}`, externalCalendarId);
@@ -1038,18 +1057,19 @@ export const googleAdapter: CalendarAdapter = scopeCalendarAdapter({
 
   async findCreatedEvent(userID, accountId, externalCalendarId, identity) {
     const id = googleEventCreateID(identity);
+    const authorization = { Authorization: `Bearer ${await getGoogleAccessToken(userID, accountId)}` };
     const response = await observedProviderFetch(
       `${GCAL}/calendars/${encodeURIComponent(externalCalendarId)}/events/${id}`,
       {
-        headers: {
-          Authorization: `Bearer ${await getGoogleAccessToken(userID, accountId)}`,
-          "Cache-Control": "no-cache",
-        },
+        headers: { ...authorization, "Cache-Control": "no-cache" },
         redirect: "error",
         signal: identity?.signal,
       },
     );
-    if (response.status === 404) return null;
+    if (response.status === 404) {
+      if (identity.proveAbsence) await assertGoogleEventAbsent(observedProviderFetch, authorization, externalCalendarId, id, identity.signal);
+      return null;
+    }
     if (response.status === 410)
       throw new ProviderEventWriteError("provider-conflict");
     assertCompleteEventReadResponse(response);

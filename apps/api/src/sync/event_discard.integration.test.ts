@@ -29,8 +29,8 @@ const SCOPE = "https://www.googleapis.com/auth/calendar.events https://www.googl
 function fakeGoogle() {
   let version = 0;
   const calendars = new Map<string, Map<string, Item>>(), writes: string[] = [], mails: string[] = [];
-  /** `refuse`: the status every write gets. `down`: event reads fail. `revoked`: the access is gone. `meanwhile`: runs once, just before a write is judged. */
-  const state = { refuse: 0, down: false, revoked: false, meanwhile: undefined as (() => void) | undefined, reading: undefined as (() => Promise<unknown>) | undefined };
+  /** `refuse`: the status every write gets. `down`: event reads fail. `revoked`: the access is gone. `lost`: the account can no longer see any calendar, so everything about them is a 404. `meanwhile`: runs once, just before a write is judged. */
+  const state = { refuse: 0, down: false, revoked: false, lost: false, meanwhile: undefined as (() => void) | undefined, reading: undefined as (() => Promise<unknown>) | undefined };
   const tag = () => `"v${++version}"`;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://fixture.test"); let body = ""; for await (const chunk of req) body += chunk;
@@ -38,6 +38,7 @@ function fakeGoogle() {
     if (url.pathname.endsWith("/token")) return state.revoked ? json({ error: "invalid_grant" }, 400) : json({ access_token: "refreshed", expires_in: 3600 });
     if (state.revoked) return json({}, 401);
     if (url.pathname.endsWith("/users/@me/lists")) return json({ items: [] });
+    if (state.lost) return json({ error: { code: 404, errors: [{ reason: "notFound" }] } }, 404);
     const listed = (id: string) => ({ id, summary: id, backgroundColor: "#112233", accessRole: "owner", primary: id === HOME });
     if (url.pathname.endsWith("/calendarList")) return json({ items: [...calendars.keys()].map(listed) });
     if (url.pathname.includes("/calendarList/")) return json(listed(url.pathname.endsWith("/primary") ? HOME : decodeURIComponent(url.pathname.split("/").pop()!)));
@@ -94,7 +95,7 @@ async function main() {
 
   /** A person with two Google calendars. `typed`: events carry the time model that occurrence edits need. */
   async function setup({ typed = false } = {}) {
-    Object.assign(google.state, { refuse: 0, down: false, revoked: false, meanwhile: undefined, reading: undefined }); google.calendars.clear();
+    Object.assign(google.state, { refuse: 0, down: false, revoked: false, lost: false, meanwhile: undefined, reading: undefined }); google.calendars.clear();
     config.api.eventTimeEditsEnabled = typed;
     const owner = await person("owner"), accountID = randomUUID();
     const tokens = () => ({ accessToken: "access", refreshToken: "refresh", accessTokenExpiresAt: new Date(Date.now() + HOUR), scope: SCOPE });
@@ -132,6 +133,7 @@ async function main() {
   const at = (ms: number) => new Date(ms).toISOString();
   const start = Math.floor(Date.now() / DAY) * DAY + 7 * DAY + 9 * HOUR;
   const plain = { id: "plain", summary: "Google", description: "Notes", start: { dateTime: at(start) }, end: { dateTime: at(start + HOUR) } };
+  const fresh = (f: Awaited<ReturnType<typeof setup>>, id: string) => ({ id, creatorID: f.owner.id, isCanceled: false, title: "New", color: "#112233", start: at(start), end: at(start + HOUR), isAllDay: false, description: null, location: null, organizer: "", recurrence: null, url: null, calendars: [f.home], originCalendarID: f.home });
   /** An imported event whose saved edit met another version at Google. */
   async function conflicted(patch: object = { title: "Mine", location: "Room" }) {
     const f = await setup(); f.put(plain); await f.pull(); const { id } = await f.local("plain");
@@ -171,6 +173,10 @@ async function main() {
       assert.equal((await f.owner.ask("POST", `/events/${f.id}/delivery/${operationId}/discard`, {})).status, 400); await kept();
       google.state.down = true; const failed = await f.press(f.id, operationId!, discard!.revision);
       assert.deepEqual([failed.status, failed.body.code], [503, "event-discard-unavailable"]); await kept(); google.state.down = false;
+      // Tried again and refused again while Google was read: still offered, but no longer the change that was asked about.
+      google.state.reading = async () => { google.state.reading = undefined; await db.update(eventOutbox).set({ attempts: 2 }).where(eq(eventOutbox.id, operationId!)); };
+      const retried = await f.press(f.id, operationId!, discard!.revision); assert.deepEqual([retried.status, retried.body.code], [409, "event-discard-stale"]); await kept();
+      assert.ok((await f.target(f.id)).discard);
       // The change moved on while Google was read.
       google.state.reading = async () => { google.state.reading = undefined; await db.update(eventOutbox).set({ status: "retry" }).where(eq(eventOutbox.id, operationId!)); };
       const moved = await f.press(f.id, operationId!, discard!.revision); assert.deepEqual([moved.status, moved.body.code], [409, "event-discard-stale"]);
@@ -204,6 +210,20 @@ async function main() {
       const f = await conflicted(); f.items.delete("plain"); await f.discard(f.id, { effect: "revert", drops: ["title", "location"] });
       assert.ok((await f.event(f.id)).deletedAt);
     }
+    // A calendar the account lost answers 404 for everything: that is no deletion, whatever the change was.
+    for (const change of ["edit", "delete", "create"]) {
+      const f = await setup(); let id: string = randomUUID();
+      if (change === "create") { google.state.refuse = 403; await f.owner.ask("POST", "/events", fresh(f, id)); }
+      else {
+        f.put(plain); await f.pull(); id = (await f.local("plain")).id; f.overtaken("plain", { summary: "Theirs" });
+        if (change === "edit") await f.change({ title: "Mine" }, id); else await f.owner.ask("DELETE", "/events", { id, expectedRevision: (await f.event(id)).revision });
+      }
+      const { operationId, discard } = await f.target(id), before = [await f.event(id), await f.row(operationId!), await f.calendarsOf(id)]; assert.ok(discard);
+      google.state.lost = true; const answer = await f.press(id, operationId!, discard.revision);
+      assert.deepEqual([answer.status, answer.body.code], [503, "event-discard-unavailable"], change);
+      assert.deepEqual([await f.event(id), await f.row(operationId!), await f.calendarsOf(id)], before, change);
+      google.state.lost = false; assert.equal((await f.press(id, operationId!, discard.revision)).status, 200, change);
+    }
     // A delete that met a newer version brings the event back; one whose event is gone at Google stays deleted.
     for (const gone of [false, true]) {
       const f = await setup(); f.put(plain); await f.pull(); const { id, revision } = await f.local("plain");
@@ -233,7 +253,7 @@ async function main() {
     // A new event Google refused goes, once Google confirms it holds none.
     for (const exists of [false, true]) {
       const f = await setup(), id = randomUUID(); google.state.refuse = 403;
-      await f.owner.ask("POST", "/events", { id, creatorID: f.owner.id, isCanceled: false, title: "New", color: "#112233", start: at(start), end: at(start + HOUR), isAllDay: false, description: null, location: null, organizer: "", recurrence: null, url: null, calendars: [f.home], originCalendarID: f.home });
+      await f.owner.ask("POST", "/events", fresh(f, id));
       const { operationId, discard } = await f.target(id); assert.equal(discard?.effect, "remove", JSON.stringify(await f.rows(id)));
       if (!exists) { await f.discard(id, { effect: "remove" }); assert.ok((await f.event(id)).deletedAt); assert.deepEqual(await f.calendarsOf(id), []); continue; }
       const { googleEventCreateID } = await import("./event_create_identity"); f.put({ ...plain, id: googleEventCreateID({ operationID: operationId! }), extendedProperties: { private: { musubiOperationID: operationId! } } });
@@ -273,6 +293,28 @@ async function main() {
       const { id, deliver } = await occurrence(f, edit, child); assert.equal(id, child.id); f.overtaken("instance", { summary: "Theirs" });
       assert.equal(await deliver(), "conflict"); await f.discard(id, { effect, drops: effect === "revert" ? ["title"] : null });
       const event = await f.event(id); assert.deepEqual([event.title, event.deletedAt, event.isCanceled], ["Theirs", null, false]);
+    }
+
+    // An occurrence Google no longer returns says nothing about its series: the change is kept.
+    {
+      const f = await setup({ typed: true }); f.put(series); f.put({ ...instance, summary: "Exception" }); await f.pull(); const child = await f.local("instance");
+      const { id, deliver } = await occurrence(f, { action: "update", patch: { title: "Mine" } }, child); f.overtaken("instance", { summary: "Theirs" }); assert.equal(await deliver(), "conflict");
+      f.items.delete("instance"); const { operationId, discard } = await f.target(id), answer = await f.press(id, operationId!, discard!.revision);
+      assert.deepEqual([answer.status, answer.body.code], [503, "event-discard-unavailable"]);
+      const event = await f.event(id); assert.deepEqual([event.title, event.deletedAt, (await f.row(operationId!)).status], ["Mine", null, "conflict"]);
+    }
+
+    // A change that waits for the series keeps a stopped one of its occurrence from being dropped, until it is settled.
+    {
+      const f = await setup({ typed: true }); f.put(series); f.put({ ...instance, summary: "Exception" }); await f.pull(); const child = await f.local("instance"), master = await f.local("series");
+      const { id, deliver } = await occurrence(f, { action: "update", patch: { title: "Mine" } }, child); f.overtaken("instance", { summary: "Theirs" }); assert.equal(await deliver(), "conflict");
+      const { operationId, discard } = await f.target(id); assert.ok(discard);
+      // Edits refuse to queue this pair, so the waiting row is stored directly.
+      const waiting = randomUUID(); await db.insert(eventOutbox).values({ ...await f.row(operationId!), id: waiting, mutationID: randomUUID(), eventID: master.id, externalEventID: "series", status: "pending", errorCode: null });
+      assert.equal((await f.target(id)).discard, undefined); assert.equal((await f.press(id, operationId!, discard.revision)).status, 409);
+      assert.deepEqual([(await f.event(id)).title, (await f.row(operationId!)).status, (await f.row(waiting)).status], ["Mine", "conflict", "pending"]);
+      await db.update(eventOutbox).set({ status: "completed" }).where(eq(eventOutbox.id, waiting));
+      await f.discard(id, { effect: "revert", drops: ["title"] }); assert.equal((await f.event(id)).title, "Theirs");
     }
 
     // Meetings with guests: nobody hears about a discarded change.

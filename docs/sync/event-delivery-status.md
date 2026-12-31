@@ -102,6 +102,8 @@ guest is told anything. The target reports `discarded: true` until a newer chang
 - 409 `event-discard-stale`: the event, the change or the calendar is no longer what
   the offer was made for, or the change may have been sent.
 - 503 `event-discard-unavailable`: the calendar could not be read. The change is kept.
+  A 404 for the event counts as deleted only when the calendar itself still answers
+  for this account; a calendar that is gone or no longer shared says nothing about it.
 - 404: the change belongs to another person.
 
 It is not offered when the result could not be true:

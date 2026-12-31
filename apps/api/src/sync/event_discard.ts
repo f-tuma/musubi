@@ -36,7 +36,7 @@ async function readCalendarVersion(adapter: CalendarAdapter, { plan, color }: Pr
   if (plan.read === "none") return { kind: "absent" };
   if (plan.read === "absence") {
     if (!adapter.findCreatedEvent) throw new EventDiscardError("unavailable");
-    if (await adapter.findCreatedEvent(...source, { operationID: row.id, signal })) throw new EventDiscardError("stale");
+    if (await adapter.findCreatedEvent(...source, { operationID: row.id, signal, proveAbsence: true })) throw new EventDiscardError("stale");
     return { kind: "absent" };
   }
   if (plan.read === "family") {
