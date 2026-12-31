@@ -22,8 +22,8 @@
     "test:e2e:production": "playwright test --config=playwright.production.config.ts"
   },
   "dependencies": {
-    "@expo-google-fonts/inter-tight": "0.4.2",
-    "@expo-google-fonts/noto-serif": "0.4.2",
+    "@expo-google-fonts/bricolage-grotesque": "0.4.2",
+    "@expo-google-fonts/figtree": "0.4.1",
     "@musubi/calendar": "workspace:*",
     "@musubi/design-system": "workspace:*",
     "@musubi/optimistic": "workspace:*",

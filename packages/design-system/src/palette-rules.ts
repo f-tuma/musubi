@@ -1,5 +1,6 @@
 import { contrastRatio } from "./contrast";
-import type { ThemeTokens } from "./theme-tokens";
+import type { CalendarColorTokens } from "./calendar-tokens";
+import type { ThemeTokenName, ThemeTokens } from "./theme-tokens";
 
 /**
  * What a Musubi palette has to prove about itself.
@@ -16,15 +17,35 @@ const surfaceRoles = [
   "surfacePanel",
   "surfaceRaised",
   "surfaceSunken",
+  "surfaceOverlay",
+  "surfaceToday",
+  "surfaceRow",
+  "surfaceRowDone",
+  "surfaceQuiet",
+  "surfaceUnloaded",
 ] as const;
 
-/** Tokens that carry words. Small text has no large-text exemption: 4.5:1 flat. */
-const textRoles = ["textPrimary", "textSecondary", "textMuted"] as const;
+/** Text on surfaces. Small text has no large-text exemption: 4.5:1 flat. */
+const textRoles = ["textPrimary", "textSecondary"] as const;
 
-/** Text that sits on a filled control rather than on a surface. */
-const onFillPairs = [
+/** Text allowed on one kind of place only, with that place. */
+const textPairs = [
+  ["accentPrimary", "surfacePanel"],
+  ["accentPrimary", "surfaceOverlay"],
+  ["statusAccepted", "surfacePanel"],
+  ["textPrimary", "surfaceAvatar"],
   ["accentOnPrimary", "accentPrimary"],
   ["controlOnFill", "controlFill"],
+  ["textOnSelectedSecondary", "controlFill"],
+  ["busyOutsideText", "busyOutsideFill"],
+  ["busyPrivateText", "busyPrivateFill"],
+] as const;
+
+/** Marks without words that carry meaning: 3:1 is enough, less is not. */
+const markPairs = [
+  ["nowLine", "surfaceToday"],
+  ["nowLine", "surfaceSunken"],
+  ["borderStrong", "surfaceRow"],
 ] as const;
 
 /**
@@ -39,36 +60,47 @@ export function paletteFailures(
   const ratio = (foreground: string, background: string) =>
     contrastRatio(foreground, background);
 
+  const require = (
+    minimum: number,
+    kind: string,
+    foreground: ThemeTokenName,
+    background: ThemeTokenName,
+  ) => {
+    const measured = ratio(tokens[foreground], tokens[background]);
+    if (measured < minimum) {
+      failures.push(
+        `${scheme}.${foreground} on ${background} is ${measured.toFixed(2)}:1 — ${kind} needs ${minimum}:1`,
+      );
+    }
+  };
+
   for (const text of textRoles) {
-    for (const surface of surfaceRoles) {
-      const measured = ratio(tokens[text], tokens[surface]);
-      if (measured < 4.5) {
-        failures.push(
-          `${scheme}.${text} on ${surface} is ${measured.toFixed(2)}:1 — text needs 4.5:1`,
-        );
-      }
-    }
+    for (const surface of surfaceRoles) require(4.5, "text", text, surface);
   }
-
-  // Asserting this stays *below* the bar is what keeps it from quietly becoming a
-  // text colour: raise it to pass and this fails, so the change has to be argued.
-  for (const surface of surfaceRoles) {
-    const measured = ratio(tokens.textFaint, tokens[surface]);
-    if (measured >= 4.5) {
-      failures.push(
-        `${scheme}.textFaint on ${surface} is ${measured.toFixed(2)}:1 — it is a text colour now, so fold it into textMuted instead of keeping a second one`,
-      );
-    }
-  }
-
-  for (const [label, fill] of onFillPairs) {
-    const measured = ratio(tokens[label], tokens[fill]);
-    if (measured < 4.5) {
-      failures.push(
-        `${scheme}.${label} on ${fill} is ${measured.toFixed(2)}:1 — a label on its own fill needs 4.5:1`,
-      );
-    }
-  }
+  for (const [text, place] of textPairs) require(4.5, "text", text, place);
+  for (const [mark, place] of markPairs) require(3, "a mark", mark, place);
 
   return failures;
+}
+
+/** Text on a calendar colour, wherever in its gradient the text lands. */
+export function calendarPaletteFailures(
+  scheme: string,
+  colors: Record<string, CalendarColorTokens>,
+): string[] {
+  return Object.entries(colors).flatMap(([name, shades]) =>
+    (
+      [
+        ["ink", "flat"],
+        ["ink", "top"],
+        ["ink", "bottom"],
+        ["pastInk", "past"],
+      ] as const
+    ).flatMap(([ink, fill]) => {
+      const measured = contrastRatio(shades[ink], shades[fill]);
+      return measured < 4.5
+        ? [`${scheme}.${name}: ${ink} on ${fill} is ${measured.toFixed(2)}:1 — text needs 4.5:1`]
+        : [];
+    }),
+  );
 }

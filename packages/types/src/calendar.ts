@@ -2,17 +2,30 @@ import { z } from "zod";
 import { UserSchema } from "./user";
 import { EventSchema } from "./event";
 
-// One shared product palette for every client. Keep the names stable: they
-// describe the pigments in the UI and are more accessible than color alone.
+// The colours a calendar can be given, as stored and sent to providers. Other
+// colours still arrive from providers and older versions; clients show those as
+// the nearest of these (`nearestCalendarColor` in @musubi/design-system) and
+// never write that back. Names are stable: they are what people and screen
+// readers get instead of the hex.
 export const MUSUBI_CALENDAR_COLORS = [
-  { name: "dune", hex: "#B3A48A" },
-  { name: "shu", hex: "#C8553D" },
-  { name: "moss", hex: "#A8B5A0" },
-  { name: "ochre", hex: "#D4A574" },
-  { name: "indigo", hex: "#7A8BA3" },
+  { name: "sky", hex: "#88BDFE" },
+  { name: "coral", hex: "#FE967D" },
+  { name: "sun", hex: "#FFD249" },
+  { name: "mint", hex: "#87DBB2" },
+  { name: "orchid", hex: "#EAA2EA" },
+  { name: "lime", hex: "#C5DD63" },
+  { name: "aqua", hex: "#78D7E3" },
+  { name: "rose", hex: "#FFA8C2" },
+  { name: "apricot", hex: "#FFB364" },
+  { name: "sand", hex: "#D5C4A2" },
 ] as const;
 
+export type CalendarColorName = (typeof MUSUBI_CALENDAR_COLORS)[number]["name"];
+
 export const DEFAULT_CALENDAR_COLOR = MUSUBI_CALENDAR_COLORS[0].hex;
+
+/** The calendar every new account starts with. */
+export const PERSONAL_CALENDAR_COLOR = MUSUBI_CALENDAR_COLORS[1].hex;
 
 export const CalendarSchema = z.object({
   id: z.string(),
