@@ -3,6 +3,13 @@ import { CaldavAlarmWriteSchema, GoogleReminderWriteSchema } from "./provider-re
 import { ProviderEventStateSchema } from "./provider-event-state";
 import { EventTimeModelSchema, OccurrenceStartSchema } from "./event_time";
 
+/** What a discarded change of an event would drop, as the person knows it. */
+export const EventDiscardFieldSchema = z.enum(["title", "time", "description", "location", "url", "repeat", "response", "reminders"]);
+export const EventDiscardEffectSchema = z.enum(["revert", "restore", "move-back", "remove"]);
+export type EventDiscardField = z.infer<typeof EventDiscardFieldSchema>;
+export type EventDiscardEffect = z.infer<typeof EventDiscardEffectSchema>;
+export const EventDiscardRequestSchema = z.object({ expectedRevision: z.number().int().positive() }).strict();
+
 /** A receipt describes one destination, never a global provider confirmation. */
 export const EventDeliveryTargetSchema = z.object({
   targetId: z.uuid(),
@@ -37,6 +44,13 @@ export const EventDeliveryTargetSchema = z.object({
   graphCreateAdopted: z.literal(true).optional(),
   alarmDiscarded: z.literal(true).optional(),
   alarmDiscardRevision: z.number().int().positive().optional(),
+  /** Present while this change can be dropped without having reached the
+   * calendar. `revert`: the event takes the calendar's version. `restore`: the
+   * deleted or canceled event comes back. `move-back`: it returns to the
+   * calendar it was moved from. `remove`: the new event is removed. `drops`
+   * names the changes that go, null when the change does not say. */
+  discard: z.object({ revision: z.number().int().positive(), effect: EventDiscardEffectSchema, drops: z.array(EventDiscardFieldSchema).nullable() }).optional(),
+  discarded: z.literal(true).optional(),
   issue: z
     .enum([
       "reconnect-required",

@@ -1,3 +1,4 @@
+import { reclaimDiscardedOccurrence } from "./event-discard-occurrence";
 import { withSyncReadTransaction } from "./read-work-transaction";
 import type { SyncReadWorkExecution } from "./read-work-transaction";
 import { ackSyncReadWorkInTransaction, SyncReadWorkChanged } from "./sync-read-work";
@@ -405,7 +406,7 @@ export async function clearCalendarEvents(calendarID: string) {
     );
 }
 
-async function linkEventToCalendarsInTransaction(
+export async function linkEventToCalendarsInTransaction(
   tx: DbTransaction,
   eventID: string,
   calendarIDs: string[],
@@ -471,7 +472,7 @@ async function reconcileEventLinks(
 // Unlink an event from calendars: drop the calendar_events rows AND any external
 // mapping for those calendars, so re-adding later pushes a fresh external event
 // instead of updating a stale (possibly deleted) one.
-async function unlinkEventFromCalendarsInTransaction(
+export async function unlinkEventFromCalendarsInTransaction(
   tx: DbTransaction,
   eventID: string,
   calendarIDs: string[],
@@ -566,7 +567,7 @@ async function isSeriesRemoved(tx: DbTransaction, seriesID: string) {
   return !!removed;
 }
 
-async function patchEventAndCalendarLinksInTransaction(
+export async function patchEventAndCalendarLinksInTransaction(
   tx: DbTransaction,
   eventID: string,
   expectedRevision: number,
@@ -829,79 +830,86 @@ export async function replaceExternalEventResource(
   resourceID: string, observations: ExternalEventResourceObservation[], accessContext?: ExternalCalendarAccessContext,
   readWork?: SyncReadWorkExecution,
 ): Promise<boolean> {
-  return withSyncReadTransaction(readWork, async tx => {
-    await lockCalendarLifecycle(tx, [calendarID], "shared");
-    await assertExternalCalendarAccess(tx, provider, calendarID, accessContext);
-    await lockExternalEventAddress(tx, provider, calendarID, resourceID);
-    const master = observations.find(item => item.externalId === resourceID && !item.time.externalSeriesID);
-    if (!master || observations.filter(item => !item.time.externalSeriesID).length !== 1 || new Set(observations.map(item => item.externalId)).size !== observations.length)
-      throw new Error("Invalid complete event resource.");
-    if (observations.some(item => item.icalUid !== master.icalUid || (item !== master && item.time.externalSeriesID !== resourceID)))
-      throw new Error("Inconsistent event resource identity.");
-    if (await isRetiredCaldavRecurrence(tx, provider, userID, calendarID, externalCalendarID, resourceID, master.etag)) return false;
-    // A snapshot fetched before a confirmed local DELETE must not resurrect
-    // the same accepted resource version after its mappings have been removed.
-    const [deletedVersion] = await tx.select({ id: eventOutbox.id }).from(eventOutbox).where(and(
-      eq(eventOutbox.provider, provider), eq(eventOutbox.userID, userID), eq(eventOutbox.calendarID, calendarID), eq(eventOutbox.externalEventID, resourceID),
+  return withSyncReadTransaction(readWork, tx => replaceExternalEventResourceInTransaction(tx, provider, userID, calendarID, externalCalendarID, resourceID, observations, accessContext))
+    .catch(() => { throw new Error("Complete external event resource could not be persisted."); });
+}
+
+/** The resource replacement inside a caller's transaction. */
+export async function replaceExternalEventResourceInTransaction(
+  tx: DbTransaction, provider: string, userID: string, calendarID: string, externalCalendarID: string,
+  resourceID: string, observations: ExternalEventResourceObservation[], accessContext?: ExternalCalendarAccessContext,
+): Promise<boolean> {
+  await lockCalendarLifecycle(tx, [calendarID], "shared");
+  await assertExternalCalendarAccess(tx, provider, calendarID, accessContext);
+  await lockExternalEventAddress(tx, provider, calendarID, resourceID);
+  const master = observations.find(item => item.externalId === resourceID && !item.time.externalSeriesID);
+  if (!master || observations.filter(item => !item.time.externalSeriesID).length !== 1 || new Set(observations.map(item => item.externalId)).size !== observations.length)
+    throw new Error("Invalid complete event resource.");
+  if (observations.some(item => item.icalUid !== master.icalUid || (item !== master && item.time.externalSeriesID !== resourceID)))
+    throw new Error("Inconsistent event resource identity.");
+  if (await isRetiredCaldavRecurrence(tx, provider, userID, calendarID, externalCalendarID, resourceID, master.etag)) return false;
+  // A snapshot fetched before a confirmed local DELETE must not resurrect
+  // the same accepted resource version after its mappings have been removed.
+  const [deletedVersion] = await tx.select({ id: eventOutbox.id }).from(eventOutbox).where(and(
+    eq(eventOutbox.provider, provider), eq(eventOutbox.userID, userID), eq(eventOutbox.calendarID, calendarID), eq(eventOutbox.externalEventID, resourceID),
+    eq(eventOutbox.status, "completed"), sql`((${eventOutbox.action} = 'delete' and ${eventOutbox.payload}->'caldavSeriesDeletion' is not null) or (${eventOutbox.action} = 'update' and (${eventOutbox.payload}->'caldavSeries'->'write'->'followingDelete' is not null or ${eventOutbox.payload}->'caldavSplit' is not null)))`,
+    ...(master.etag ? [eq(eventOutbox.expectedEtag, master.etag)] : []),
+  )).limit(1);
+  if (deletedVersion) return false;
+  if (master.etag) {
+    const [resolvedVersion] = await tx.select({ id: eventOutbox.id }).from(eventOutbox).where(and(
+      eq(eventOutbox.provider, provider), eq(eventOutbox.userID, userID), eq(eventOutbox.calendarID, calendarID),
+      eq(eventOutbox.externalCalendarID, externalCalendarID), eq(eventOutbox.externalEventID, resourceID),
       eq(eventOutbox.status, "completed"), sql`((${eventOutbox.action} = 'delete' and ${eventOutbox.payload}->'caldavSeriesDeletion' is not null) or (${eventOutbox.action} = 'update' and (${eventOutbox.payload}->'caldavSeries'->'write'->'followingDelete' is not null or ${eventOutbox.payload}->'caldavSplit' is not null)))`,
-      ...(master.etag ? [eq(eventOutbox.expectedEtag, master.etag)] : []),
+      sql`exists (select 1 from jsonb_array_elements_text(coalesce(${eventOutbox.payload}->'resolution'->'replacedOperationIDs', '[]'::jsonb)) replaced(id)
+        join event_outbox ancestor on ancestor.id = replaced.id::uuid
+        where ancestor.expected_etag = ${master.etag}
+          and ancestor.status = 'not-needed' and ancestor.error_code = 'superseded-by-resolution'
+          and ancestor.provider = ${eventOutbox.provider} and ancestor.user_id = ${eventOutbox.userID}
+          and ancestor.calendar_id = ${eventOutbox.calendarID} and ancestor.external_calendar_id = ${eventOutbox.externalCalendarID}
+          and ancestor.external_calendar_link_id = ${eventOutbox.externalCalendarLinkID}
+          and ancestor.external_event_id = ${eventOutbox.externalEventID} and ancestor.event_id = ${eventOutbox.eventID}
+          and ((ancestor.action = 'update' and (ancestor.payload->'caldavSeries'->'write'->'followingDelete' is not null or ancestor.payload->'caldavSplit' is not null)) or (ancestor.action = 'delete' and ancestor.payload->'caldavSeriesDeletion' is not null)))`,
     )).limit(1);
-    if (deletedVersion) return false;
-    if (master.etag) {
-      const [resolvedVersion] = await tx.select({ id: eventOutbox.id }).from(eventOutbox).where(and(
-        eq(eventOutbox.provider, provider), eq(eventOutbox.userID, userID), eq(eventOutbox.calendarID, calendarID),
-        eq(eventOutbox.externalCalendarID, externalCalendarID), eq(eventOutbox.externalEventID, resourceID),
-        eq(eventOutbox.status, "completed"), sql`((${eventOutbox.action} = 'delete' and ${eventOutbox.payload}->'caldavSeriesDeletion' is not null) or (${eventOutbox.action} = 'update' and (${eventOutbox.payload}->'caldavSeries'->'write'->'followingDelete' is not null or ${eventOutbox.payload}->'caldavSplit' is not null)))`,
-        sql`exists (select 1 from jsonb_array_elements_text(coalesce(${eventOutbox.payload}->'resolution'->'replacedOperationIDs', '[]'::jsonb)) replaced(id)
-          join event_outbox ancestor on ancestor.id = replaced.id::uuid
-          where ancestor.expected_etag = ${master.etag}
-            and ancestor.status = 'not-needed' and ancestor.error_code = 'superseded-by-resolution'
-            and ancestor.provider = ${eventOutbox.provider} and ancestor.user_id = ${eventOutbox.userID}
-            and ancestor.calendar_id = ${eventOutbox.calendarID} and ancestor.external_calendar_id = ${eventOutbox.externalCalendarID}
-            and ancestor.external_calendar_link_id = ${eventOutbox.externalCalendarLinkID}
-            and ancestor.external_event_id = ${eventOutbox.externalEventID} and ancestor.event_id = ${eventOutbox.eventID}
-            and ((ancestor.action = 'update' and (ancestor.payload->'caldavSeries'->'write'->'followingDelete' is not null or ancestor.payload->'caldavSplit' is not null)) or (ancestor.action = 'delete' and ancestor.payload->'caldavSeriesDeletion' is not null)))`,
-      )).limit(1);
-      if (resolvedVersion) return false;
-    }
-    if (await assertNoPendingCaldavResourceWrite(tx, provider, userID, calendarID, externalCalendarID, resourceID)) return false;
-    const mappings = await tx.select().from(externalEvents).where(and(
-      eq(externalEvents.provider, provider), eq(externalEvents.calendarID, calendarID),
-      sql`(${externalEvents.externalEventID} = ${resourceID} or ${externalEvents.externalSeriesID} = ${resourceID})`,
-    ));
-    const addresses = [...new Set([...mappings.map(item => item.externalEventID), ...observations.map(item => item.externalId)])].sort();
-    for (const address of addresses) await lockExternalEventAddress(tx, provider, calendarID, address);
-    // Lock the complete family before checking pending writes; a concurrent CAS
-    // must not slip a new operation between this check and component updates.
-    await mappedEventForUpdate(tx, provider, calendarID, resourceID);
-    for (const mapping of [...mappings].sort((a, b) => a.eventID.localeCompare(b.eventID))) {
-      const current = await mappedEventForUpdate(tx, provider, calendarID, mapping.externalEventID);
-      if (current && (current.event.originCalendarID !== calendarID || current.event.creatorID !== userID)) throw new Error("Resource component is not authoritative.");
-    }
-    for (const mapping of mappings) {
-      if (mapping.icalUid && mapping.icalUid !== master.icalUid) throw new Error("CalDAV resource UID replacement requires explicit reconciliation.");
-      const pending = await tx.select({ id: eventOutbox.id }).from(eventOutbox).where(and(eq(eventOutbox.eventID, mapping.eventID), eq(eventOutbox.calendarID, calendarID), eq(eventOutbox.provider, provider), sql`${eventOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).limit(1);
-      if (pending.length) throw new Error("CalDAV resource has pending local writes.");
-    }
-    let changed = false;
-    for (const item of [master, ...observations.filter(item => item !== master)]) {
-      changed = await upsertExternalEventInTransaction(tx, true, provider, userID, calendarID, externalCalendarID, item.externalId, item.values, item.etag, item.icalUid, undefined, item.time, undefined, item.providerState, undefined, undefined, accessContext) || changed;
-    }
-    const seen = new Set(observations.map(item => item.externalId));
-    for (const mapping of mappings.filter(item => !seen.has(item.externalEventID))) {
-      const current = await mappedEventForUpdate(tx, provider, calendarID, mapping.externalEventID);
-      if (!current || current.event.deletedAt) continue;
-      if (current.event.originCalendarID !== calendarID || current.event.creatorID !== userID) throw new Error("Resource override is not authoritative.");
-      await tx.update(events).set({ deletedAt: new Date(), revision: sql`${events.revision} + 1` }).where(eq(events.id, current.event.id));
-      await appendInboundEventFanout(tx, current.event.id, calendarID, "delete");
-      changed = true;
-    }
-    const parent = await mappedEventForUpdate(tx, provider, calendarID, resourceID);
-    if (!parent || parent.event.originCalendarID !== calendarID || parent.event.creatorID !== userID) throw new Error("Resource master is not authoritative.");
-    const children = await tx.select().from(events).where(and(eq(events.seriesID, parent.event.id), isNull(events.deletedAt))).orderBy(events.id).for("share");
-    expandRecurringEvents([parent.event, ...children].map(event => ({ ...event, calendars: [calendarID], isCanceled: false })), parent.event.start, parent.event.end, { consumerTimeZone: "UTC" });
-    return changed;
-  }).catch(() => { throw new Error("Complete external event resource could not be persisted."); });
+    if (resolvedVersion) return false;
+  }
+  if (await assertNoPendingCaldavResourceWrite(tx, provider, userID, calendarID, externalCalendarID, resourceID)) return false;
+  const mappings = await tx.select().from(externalEvents).where(and(
+    eq(externalEvents.provider, provider), eq(externalEvents.calendarID, calendarID),
+    sql`(${externalEvents.externalEventID} = ${resourceID} or ${externalEvents.externalSeriesID} = ${resourceID})`,
+  ));
+  const addresses = [...new Set([...mappings.map(item => item.externalEventID), ...observations.map(item => item.externalId)])].sort();
+  for (const address of addresses) await lockExternalEventAddress(tx, provider, calendarID, address);
+  // Lock the complete family before checking pending writes; a concurrent CAS
+  // must not slip a new operation between this check and component updates.
+  await mappedEventForUpdate(tx, provider, calendarID, resourceID);
+  for (const mapping of [...mappings].sort((a, b) => a.eventID.localeCompare(b.eventID))) {
+    const current = await mappedEventForUpdate(tx, provider, calendarID, mapping.externalEventID);
+    if (current && (current.event.originCalendarID !== calendarID || current.event.creatorID !== userID)) throw new Error("Resource component is not authoritative.");
+  }
+  for (const mapping of mappings) {
+    if (mapping.icalUid && mapping.icalUid !== master.icalUid) throw new Error("CalDAV resource UID replacement requires explicit reconciliation.");
+    const pending = await tx.select({ id: eventOutbox.id }).from(eventOutbox).where(and(eq(eventOutbox.eventID, mapping.eventID), eq(eventOutbox.calendarID, calendarID), eq(eventOutbox.provider, provider), sql`${eventOutbox.status} not in ('completed', 'not-needed', 'cancelled')`)).limit(1);
+    if (pending.length) throw new Error("CalDAV resource has pending local writes.");
+  }
+  let changed = false;
+  for (const item of [master, ...observations.filter(item => item !== master)]) {
+    changed = await upsertExternalEventInTransaction(tx, true, provider, userID, calendarID, externalCalendarID, item.externalId, item.values, item.etag, item.icalUid, undefined, item.time, undefined, item.providerState, undefined, undefined, accessContext) || changed;
+  }
+  const seen = new Set(observations.map(item => item.externalId));
+  for (const mapping of mappings.filter(item => !seen.has(item.externalEventID))) {
+    const current = await mappedEventForUpdate(tx, provider, calendarID, mapping.externalEventID);
+    if (!current || current.event.deletedAt) continue;
+    if (current.event.originCalendarID !== calendarID || current.event.creatorID !== userID) throw new Error("Resource override is not authoritative.");
+    await tx.update(events).set({ deletedAt: new Date(), revision: sql`${events.revision} + 1` }).where(eq(events.id, current.event.id));
+    await appendInboundEventFanout(tx, current.event.id, calendarID, "delete");
+    changed = true;
+  }
+  const parent = await mappedEventForUpdate(tx, provider, calendarID, resourceID);
+  if (!parent || parent.event.originCalendarID !== calendarID || parent.event.creatorID !== userID) throw new Error("Resource master is not authoritative.");
+  const children = await tx.select().from(events).where(and(eq(events.seriesID, parent.event.id), isNull(events.deletedAt))).orderBy(events.id).for("share");
+  expandRecurringEvents([parent.event, ...children].map(event => ({ ...event, calendars: [calendarID], isCanceled: false })), parent.event.start, parent.event.end, { consumerTimeZone: "UTC" });
+  return changed;
 }
 
 export async function upsertExternalEventInTransaction(
@@ -1030,6 +1038,9 @@ export async function upsertExternalEventInTransaction(
       externalEventID,
     );
 
+    if (!map && (provider === "google" || provider === "caldav") && temporal?.seriesID && temporal.originalStart
+      && await reclaimDiscardedOccurrence(tx, { provider, userID, calendarID, externalCalendarID, externalEventID, icalUid, externalSeriesID: time!.externalSeriesID!, seriesID: temporal.seriesID, originalStart: temporal.originalStart }))
+      map = await mappedEventForUpdate(tx, provider, calendarID, externalEventID);
     if (!map && provider === "caldav" && temporal?.seriesID && temporal.originalStart) {
       const [historical] = await tx.select().from(events).where(and(eq(events.seriesID, temporal.seriesID), sql`${events.originalStart} = ${JSON.stringify(temporal.originalStart)}::jsonb`, isNotNull(events.deletedAt))).for("update");
       if (historical) {

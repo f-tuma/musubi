@@ -707,9 +707,46 @@ it("checks an uncertain Graph create conflict using its original operation witho
 it("keeps the additive creation-check capability private to available owned receipts", () => {
   const parsed = EventDeliveryTargetSchema.parse({ ...target, provider: "microsoft", action: "create", status: "conflict", graphCreateCheck: true });
   expect(eventDeliveryRetryLabel(parsed)).toBe("Check creation");
-  expect(eventDeliveryActions(parsed)).toEqual({ retry: true, review: true });
+  expect(eventDeliveryActions(parsed)).toEqual({ retry: true, review: true, discard: false });
   expect(eventDeliveryActions({ ...parsed, owned: false }).retry).toBe(false);
   expect(eventDeliveryActions({ ...parsed, connected: false }).retry).toBe(false);
   expect(eventDeliveryActions({ ...parsed, graphCreateCheck: undefined }).retry).toBe(false);
   expect(EventDeliveryTargetSchema.safeParse({ ...parsed, graphCreateCheck: "true" }).success).toBe(false);
+});
+
+const offered = { ...target, discard: { revision: 7, effect: "revert", drops: ["title", "time"] } };
+
+it("discards an unsent change with one press, shows the answer, reads the events again and keeps focus in the dialog", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (!url.endsWith(`/delivery/${operationId}/discard`)) return json({ ...receipt, targets: [writes.length ? { ...target, status: "not-needed", issue: null, discarded: true } : offered] });
+    writes.push(JSON.parse(String(init?.body)));
+    return json({ ...receipt, targets: [{ ...target, status: "not-needed", issue: null, discarded: true }] });
+  }));
+  const { client } = mount(), invalidate = vi.spyOn(client, "invalidateQueries");
+  const press = await screen.findByRole("button", { name: "Discard change" });
+  expect(screen.getByText(/Discard drops your title and time changes\./)).toBeTruthy();
+  press.focus(); fireEvent.click(press); fireEvent.click(press);
+  await screen.findByText(/Change discarded\./);
+  expect(writes).toEqual([{ expectedRevision: 7 }]);
+  expect(screen.queryByRole("button", { name: "Discard change" })).toBeNull();
+  expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["events", getServerOrigin(), "owner"] });
+});
+
+it("says when a change can no longer be discarded and shows its current state", async () => {
+  let refused = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/discard")) { refused = true; return json({ error: "This change can no longer be discarded.", code: "event-discard-stale" }, 409); }
+    return json({ ...receipt, targets: [refused ? { ...target, status: "completed", issue: null } : offered] });
+  }));
+  mount(); fireEvent.click(await screen.findByRole("button", { name: "Discard change" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("can no longer be discarded");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Discard change" })).toBeNull());
+});
+
+it("offers no discard the server did not offer, nor one of another person", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ ...receipt, targets: [target, { ...offered, targetId: calendarId, owned: false }] })));
+  mount(); await screen.findByRole("button", { name: "Review changes" });
+  expect(screen.queryByRole("button", { name: "Discard change" })).toBeNull();
 });

@@ -15,6 +15,8 @@ import {
   externalCalendars,
 } from "../schema";
 import { unresolvedEventOutbox } from "./event-outbox";
+import { eventDiscardPlan } from "./event-discard-rule";
+import { DISCARDED_CHANGE } from "./event-discard-occurrence";
 import { outboxDueAt } from "./provider-wait";
 
 function deliveryIssue(
@@ -191,16 +193,22 @@ export async function getEventDeliveryStatus(
       for (const last of latest) {
         const first = blockers.get(last.targetId) ?? last;
         const { nextAttemptAt, errorCode, alarm, caldavRsvp, caldavCheckOnly, graphCreateCheck, graphRsvp, graphDispatched, graphAccepted, organizer, organizerDispatched, organizerAccepted, ...display } = first;
+        const discarded = first.status === "not-needed" && errorCode === DISCARDED_CHANGE;
+        const [stopped] = first.owned && first.connected && !alarm && ["conflict", "blocked", "not-written"].includes(first.status)
+          ? await tx.select().from(eventOutbox).where(eq(eventOutbox.id, first.operationId)) : [];
+        const discard = stopped && await eventDiscardPlan(tx, stopped, userID);
         targets.set(first.targetId, {
           ...display,
-          ...(caldavRsvp ? { caldavRsvpPhase: ["completed", "not-needed"].includes(first.status) ? "observed" as const : caldavCheckOnly ? "check-only" as const : "queued" as const } : {}),
+          ...(caldavRsvp && !discarded ? { caldavRsvpPhase: ["completed", "not-needed"].includes(first.status) ? "observed" as const : caldavCheckOnly ? "check-only" as const : "queued" as const } : {}),
           ...(graphCreateCheck && first.owned && first.connected ? { graphCreateCheck: true as const } : {}),
           // A series response replaced from another occurrence was never sent, so nothing of it was observed.
-          ...(graphRsvp && errorCode !== "replaced-by-newer-response" ? { graphRsvpPhase: (["completed", "not-needed"].includes(first.status) ? "observed" : errorCode === "graph-rsvp-copy-absent" ? "absent" : graphAccepted ? "accepted" : graphDispatched ? "dispatched" : "queued") as NonNullable<EventDeliveryTarget["graphRsvpPhase"]> } : {}),
-          ...(organizer ? { organizerPhase: first.status === "not-needed" ? "unchanged" as const : first.status === "completed" ? "observed" as const : errorCode === "organizer-copy-absent" ? "absent" as const : organizerAccepted ? "accepted" as const : organizerDispatched ? "dispatched" as const : "queued" as const } : {}),
+          ...(graphRsvp && errorCode !== "replaced-by-newer-response" && !discarded ? { graphRsvpPhase: (["completed", "not-needed"].includes(first.status) ? "observed" : errorCode === "graph-rsvp-copy-absent" ? "absent" : graphAccepted ? "accepted" : graphDispatched ? "dispatched" : "queued") as NonNullable<EventDeliveryTarget["graphRsvpPhase"]> } : {}),
+          ...(organizer && !discarded ? { organizerPhase: first.status === "not-needed" ? "unchanged" as const : first.status === "completed" ? "observed" as const : errorCode === "organizer-copy-absent" ? "absent" as const : organizerAccepted ? "accepted" as const : organizerDispatched ? "dispatched" as const : "queued" as const } : {}),
           ...(first.status === "not-needed" && errorCode === "adopted-provider-version" ? { graphCreateAdopted: true as const } : {}),
           ...(alarm && first.status === "not-needed" && errorCode === "alarm-discarded" ? { alarmDiscarded: true as const } : {}),
           ...(alarm && first.owned && first.connected && visibleEvent && ["conflict", "blocked", "unconfirmed"].includes(first.status) ? { alarmDiscardRevision: visibleEvent.revision } : {}),
+          ...(discarded ? { discarded: true as const } : {}),
+          ...(discard ? { discard: { revision: discard.event.revision, effect: discard.effect, drops: discard.drops } } : {}),
           latestRevision: last.revision,
           issue: deliveryIssue(first.status, errorCode),
           retryAt: ["pending", "retry", "unconfirmed"].includes(first.status)

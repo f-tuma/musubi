@@ -268,6 +268,11 @@ export function useApi() {
     async getEventDeliveryConflict(eventId: string, operationId: string, connectionId?: string) {
       return EventDeliveryConflictSchema.parse(await deliveryRequest(`/api/v1/events/${eventId}/delivery/${operationId}/conflict`, connectionId));
     },
+    /** Drops one unsent change of an event, if the event is still at
+     * `expectedRevision`; returns the new delivery state. */
+    async discardEventChange(eventId: string, operationId: string, expectedRevision: number, connectionId?: string) {
+      return EventDeliverySchema.parse(await deliveryRequest(`/api/v1/events/${eventId}/delivery/${operationId}/discard`, connectionId, { expectedRevision }));
+    },
     async discardEventAlarm(eventId: string, operationId: string, expectedRevision: number, connectionId?: string) {
       return EventDeliverySchema.parse(await deliveryRequest(`/api/v1/events/${eventId}/delivery/${operationId}/discard-alarm`, connectionId, { expectedRevision }));
     },

@@ -1009,6 +1009,9 @@ export const eventOutbox = pgTable(
         graphMeetingCancellation?: import("./queries/graph-meeting-cancel").GraphMeetingCancellation;
         graphCreateAdoption?: import("@musubi/types").GraphCreateAdoptionRecord;
         createIdentityVersion?: 1;
+        /** Saved with a delete: the calendars the event was in before the
+         * change. The `event` above is that same earlier state. */
+        previousCalendars?: string[];
         resolution?: {
           operationID: string;
           replacedOperationIDs: string[];

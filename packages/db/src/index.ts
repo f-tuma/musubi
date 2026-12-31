@@ -32,6 +32,8 @@ export * from './queries/tasks';
 export * from './queries/task-outbox';
 export * from './queries/task-delivery-status';
 export * from './queries/task-discard';
+export * from './queries/event-discard';
+export { DISCARDED_CHANGE } from './queries/event-discard-occurrence';
 export * from './queries/task-delivery-codes';
 export * from './queries/task-create-unconfirmed';
 export * from './queries/task-delivery-actions';

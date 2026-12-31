@@ -59,11 +59,20 @@ export type NormalizedChange =
     }
   | { kind: "task"; data: NormalizedTask };
 
+/** What a calendar holds of one event or resource, as a pull would store it. */
+export type CalendarEventVersion = {
+  change: Extract<NormalizedChange, { kind: "event" | "event-resource" }>;
+  /** The occurrence is what its series says: it needs no exception of its own. */
+  followsSeries?: boolean;
+};
+
 export type { ExternalEventRef } from "@musubi/sync-runtime";
 import type { ExternalEventRef } from "@musubi/sync-runtime";
 
-/** Identity of one persisted create intent, never a new ID on retry. */
-export type EventCreateIdentity = { operationID: string; signal?: AbortSignal };
+/** Identity of one persisted create intent, never a new ID on retry.
+ * `proveAbsence`: null is returned only when the calendar itself answers this
+ * account and still has no such event; a single miss is not enough. */
+export type EventCreateIdentity = { operationID: string; signal?: AbortSignal; proveAbsence?: boolean };
 export type { CreatedEventEvidence } from "@musubi/sync-runtime";
 import type { CreatedEventEvidence } from "@musubi/sync-runtime";
 
@@ -330,6 +339,16 @@ export type CalendarAdapter = {
     signal?: AbortSignal,
     acceptedUpdate?: AcceptedEventUpdateContext,
   ): Promise<CreatedEventEvidence | null>;
+  /** One event or whole CalDAV resource, read now and projected exactly as a
+   * pull projects it. null is proven absence: the calendar itself answers this
+   * account and has no such event. Anything unclear throws. */
+  readCalendarVersion?(
+    userID: string,
+    accountId: string,
+    externalCalendarId: string,
+    externalEventId: string,
+    signal?: AbortSignal,
+  ): Promise<CalendarEventVersion | null>;
   pushUpdate(
     userID: string,
     accountId: string,

@@ -46,7 +46,7 @@ it("shows why a repetition change was refused and discards it", async () => {
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><TaskDeliveryDialog taskId={delivery.taskId} userId="me" onClose={vi.fn()} /></QueryClientProvider>);
-  expect(await screen.findByText("Discard drops your title, repetition changes")).toBeTruthy();
+  expect(await screen.findByText("Discard drops your title and repetition changes")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   await userEvent.setup().click(screen.getByRole("button", { name: "Discard change" }));
   await waitFor(() => expect(screen.getByText("Delivered", { exact: true })).toBeTruthy());

@@ -72,6 +72,7 @@ import { awaitCollectionReads } from "./collection_reads";
 import { CalendarReadAccessLost, emptyCalendarReadReport, type CalendarReadReport } from "./read_access_lost";
 export { SyncWorkDeferred } from "./sync_outcome";
 import { ProviderEventWriteError, requireEventPatch } from "./event_write";
+import { eventResourceObservation, graphFamilyObservation, toEventValues } from "./event_projection";
 import { withDeliveryDeadline, type DeliveryAttemptOptions } from "./delivery_policy";
 import { eventWritePending } from "./event_write_pending";
 import { describeSyncWorkFailure } from "./work_failure";
@@ -255,23 +256,6 @@ export async function drainEventOutbox() {
       await deliverEventOutboxAndNotify(id);
     }
   }));
-}
-
-// NormalizedEvent -> the primitive column values the DB layer expects.
-// (organizer is NOT NULL in the schema; color comes from the calendar.)
-function toEventValues(n: NormalizedEvent, calColor: string) {
-  return {
-    title: n.title,
-    color: calColor,
-    start: n.start,
-    end: n.end,
-    isAllDay: n.isAllDay,
-    description: n.description,
-    location: n.location,
-    organizer: n.organizer ?? "",
-    recurrence: n.recurrence,
-    url: n.url,
-  };
 }
 
 function toTaskValues(task: NormalizedTask) {
@@ -538,14 +522,7 @@ export async function syncProviderCollection(
           for (const value of context.mappings) excludedEventIDs.add(value.externalEventID);
           continue;
         }
-        const project = (event: NormalizedEvent): GraphFamilyObservation["master"] => {
-          if (!event.timeModel || !event.icalUid || !event.providerState) throw new Error("Incomplete Graph family projection.");
-          return { creationOperationID: event.creationOperationID, externalID: event.externalId, icalUid: event.icalUid, etag: event.etag ?? null, providerState: event.providerState, values: { ...toEventValues(event, link.calColor), timeModel: event.timeModel } };
-        };
-        const observation: GraphFamilyObservation = { master: project(native.master), instances: native.instances.map(value => {
-          if (!value.originalStart) throw new Error("Missing Graph original identity.");
-          return { ...project(value), originalStart: value.originalStart };
-        }), cancelled: native.cancelled };
+        const observation = graphFamilyObservation(native, link.calColor);
         families.push({ context, observation });
         excludedSeriesIDs.add(mapping.externalEventID);
         for (const id of [mapping.externalEventID, ...context.mappings.map(value => value.externalEventID), ...native.instances.map(value => value.externalId)]) excludedEventIDs.add(id);
@@ -661,10 +638,7 @@ export async function syncProviderCollection(
   const taskScope = { sourceID: link.sourceID, accountID: accountId, providerAccessRevision: link.providerAccessRevision, readStartedAt: taskReadStartedAt, readWork };
   try {
     changed += await reconcileExternalChanges(changes, reset, {
-      replaceResource: (resourceID, observations) => trackGoogleRead(replaceExternalEventResource(provider, userID, link.calendarID, link.externalCalendarID, resourceID, observations.map(event => {
-        if (!event.timeModel || !event.icalUid) throw new Error("Resource observation requires a time model and UID.");
-        return { providerState: event.providerState, externalId: event.externalId, values: toEventValues(event, link.calColor), etag: event.etag ?? null, icalUid: event.icalUid, time: { timeModel: event.timeModel, externalSeriesID: event.externalSeriesID, originalStart: event.originalStart, isCanceled: event.isCanceled } };
-      }), accessContext, readWork)),
+      replaceResource: (resourceID, observations) => trackGoogleRead(replaceExternalEventResource(provider, userID, link.calendarID, link.externalCalendarID, resourceID, observations.map(event => eventResourceObservation(event, link.calColor)), accessContext, readWork)),
       deleteEvent: (externalID) =>
         trackGoogleRead(deleteExternalEvent(provider, link.calendarID, externalID, onUnlink, accessContext, readWork)),
       deleteTask: (externalID) =>
@@ -1268,6 +1242,7 @@ export async function prepareEventWrites(
           patch: operation.patch,
           scopeEditValidated: operation.scopeEditValidated,
           createIdentityVersion: 1,
+          ...(operation.action === "delete" ? { previousCalendars: operation.event.calendars } : {}),
           providerProjection: item.adapter.projectEvent?.(operation.event),
         },
       });

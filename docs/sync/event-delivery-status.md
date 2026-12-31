@@ -74,6 +74,53 @@ the existing `external_sync` invalidation to the receipt owner and current membe
 
 Retry never resolves a retained remote conflict or authorizes an overwrite.
 
+## Discarding an unsent change
+
+A target carries `discard: { revision, effect, drops }` when its change can be
+dropped. One rule, `eventDiscardPlan` in `packages/db`, decides both the offer and
+the request, so a client only shows what the server offers. `effect` says what
+happens to the event:
+
+| Effect | Change | Result |
+| --- | --- | --- |
+| `revert` | an edit | the event takes the calendar's version |
+| `restore` | a delete or a cancellation | the event comes back |
+| `move-back` | a move to another calendar | the event returns to the calendar it left |
+| `remove` | a new event | the event is removed; it was never sent |
+
+`drops` names the fields whose saved changes go, or is null when they are not known.
+
+`POST /api/v1/events/:eventId/delivery/:operationId/discard` takes
+`{ expectedRevision }` with the offered revision and answers with the current
+`EventDeliverySchema`. The calendar is read before anything changes, unless nothing
+of a new event was ever sent. One transaction then checks the rule and what it was
+based on again, settles the change as `not-needed` / `change-discarded` and applies
+what was read through the path of a pull. Nothing is written to that calendar and no
+guest is told anything. The target reports `discarded: true` until a newer change.
+
+- A repeated request answers 200 with the current state and changes nothing.
+- 409 `event-discard-stale`: the event, the change or the calendar is no longer what
+  the offer was made for, or the change may have been sent.
+- 503 `event-discard-unavailable`: the calendar could not be read. The change is kept.
+  A 404 for the event counts as deleted only when the calendar itself still answers
+  for this account; a calendar that is gone or no longer shared says nothing about it.
+- 404: the change belongs to another person.
+
+It is not offered when the result could not be true:
+
+- the change is waiting, going out, unconfirmed or may have reached the provider;
+- another change of the same event or series waits in that calendar;
+- the person may no longer edit the calendar, or its connection was replaced;
+- the calendar is not the event's origin, or the event has none recorded;
+- a series was split, or half of a move was already sent;
+- a move left several calendars, or was saved before `previousCalendars` was stored;
+- a new event is in several calendars;
+- the change has a saved form this version cannot read.
+
+A discarded change of one occurrence that the calendar never set apart leaves the
+slot to the series. A later exception or edit for that slot takes the same local
+event again.
+
 ## Explicit conflict resolution
 
 `GET /api/v1/events/:eventId/delivery/:operationId/conflict` is an owner-only,
@@ -139,6 +186,10 @@ connection/capability replacement, concurrent requests, active leases, immutable
 payload/baseline, Retry-After, uncertainty and conflict refusal. It runs in
 `test:db:events`. The worker integration additionally verifies explicit recovery
 after a lost response, a still-denied permission, restored permission and 429.
+
+`apps/api/src/sync/event_discard.integration.test.ts` and its `_caldav` and
+`_outlook` siblings discard real changes against local provider fixtures and
+disposable PostgreSQL. They run in `test:db:operation-admission`.
 
 `apps/api/src/handlers/event_resolution.integration.test.ts` uses authenticated
 HTTP, disposable PostgreSQL and actual Google/CalDAV adapters against local HTTP

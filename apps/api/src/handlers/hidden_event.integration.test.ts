@@ -19,7 +19,7 @@ import {
   handlerRemoveEvent, handlerSetAttendance, handlerUpdateEvent,
 } from "./events";
 import {
-  handlerDiscardEventAlarm, handlerGetEventDelivery, handlerGetEventDeliveryConflict,
+  handlerDiscardEventAlarm, handlerDiscardEventChange, handlerGetEventDelivery, handlerGetEventDeliveryConflict,
   handlerResolveEventDelivery, handlerRetryEventDelivery,
 } from "./event_delivery";
 import { handlerLatestOutlookMove, handlerOutlookMoveOptions, handlerPreviewOutlookMove } from "./outlook_moves";
@@ -94,6 +94,7 @@ async function main() {
   on("post", "/events/:eventId/delivery/:operationId/retry", handlerRetryEventDelivery);
   on("get", "/events/:eventId/delivery/:operationId/conflict", handlerGetEventDeliveryConflict);
   on("post", "/events/:eventId/delivery/:operationId/discard-alarm", handlerDiscardEventAlarm);
+  on("post", "/events/:eventId/delivery/:operationId/discard", handlerDiscardEventChange);
   on("post", "/events/:eventId/delivery/:operationId/resolve", handlerResolveEventDelivery);
   on("put", "/reminders/events/:eventId", handlerPutEventReminder);
   on("delete", "/reminders/events/:eventId", handlerDeleteEventReminder);
@@ -151,6 +152,7 @@ async function main() {
     { method: "post", path: "/provider-organizer", body: { provider: "google", action: "delete", operationID, eventID, calendarID: google.id, expectedRevision, expectedStateVersion: version, sendUpdates: "all" } },
     { method: "post", path: "/outlook-moves/preview", body: { operationID, eventID, calendarID: microsoft.id, expectedVersion: version, eventIDs: [eventID], offsetMinutes: 30 } },
     { method: "post", path: `/events/${eventID}/delivery/${operationID}/discard-alarm`, body: { expectedRevision } },
+    { method: "post", path: `/events/${eventID}/delivery/${operationID}/discard`, body: { expectedRevision } },
     { method: "post", path: `/events/${eventID}/delivery/${operationID}/resolve`, body: { kind: "graph-create-adoption", mutationID: operationID, expectedRevision, stateVersion: version } },
     { method: "post", path: `/events/${eventID}/delivery/${operationID}/resolve`, body: { mutationId: operationID, expectedLocalRevision: expectedRevision, expectedLatestOperationId: operationID, expectedRemoteExists: true, expectedRemoteEtag: null } },
   ];
