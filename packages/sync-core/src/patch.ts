@@ -4,7 +4,7 @@ import {
   addDuration, applyPatch, coreCivil, coreZone, exactDuration, instantOf, occurrenceKey, occurrenceOf, parseDuration, pointer, UNTITLED,
   type CoreEvent, type CoreTask, type Frame, type PatchObject, type Unmapped,
 } from "./core";
-import { daysOf, frameOf, identityOf, recurrenceText as eventRecurrence, timeOf, urlOf } from "./event";
+import { daysOf, frameOf, identityOf, linksOf, recurrenceText as eventRecurrence, timeOf } from "./event";
 import { recurrencePatch } from "./recurrence";
 import { changedDates, recurrenceText as taskRecurrence, statusOf, taskFrame, type MovedDate } from "./task";
 
@@ -19,8 +19,6 @@ export type EventEdit = { patch?: EventTimeContentPatch; time?: EventTimeEdit };
 export function eventPatch(doc: CoreEvent, edit: EventEdit, occurrence?: OccurrenceStart): CorePatch {
   const unmapped: Unmapped[] = [];
   if (edit.patch?.color !== undefined) unmapped.push({ field: "color", reason: "The core has no member for it." });
-  const shown = occurrence && !isItself(doc, occurrence) ? shownDate(doc, keyOf(doc, occurrence)) : doc;
-  if (edit.patch?.url !== undefined && (edit.patch.url || null) !== urlOf(shown)) unmapped.push({ field: "url", reason: "The core only reads the link of an event." });
   if (!occurrence || isItself(doc, occurrence)) {
     const time = edit.time ? timePatch(doc, edit.time) : {};
     const others = otherDates(doc);
@@ -85,6 +83,10 @@ function contentPatch(doc: CoreEvent, { patch: edited = {} }: EventEdit): PatchO
   if (edited.title !== undefined && edited.title !== (doc.title ?? UNTITLED)) patch.title = edited.title;
   setText(patch, "description", doc.description, edited.description);
   if (edited.location !== undefined) setFirst(patch, "locations", "name", "location", doc.locations, edited.location);
+  if (edited.url !== undefined) {
+    if (linksOf(doc)[0]?.member === "virtualLocations") setFirst(patch, "virtualLocations", "uri", "1", doc.virtualLocations, edited.url);
+    else setFirst(patch, "links", "href", "1", doc.links, edited.url);
+  }
   return patch;
 }
 function setText(patch: PatchObject, member: string, before: string | undefined, after: string | null | undefined) {

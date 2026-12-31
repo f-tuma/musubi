@@ -159,9 +159,7 @@ async function check(name: string, expected: Case, now: () => View | Promise<Vie
 
 type TaskCase = Pick<Case, "number" | "different" | "unmapped">;
 const TASKS: Record<string, TaskCase> = {
-  "google due": {}, "google unknown_field": {},
-  // The copied canonical forms are older than the member `links`.
-  "google subtask": { different: { url: "https://mail.google.com/mail/#all/abc | null" } },
+  "google due": {}, "google unknown_field": {}, "google subtask": {},
   "ical completed": {},
   "ical apple_reminder": { unmapped: ["alerts"] }, "ical child": { unmapped: ["alerts", "keywords", "timeZone"] },
   "ical recurring": {

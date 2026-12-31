@@ -10,6 +10,11 @@ expression: "decode :: < Task, TasksCodec >\n(\"tasks\", & stringify! (tasks_sub
   "hidden": false,
   "priority": 0,
   "relatedTo": "MDY2NjQ1NTc2MDQ1NTg0ODcyNTc6MDow",
+  "links": {
+    "1": {
+      "href": "https://mail.google.com/mail/#all/abc"
+    }
+  },
   "updated": "2026-11-12T10:00:00Z",
   "sequence": 0
 }

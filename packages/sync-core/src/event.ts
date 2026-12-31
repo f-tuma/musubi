@@ -162,7 +162,7 @@ function fields(doc: CoreEvent, at: string, unmapped: Unmapped[], series?: CoreE
     title: doc.title ?? UNTITLED,
     description: doc.description || null,
     location: location?.[1].name ?? null,
-    url: urlOf(doc),
+    url: linksOf(doc)[0]?.url ?? null,
     time: timeOf(doc, report),
     recurrence: null,
     originalStart: null,
@@ -181,12 +181,11 @@ function fields(doc: CoreEvent, at: string, unmapped: Unmapped[], series?: CoreE
   };
 }
 
-const linksOf = (doc: CoreEvent) => [
+/** Its addresses in Musubi's order; the first is the one link Musubi shows. */
+export const linksOf = (doc: CoreEvent) => [
   ...Object.entries(doc.virtualLocations ?? {}).map(([id, { uri }]) => ({ member: "virtualLocations" as const, id, url: uri })),
   ...Object.entries(doc.links ?? {}).map(([id, { href }]) => ({ member: "links" as const, id, url: href })),
 ];
-/** The one link Musubi shows of an event. */
-export const urlOf = (doc: CoreEvent) => linksOf(doc)[0]?.url ?? null;
 
 const ROLES = ["chair", "optional", "informational", "attendee"];
 function rolesOf(participant: CoreParticipant) {

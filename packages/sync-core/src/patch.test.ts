@@ -50,14 +50,17 @@ one("place added", utc, { patch: { location: "Room 5" } }, { locations: { locati
 const twoPlaces = { ...timed, locations: { a: { name: "Room 4" }, b: { name: "Online" } } };
 assert.deepEqual(eventFromCore(twoPlaces).unmapped.map(({ field }) => field), ["locations/b", "participants/blake@example.com/expectReply"]);
 one("the place Musubi does not show stays", twoPlaces, { patch: { location: null } }, { "locations/a": null });
-one("no member for a colour, and a link that is only read", timed, { patch: { title: "Planning", color: "red", url: "https://example.com" } }, { title: "Planning" }, ["color", "url"]);
+one("no member for a colour", timed, { patch: { title: "Planning", color: "red" } }, { title: "Planning" }, ["color"]);
 
 const meeting: CoreEvent = { ...timed, virtualLocations: { 1: { uri: "https://meet.example/a" }, 2: { uri: "https://meet.example/b" } }, links: { 1: { href: "https://example.com/plan" } } };
 assert.equal(eventFromCore(meeting).event!.url, "https://meet.example/a");
 assert.deepEqual(eventFromCore(meeting).unmapped.map(({ field }) => field), ["virtualLocations/2", "links/1", "participants/blake@example.com/expectReply"]);
 assert.equal(eventFromCore({ ...timed, links: meeting.links }).event!.url, "https://example.com/plan");
 one("a link sent back as it was is no edit", meeting, { patch: { title: "Planning", url: "https://meet.example/a" } }, { title: "Planning" });
-one("a removed link is reported", meeting, { patch: { url: null } }, {}, ["url"]);
+one("a changed online address", meeting, { patch: { url: "https://meet.example/c" } }, { "virtualLocations/1/uri": "https://meet.example/c" });
+one("a removed online address leaves the others", meeting, { patch: { url: null } }, { "virtualLocations/1": null });
+one("a changed link", { ...timed, links: meeting.links }, { patch: { url: "https://example.com/b" } }, { "links/1/href": "https://example.com/b" });
+one("the first link", timed, { patch: { url: "https://example.com" } }, { links: { 1: { href: "https://example.com" } } });
 
 // Time.
 one("moved, same length", timed, { time: zoned("2026-11-10T18:00:00.000", "2026-11-10T19:30:00.000") }, { start: "2026-11-10T18:00:00" });
@@ -191,6 +194,30 @@ dates("the usual date besides the new one", ["RDATE:20261117T080000Z"], { [day16
 dates("another date beside a changed one", ["EXDATE:20261116T080000Z", "RDATE:20261117T080000Z", "EXDATE:20261123T080000Z"], { "recurrenceOverrides/2026-11-23T08:00:00": { excluded: true } }, { progress: "completed" });
 assert.deepEqual(taskPatch({ ...weekly, recurrenceOverrides: { "2026-11-16T08:00:00": { progress: "completed" } } }, { recurrence: "RRULE:FREQ=WEEKLY;BYDAY=MO\nEXDATE:20261123T080000Z" }).patch,
   { "recurrenceOverrides/2026-11-23T08:00:00": { excluded: true } }, "one that is not moved stays");
+
+// Several moved dates: each day a date moved to has lines of its own beside those of the date moved away from it.
+const on = (day: number) => ({ start: `2026-11-${day}T08:00:00`, due: `2026-11-${day}T20:00:00` }), slot = (day: number) => `2026-11-${day}T08:00:00`;
+const daily = (recurrenceOverrides: Record<string, PatchObject>): typeof weekly => ({ ...weekly, recurrenceRules: ["FREQ=DAILY"], recurrenceOverrides });
+const ex = (day: number) => `EXDATE:202611${day}T080000Z`, extra = (day: number) => `RDATE:202611${day}T080000Z`;
+const several = (name: string, overrides: Record<string, PatchObject>, change: (lines: string[]) => string[], patch: Record<string, PatchObject | null>) => {
+  const doc = daily(overrides), after = change(taskFromCore(doc).task.recurrence!.split("\n"));
+  const result = taskPatch(doc, { recurrence: after.join("\n") });
+  assert.deepEqual(result, { patch: Object.fromEntries(Object.entries(patch).map(([key, value]) => [`recurrenceOverrides/${key}`, value])), unmapped: [] }, name);
+  assert.deepEqual(new Set(taskFromCore(applyPatch(doc, result.patch)).task.recurrence!.split("\n")), new Set(after), `${name}: read again`);
+};
+const without = (...lines: string[]) => (all: string[]) => all.filter(line => !lines.includes(line)), and = (line: string) => (all: string[]) => [...all, line];
+const later = { [slot(16)]: on(17), [slot(17)]: on(18) }, earlier = { [slot(16)]: on(15), [slot(17)]: on(16) };
+for (const [name, overrides] of Object.entries({ later, earlier, "onto an excluded day": { [slot(16)]: on(17), [slot(17)]: { excluded: true } } }))
+  several(`another date beside dates moved ${name}`, overrides, and(ex(25)), { [slot(25)]: { excluded: true } });
+assert.deepEqual(taskFromCore(daily(later)).unmapped.map(({ field }) => field), [`recurrenceOverrides/${slot(16)}`], "a date Musubi does not draw");
+several("the last of two moved dates back", later, without(ex(17), extra(18)), { [slot(17)]: null });
+several("the first of two moved dates back", later, without(ex(16), extra(17)), { [slot(16)]: null });
+several("the first of two moved dates removed", later, without(extra(17)), { [slot(16)]: { excluded: true } });
+several("a day another date moved to is not excluded any more", { [slot(16)]: on(17), [slot(17)]: { excluded: true } }, without(ex(17)), { [slot(17)]: null });
+assert.deepEqual(taskPatch(daily({ [slot(16)]: on(17), [slot(17)]: { title: "Longer" } }), { recurrence: `RRULE:FREQ=DAILY\n${extra(17)}` }).patch,
+  { [day16]: null }, "the day it moved to keeps its own title");
+assert.deepEqual(taskPatch(daily({ [slot(16)]: on(17) }), { recurrence: `RRULE:FREQ=DAILY\n${ex(16)}\n${extra(17)}\n${ex(17)}` }).patch,
+  { [day16]: { excluded: true }, [day17]: { excluded: true } }, "excluding the day it moved to takes it away");
 
 // A task in a zone Musubi does not know shows no dates, so an empty date is not an edit.
 const local = { ...weekly, timeZone: "/custom", timeZones: { "/custom": "XYZ-5" } }, noDates = { start: null, due: null, isAllDay: false };

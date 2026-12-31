@@ -31,11 +31,10 @@ as an item of its own; a cancelled one has no title or length without it.
   itself.
 
 `fixtures/` is copied unchanged from musubi-sync at
-`fe3ecce459f9aa3e2bf3fb8df264f676409658b2`: `crates/musubi-google/tests/{fixtures,snapshots}` and
-`crates/musubi-ical/tests/{fixtures,snapshots}`, events and tasks only. All of it is synthetic. To
-update, copy both directories from one newer commit and change the hash here. This commit is older
-than `virtualLocations` and `links`: `patch.test.ts` covers them on made-up documents, and the
-link of the Google task `subtask` is a listed difference until the next copy.
+`27e47913286c23feb468324b342c6de9ce77da30`: `crates/musubi-google/tests/{fixtures,snapshots}` and
+`crates/musubi-ical/tests/{fixtures,snapshots}`, events and tasks only, without the
+scheduling messages `invite_*`, which are not read as stored events. All of it is synthetic. To
+update, copy both directories from one newer commit and change the hash here.
 
 ## Differences
 
@@ -57,7 +56,7 @@ refuses something it should not. **Accepted**: both are right, or the limit is k
 | 9 | Change of "this and all following" (`RANGE=THISANDFUTURE`, `this_and_future`) | Refused | No canonical form, so there is nothing to read | Core wrong: the item has no view |
 | 10 | Private Google event without a title, read with a reader's rights (no fixture) | "Busy" | "(untitled)", like any item without a title | Accepted: the title depends on the rights to the calendar, which the document does not hold. The caller has to choose it |
 | 11 | Participant with an `EMAIL` parameter beside an address that is no `mailto:` (no fixture) | The e-mail | The address itself, such as `urn:uuid:...`. The parameter is not in the canonical form | Core wrong: the e-mail is lost, and cannot be reported |
-| 12 | `URL` and `CONFERENCE` of an iCalendar event (no fixture) | No link | The link, once the core gives `links` and `virtualLocations` | Ours wrong |
+| 12 | `URL` and `CONFERENCE` of an iCalendar event (no fixture) | No link | The first online address, or else the link | Ours wrong |
 
 ### Canonical members Musubi cannot show (reported)
 
@@ -67,7 +66,8 @@ refuses something it should not. **Accepted**: both are right, or the limit is k
 - That an answer is expected of a participant (`expectReply`).
 - An all-day event with a zone or a part of a day.
 - Tasks: `alerts`, `keywords`, the zone (Musubi shows the instant), a floating time (read as UTC),
-  unknown statuses, content of a single occurrence.
+  unknown statuses, content of a single occurrence, a date moved to a day that is itself excluded
+  or moved away.
 - Any other member, by name.
 
 ### Data the canonical form leaves out
@@ -82,7 +82,7 @@ Verdict: accepted. Musubi does not show any of it from a provider.
 | Edit | Result | Verdict |
 | --- | --- | --- |
 | Colour of an event | Reported; the core has no member for it | Accepted: Musubi draws the colour of the calendar, and today's adapters do not write it either |
-| Link of an event | Reported; the core only reads it | Accepted: today's Google adapter does not send it either |
+| Link of an event | Written to the address Musubi shows: the first of `virtualLocations`, or else of `links` | Accepted: Google refuses both |
 | Link of a task | Written | Same as today in a DAV list; Google refuses it |
 | One date of a series to another zone, or to all day | `time` is reported. The core refuses it in iCalendar | Accepted |
 | First date of an invitation to several dates: its zone, all-day form, or cancelling it | Reported. The document is named after that date, and the core refuses the change | Core wrong: the other dates can be changed this way, the first one cannot |

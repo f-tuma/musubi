@@ -103,12 +103,14 @@ export function recurrenceText(doc: CoreTask, frame: Frame | null, unmapped: Unm
   }
   const line = (name: "EXDATE" | "RDATE", civil: string) => dateLine(name, civil, frame, "utc");
   const changed = new Map(changedDates(doc).map(date => [date.key, date]));
+  const excluded = new Set(overrides.filter(([key, override]) => override.excluded === true || (changed.get(key)?.at ?? key) !== key).map(([key]) => key));
   const dates = overrides.flatMap(([key, override]) => {
     if (override.excluded === true) return [line("EXDATE", key)];
     const { at, own } = changed.get(key) ?? {};
     if (!at) return [line("RDATE", key)];
     for (const member of Object.keys(own!))
       unmapped.push({ field: `${pointer("recurrenceOverrides", key)}/${member}`, reason: "Musubi has no occurrence of a task with content of its own." });
+    if (at !== key && excluded.has(at)) unmapped.push({ field: pointer("recurrenceOverrides", key), reason: "Musubi does not draw a date moved to a day that is itself excluded or moved." });
     return at === key ? [] : [line("EXDATE", key), line("RDATE", at)];
   });
   return [...rules, ...dates].join("\n") || null;

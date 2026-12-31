@@ -17,11 +17,11 @@ export function dateLine(name: "EXDATE" | "RDATE", civil: string, { zone, allDay
     : `${name};TZID=${zone}:${compact(civil)}`;
 }
 
-type Parsed = { rules: string[]; excludedRules: string[]; dates: Map<string, "EXDATE" | "RDATE"> };
+type Parsed = { rules: string[]; excludedRules: string[]; excluded: Set<string>; added: Set<string> };
 
 /** Musubi's recurrence text in core terms: the dates are `recurrenceOverrides` keys. */
 function parse(text: string | null, frame: Frame, unmapped: Unmapped[]): Parsed {
-  const result: Parsed = { rules: [], excludedRules: [], dates: new Map() };
+  const result: Parsed = { rules: [], excludedRules: [], excluded: new Set(), added: new Set() };
   for (const line of recurrenceLines(text ?? "")) {
     const rule = recurrenceRuleValue(line) ?? /^EXRULE:(.*)$/i.exec(line)?.[1];
     if (rule !== undefined) {
@@ -34,8 +34,7 @@ function parse(text: string | null, frame: Frame, unmapped: Unmapped[]): Parsed 
     const match = /^(EXDATE|RDATE)((?:;[^:]+)*):(.+)$/i.exec(line);
     const keys = match?.[3]!.split(",").map(value => dateKey(value, match[2]!, frame));
     if (!match || keys!.some(key => key === null)) unmapped.push({ field: "recurrence", reason: `The core cannot hold this line in this series: ${line}` });
-    // An excluded date stays excluded, whatever else names it (RFC 5545 3.8.5.1).
-    else for (const key of keys!) if (result.dates.get(key!) !== "EXDATE") result.dates.set(key!, match[1]!.toUpperCase() as "EXDATE" | "RDATE");
+    else for (const key of keys!) result[/^EX/i.test(match[1]!) ? "excluded" : "added"].add(key!);
   }
   return result;
 }
@@ -71,25 +70,47 @@ export function recurrencePatch(
     if (doc.recurrenceOverrides) patch.recurrenceOverrides = null;
     return patch;
   }
-  // An occurrence that has content of its own is already there: adding its date changes nothing.
-  const there = (key: string) => { const own = doc.recurrenceOverrides?.[key]; return !!own && own.excluded !== true && !movedDates.some(date => date.key === key); };
-  const changed = [...new Set([...old.dates.keys(), ...next.dates.keys()])]
-    .filter(key => old.dates.get(key) !== next.dates.get(key) && !(next.dates.get(key) === "RDATE" && there(key)));
-  if (!changed.length) return patch;
+  const values = dateValues(doc.recurrenceOverrides ?? {}, old, next, movedDates);
+  if (!values.size) return patch;
   if (moved) {
     unmapped.push({ field: "recurrence", reason: "The core moves the dates of a series with its time; change dates and time in two edits." });
     return patch;
   }
-  const values = new Map<string, PatchObject | null>(changed.map(key => [key, !next.dates.has(key) ? null : next.dates.get(key) === "EXDATE" ? { excluded: true } : {}]));
-  for (const { key, at, own } of movedDates) {
-    const away = next.dates.get(key) === "EXDATE", kept = next.dates.get(at) === "RDATE";
-    if (away && kept) continue;
-    // Back on its own date it keeps what else it has; without the new date it is gone.
-    values.set(key, away ? { excluded: true } : Object.keys(own).length ? own : null);
-    if (kept) values.set(at, {});
-    else if (!next.dates.has(at)) values.delete(at);
-  }
   if (!doc.recurrenceOverrides) patch.recurrenceOverrides = Object.fromEntries(values);
   else for (const [key, value] of values) patch[pointer("recurrenceOverrides", key)] = value;
   return patch;
+}
+
+/** The new value of each date that changed; null takes away what is stored of it. */
+function dateValues(stored: Record<string, PatchObject>, old: Parsed, next: Parsed, movedDates: MovedDate[]): Map<string, PatchObject | null> {
+  const values = new Map<string, PatchObject | null>();
+  // An excluded date stays excluded, whatever else names it (RFC 5545 3.8.5.1).
+  const state = ({ excluded, added }: Parsed, key: string) => excluded.has(key) ? "excluded" : added.has(key) ? "added" : "usual";
+  const moves = movedDates.map(date => ({
+    ...date, away: next.excluded.has(date.key),
+    // The day it moved to may itself be excluded; only excluding it now takes the occurrence away.
+    kept: next.added.has(date.at) && (old.excluded.has(date.at) || !next.excluded.has(date.at)),
+  }));
+  const from = new Set(moves.map(({ key }) => key)), to = new Set(moves.filter(({ away, kept }) => away && kept).map(({ at }) => at));
+  const own = (key: string) => stored[key]?.excluded !== true && Object.keys(stored[key] ?? {}).length > 0;
+  const add = (key: string) => {
+    if (own(key)) return; // It is there already.
+    if (!to.has(key)) values.set(key, {});
+    else if (stored[key]) values.set(key, null);
+  };
+  for (const key of new Set([...old.excluded, ...old.added, ...next.excluded, ...next.added])) {
+    const now = state(next, key);
+    if (from.has(key) || state(old, key) === now) continue;
+    if (now === "excluded") values.set(key, { excluded: true });
+    else if (now === "added") add(key);
+    else if (stored[key] && !own(key)) values.set(key, null);
+  }
+  for (const { key, at, own: rest, away, kept } of moves) {
+    if (away && kept) continue;
+    // Back on its own date it keeps what else it has; without the new date it is gone.
+    if (away) values.set(key, { excluded: true });
+    else values.set(key, Object.keys(rest).length ? rest : next.added.has(key) && !old.added.has(key) ? {} : null);
+    if (!away && kept && !from.has(at) && !next.excluded.has(at) && !stored[at]) add(at);
+  }
+  return values;
 }
