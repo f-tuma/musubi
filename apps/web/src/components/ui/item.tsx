@@ -4,7 +4,7 @@ import { Slot } from "radix-ui";
 import { cn } from "~/lib/utils";
 
 /**
- * A group of rows on one washi panel, divided by hairlines. Settings, lists
+ * A group of rows on one sunken plane, divided by hairlines. Settings, lists
  * of calendars, connected accounts: anything that reads as a list of things.
  */
 function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
@@ -12,7 +12,7 @@ function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="item-group"
       className={cn(
-        "group/item-group flex flex-col divide-y divide-border-subtle overflow-hidden rounded-card border border-border bg-panel",
+        "group/item-group flex flex-col divide-y divide-border overflow-hidden rounded-control bg-sunken",
         className,
       )}
       {...props}
@@ -25,7 +25,7 @@ function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
  * the same slots, so lists line up wherever they appear.
  */
 const itemVariants = cva(
-  "group/item flex w-full min-w-0 items-center gap-3 bg-transparent text-left text-foreground-secondary",
+  "group/item flex w-full min-w-0 items-center gap-3 bg-transparent text-left text-muted-foreground",
   {
     variants: {
       size: {
@@ -33,12 +33,12 @@ const itemVariants = cva(
         compact: "min-h-control px-3 py-1.5",
       },
       interactive: {
-        true: "cursor-pointer transition-colors duration-fast focus-inset hover:enabled:bg-raised/60 disabled:cursor-not-allowed disabled:opacity-50 data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:hover:enabled:bg-primary/90",
+        true: "cursor-pointer transition-colors duration-fast focus-inset hover:enabled:bg-hover active:enabled:bg-press disabled:cursor-not-allowed data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:hover:enabled:bg-primary-hover data-[selected]:active:enabled:bg-primary-press",
         false: "",
       },
       tone: {
         default: "",
-        destructive: "text-shu hover:enabled:bg-shu/5",
+        destructive: "text-destructive",
       },
     },
     defaultVariants: {
@@ -92,7 +92,7 @@ function ItemTitle({ className, ...props }: React.ComponentProps<"span">) {
   return (
     <span
       data-slot="item-title"
-      className={cn("flex min-w-0 items-center gap-2 text-14 font-medium text-foreground group-data-[selected]/item:text-current", className)}
+      className={cn("flex min-w-0 items-center gap-2 text-15 font-semibold text-foreground group-disabled/item:text-muted-foreground group-data-[selected]/item:text-current", className)}
       {...props}
     />
   );
@@ -103,7 +103,7 @@ function ItemDescription({ className, ...props }: React.ComponentProps<"span">) 
   return (
     <span
       data-slot="item-description"
-      className={cn("truncate text-12 leading-snug text-muted-foreground group-data-[selected]/item:text-current", className)}
+      className={cn("truncate text-13 leading-snug text-muted-foreground group-data-[selected]/item:text-primary-foreground-secondary", className)}
       {...props}
     />
   );
@@ -114,7 +114,7 @@ function ItemValue({ className, ...props }: React.ComponentProps<"span">) {
   return (
     <span
       data-slot="item-value"
-      className={cn("max-w-2/5 truncate text-13 text-muted-foreground group-data-[selected]/item:text-current", className)}
+      className={cn("max-w-2/5 truncate text-14 text-muted-foreground group-data-[selected]/item:text-primary-foreground-secondary", className)}
       {...props}
     />
   );

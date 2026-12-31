@@ -201,7 +201,6 @@ function renderStaticTheme(): string {
     ["--font-weight-bold", "700"],
     ["--tracking-*", "initial"],
     ["--tracking-normal", "0"],
-    ["--tracking-label", "0.12em"],
     ["--tracking-wide", "0.2em"],
     ["--leading-*", "initial"],
     ["--leading-none", "1"],

@@ -271,7 +271,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
                     <span className="truncate" title={account.label}>
                       {account.label}
                     </span>
-                    {account.reconnect ? <Badge variant="warning">Needs attention</Badge> : null}
+                    {account.reconnect ? <Badge variant="attention">Needs attention</Badge> : null}
                   </>
                 }
                 layout={account.reconnect ? "responsive-actions" : "default"}
@@ -383,7 +383,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
                 label={
                   <>
                     <span className="truncate">{server.label}</span>
-                    {status ? <Badge variant="warning">{status}</Badge> : null}
+                    {status ? <Badge variant="attention">{status}</Badge> : null}
                   </>
                 }
                 role="listitem"

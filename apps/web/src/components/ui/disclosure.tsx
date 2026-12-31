@@ -34,7 +34,7 @@ function Disclosure({ children, className, detail, label, icon, value, density =
         asChild
         interactive
         size={density === "compact" ? "compact" : "default"}
-        className={cn("list-none [&::-webkit-details-marker]:hidden", density === "compact" && "rounded-chip px-0")}
+        className={cn("list-none [&::-webkit-details-marker]:hidden", density === "compact" && "rounded-bar px-0")}
       >
         <summary>
           <ItemMedia>{icon ?? chevron}</ItemMedia>

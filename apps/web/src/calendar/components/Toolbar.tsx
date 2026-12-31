@@ -86,7 +86,7 @@ export function Toolbar({
   return (
     /* The toolbar is a size container: beside an inspector the calendar can be
        narrow on a wide window, and the controls answer to the room they have. */
-    <header className="@container relative z-20 min-w-0 border-b border-border-subtle bg-canvas">
+    <header className="@container relative z-20 min-w-0 border-b border-border bg-canvas">
       {/* The page name lives in the sidebar, its settings in the page dialog and
           the theme in Settings, so the toolbar carries no page strip at all. */}
       <h1 className="sr-only">{pageTitle}</h1>
@@ -133,7 +133,7 @@ export function Toolbar({
             </div>
           ) : null}
           <p
-            className="min-w-0 truncate font-serif text-22 leading-snug text-foreground md:text-24 md:motion-safe:transition-all md:motion-safe:duration-panel lg:text-28 md:data-[view=multi-week]:text-19 lg:data-[view=multi-week]:text-22 @max-wide:text-22 @max-default:flex-1 @max-default:overflow-visible @max-default:whitespace-normal @max-default:text-balance"
+            className="min-w-0 truncate font-display font-bold text-24 leading-snug text-foreground md:text-24 md:motion-safe:transition-all md:motion-safe:duration-panel lg:text-28 md:data-[view=multi-week]:text-20 lg:data-[view=multi-week]:text-24 @max-wide:text-24 @max-default:flex-1 @max-default:overflow-visible @max-default:whitespace-normal @max-default:text-balance"
             data-view={activeView}
           >
             {periodLabel}

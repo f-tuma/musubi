@@ -447,8 +447,8 @@ function DeliveryContent({
 /** What a resolution will do, beside the comparison it resolves. */
 function DeliveryNotice({ children }: { children: ReactNode }) {
   return (
-    <div className="flex gap-3 rounded-control bg-warning-fill px-4 py-3 text-13 leading-normal text-foreground">
-      <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 flex-none text-warning" strokeWidth={1.8} />
+    <div className="flex gap-3 rounded-control bg-sunken px-4 py-3 text-13 leading-normal text-foreground">
+      <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 flex-none" strokeWidth={1.8} />
       <p className="min-w-0">{children}</p>
     </div>
   );

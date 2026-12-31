@@ -4,13 +4,13 @@ import { cn } from "~/lib/utils";
 
 /** A name in a dense list, a name in a row or a stack, and the account photo. */
 const avatarVariants = cva(
-  "relative inline-grid flex-none place-items-center overflow-hidden rounded-full bg-raised font-medium text-foreground-secondary select-none *:col-start-1 *:row-start-1",
+  "relative inline-grid flex-none place-items-center overflow-hidden rounded-full bg-avatar font-semibold text-foreground select-none *:col-start-1 *:row-start-1",
   {
     variants: {
       size: {
         compact: "size-6 text-11",
         default: "size-8 text-12",
-        profile: "size-16 text-22",
+        profile: "size-16 text-24",
       },
     },
     defaultVariants: { size: "default" },
@@ -44,7 +44,7 @@ type AvatarStackProps = Omit<React.ComponentProps<"button">, "children"> & {
 };
 
 const DEFAULT_LIMIT = 7;
-const stack = "inline-flex items-center *:ring-2 *:ring-canvas [&>*+*]:-ml-2";
+const stack = "inline-flex items-center *:ring-2 *:ring-overlay [&>*+*]:-ml-2";
 
 function AvatarStackFaces({ people, limit }: { people: readonly AvatarStackPerson[]; limit: number }) {
   const shown = people.slice(0, Math.max(0, limit));
@@ -55,7 +55,7 @@ function AvatarStackFaces({ people, limit }: { people: readonly AvatarStackPerso
         <Avatar image={person.image} key={person.id} name={person.name} />
       ))}
       {hidden > 0 ? (
-        <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-sunken text-11 font-medium text-foreground-secondary">
+        <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-avatar text-11 font-semibold text-foreground">
           +{hidden}
         </span>
       ) : null}

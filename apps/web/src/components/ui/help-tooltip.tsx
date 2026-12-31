@@ -91,7 +91,7 @@ export function HelpTooltip({ children, label }: { children: ReactNode; label: s
       <PopoverContent
         role="region"
         aria-label={label}
-        className="w-auto max-w-popover px-4 py-3 text-12 leading-normal text-foreground-secondary"
+        className="w-auto max-w-popover px-4 py-3 text-13 leading-normal text-muted-foreground"
         side="top"
         mobileSurface="anchored"
         onOpenAutoFocus={(event) => event.preventDefault()}

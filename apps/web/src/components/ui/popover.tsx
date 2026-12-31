@@ -64,8 +64,8 @@ function PopoverContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          "w-popover max-w-(--radix-popover-content-available-width) origin-(--radix-popover-content-transform-origin) overflow-hidden rounded-card border border-border bg-canvas text-foreground shadow-overlay outline-none duration-fast data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
-          "max-sm:data-[mobile-surface=sheet]:w-full max-sm:data-[mobile-surface=sheet]:max-w-full max-sm:data-[mobile-surface=sheet]:rounded-t-sheet max-sm:data-[mobile-surface=sheet]:rounded-b-none max-sm:data-[mobile-surface=sheet]:border-x-0 max-sm:data-[mobile-surface=sheet]:border-b-0 max-sm:data-[mobile-surface=sheet]:pb-safe-bottom",
+          "w-popover max-w-(--radix-popover-content-available-width) origin-(--radix-popover-content-transform-origin) overflow-hidden rounded-panel bg-popover text-foreground shadow-floating outline-none duration-fast data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
+          "max-sm:data-[mobile-surface=sheet]:w-full max-sm:data-[mobile-surface=sheet]:max-w-full max-sm:data-[mobile-surface=sheet]:rounded-t-surface max-sm:data-[mobile-surface=sheet]:rounded-b-none max-sm:data-[mobile-surface=sheet]:pb-safe-bottom",
           elevated ? "z-popover-elevated" : "z-popover",
           className,
         )}
@@ -76,7 +76,7 @@ function PopoverContent({
         {showArrow ? (
           <PopoverPrimitive.Arrow
             aria-hidden="true"
-            className="fill-canvas stroke-border max-sm:in-data-[mobile-surface=sheet]:hidden"
+            className="fill-popover max-sm:in-data-[mobile-surface=sheet]:hidden"
           />
         ) : null}
       </PopoverPrimitive.Content>
@@ -89,11 +89,11 @@ function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
-  return <h2 data-slot="popover-title" className={cn("text-14 font-medium text-foreground", className)} {...props} />;
+  return <h2 data-slot="popover-title" className={cn("text-15 font-semibold text-foreground", className)} {...props} />;
 }
 
 function PopoverDescription({ className, ...props }: React.ComponentProps<"p">) {
-  return <p data-slot="popover-description" className={cn("text-12 leading-normal text-muted-foreground", className)} {...props} />;
+  return <p data-slot="popover-description" className={cn("text-13 leading-normal text-muted-foreground", className)} {...props} />;
 }
 
 export {

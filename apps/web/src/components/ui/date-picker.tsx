@@ -36,9 +36,9 @@ export type PickerVariant = "field" | "inline";
 
 export const pickerTriggerVariants: Record<PickerVariant, string> = {
   field:
-    "flex h-control w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-control border border-border bg-raised px-3 text-left text-14 text-foreground transition-colors duration-fast hover:enabled:border-border-strong disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-shu",
+    "flex h-control w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-button border border-transparent bg-input px-3 text-left text-14 text-foreground transition-colors duration-fast hover:enabled:bg-secondary-hover disabled:cursor-not-allowed disabled:text-muted-foreground in-data-[slot=item-group]:bg-panel aria-invalid:border-destructive",
   inline:
-    "flex min-h-control min-w-0 flex-1 cursor-pointer items-center justify-start gap-1 rounded-sm bg-transparent text-left text-12 text-foreground-secondary transition-colors duration-fast hover:enabled:text-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:text-shu",
+    "flex min-h-control min-w-0 flex-1 cursor-pointer items-center justify-start gap-1 rounded-bar bg-transparent text-left text-13 text-muted-foreground transition-colors duration-fast hover:enabled:text-foreground disabled:cursor-not-allowed aria-invalid:text-destructive",
 };
 
 export type DatePickerProps = {
@@ -163,7 +163,7 @@ export function DatePicker({
           onDateChange={choose}
           weekStartsOn={weekStartsOn}
         />
-        <div className="flex items-center gap-2 border-t border-border-subtle px-4 py-3">
+        <div className="flex items-center gap-2 border-t border-border px-4 py-3">
           <label className="min-w-0 flex-1">
             <span className="sr-only">Exact date</span>
             <Input
@@ -198,7 +198,7 @@ export function DatePicker({
         </div>
         {/* Only when it is wrong: the calendar above is the instruction. */}
         {draft.length > 0 && !draftValid ? (
-          <p className="px-4 pb-3 text-11 leading-snug text-shu" role="alert">
+          <p className="px-4 pb-3 text-12 leading-snug text-destructive" role="alert">
             {min && parsedDraft && parsedDraft < min
               ? `Choose ${formatEntry(min, dateFormat)} or later.`
               : max && parsedDraft && parsedDraft > max

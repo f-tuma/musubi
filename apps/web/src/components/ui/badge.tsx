@@ -4,26 +4,25 @@ import { Slot } from "radix-ui";
 import { cn } from "~/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex w-fit shrink-0 items-center gap-1 overflow-hidden rounded-full border px-2 py-0.5 text-11 leading-snug font-medium whitespace-nowrap [&>svg]:pointer-events-none [&>svg]:size-3",
+  "inline-flex w-fit shrink-0 items-center gap-1 overflow-hidden rounded-full px-2 py-0.5 text-12 leading-snug font-semibold whitespace-nowrap [&>svg]:pointer-events-none [&>svg]:size-3",
   {
     variants: {
       variant: {
-        outline: "border-border text-foreground-secondary",
-        muted: "border-transparent bg-raised text-foreground-secondary",
-        shu: "border-transparent bg-shu text-shu-foreground",
-        success: "border-transparent bg-success-fill text-success",
-        warning: "border-transparent bg-warning-fill text-warning",
+        muted: "bg-secondary text-muted-foreground in-data-[slot=item-group]:bg-panel",
+        // Something waits for the person. Not an error, so not red.
+        attention: "bg-primary text-primary-foreground",
+        accepted: "bg-secondary text-accepted in-data-[slot=item-group]:bg-panel",
       },
     },
     defaultVariants: {
-      variant: "outline",
+      variant: "muted",
     },
   },
 );
 
 function Badge({
   className,
-  variant = "outline",
+  variant = "muted",
   asChild = false,
   ...props
 }: React.ComponentProps<"span"> & VariantProps<typeof badgeVariants> & { asChild?: boolean }) {

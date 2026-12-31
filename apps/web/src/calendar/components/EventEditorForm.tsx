@@ -345,7 +345,7 @@ export function EventEditorForm({
 	// anchored side of the conditional time row, with matching DOM/tab order.
 	const allDayToggle = (
 		<div className="flex min-h-control items-center gap-2">
-			<Sun aria-hidden="true" className="w-5 flex-none text-foreground-secondary" size={18} strokeWidth={1.5} />
+			<Sun aria-hidden="true" className="w-5 flex-none text-muted-foreground" size={18} strokeWidth={1.5} />
 			<span aria-hidden="true" className="flex-1 text-13 text-foreground">All day</span>
 			<Switch label="All day" checked={values.isAllDay} disabled={saving} onCheckedChange={changeAllDay} />
 		</div>
@@ -353,7 +353,7 @@ export function EventEditorForm({
 
 	const attendanceToggle = (
 		<div className="flex min-h-control items-center gap-2">
-			<UsersRound aria-hidden="true" className="w-5 flex-none text-foreground-secondary" size={18} strokeWidth={1.5} />
+			<UsersRound aria-hidden="true" className="w-5 flex-none text-muted-foreground" size={18} strokeWidth={1.5} />
 			<span className="flex flex-1 items-center gap-1">
 				<Label htmlFor={`${id}-attendance`}>Allow attendance</Label>
 				<HelpTooltip label="Help for Allow attendance">Guests can respond to this event.</HelpTooltip>
@@ -410,8 +410,8 @@ export function EventEditorForm({
 				<section aria-label="When" className={cn("grid min-w-0 content-start gap-3", pageLayout && "md:min-h-0 md:overflow-y-auto")} data-editor-section="when">
 					{layout === "popover" ? timeModelFields : null}
 					<div className="flex min-w-0 items-center gap-2">
-						<CalendarDays aria-hidden="true" className="w-5 flex-none text-foreground-secondary" size={18} strokeWidth={1.5} />
-						<span aria-hidden="true" className="w-12 flex-none text-13 text-foreground-secondary">Starts</span>
+						<CalendarDays aria-hidden="true" className="w-5 flex-none text-muted-foreground" size={18} strokeWidth={1.5} />
+						<span aria-hidden="true" className="w-12 flex-none text-13 text-muted-foreground">Starts</span>
 						{/* Date and time share a line while both fit; in a narrow column the
 						    time moves under the date instead of the date being cut to one letter. */}
 						<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
@@ -449,7 +449,7 @@ export function EventEditorForm({
 					    Musubi's inclusive last date, just like grid selections. */}
 					<div className="flex min-w-0 items-center gap-2">
 						<span aria-hidden="true" className="w-5 flex-none" />
-						<span className="flex w-12 flex-none items-center text-13 text-foreground-secondary">
+						<span className="flex w-12 flex-none items-center text-13 text-muted-foreground">
 							<span aria-hidden="true">Ends</span>
 							{panel && values.isAllDay ? <HelpTooltip label="Help for end date">The end date is not included. A one-day event ends on the following date.</HelpTooltip> : null}
 						</span>
@@ -486,8 +486,8 @@ export function EventEditorForm({
 
 					{expanded ? (
 						<div className="flex min-w-0 items-start gap-2">
-							<Repeat2 aria-hidden="true" className="mt-2.5 w-5 flex-none text-foreground-secondary" size={18} strokeWidth={1.5} />
-							<span aria-hidden="true" className="mt-2.5 w-12 flex-none text-13 text-foreground-secondary">Repeat</span>
+							<Repeat2 aria-hidden="true" className="mt-2.5 w-5 flex-none text-muted-foreground" size={18} strokeWidth={1.5} />
+							<span aria-hidden="true" className="mt-2.5 w-12 flex-none text-13 text-muted-foreground">Repeat</span>
 							<Field className="min-w-0 flex-1" label="Repeat" labelHidden>
 								<RecurrenceEditor
 									rdateMaster={rdateMaster}
@@ -581,7 +581,7 @@ export function EventEditorForm({
 							{calendarGroups.map((group) => (
 								<ItemGroup key={group.key}>
 									{calendarGroups.length > 1 ? (
-										<div className="flex min-w-0 items-center gap-2 px-3 py-2 text-12 font-medium text-foreground-secondary">
+										<div className="flex min-w-0 items-center gap-2 px-3 py-2 text-12 font-semibold text-muted-foreground">
 											<AccountMark size="compact" flavor={group.flavor} />
 											<span className="truncate">{group.key === "musubi" ? localAccountName?.trim() || group.title : group.title}</span>
 											{group.key === "musubi" && localAccountName?.trim() ? (
@@ -592,7 +592,7 @@ export function EventEditorForm({
 											) : null}
 										</div>
 									) : null}
-									<ul className="divide-y divide-border-subtle">
+									<ul className="divide-y divide-border">
 										{group.calendars.map((calendar) => {
 											const checked = selectedCalendarIds.has(calendar.id);
 											const isHome = values.calendarId === calendar.id;
@@ -619,14 +619,14 @@ export function EventEditorForm({
 
 													{calendarLocked ? (
 														isHome ? (
-															<span aria-label="Home calendar" className="grid size-10 flex-none place-content-center text-foreground-secondary" role="img">
+															<span aria-label="Home calendar" className="grid size-10 flex-none place-content-center text-muted-foreground" role="img">
 																<House aria-hidden="true" size={14} strokeWidth={1.7} />
 															</span>
 														) : (
 															<span aria-hidden="true" className="size-10 flex-none" />
 														)
 													) : (
-														<label className={cn("relative grid size-10 flex-none place-content-center rounded-control", homeLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer")}>
+														<label className={cn("relative grid size-10 flex-none place-content-center rounded-button", homeLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer")}>
 															<input
 																aria-label={`${calendar.name} as home calendar`}
 																checked={isHome}
@@ -637,7 +637,7 @@ export function EventEditorForm({
 																value={calendar.id}
 																onChange={() => changeHomeCalendar(calendar)}
 															/>
-															<span aria-hidden="true" className="grid size-7 place-content-center rounded-full border border-border text-foreground-secondary transition-colors duration-fast peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-shu">
+															<span aria-hidden="true" className="grid size-7 place-content-center rounded-full border border-border text-muted-foreground transition-colors duration-fast peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-destructive">
 																<House size={14} strokeWidth={1.7} />
 															</span>
 															<span className="sr-only">{isHome ? "Home" : "Make home"}</span>
@@ -662,7 +662,7 @@ export function EventEditorForm({
 				{panel && timeModelFields ? (
 					<section aria-labelledby={`${id}-time-settings`} className="flex flex-col gap-3">
 						<div className="flex items-center gap-2">
-							<Globe2 aria-hidden="true" className="w-5 flex-none text-foreground-secondary" size={18} strokeWidth={1.5} />
+							<Globe2 aria-hidden="true" className="w-5 flex-none text-muted-foreground" size={18} strokeWidth={1.5} />
 							<SectionLabel id={`${id}-time-settings`} level={3}>Time settings</SectionLabel>
 						</div>
 						<FieldGroup>{timeModelFields}</FieldGroup>
@@ -674,7 +674,7 @@ export function EventEditorForm({
 				) : null}
 			</div>
 
-			<div className="mb-safe-bottom flex flex-none flex-wrap items-center justify-end gap-2 border-t border-border-subtle px-6 py-4">
+			<div className="mb-safe-bottom flex flex-none flex-wrap items-center justify-end gap-2 border-t border-border px-6 py-4">
 				{expanded && onExpand && expandActionContainer ? createPortal(
 					<Button
 						aria-label={onCollapse ? "Collapse event editor" : "Expand event editor"}
