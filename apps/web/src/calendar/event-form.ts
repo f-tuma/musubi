@@ -131,12 +131,15 @@ export function validateEventForm(
   values: EventFormValues,
   // Optional so callers without federated calendars stay unchanged.
   connections?: ConnectionMap,
+  // The calendars of a saved event cannot be chosen here, and an older event
+  // may be outside its home.
+  calendarLocked = false,
 ) {
   if (!values.title.trim()) {
     return "Add an event title.";
   }
 
-  if (!values.calendarId || !values.calendarIds.includes(values.calendarId)) {
+  if (!calendarLocked && (!values.calendarId || !values.calendarIds.includes(values.calendarId))) {
     return "Choose a calendar.";
   }
 

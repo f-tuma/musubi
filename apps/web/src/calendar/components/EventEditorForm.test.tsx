@@ -529,3 +529,28 @@ describe("EventEditorForm panel all-day dates", () => {
 		expect(exactDate.getAttribute("aria-invalid")).toBe("false");
 	});
 });
+
+describe("EventEditorForm calendars", () => {
+	it.each([["saved", true], ["new", false]])("a %s event outside its home", async (_kind, calendarLocked) => {
+		const onSubmit = vi.fn<(values: EventFormValues) => Promise<void>>(() => Promise.resolve());
+		render(
+			<EventEditorForm
+				calendarLocked={calendarLocked}
+				calendars={fixtureCalendars}
+				initialValues={{ ...baseValues, calendarIds: ["family-calendar"] }}
+				onCancel={vi.fn()}
+				onError={() => ({ message: "Save failed" })}
+				onSubmit={onSubmit}
+				submitLabel="Save"
+				timeFormat="24h"
+				weekStartsOn="monday"
+			/>,
+		);
+		await userEvent.setup().click(screen.getByRole("button", { name: "Save" }));
+		if (calendarLocked) expect(onSubmit.mock.lastCall?.[0].calendarIds).toEqual(["family-calendar"]);
+		else {
+			expect(onSubmit).not.toHaveBeenCalled();
+			expect(screen.getByText("Choose a calendar.")).toBeTruthy();
+		}
+	});
+});
