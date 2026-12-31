@@ -24,7 +24,7 @@ function TooltipContent({ className, sideOffset = 6, ...props }: React.Component
         data-slot="tooltip-content"
         sideOffset={sideOffset}
         className={cn(
-          "w-fit max-w-popover rounded-md bg-primary px-2.5 py-1.5 text-12 text-primary-foreground duration-fast data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+          "w-fit max-w-popover rounded-block bg-primary px-2.5 py-1.5 text-13 text-primary-foreground shadow-hint duration-fast data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
           elevated ? "z-popover-elevated" : "z-popover",
           className,
         )}

@@ -1169,10 +1169,10 @@ export function Workspace({
         {activeDraft ? (
           <section
             aria-label="Unsaved Page changes"
-            className="z-10 flex min-h-12 flex-none items-center justify-between gap-3 border-b border-border-subtle bg-panel px-3.5 py-2 data-[conflict]:bg-shu/10 max-sm:items-start md:px-7"
+            className="z-10 flex min-h-12 flex-none items-center justify-between gap-3 border-b border-border bg-panel px-3.5 py-2 data-[conflict]:bg-sunken max-sm:items-start md:px-7"
             data-conflict={activeDraftConflict ? "" : undefined}
           >
-            <p className="text-12 text-foreground-secondary max-sm:pt-2">
+            <p className="text-12 text-muted-foreground max-sm:pt-2">
               {activeDraftConflict
                 ? "This Page changed elsewhere. Save your draft as a copy or discard it."
                 : "Unsaved Page changes"}
@@ -1453,7 +1453,7 @@ export function Workspace({
               <DialogTitle>{searchDetail?.title ?? "Event"}</DialogTitle>
             </DialogHeader>
             <DialogBody>
-              <div className="grid gap-2 text-14 text-foreground-secondary">
+              <div className="grid gap-2 text-14 text-muted-foreground">
               {searchDetail ? <>
                 <p>{getEventDateLabel(searchDetail)} · {getEventRangeLabel(searchDetail, settings.timeFormat)}</p>
                 {searchDetail.location ? <p>{searchDetail.location}</p> : null}

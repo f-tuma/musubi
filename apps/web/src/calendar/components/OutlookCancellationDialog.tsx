@@ -25,7 +25,7 @@ export function OutlookCancellationDialog({ event, observation, returnFocus, onC
   return queued ? <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent elevated size="compact" closeLabel="Close cancellation" returnFocus={returnFocus} aria-describedby={undefined}>
       <DialogHeader><DialogTitle>Cancellation queued</DialogTitle></DialogHeader>
-      <DialogBody><p className="text-14 text-foreground-secondary">{outlookCancellationQueued}</p></DialogBody>
+      <DialogBody><p className="text-14 text-muted-foreground">{outlookCancellationQueued}</p></DialogBody>
       <DialogFooter><Button onClick={onClose}>Done</Button></DialogFooter>
     </DialogContent>
   </Dialog> :

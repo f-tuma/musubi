@@ -21,7 +21,7 @@ type BannerTone = "offline" | "refreshing" | "update";
 
 /**
  * One thin bar above the calendar for one kind of fact: what you are looking
- * at is not what the server has. Shu only when nothing fresher is coming.
+ * at is not what the server has. Filled only when nothing fresher is coming.
  */
 function Banner({ tone, icon, children, action }: { tone: BannerTone; icon: React.ReactNode; children: React.ReactNode; action?: React.ReactNode }) {
   return (
@@ -30,8 +30,8 @@ function Banner({ tone, icon, children, action }: { tone: BannerTone; icon: Reac
       data-tone={tone}
       role="status"
       className={cn(
-        "flex min-h-8 items-center justify-center gap-2 px-4 py-1 text-center text-12 [&>svg]:size-3.5 [&>svg]:flex-none",
-        tone === "offline" ? "bg-shu text-shu-foreground" : "bg-raised text-foreground-secondary",
+        "flex min-h-8 items-center justify-center gap-2 px-4 py-1 text-center text-13 font-semibold [&>svg]:size-3.5 [&>svg]:flex-none",
+        tone === "offline" ? "bg-primary text-primary-foreground" : "bg-sunken text-muted-foreground",
       )}
     >
       {icon}

@@ -341,7 +341,7 @@ export function TimePicker({
             className={cn(
               variant === "field"
                 ? cn(inputClassName, "pr-8")
-                : "h-control w-full min-w-0 rounded-sm border-0 bg-transparent pr-6 text-12 text-foreground-secondary placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:text-shu",
+                : "h-control w-full min-w-0 rounded-bar border-0 bg-transparent pr-6 text-13 text-muted-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed aria-invalid:text-destructive",
             )}
             disabled={disabled}
             inputMode="numeric"
@@ -458,7 +458,7 @@ export function TimePicker({
           }}
           onOpenAutoFocus={(event) => event.preventDefault()}
         >
-          <h2 className="hidden border-b border-border-subtle px-4 pt-6 pb-3 font-serif text-19 font-normal text-foreground max-sm:block">
+          <h2 className="hidden border-b border-border px-4 pt-6 pb-3 font-display text-20 font-bold text-foreground max-sm:block">
             Choose {label.toLocaleLowerCase()}
           </h2>
           {timeFormat === "12h" ? (
@@ -526,7 +526,7 @@ export function TimePicker({
                           ? step === Math.floor((timeToMinutes(value) ?? -1) / 60)
                           : step === (timeToMinutes(value) ?? -1) % 60
                       }
-                      className="flex min-h-control-compact w-full cursor-pointer items-center rounded-chip px-3 text-left text-13 text-foreground tabular-nums hover:not-aria-selected:bg-raised aria-selected:bg-primary aria-selected:text-primary-foreground data-[active]:not-aria-selected:bg-raised max-sm:min-h-control"
+                      className="flex min-h-control-compact w-full cursor-pointer items-center rounded-bar px-3 text-left text-13 text-foreground tabular-nums hover:not-aria-selected:bg-hover aria-selected:bg-primary aria-selected:text-primary-foreground data-[active]:not-aria-selected:bg-hover max-sm:min-h-control"
                       data-active={
                         active && column === axis.key ? "" : undefined
                       }
@@ -564,7 +564,7 @@ export function TimePicker({
           }
           {/* Only when it is wrong: the columns are the instruction. */}
           {invalid ? (
-            <p className="border-t border-border-subtle px-4 pt-2 pb-3 text-11 leading-snug text-shu" role="alert">
+            <p className="border-t border-border px-4 pt-2 pb-3 text-12 leading-snug text-destructive" role="alert">
               {error}
             </p>
           ) : null}
