@@ -1,6 +1,7 @@
 import { invitedEmail, planCalendars, planSlots, type PersonEntry } from "@musubi/people";
 import type { PeopleSpace } from "@musubi/people/react";
 import { useMemo, useState, type RefObject } from "react";
+import { CalendarShape } from "~/calendar/components/CalendarShape";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { Empty } from "~/components/ui/empty";
@@ -10,7 +11,6 @@ import { ItemGroup } from "~/components/ui/item";
 import { Row, RowAction } from "~/components/ui/row";
 import { Segmented } from "~/components/ui/segmented";
 import { Select } from "~/components/ui/select";
-import { CalendarMark } from "./MeetingBlock";
 import { PersonFace } from "./PersonFace";
 
 const LENGTHS = [30, 60, 120] as const;
@@ -82,7 +82,7 @@ function PlanBody({ entry, space }: { entry: PersonEntry; space: PeopleSpace }) 
             <Select
               label={t("plan.calendar")}
               options={calendars.map(item => ({
-                icon: <CalendarMark calendar={item} />,
+                icon: <CalendarShape color={item.color} shape={item.shape} />,
                 label: t("plan.from", { calendar: item.name, account: item.account }),
                 textValue: t("plan.from", { calendar: item.name, account: item.account }),
                 value: item.id,

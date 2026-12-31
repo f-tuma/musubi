@@ -26,8 +26,8 @@ type PeopleStoryProps = {
 function PeopleStory({ data, refuses, search = false, start }: PeopleStoryProps) {
   const [source] = useState(() => memorySource(data(), refuses));
   const space = usePeopleSpace(source, { language: "en", sortLanguage: "cs", timeZone: DEMO_TIME_ZONE, hour12: false, now: DEMO_NOW });
+  const [searchButton, setSearchButton] = useState<HTMLButtonElement | null>(null);
   const [isSearching, setIsSearching] = useState(search);
-  const searchButton = useRef<HTMLButtonElement>(null);
   const started = useRef(false);
   useEffect(() => {
     if (started.current) return;
@@ -47,7 +47,7 @@ function PeopleStory({ data, refuses, search = false, start }: PeopleStoryProps)
           header={
             <div className="flex items-center justify-between gap-3 px-3 pb-3">
               <h1 className="min-w-0 truncate font-display text-28 font-bold text-foreground">{space.heading}</h1>
-              <Button aria-label={space.words.t("search.label")} ref={searchButton} size="icon" variant="ghost" onClick={() => setIsSearching(true)}><Search aria-hidden="true" /></Button>
+              <Button aria-label={space.words.t("search.label")} ref={setSearchButton} size="icon" variant="ghost" onClick={() => setIsSearching(true)}><Search aria-hidden="true" /></Button>
             </div>
           }
           space={space}
@@ -56,7 +56,7 @@ function PeopleStory({ data, refuses, search = false, start }: PeopleStoryProps)
           onSignIn={nothing}
         />
       </main>
-      <PeopleSearch open={isSearching} returnFocus={searchButton.current} space={space} onMeetingOpen={nothing} onOpenChange={setIsSearching} />
+      <PeopleSearch open={isSearching} returnFocus={searchButton} space={space} onMeetingOpen={nothing} onOpenChange={setIsSearching} />
     </div>
   );
 }

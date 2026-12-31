@@ -10,18 +10,19 @@ type PersonRowProps = { detail: string; entry: PersonEntry; isTabStop: boolean; 
 /** Drawn again only when the person or the selection changes: a list may hold thousands. */
 const PersonRow = memo(function PersonRow({ detail, entry, isTabStop, name, selected }: PersonRowProps) {
   return (
-    <RowAction
-      aria-current={selected || undefined}
-      className="long-list-row"
-      data-person={entry.id}
-      detail={detail || undefined}
-      icon={<PersonFace entry={entry} />}
-      label={<span className="truncate">{name}</span>}
-      selected={selected}
-      showChevron={false}
-      size="compact"
-      tabIndex={isTabStop ? 0 : -1}
-    />
+    <div className="long-list-row">
+      <RowAction
+        aria-current={selected || undefined}
+        data-person={entry.id}
+        detail={detail || undefined}
+        icon={<PersonFace entry={entry} />}
+        label={<span className="truncate">{name}</span>}
+        selected={selected}
+        showChevron={false}
+        size="compact"
+        tabIndex={isTabStop ? 0 : -1}
+      />
+    </div>
   );
 });
 
