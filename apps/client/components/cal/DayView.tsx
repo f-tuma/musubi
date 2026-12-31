@@ -43,7 +43,7 @@ export type DayPageProps = {
   onCheck: (event: Event) => void;
   onDraft: (draft: Draft) => void;
   onOpen: (event: Event) => void;
-  onRefresh: () => void;
+  onRefresh?: () => void;
   refreshing: boolean;
   viewer: Viewer;
   weekStartsOn: 0 | 1;
@@ -126,7 +126,7 @@ export const DayPage = memo(function DayPage(props: DayPageProps) {
       scrollEventThrottle={16}
       contentContainerStyle={{ paddingBottom: bottomInset + 12, paddingTop: 12 }}
       ref={scroll}
-      refreshControl={<RefreshControl onRefresh={onRefresh} refreshing={refreshing && props.isActive} tintColor={colors.textSecondary} />}
+      refreshControl={onRefresh && <RefreshControl onRefresh={onRefresh} refreshing={refreshing && props.isActive} tintColor={colors.textSecondary} />}
       showsVerticalScrollIndicator={false}
       style={{ flex: 1 }}
     >
@@ -182,7 +182,7 @@ export const DayPage = memo(function DayPage(props: DayPageProps) {
     </ScrollView>
     {drag.held && <>
       <DayHours heldID={drag.held.held.drawn.event.id} isAllDay={drag.target?.minutes === null} items={items} now={now} offset={offset} place={place} viewer={viewer} />
-      <DragGhost bottomInset={bottomInset} day={day} drag={{ ...drag, held: drag.held }} now={now} viewer={viewer} width={width} />
+      <DragGhost bottomInset={bottomInset} day={day} drag={{ ...drag, held: drag.held }} items={drawnOn(items, viewer, overDay, 1, now).timed} now={now} viewer={viewer} width={width} />
     </>}
    </View>
   );

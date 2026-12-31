@@ -36,7 +36,7 @@ export type WeekPageProps = {
   onDraft: (draft: Draft) => void;
   onMove: (event: Event, target: NonNullable<DropTarget>) => void;
   onOpen: (event: Event) => void;
-  onRefresh: () => void;
+  onRefresh?: () => void;
   refreshing: boolean;
   /** Where the person left the hours; null before they scroll. */
   scrollMinutes: MutableRefObject<number | null>;
@@ -134,7 +134,7 @@ export const WeekPage = memo(function WeekPage(props: WeekPageProps) {
           onScrollEndDrag={() => { scrollMinutes.current = minutesOf(place, scrollY.current); }}
           onMomentumScrollEnd={() => { scrollMinutes.current = minutesOf(place, scrollY.current); }}
           ref={scroll}
-          refreshControl={<RefreshControl onRefresh={onRefresh} refreshing={refreshing && isActive} tintColor={colors.textSecondary} />}
+          refreshControl={onRefresh && <RefreshControl onRefresh={onRefresh} refreshing={refreshing && isActive} tintColor={colors.textSecondary} />}
           scrollEventThrottle={16}
           showsVerticalScrollIndicator={false}
         >
@@ -153,7 +153,7 @@ export const WeekPage = memo(function WeekPage(props: WeekPageProps) {
           </View>
         </ScrollView>
       </View>
-      {drag.held && <DragGhost bottomInset={bottomInset} day={first} drag={{ ...drag, held: drag.held }} now={now} viewer={viewer} width={width} />}
+      {drag.held && <DragGhost bottomInset={bottomInset} day={first} drag={{ ...drag, held: drag.held }} items={timed} now={now} viewer={viewer} width={width} />}
     </View>
   );
 });

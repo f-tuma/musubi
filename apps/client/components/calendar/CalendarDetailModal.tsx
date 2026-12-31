@@ -1,33 +1,23 @@
 import { calendarPigment } from "@musubi/design-system";
 import { counted } from "@musubi/calendar/text";
 import { CalendarCoverageNotice } from "@/components/calendar/CalendarCoverageNotice";
-import { expandCalendarView } from "@/lib/calendarExpansion";
-import { CalendarExpansionError } from "@/components/calendar/CalendarExpansionError";
+import { CalendarViews, type CalendarView } from "@/components/cal/CalendarViews";
 import { colors, styles } from "@/constants/theme";
-import { type Calendar, type Event } from "@musubi/types";
+import { type Calendar } from "@musubi/types";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
-import { showUnlisted } from "@/lib/changeErrors";
-import { addEvent, moveEvent, undoMove, updateEvent, useShownEvents } from "@/services/eventChanges";
-import { presentEventDetail } from "@/store/useEventDetailStore";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { addEvent, updateEvent, useShownEvents } from "@/services/eventChanges";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, Pressable, View, useWindowDimensions } from "react-native";
 import { ModalPortal as Modal } from "@/components/ui/ModalPortal";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Animated from "react-native-reanimated";
-import { eventCalendarOffered, eventEditable, type Mode } from "@musubi/calendar";
-import dayjs from "dayjs";
+import Animated, { useSharedValue } from "react-native-reanimated";
+import { eventCalendarOffered } from "@musubi/calendar";
 import {
   GestureDetector,
   GestureHandlerRootView,
 } from "react-native-gesture-handler";
 import { AddEventModal, DOCK_PEEK } from "./AddEventModal";
-import {
-  Draft,
-  DRILL_OPEN_MIN,
-  minutesToY,
-  Rect,
-} from "@/components/cal/layout";
-import { CalendarDrillView, useCalendarDrill } from "./CalendarDrillView";
+import type { Draft } from "@/components/cal/layout";
 import { CalendarHeader } from "./CalendarHeader";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
@@ -37,14 +27,12 @@ import { ProviderOrganizerCreateAction } from "./ProviderOrganizerEditor";
 import CreateCalendarModal from "./CreateCalendarModal";
 import { useVisibleEvents } from "@/hooks/useVisibleEvents";
 import { useApi } from "@/services/api";
-import { eventPigment } from "@/lib/eventPigment";
-import { useServer } from "@/contexts/ServerContext";
-import { warn } from "@/lib/haptics";
-import { showToast, ToastHost } from "@/components/ui/Toast";
+import { ToastHost } from "@/components/ui/Toast";
 import { Tap } from "@/components/ui/Tap";
 import { UnsavedChanges } from "@/components/UnsavedChanges";
 
-type CalMode = "month" | "week" | "day";
+const ITEM_TYPES = new Set(["events", "tasks", "meetings"] as const);
+const viewOf = (stored: string): CalendarView => stored === "week" || stored === "day" || stored === "month" ? stored : "agenda";
 
 type Props = {
   calendar: Calendar | null;
@@ -64,11 +52,8 @@ export default function CalendarDetail({
   const { height } = useWindowDimensions();
   const calendarSpace = height * 0.8;
   const api = useApi();
-  const consumerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const events = useShownEvents();
   const { calendars, updateCalendar } = useCalendarsStore();
-  const { authClient } = useServer();
-  const userID = authClient.useSession().data?.user.id;
   // Read the calendar live from the store by id: an edit round-trip (and the SSE
   // calendar_updated frame) returns the bare calendars row without per-user
   // fields, so the copy passed in as a prop can lose `role`. The store merges and
@@ -79,19 +64,15 @@ export default function CalendarDetail({
     [calendars, calendar],
   );
   const canEditEvents = !!liveCalendar && eventCalendarOffered(liveCalendar);
-  const { weekStartsOn, defaultCalendarView } = useSettingsStore();
+  const { defaultCalendarView } = useSettingsStore();
 
-  const [calMode, setCalMode] = useState<CalMode>(
-    defaultCalendarView === "week" || defaultCalendarView === "day"
-      ? defaultCalendarView
-      : "month",
-  );
-  const [base, setBase] = useState(new Date());
-  const [anchorDate, setAnchorDate] = useState(new Date());
-  // Docked composer, same model as the home tab: no FAB — it peeks in day view
-  // (or when there's a draft) and rides drag-to-create.
+  const [view, setView] = useState<CalendarView>(viewOf(defaultCalendarView));
+  const [date, setDate] = useState(new Date());
+  const [jumpKey, setJumpKey] = useState(0);
+  /** The day came from a month, so Back returns there. */
+  const [fromMonth, setFromMonth] = useState(false);
+  // The docked composer rides the drawn draft, as on the calendar tab.
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [dockHidden, setDockHidden] = useState(false); // X hides the sheet until the next draft
   const [newCalendarVisible, setNewCalendarVisible] = useState(false);
   const [calendarSettingsVisible, setCalendarSettingsVisible] = useState(false);
   const [prefilledCalendar, setPreffiledCalendar] = useState<
@@ -100,12 +81,6 @@ export default function CalendarDetail({
   const [calendarSettings, setCallendarSettings] = useState<Calendar | null>(
     null,
   );
-  const scrollPosRef = useRef(
-    Math.max(0, minutesToY(new Date().getHours() * 60 - 60)),
-  );
-  // drill-in day view keeps its own scroll memory, reset to noon on each open
-  const drillScrollPosRef = useRef(minutesToY(DRILL_OPEN_MIN));
-
   const insets = useSafeAreaInsets();
   // keyboardAware off: the docked composer owns the keyboard lift; without this
   // the detail sheet would ride the keyboard too and both would move.
@@ -115,59 +90,20 @@ export default function CalendarDetail({
     false,
   );
 
-  const {
-    drill,
-    contentReady: drillContentReady,
-    zoom,
-    monthTransition,
-    drillOpacity,
-    openDrill: beginDrill,
-    closeDrill: animateDrillClosed,
-    resetDrill,
-  } = useCalendarDrill(anchorDate);
-
-  const openDrill = useCallback(
-    (date: Date, rect: Rect) => {
-      setDraft(null);
-      setDockHidden(false); // a fresh drill always re-shows the composer, even if X hid it last time
-      drillScrollPosRef.current = minutesToY(DRILL_OPEN_MIN); // day view always opens at this time
-      beginDrill(date, rect);
-      setAnchorDate(date);
-    },
-    [beginDrill],
-  );
-
-  useEffect(() => {
-    if (!visible) resetDrill(() => setDraft(null)); // sheet dismissed mid-drill
-  }, [visible, resetDrill]);
-
-  const closeDrill = useCallback(() => {
-    const sourceHeaderDate = drill?.sourceHeaderDate;
-    animateDrillClosed(() => {
-      setDraft(null);
-      if (sourceHeaderDate) setAnchorDate(sourceHeaderDate);
-    });
-  }, [animateDrillClosed, drill]);
-
-  const switchMode = (mode: Mode) => {
-    if (mode !== "month" && mode !== "week" && mode !== "day") return;
+  const drill = useSharedValue(0);
+  useEffect(() => { drill.set(fromMonth ? 1 : 0); }, [drill, fromMonth]);
+  useEffect(() => { if (!visible) setDraft(null); }, [visible]);
+  const goTo = useCallback((target: Date) => { setDraft(null); setDate(target); setJumpKey((key) => key + 1); }, []);
+  const changeView = (next: CalendarView) => {
     setDraft(null);
-    if (drill) {
-      if (mode === "month") {
-        closeDrill();
-        return;
-      }
-      resetDrill();
-    }
-    setBase(anchorDate);
-    setCalMode(mode);
+    setFromMonth(false);
+    setView(next);
+    setJumpKey((key) => key + 1);
   };
-
-  const onTodayPress = () => {
-    const now = new Date();
-    resetDrill();
-    setBase(now);
-    setAnchorDate(now);
+  const openDay = (day: Date) => {
+    setFromMonth(view === "month");
+    setView("day");
+    goTo(day);
   };
 
   const handlerCalendarEdit = (calendar: Calendar) => {
@@ -181,101 +117,22 @@ export default function CalendarDetail({
     onClose();
   };
 
-  // Store write — the global host renders the modal; it stacks above this one.
-  const openEventDetail = useCallback(
-    (event: Event) => presentEventDetail(events, event),
-    [events],
-  );
-
   const openCalendarSettings = (calendar: Calendar) => {
     setCallendarSettings(calendar);
     setCalendarSettingsVisible(true);
   };
 
-  // Tap/drag on an empty slot → straight into the event form with that range.
-  const handleDraftChange = useCallback(
-    (d: Draft | null) => {
-      if (!canEditEvents) return;
-      setDraft(d);
-      setDockHidden(false);
-    },
-    [canEditEvents],
-  );
-
-  const canMoveEvent = useCallback(
-    (e: Event) => !e.recurrence && eventEditable(e, calendars, userID),
-    [calendars, userID],
-  );
-  const onMoveEvent = useCallback(
-    (ev: Event, dayDelta: number, minDelta: number) => {
-      const shift = (d: Date) => {
-        const n = new Date(d);
-        n.setDate(n.getDate() + dayDelta);
-        n.setMinutes(n.getMinutes() + minDelta);
-        return n;
-      };
-      void moveEvent(ev, shift(ev.start), shift(ev.end), api)
-        .then((saved) => {
-          showToast({
-            message: `“${ev.title || "Event"}” moved`,
-            actionLabel: "Undo",
-            onAction: () => {
-              void undoMove(saved, ev, api).catch(showUnlisted("Move could not be undone."));
-            },
-          });
-        })
-        .catch((err) => {
-          warn();
-          showUnlisted("Event could not be moved.")(err);
-        });
-    },
-    [api],
-  );
-
-  const calendarById = useMemo(
-    () => new Map(calendars.map((c) => [c.id, c])),
-    [calendars],
-  );
-  const eventPigmentOf = useCallback(
-    (e: Event) => eventPigment(e, calendarById),
-    [calendarById],
-  );
+  const handleDraftChange = (next: Draft | null) => { if (canEditEvents) setDraft(next); };
 
   const activeCal = useMemo(
     () => (calendar ? new Set<string>([calendar.id]) : new Set<string>()),
     [calendar],
   );
   const { visibleEvents } = useVisibleEvents(events, activeCal);
-  const anchorMonth = dayjs(anchorDate).startOf("month").valueOf();
-
-  const [rangeStart, rangeEnd] = useMemo(() => {
-    const d = dayjs(anchorDate);
-    const span = calMode === "month" ? 2 : 1;
-    return [
-      d.subtract(span, "month").startOf("month").toDate(),
-      d.add(span, "month").endOf("month").toDate(),
-    ] as [Date, Date];
-  }, [calMode, anchorMonth]);
-
-  const expansion = useMemo(
-    () =>
-      expandCalendarView(visibleEvents, rangeStart, rangeEnd, { consumerTimeZone }),
-    [visibleEvents, rangeStart, rangeEnd, consumerTimeZone],
-  );
-
-  const onPageChange = useCallback((date: Date) => setAnchorDate(date), []);
-
-  // Dock model mirrors app/(tabs)/index.tsx: mounted in day/week (or a drill),
-  // and it peeks when there's a draft, in day view, or during a drill — no FAB.
-  // Gated on canEditEvents so a viewer never gets a composer.
-  const dockVisible = canEditEvents && (calMode !== "month" || !!drill);
-  const dockPeeking =
-    !!draft || ((calMode === "day" || !!drill) && !dockHidden);
-
   return (
     <Modal
       visible={visible}
-      onRequestClose={() => (drill ? closeDrill() : handleClose())}
+      onRequestClose={() => (fromMonth ? changeView("month") : handleClose())}
       animationType="none"
       transparent={true}
       statusBarTranslucent={true}
@@ -333,63 +190,45 @@ export default function CalendarDetail({
             <UnsavedChanges inline onLeave={() => handleClose()} />
             <View style={{ flexShrink: 1, height: calendarSpace }}>
               <CalendarHeader
-                anchorDate={anchorDate}
-                calMode={drill ? "day" : calMode}
-                onModeChange={switchMode}
-                onBackToMonth={drill ? closeDrill : undefined}
-                drillSourceDate={drill?.sourceHeaderDate}
-                drillProgress={monthTransition}
-                onTodayPress={onTodayPress}
+                anchorDate={date}
+                calMode={view === "agenda" ? "schedule" : view}
+                drillProgress={drill}
+                onAgenda={() => changeView("agenda")}
+                onBackToMonth={fromMonth ? () => changeView("month") : undefined}
+                onModeChange={(mode) => changeView(viewOf(mode))}
+                onTodayPress={() => goTo(new Date())}
               />
               <CalendarCoverageNotice calendars={calendar ? [calendar] : []} />
-              {expansion.error && <CalendarExpansionError message={expansion.error} />}
-              <CalendarDrillView
-                calMode={calMode}
-                base={base}
-                events={expansion.events}
-                weekStartsOn={weekStartsOn === "sunday" ? 0 : 1}
-                eventPigmentOf={eventPigmentOf}
-                onDayPress={openDrill}
-                onPageChange={onPageChange}
-                onPressEvent={openEventDetail}
+              <CalendarViews
+                bottomInset={draft ? DOCK_PEEK : insets.bottom}
+                date={date}
                 draft={draft}
+                itemTypes={ITEM_TYPES}
+                jumpKey={jumpKey}
+                onDateChange={setDate}
                 onDraftChange={handleDraftChange}
-                canMoveEvent={canMoveEvent}
-                onMoveEvent={onMoveEvent}
-                scrollPosRef={scrollPosRef}
-                drillScrollPosRef={drillScrollPosRef}
-                bottomPad={dockPeeking ? DOCK_PEEK + 14 : insets.bottom + 20}
-                drillBottomPad={
-                  dockHidden && !draft ? insets.bottom + 20 : DOCK_PEEK + 14
-                }
-                drill={drill}
-                drillContentReady={drillContentReady}
-                zoom={zoom}
-                monthTransition={monthTransition}
-                drillOpacity={drillOpacity}
-                backgroundColor={colors.surfacePanel}
+                onOpenDay={openDay}
+                profile={null}
+                refreshing={false}
+                shown={activeCal}
+                view={view}
               />
             </View>
           </Animated.View>
 
-        {/* Docked composer — no FAB. Peeks in day view / with a draft, same
-            model as the home tab. No tab bar in this modal, so the keyboard
-            inset is the safe area. Lives inside this GestureHandlerRootView
-            (the app-root one is occluded by the native Modal). */}
-        {dockVisible && (
+        {/* No tab bar in this modal, so the keyboard inset is the safe area.
+            Lives inside this GestureHandlerRootView (the app-root one is
+            occluded by the native Modal). */}
+        {draft && (
           <AddEventModal
             docked
             visible
-            peekVisible={dockPeeking}
-            dockRevealProgress={drill ? monthTransition : undefined}
+            peekVisible
             dockBottomInset={insets.bottom}
-            anchor={anchorDate}
-            startingDate={draft?.start}
-            endingDate={draft?.end}
-            onClose={() => {
-              setDraft(null);
-              setDockHidden(true);
-            }}
+            anchor={date}
+            startingDate={draft.start}
+            endingDate={draft.end}
+            onClose={() => setDraft(null)}
             onSave={(e, options) => addEvent(e, api, options)}
             onEdit={async (e, options) => {
               await updateEvent(e, api, options);

@@ -43,14 +43,17 @@ export type CalendarPhoneTexts = {
   "task.check": { name: number | string };
   "task.uncheck": { name: number | string };
   "agenda.empty": {};
-  "agenda.emptyHint": {};
   "move.when": { day: number | string; end: number | string; start: number | string };
   "move.keep": {};
   "move.done": { name: number | string; start: number | string };
   "move.undo": {};
   "move.failed": {};
   "move.undoFailed": {};
-  "move.hint": {};
+  "move.together": { name: number | string; time: number | string };
+  "move.doneAllDay": { day: number | string; name: number | string };
+  "move.guestsTitle": { name: number | string };
+  "move.guestsHint": {};
+  "move.guestsSend": {};
 };
 
 export const calendarPhone = area<CalendarPhoneTexts>("calendar-phone", source);

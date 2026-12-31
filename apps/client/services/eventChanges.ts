@@ -136,15 +136,23 @@ export async function updateEvent(edited: EventWriteRequest, api: Api, options?:
   });
 }
 
-/** Drags an event to another time; it keeps its own kind of time. */
-export async function moveEvent(event: Event, start: Date, end: Date, api: Api): Promise<Event> {
+/** An event dragged elsewhere, not saved yet. It keeps its own kind of time unless `isAllDay` changes it. */
+export function draggedEvent(event: Event, start: Date, end: Date, isAllDay = event.isAllDay): EventWriteRequest {
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
-  const moved = hasKnownEventTime(event) ? movedEvent(event, start, end, timeZone) : editedEvent(event, { ...event, end, start });
-  return updateEvent(moved, api, { keep: true });
+  return hasKnownEventTime(event) ? movedEvent(event, start, end, timeZone, isAllDay) : editedEvent(event, { ...event, end, isAllDay, start });
 }
 
-/** Puts a dragged event back. */
-export const undoMove = (saved: Event, before: Event, api: Api) => moveEvent(saved, before.start, before.end, api);
+/** Drags an event to another time. */
+export const moveEvent = async (event: Event, start: Date, end: Date, api: Api, isAllDay = event.isAllDay): Promise<Event> =>
+  updateEvent(draggedEvent(event, start, end, isAllDay), api, { keep: true });
+
+/** Puts a dragged event back, with the kind of time and the zone it had. */
+export async function undoMove(saved: Event, before: Event, api: Api): Promise<Event> {
+  const timeEdit = timeEditOf(before);
+  if (!timeEdit) return moveEvent(saved, before.start, before.end, api, before.isAllDay);
+  const { end, isAllDay, start, timeModel } = before;
+  return updateEvent({ ...editedEvent(saved, { ...saved, end, isAllDay, start, timeModel }), timeEdit }, api, { keep: true });
+}
 
 /** Makes an event anew that someone else deleted, with the person's changes. */
 export function recreateEvent({ item, op }: Failed<Event>, api: Api) {

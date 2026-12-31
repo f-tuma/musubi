@@ -23,6 +23,10 @@ export type Drawn = {
   | { event: CalendarTask; block: null; task: CalendarTask["calendarTask"] }
 );
 
+export type CalendarItemType = "events" | "tasks" | "meetings";
+const itemType = (event: Event): CalendarItemType =>
+  isCalendarTask(event) ? "tasks" : event.isMeeting || event.hasAttendees ? "meetings" : "events";
+
 /** The person who looks: their calendars, choices and changes on the way. */
 export type Viewer = Readonly<{
   calendars: ViewerCalendars;
@@ -73,7 +77,7 @@ export function calendarSigns(calendars: readonly Calendar[]): Map<string, Calen
 const takesMyTime = (calendar: Calendar) =>
   calendar.takesMyTime ?? takesMyTimeByDefault({ providerAccessRole: null, role: calendar.role ?? "" });
 
-export function useViewer(shown: ReadonlySet<string>, profile: ReadonlySet<string> | null): Viewer {
+export function useViewer(shown: ReadonlySet<string>, profile: ReadonlySet<string> | null, types: ReadonlySet<CalendarItemType>): Viewer {
   const stored = useCalendarsStore((state) => state.calendars);
   const saved = useSettingsStore((state) => state.calendarOrder);
   const changes = useChanges();
@@ -93,6 +97,7 @@ export function useViewer(shown: ReadonlySet<string>, profile: ReadonlySet<strin
     return {
       calendars: viewer,
       draw(event, now) {
+        if (!types.has(itemType(event))) return null;
         if (isCalendarTask(event)) {
           return event.calendars.some((id) => shown.has(id)) ? { block: null, event, task: event.calendarTask } : null;
         }
@@ -103,5 +108,5 @@ export function useViewer(shown: ReadonlySet<string>, profile: ReadonlySet<strin
       sign: (id) => signs.get(id),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     };
-  }, [stored, saved, shown, profile, changes]);
+  }, [stored, saved, shown, profile, types, changes]);
 }

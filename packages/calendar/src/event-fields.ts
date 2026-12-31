@@ -127,9 +127,15 @@ export function timeEditOf(event: Event): EventTimeEdit | undefined {
 /**
  * An event with a civil time, dragged to other instants. It keeps its own kind
  * of time and zone; a floating event is dragged on the viewer's clock.
+ *
+ * Dropped among all-day events it becomes one, and then `start` and `end` are
+ * UTC midnights with the last day included. Dropped back on the hours, it gets
+ * the viewer's zone.
  */
-export function movedEvent(event: Event, start: Date, end: Date, viewerZone: string): EventWriteRequest {
-  const model = event.timeModel!;
+export function movedEvent(event: Event, start: Date, end: Date, viewerZone: string, isAllDay = event.isAllDay): EventWriteRequest {
+  const known = event.timeModel!;
+  const model = isAllDay === (known.kind === "all-day") ? known
+    : isAllDay ? { kind: "all-day" as const } : { kind: "zoned" as const, timeZone: viewerZone };
   let timeEdit: EventTimeEdit;
   if (model.kind === "all-day") {
     // Local day steps across a clock change are an hour off a whole day.

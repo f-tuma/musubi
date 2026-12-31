@@ -6,7 +6,9 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { colors, fonts, nativeShadow } from "@/constants/theme";
 import { thump, tap } from "@/lib/haptics";
+import { dateAt } from "./dates";
 import { EventBlock, type BlockLayout } from "./EventBlock";
+import type { TimedItem } from "./items";
 import { GRAB_SCALE, HOLD_GRAB_MS, SNAP_DRAG_MIN, type Rect } from "./layout";
 import { useCalendarText } from "./text";
 import type { Drawn, Viewer } from "./viewer";
@@ -14,7 +16,7 @@ import type { Drawn, Viewer } from "./viewer";
 const LIFTED = nativeShadow("lifted");
 const HINT = nativeShadow("hint");
 /** How far a finger goes before a place at the edge counts: the block may have lain there. */
-const LEAVES = 24;
+const LEAVES = 24, HOUR = 3_600_000;
 const EDGE = 56, SCROLL_STEP = 7;
 /** The place at the bottom that leaves everything as it was. */
 export const KEEP_HEIGHT = 52;
@@ -119,7 +121,9 @@ export const HoldToMove = memo(function HoldToMove({ box, children, drag, held, 
 });
 
 /** The block under the finger with its new time, and the place that leaves it as it was. */
-export function DragGhost({ bottomInset, day, drag, now, viewer, width }: {
+export function DragGhost({ bottomInset, day, drag, items, now, viewer, width }: {
+  /** What else has a time there. */
+  items: readonly TimedItem[];
   bottomInset: number; day: DayNumber; drag: { held: { box: Rect; held: Held }; target: DropTarget; x: SharedValue<number>; y: SharedValue<number> }; now: number; viewer: Viewer; width: number;
 }) {
   const { held: { box, held }, target, x, y } = drag;
@@ -132,15 +136,19 @@ export function DragGhost({ bottomInset, day, drag, now, viewer, width }: {
   const length = held.end.getTime() - held.start.getTime();
   const time = !target ? text.t("move.keep")
     : target.minutes === null ? `${text.day(target.day, { weekday: "short" })} ${text.t("allDay")}`
-    : text.moveTime(target.day, target.minutes, held.drawn.event.isAllDay ? 3_600_000 : length);
+    : text.moveTime(target.day, target.minutes, held.drawn.event.isAllDay ? HOUR : length);
+  // A taken time stops nothing; it is only said.
+  const from = target?.minutes != null ? dateAt(target.day, target.minutes).getTime() : null;
+  const other = from === null ? undefined : items.find(({ drawn, end, id, start }) =>
+    id !== held.drawn.event.id && drawn.block?.kind === "event" && start < from + (held.drawn.event.isAllDay ? HOUR : length) && end > from);
   return (
     <View pointerEvents="none" style={{ bottom: 0, left: 0, position: "absolute", right: 0, top: 0, zIndex: 20 }}>
       <Animated.View style={[{ borderRadius: nativeRadii.block, boxShadow: LIFTED, height: box.h, left: box.x, position: "absolute", top: box.y, width: box.w }, place]}>
         <EventBlock day={day} drawn={held.drawn} height={box.h} layout={held.layout} now={now} style={{ flex: 1 }} viewer={viewer} width={box.w} />
       </Animated.View>
       <Animated.View style={[{ alignItems: "center", left: 0, position: "absolute", top: box.y - 44, width }, follow]}>
-        <View style={{ backgroundColor: colors.controlFill, borderRadius: nativeRadii.pill, boxShadow: HINT, paddingHorizontal: 14, paddingVertical: 7 }}>
-          <Text accessibilityLiveRegion="polite" style={{ color: colors.controlOnFill, fontFamily: fonts.sansSemibold, fontSize: typeSizes[13], fontVariant: ["tabular-nums"] }}>{time}</Text>
+        <View style={{ backgroundColor: colors.controlFill, borderRadius: nativeRadii.pill, boxShadow: HINT, marginHorizontal: 16, paddingHorizontal: 14, paddingVertical: 7 }}>
+          <Text accessibilityLiveRegion="polite" numberOfLines={1} style={{ color: colors.controlOnFill, fontFamily: fonts.sansSemibold, fontSize: typeSizes[13], fontVariant: ["tabular-nums"] }}>{other ? text.t("move.together", { name: text.name(other.drawn), time }) : time}</Text>
         </View>
       </Animated.View>
       <View style={{ bottom: bottomInset, left: 16, position: "absolute", right: 16 }}>

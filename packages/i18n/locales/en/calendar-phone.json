@@ -55,8 +55,7 @@
     "uncheck": "Mark {{name}} as not done"
   },
   "agenda": {
-    "empty": "Nothing planned",
-    "emptyHint": "Add an event with the button below"
+    "empty": "Nothing planned"
   },
   "move": {
     "when": "{{day}} {{start}} – {{end}}",
@@ -65,6 +64,10 @@
     "undo": "Undo",
     "failed": "The event could not be moved.",
     "undoFailed": "The move could not be undone.",
-    "hint": "Hold and drag to move it"
+    "together": "{{time}} · same time as {{name}}",
+    "doneAllDay": "{{name}} is now on {{day}}, all day",
+    "guestsTitle": "Move {{name}}?",
+    "guestsHint": "The guests will get the new time.",
+    "guestsSend": "Move and send"
   }
 }

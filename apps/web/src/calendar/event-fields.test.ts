@@ -35,6 +35,19 @@ describe("a dragged event with a civil time", () => {
     expect(moved.timeEdit).toEqual({ endDate: "2026-03-31", kind: "all-day", startDate: "2026-03-30" });
   });
 
+  it("becomes an all-day event and takes the viewer's zone when it goes back to the hours", () => {
+    const event = timed(
+      { endLocal: "2026-03-02T04:00:00.000", kind: "zoned", startLocal: "2026-03-02T03:00:00.000", timeZone: "America/Chicago" },
+      "2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z",
+    );
+    const day = movedEvent(event, at("2026-03-05T00:00:00Z"), at("2026-03-06T00:00:00Z"), "Europe/Prague", true);
+    expect(day.timeEdit).toEqual({ endDate: "2026-03-06", kind: "all-day", startDate: "2026-03-05" });
+    expect(day.isAllDay).toBe(true);
+    const back = movedEvent(day, at("2026-03-05T08:00:00Z"), at("2026-03-05T09:00:00Z"), "Europe/Prague", false);
+    expect(back.timeEdit).toEqual({ endLocal: "2026-03-05T10:00:00.000", kind: "zoned", startLocal: "2026-03-05T09:00:00.000", timeZone: "Europe/Prague" });
+    expect(back.isAllDay).toBe(false);
+  });
+
   it("refuses the second pass of a repeated hour instead of saving the first", () => {
     const event = timed(
       { endLocal: "2026-10-24T03:00:00.000", kind: "zoned", startLocal: "2026-10-24T02:30:00.000", timeZone: "Europe/Prague" },

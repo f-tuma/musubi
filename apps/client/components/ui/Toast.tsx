@@ -22,6 +22,8 @@ type Toast = {
 	message: string;
 	actionLabel?: string;
 	onAction?: () => void;
+	/** How long it stays; longer when there is something to take back. */
+	visibleMs?: number;
 };
 
 let nextId = 0;
@@ -91,7 +93,7 @@ export function ToastHost() {
 			duration: REVEAL_MS,
 			easing: Easing.inOut(Easing.ease),
 		}));
-		const t = setTimeout(dismiss, VISIBLE_MS);
+		const t = setTimeout(dismiss, toast.visibleMs ?? VISIBLE_MS);
 		return () => clearTimeout(t);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [toast?.id]);
