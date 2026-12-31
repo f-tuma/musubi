@@ -6,7 +6,8 @@
 // did not pass. A step's `minutes`, 5 unless it says otherwise, are at least
 // twice what it normally takes; a step that exceeds them has hung. `fast` steps
 // are the seconds-long ones that `--fast` runs. `playwright` names the JSON
-// report that says which tests a step retried. What this machine cannot run is
+// report that says which tests a step retried. `localOnly` marks a step GitHub
+// has no step for, because another one there already covers it. What this machine cannot run is
 // not decided here but in run.mjs.
 //
 // `evidence` is kept with the logs. Its paths are relative to the job's
@@ -95,6 +96,8 @@ export const jobs = [
     id: "verify",
     name: "Typecheck, test, lint, docs, and migrations",
     steps: [
+      // `pnpm check` holds this one too; on its own it is quick enough for `--fast`.
+      step("texts", "Texts are in the catalogue and every translation is complete", { ...fast, localOnly: true }),
       step("check", "pnpm check", { minutes: 25 }),
       step("migrations-committed", "Verify generated migrations are committed"),
     ],

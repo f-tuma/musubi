@@ -13,7 +13,10 @@ import {
   deletePendingNotifications,
   getDuePendingNotifications,
 } from "@musubi/db";
+import { formatFor, textFor } from "@musubi/i18n";
+import { emails } from "@musubi/i18n/areas/emails";
 import type { EventChangePayload } from "./event_notifications";
+import { READER_LANGUAGE } from "./reader_language";
 import { isStopping } from "./shutdown";
 
 /**
@@ -65,13 +68,11 @@ function when(iso: string, isAllDay: boolean, timezone: string) {
     timeZone: isAllDay ? "UTC" : timezone,
     ...(isAllDay ? {} : { timeStyle: "short" as const }),
   };
+  const format = formatFor(READER_LANGUAGE);
   try {
-    return new Intl.DateTimeFormat("en-GB", options).format(new Date(iso));
+    return format.date(new Date(iso), options);
   } catch {
-    return new Intl.DateTimeFormat("en-GB", {
-      ...options,
-      timeZone: "UTC",
-    }).format(new Date(iso));
+    return format.date(new Date(iso), { ...options, timeZone: "UTC" });
   }
 }
 
@@ -169,6 +170,7 @@ export async function drainPendingNotifications(now = new Date(), dependencies =
   // effect when the send succeeds is not a preference.
   await deletePendingNotifications(discard);
 
+  const t = textFor(READER_LANGUAGE, emails);
   let sent = 0;
   for (const planned of deliveries) {
     // The rows of everybody not reached yet stay for the next server.
@@ -186,10 +188,10 @@ export async function drainPendingNotifications(now = new Date(), dependencies =
         delivery.email,
         delivery.changes.length === 1
           ? delivery.changes[0]!.kind === "cancelled"
-            ? "An event was cancelled"
-            : "An event moved"
-          : `${delivery.changes.length} events changed`,
-        getEventChangesHtml(delivery.name, delivery.changes),
+            ? t("eventChanges.cancelled")
+            : t("eventChanges.moved")
+          : t("eventChanges.subject", { count: delivery.changes.length }),
+        getEventChangesHtml(delivery.name, delivery.changes, READER_LANGUAGE),
       );
       // Only on success: a row deleted before a failed send is a change nobody
       // is ever told about.

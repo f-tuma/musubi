@@ -1,3 +1,5 @@
+import { settings } from "@musubi/i18n/areas/settings";
+import { useText } from "@musubi/i18n/react";
 import { Camera, KeyRound, Mail, Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, type RefObject, useCallback, useId, useRef, useState } from "react";
 import { deleteAccount, uploadAvatar } from "~/api/resources";
@@ -41,10 +43,10 @@ const AVATAR_MAX_BYTES = 256 * 1024;
 const AVATAR_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 // Strip the `data:<mime>;base64,` prefix — the API wants raw base64.
-function toBase64(file: File): Promise<string> {
+function toBase64(file: File, unreadable: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Could not read the image."));
+    reader.onerror = () => reject(new Error(unreadable));
     reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
     reader.readAsDataURL(file);
   });
@@ -52,6 +54,7 @@ function toBase64(file: File): Promise<string> {
 
 /** Who you are to the people you share with, and how to leave. */
 export function AccountPanel({ onClose, onNotice }: AccountPanelProps) {
+  const t = useText(settings);
   const session = authClient.useSession();
   const user = session.data?.user;
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -74,20 +77,20 @@ export function AccountPanel({ onClose, onNotice }: AccountPanelProps) {
 
   async function changeAvatar(file: File) {
     if (!AVATAR_TYPES.has(file.type)) {
-      setError("Choose a PNG, JPEG, or WebP image.");
+      setError(t("profile.photo.type"));
       return;
     }
     if (file.size > AVATAR_MAX_BYTES) {
-      setError("Choose an image up to 256 KB.");
+      setError(t("profile.photo.size"));
       return;
     }
     await run(async () => {
-      const { url } = await uploadAvatar(await toBase64(file));
+      const { url } = await uploadAvatar(await toBase64(file, t("profile.photo.unreadable")));
       const result = await authClient.updateUser({ image: url });
       if (result.error) throw new Error(result.error.message);
       await session.refetch();
-      onNotice("Photo updated.");
-    }, "Could not update your photo.");
+      onNotice(t("profile.photo.updated"));
+    }, t("profile.photo.failed"));
   }
 
   async function resetPassword() {
@@ -98,8 +101,8 @@ export function AccountPanel({ onClose, onNotice }: AccountPanelProps) {
         redirectTo: `${window.location.origin}/reset-password`,
       });
       if (result.error) throw new Error(result.error.message);
-      onNotice("Check your email for a link to set a new passphrase.");
-    }, "Could not start a passphrase reset.");
+      onNotice(t("security.resetSent"));
+    }, t("security.resetFailed"));
   }
 
   function openEditor(next: "name" | "email" | "delete") {
@@ -116,7 +119,7 @@ export function AccountPanel({ onClose, onNotice }: AccountPanelProps) {
       <div aria-busy={busy || undefined} className="flex items-center gap-4">
         <input
           accept="image/png,image/jpeg,image/webp"
-          aria-label="Change profile photo"
+          aria-label={t("profile.photo.choose")}
           className="sr-only"
           disabled={busy}
           ref={setAvatarInput}
@@ -129,11 +132,11 @@ export function AccountPanel({ onClose, onNotice }: AccountPanelProps) {
           }}
         />
         <button
-          aria-label="Change photo"
+          aria-label={t("profile.photo.change")}
           className="group/avatar relative flex-none cursor-pointer rounded-full disabled:cursor-not-allowed disabled:opacity-50"
           disabled={!user || busy}
           ref={avatarActionRef}
-          title="Change photo"
+          title={t("profile.photo.change")}
           type="button"
           onClick={() => avatarInputRef.current?.click()}
         >
@@ -146,19 +149,19 @@ export function AccountPanel({ onClose, onNotice }: AccountPanelProps) {
           </span>
         </button>
         <div className="grid min-w-0 gap-0.5">
-          <span className="truncate font-serif text-19 text-foreground">{user?.name ?? "Your profile"}</span>
-          <span className="truncate text-13 text-muted-foreground">{user?.email ?? "Loading account…"}</span>
+          <span className="truncate font-serif text-19 text-foreground">{user?.name ?? t("profile.unnamed")}</span>
+          <span className="truncate text-13 text-muted-foreground">{user?.email ?? t("profile.loading")}</span>
         </div>
       </div>
 
       {error ? <InlineError>{error}</InlineError> : null}
 
-      <SettingsSection title="Profile" help="People you share calendars with see your name and photo.">
+      <SettingsSection title={t("profile.title")} help={t("profile.help")}>
         <RowAction
           detail={user?.name}
           disabled={!user || busy}
           icon={<Pencil />}
-          label="Display name"
+          label={t("profile.name")}
           ref={nameActionRef}
           onClick={() => openEditor("name")}
         />
@@ -166,26 +169,26 @@ export function AccountPanel({ onClose, onNotice }: AccountPanelProps) {
           detail={user?.email}
           disabled={!user || busy}
           icon={<Mail />}
-          label="Email"
+          label={t("profile.email")}
           ref={emailActionRef}
           onClick={() => openEditor("email")}
         />
       </SettingsSection>
 
-      <SettingsSection title="Security">
+      <SettingsSection title={t("security.title")}>
         <RowAction
-          detail="Sends a link by email"
+          detail={t("security.resetDetail")}
           disabled={!user?.email || busy}
           icon={<KeyRound />}
-          label="Reset passphrase"
+          label={t("security.reset")}
           showChevron={false}
           onClick={() => void resetPassword()}
         />
         <RowAction
-          detail="Needs email confirmation"
+          detail={t("deleteAccount.detail")}
           disabled={!user || busy}
           icon={<Trash2 />}
-          label="Delete account"
+          label={t("deleteAccount.action")}
           ref={deleteActionRef}
           tone="destructive"
           onClick={() => openEditor("delete")}
@@ -217,7 +220,7 @@ export function AccountPanel({ onClose, onNotice }: AccountPanelProps) {
         <DeleteAccountDialog
           onDeleted={() => {
             setEditor(undefined);
-            onNotice("Check your email — open the link we sent to permanently delete your account.");
+            onNotice(t("deleteAccount.sent"));
             onClose();
           }}
           onOpenChange={closeEditor}
@@ -242,6 +245,7 @@ function EditNameDialog({
   returnFocus: RefObject<HTMLElement | null>;
   user: AccountUser;
 }) {
+  const t = useText(settings);
   const formId = useId();
   const [name, setName] = useState(user.name);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -257,9 +261,9 @@ function EditNameDialog({
       if (result.error) throw new Error(result.error.message);
       await onRefetch();
       return true;
-    }, "Could not update your name.");
+    }, t("editName.failed"));
     if (saved) {
-      onNotice("Name updated.");
+      onNotice(t("editName.updated"));
       onOpenChange(false);
     }
   }
@@ -268,18 +272,18 @@ function EditNameDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
         aria-describedby={undefined}
-        closeLabel="Close display name"
+        closeLabel={t("editName.close")}
         initialFocus={inputRef}
         returnFocus={returnFocus}
         size="compact"
       >
         <DialogHeader>
-          <DialogTitle>Display name</DialogTitle>
+          <DialogTitle>{t("profile.name")}</DialogTitle>
         </DialogHeader>
         <DialogBody>
           <form id={formId} onSubmit={(event) => void saveName(event)}>
             <FieldGroup>
-              <Field help="How people recognize you in shared calendars." label="Display name">
+              <Field help={t("editName.help")} label={t("profile.name")}>
                 <Input
                   autoComplete="name"
                   disabled={busy}
@@ -296,11 +300,11 @@ function EditNameDialog({
         <DialogFooter>
           <DialogClose asChild>
             <Button disabled={busy} variant="secondary">
-              Cancel
+              {t("common.cancel")}
             </Button>
           </DialogClose>
           <Button disabled={!canSave} form={formId} loading={busy} type="submit">
-            Save
+            {t("common.save")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -319,6 +323,7 @@ function DeleteAccountDialog({
   returnFocus: RefObject<HTMLElement | null>;
   userName: string;
 }) {
+  const t = useText(settings);
   const formId = useId();
   const [confirmation, setConfirmation] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -331,27 +336,27 @@ function DeleteAccountDialog({
     const deleted = await run(async () => {
       await deleteAccount();
       return true;
-    }, "Your account could not be deleted. It is still active — try again.");
+    }, t("deleteAccount.failed"));
     if (deleted) onDeleted();
   }
 
   return (
     <ConfirmationDialog
-      closeLabel="Close account deletion"
+      closeLabel={t("deleteAccount.close")}
       confirmDisabled={!matches}
       confirmForm={formId}
-      confirmLabel="Delete account"
-      description="Everything is removed once you open the link we email you."
+      confirmLabel={t("deleteAccount.action")}
+      description={t("deleteAccount.description")}
       initialFocus={inputRef}
       loading={busy}
       open
       returnFocus={returnFocus}
-      title="Delete account?"
+      title={t("deleteAccount.title")}
       onOpenChange={onOpenChange}
     >
       <form id={formId} onSubmit={(event) => void removeAccount(event)}>
         <FieldGroup>
-          <Field label={`Type ${userName} to confirm`}>
+          <Field label={t("deleteAccount.confirm", { name: userName })}>
             <Input
               autoComplete="off"
               disabled={busy}
@@ -379,6 +384,7 @@ function EditEmailDialog({
   returnFocus: RefObject<HTMLElement | null>;
   user: AccountUser;
 }) {
+  const t = useText(settings);
   const formId = useId();
   const [email, setEmail] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -393,7 +399,7 @@ function EditEmailDialog({
       const result = await authClient.changeEmail({ callbackURL: "/", newEmail: next });
       if (result.error) throw new Error(result.error.message);
       return true;
-    }, "Could not start the email change.");
+    }, t("editEmail.failed"));
 
     if (sent) {
       // Deliberately the same sentence whether or not the address is already
@@ -401,8 +407,8 @@ function EditEmailDialog({
       // here would turn this form into a way to test who has an account.
       onNotice(
         user.emailVerified
-          ? `Check ${user.email} — approve the change from there.`
-          : `Check ${next} for a link to confirm the new address.`,
+          ? t("editEmail.checkCurrent", { email: user.email })
+          : t("editEmail.checkNew", { email: next }),
       );
       onOpenChange(false);
     }
@@ -410,17 +416,17 @@ function EditEmailDialog({
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent closeLabel="Close email" initialFocus={inputRef} returnFocus={returnFocus} size="compact">
+      <DialogContent closeLabel={t("editEmail.close")} initialFocus={inputRef} returnFocus={returnFocus} size="compact">
         <DialogHeader>
-          <DialogTitle>Change email</DialogTitle>
+          <DialogTitle>{t("editEmail.title")}</DialogTitle>
           <DialogDescription>
-            {user.emailVerified ? "Your current address approves it." : "The new address confirms it by link."}
+            {user.emailVerified ? t("editEmail.approvedByCurrent") : t("editEmail.confirmedByNew")}
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
           <form id={formId} onSubmit={(event) => void saveEmail(event)}>
             <FieldGroup>
-              <Field description={`Currently ${user.email}`} label="New email">
+              <Field description={t("editEmail.current", { email: user.email })} label={t("editEmail.new")}>
                 <Input
                   autoComplete="email"
                   disabled={busy}
@@ -439,11 +445,11 @@ function EditEmailDialog({
         <DialogFooter>
           <DialogClose asChild>
             <Button disabled={busy} variant="secondary">
-              Cancel
+              {t("common.cancel")}
             </Button>
           </DialogClose>
           <Button disabled={!canSave} form={formId} loading={busy} type="submit">
-            Send the link
+            {t("editEmail.send")}
           </Button>
         </DialogFooter>
       </DialogContent>

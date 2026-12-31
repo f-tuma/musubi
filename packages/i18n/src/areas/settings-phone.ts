@@ -1,0 +1,56 @@
+// Generated from locales by `pnpm i18n`. Do not edit.
+import source from "../../locales/en/settings-phone.json";
+import { area } from "../area";
+
+export type SettingsPhoneTexts = {
+  "tabLabels": {};
+  "defaultView": {};
+  "weekStartsOn": {};
+  "timeFormat": {};
+  "timeFormats.24h": {};
+  "timeFormats.12h": {};
+  "dateFormat": {};
+  "timedEvents": {};
+  "timedEventsDetail": {};
+  "allDayEvents": {};
+  "allDayEventsDetail": {};
+  "remindersBlocked": {};
+  "emailMeWhen": {};
+  "eventChanged": {};
+  "help.title": {};
+  "help.feedback": {};
+  "help.feedbackDetail": {};
+  "help.feedbackAt": {};
+  "help.report": {};
+  "help.reportDetail": {};
+  "help.reportFailed": { email: number | string };
+  "help.support": {};
+  "help.supportDetail": {};
+  "help.supportAt": {};
+  "help.privacyAt": {};
+  "help.termsAt": {};
+  "diagnostics": {};
+  "diagnosticsDetail": {};
+  "developerOn": {};
+  "developerOff": {};
+  "sync": {};
+  "delivery": {};
+  "deliveryDetail": {};
+  "account.changeEmail": {};
+  "account.signOut": {};
+  "account.delete": {};
+  "account.emailNeedsServer": {};
+  "account.deleteNeedsServer": {};
+  "account.deleteFailed": {};
+  "account.deleteConfirm": {};
+  "account.nameMismatch": {};
+  "account.newEmail": {};
+  "account.notAnEmail": {};
+  "account.yourName": {};
+  "account.changeName": { name: number | string };
+  "account.unknownName": {};
+  "refreshFailed": {};
+  "saveFailed": {};
+};
+
+export const settingsPhone = area<SettingsPhoneTexts>("settings-phone", source);

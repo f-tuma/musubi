@@ -1,5 +1,7 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
+import { settings } from "@musubi/i18n/areas/settings";
+import { useText, withNode } from "@musubi/i18n/react";
 import { AVAILABILITY_SOURCE_LIMIT, AvailabilityRequestSchema, type AvailabilityRequest } from "@musubi/types";
 import { getServerOrigin } from "~/api/query-keys";
 import { getAvailability, getAvailabilitySources, selectAvailabilitySource } from "../availability";
@@ -19,6 +21,7 @@ export function AvailabilitySection({ userId, onReconnect, onRefresh, connection
   onRefresh: () => Promise<void>;
   connectionBusy?: boolean;
 }) {
+  const t = useText(settings);
   const client = useQueryClient();
   const attempt = useRef(0);
   const prefix = ["availability", getServerOrigin(), userId];
@@ -38,7 +41,7 @@ export function AvailabilitySection({ userId, onReconnect, onRefresh, connection
   const [requested, setRequested] = useState<{ range: AvailabilityRequest; signature: string; attempt: number }>();
   const enabled = sources.data?.sources.filter(source => source.enabled) ?? [];
   const overLimit = enabled.length > AVAILABILITY_SOURCE_LIMIT;
-  const limitMessage = `Select up to ${AVAILABILITY_SOURCE_LIMIT} sources. ${enabled.length} selected; turn a source off before adding another.`;
+  const limitMessage = t("availability.limit", { limit: AVAILABILITY_SOURCE_LIMIT, selected: enabled.length });
   const signature = JSON.stringify(enabled.map(source => [source.id, source.generation]));
   const result = useQuery({ queryKey: [...prefix, "intervals", requested, signature], queryFn: ({ signal }) => getAvailability(requested!.range, signal), enabled: !busy && !!trigger && !!requested && requested.signature === signature && !sources.isError && !sources.isFetching, retry: false, gcTime: 0, staleTime: 0 });
   const current = !busy && requested?.signature === signature && !sources.isFetching && !sources.isError && !result.isFetching && !result.isError ? result.data : undefined;
@@ -56,7 +59,7 @@ export function AvailabilitySection({ userId, onReconnect, onRefresh, connection
       await client.cancelQueries({ queryKey: sourcesKey });
       client.setQueryData(sourcesKey, value);
     },
-    onError: () => { setError("The source could not be changed. Refresh its current status and try again."); },
+    onError: () => { setError(t("availability.changeFailed")); },
     onSettled: () => { void client.invalidateQueries({ queryKey: sourcesKey }); },
   });
   function toggle(id: string, value: boolean, generation: number) {
@@ -68,68 +71,71 @@ export function AvailabilitySection({ userId, onReconnect, onRefresh, connection
   const hasSources = !!sources.data?.sources.length;
   const setupButton = <Button variant="secondary" size="compact" onClick={event => {
     refreshAction.setError(""); setSetupTrigger(event.currentTarget);
-  }}>How to set up</Button>;
+  }}>{t("availability.setup.open")}</Button>;
   return <>
-    <SettingsSection title="Google availability" help="Busy times from calendars shared without event details.">
-      {sources.isPending ? <Row label="Loading shared calendars…" role="status" /> : sources.isError ? (
-        <Row role="alert" label="Shared calendars could not be loaded" layout="responsive-actions" trailing={
-          <Button variant="secondary" size="compact" disabled={busy} loading={sources.isFetching} onClick={() => void sources.refetch()}>Refresh availability sources</Button>
+    <SettingsSection title={t("availability.title")} help={t("availability.help")}>
+      {sources.isPending ? <Row label={t("availability.loading")} role="status" /> : sources.isError ? (
+        <Row role="alert" label={t("availability.loadFailed")} layout="responsive-actions" trailing={
+          <Button variant="secondary" size="compact" disabled={busy} loading={sources.isFetching} onClick={() => void sources.refetch()}>{t("availability.refresh")}</Button>
         } />
       ) : sources.data?.sources.map(source => (
         <Row key={source.id} label={source.label}
-          detail={source.reconnectRequired ? `${source.accountLabel} · Reconnect Google` : source.accountLabel}
-          trailing={<Switch label={`Use ${source.label} for availability`} checked={source.enabled}
+          detail={source.reconnectRequired ? t("availability.sourceReconnect", { account: source.accountLabel }) : source.accountLabel}
+          trailing={<Switch label={t("availability.use", { name: source.label })} checked={source.enabled}
             disabled={busy || (!source.enabled && (enabled.length >= AVAILABILITY_SOURCE_LIMIT || source.reconnectRequired))}
             onCheckedChange={value => toggle(source.id, value, source.generation)} />}
         />
       ))}
       {!sources.isPending && !sources.isError && !hasSources ? (
-        <Row label="No shared busy-time calendars yet" layout="responsive-actions" trailing={setupButton} />
-      ) : <Row label="Add a shared calendar" layout="responsive-actions" trailing={setupButton} />}
+        <Row label={t("availability.none")} layout="responsive-actions" trailing={setupButton} />
+      ) : <Row label={t("availability.add")} layout="responsive-actions" trailing={setupButton} />}
       {sources.data?.sources.some(source => source.reconnectRequired) ? (
-        <Row label="Google permission needed" layout="responsive-actions" trailing={
-          <Button variant="secondary" size="compact" disabled={busy} onClick={onReconnect}>Reconnect Google for availability</Button>
+        <Row label={t("availability.permission")} layout="responsive-actions" trailing={
+          <Button variant="secondary" size="compact" disabled={busy} onClick={onReconnect}>{t("availability.reconnect")}</Button>
         } />
       ) : null}
-      {hasSources ? <Row label={enabled.length ? `${enabled.length} selected` : "Select a calendar to check"} layout="responsive-actions" trailing={
+      {hasSources ? <Row label={enabled.length ? t("availability.selected", { count: enabled.length }) : t("availability.select")} layout="responsive-actions" trailing={
         <Button variant="secondary" size="compact" disabled={busy || sources.isError || !enabled.length || overLimit} onClick={event => {
           setRequested(undefined); setError(""); setTrigger(event.currentTarget);
-        }}>Check availability</Button>
+        }}>{t("availability.check")}</Button>
       } /> : null}
     </SettingsSection>
     {enabled.length >= AVAILABILITY_SOURCE_LIMIT && !trigger ? <InlineError>{limitMessage}</InlineError> : null}
     {error && !trigger ? <InlineError>{error}</InlineError> : null}
     {setupTrigger ? <Dialog open onOpenChange={open => { if (!open) setSetupTrigger(null); }}>
-      <DialogContent closeLabel="Close availability setup" returnFocus={setupTrigger} size="form">
+      <DialogContent closeLabel={t("availability.setup.close")} returnFocus={setupTrigger} size="form">
         <DialogHeader>
-          <DialogTitle>Set up Google availability</DialogTitle>
-          <DialogDescription>For calendars shared without event details.</DialogDescription>
+          <DialogTitle>{t("availability.setup.title")}</DialogTitle>
+          <DialogDescription>{t("availability.setup.description")}</DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <SettingsSection title="Add a calendar" variant="plain">
+          <SettingsSection title={t("availability.setup.steps")} variant="plain">
             <ol className="grid list-decimal gap-3 pl-5 text-13 leading-normal text-foreground-secondary">
-              <li>Ask the owner to share it with the Google account you connected, choosing <strong className="font-medium text-foreground">See only free/busy (hide details)</strong>.</li>
-              <li>Open the sharing email and follow its link with that same account.</li>
-              <li>Refresh here, switch the new calendar on, then check availability.</li>
+              <li>{withNode(
+                (option) => t("availability.setup.share", { option }),
+                <strong className="font-medium text-foreground">{t("availability.setup.shareOption")}</strong>,
+              )}</li>
+              <li>{t("availability.setup.accept")}</li>
+              <li>{t("availability.setup.enable")}</li>
             </ol>
           </SettingsSection>
           {refreshAction.error ? <InlineError>{refreshAction.error}</InlineError> : null}
         </DialogBody>
         <DialogFooter>
           <Button asChild variant="secondary">
-            <a href="https://support.google.com/calendar/answer/37082?hl=en" target="_blank" rel="noreferrer">Google sharing guide</a>
+            <a href="https://support.google.com/calendar/answer/37082?hl=en" target="_blank" rel="noreferrer">{t("availability.setup.guide")}</a>
           </Button>
           <Button disabled={busy} loading={refreshAction.busy} onClick={() => void refreshAction.run(async () => {
             await onRefresh(); setSetupTrigger(null);
-          }, "Could not refresh connected calendars.")}>Refresh connected calendars</Button>
+          }, t("accounts.refreshFailed"))}>{t("accounts.refreshAll")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog> : null}
     {trigger ? <Dialog open onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent closeLabel="Close availability" returnFocus={trigger} size="form">
+      <DialogContent closeLabel={t("availability.busy.close")} returnFocus={trigger} size="form">
         <DialogHeader>
-          <DialogTitle>Check availability</DialogTitle>
-          <DialogDescription>Times are UTC. Unavailable does not mean free.</DialogDescription>
+          <DialogTitle>{t("availability.check")}</DialogTitle>
+          <DialogDescription>{t("availability.busy.description")}</DialogDescription>
         </DialogHeader>
         <DialogBody>
           <form id={formId} className="grid gap-4 sm:grid-cols-2" onSubmit={event => {
@@ -137,27 +143,27 @@ export function AvailabilitySection({ userId, onReconnect, onRefresh, connection
             if (busy || sources.isFetching || sources.isError) return;
             if (overLimit) { setError(limitMessage); return; }
             const parsed = AvailabilityRequestSchema.safeParse({ start: `${start}T00:00:00Z`, end: `${end}T00:00:00Z`, sourceIds: enabled.map(source => source.id) });
-            if (!parsed.success) { setError("Choose an end after the start, up to 42 days, and at least one source."); return; }
+            if (!parsed.success) { setError(t("availability.busy.invalidRange")); return; }
             setRequested({ range: parsed.data, signature, attempt: ++attempt.current });
           }}>
-            <Field label="From (UTC)"><Input type="date" value={start} onChange={event => { setStart(event.target.value); setRequested(undefined); }} /></Field>
-            <Field label="Until (UTC, exclusive)"><Input type="date" value={end} onChange={event => { setEnd(event.target.value); setRequested(undefined); }} /></Field>
+            <Field label={t("availability.busy.from")}><Input type="date" value={start} onChange={event => { setStart(event.target.value); setRequested(undefined); }} /></Field>
+            <Field label={t("availability.busy.until")}><Input type="date" value={end} onChange={event => { setEnd(event.target.value); setRequested(undefined); }} /></Field>
           </form>
           {overLimit ? <InlineError>{limitMessage}</InlineError> : null}
           {error ? <InlineError>{error}</InlineError> : null}
-          {result.isError || sources.isError ? <InlineError>Availability could not be verified. Try reading again; no free time is confirmed.</InlineError> : null}
-          {current ? <SettingsSection title="Busy intervals" variant="plain">
+          {result.isError || sources.isError ? <InlineError>{t("availability.busy.failed")}</InlineError> : null}
+          {current ? <SettingsSection title={t("availability.busy.title")} variant="plain">
             <ItemGroup>
-              <Row label="Observed" value={current.observedAt} />
+              <Row label={t("availability.busy.observed")} value={current.observedAt} />
             </ItemGroup>
             {current.sources.map(source => <ItemGroup key={source.sourceId}>
-              <Row label={enabled.find(item => item.id === source.sourceId)?.label ?? "Availability source"} detail={source.status === "available" ? (source.intervals.length ? "Busy during these intervals (UTC)" : "No busy intervals in the requested range") : source.status === "reconnect-required" ? "Reconnect Google — free time is unknown" : "Unavailable — free time is unknown"} />
-              {source.status === "available" ? source.intervals.map(interval => <Row key={`${interval.start}/${interval.end}`} label="Busy" detail={`${interval.start} – ${interval.end}`} />) : null}
+              <Row label={enabled.find(item => item.id === source.sourceId)?.label ?? t("availability.busy.unnamedSource")} detail={source.status === "available" ? (source.intervals.length ? t("availability.busy.intervals") : t("availability.busy.noIntervals")) : source.status === "reconnect-required" ? t("availability.busy.reconnect") : t("availability.busy.unavailable")} />
+              {source.status === "available" ? source.intervals.map(interval => <Row key={`${interval.start}/${interval.end}`} label={t("availability.busy.busy")} detail={`${interval.start} – ${interval.end}`} />) : null}
             </ItemGroup>)}
           </SettingsSection> : null}
         </DialogBody>
         <DialogFooter>
-          <Button type="submit" form={formId} loading={result.isFetching} disabled={busy || sources.isFetching || sources.isError || overLimit}>Read busy intervals</Button>
+          <Button type="submit" form={formId} loading={result.isFetching} disabled={busy || sources.isFetching || sources.isError || overLimit}>{t("availability.busy.read")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog> : null}

@@ -1,0 +1,16 @@
+{
+  "preset": {
+    "off": "Off",
+    "10": "10 min",
+    "30": "30 min",
+    "60": "1 hour",
+    "1440": "1 day",
+    "morning": "That morning",
+    "evening": "Evening before"
+  },
+  "custom": {
+    "hours": "{{count}} h",
+    "minutes": "{{count}} min",
+    "daysBefore": "{{days}} d before, {{time}}"
+  }
+}

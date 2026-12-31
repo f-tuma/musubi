@@ -1,4 +1,8 @@
-import { providerDisplayName, providerFlavor, type Calendar } from "@musubi/types";
+import type { Text } from "@musubi/i18n";
+import { settings, type SettingsTexts } from "@musubi/i18n/areas/settings";
+import { providerName } from "@musubi/i18n/providers";
+import { useLanguage, useText } from "@musubi/i18n/react";
+import { providerFlavor, type Calendar } from "@musubi/types";
 import { Download, FileUp, Plus, Settings2, Users } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { ImportedCalendar } from "~/api/contracts";
@@ -40,11 +44,11 @@ export type CalendarsPanelProps = {
 
 type OpenDialog = { kind: "create" } | { kind: "import" } | { kind: "export" } | { calendar: Calendar; kind: "edit" };
 
-function calendarDetail(calendar: Calendar) {
-  if (calendar.syncStatus === "reconnect_required") return "Reconnect in Connections";
-  if (calendar.role === "owner") return "Owner";
+function calendarDetail(t: Text<SettingsTexts>, calendar: Calendar) {
+  if (calendar.syncStatus === "reconnect_required") return t("calendars.reconnect");
+  if (calendar.role === "owner") return t("calendars.role.owner");
   // Editors can change events, but only the owner can rename the calendar.
-  return calendar.role === "editor" ? "Can edit" : "View only";
+  return calendar.role === "editor" ? t("calendars.role.editor") : t("calendars.role.viewer");
 }
 
 /** Every calendar, grouped by where it lives, and the ways to add or move one. */
@@ -61,6 +65,8 @@ export function CalendarsPanel({
   onUpdate,
   reminders,
 }: CalendarsPanelProps) {
+  const t = useText(settings);
+  const language = useLanguage();
   const [dialog, setDialog] = useState<OpenDialog>();
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const createRef = useRef<HTMLButtonElement>(null);
@@ -83,17 +89,17 @@ export function CalendarsPanel({
       seen.set(key, {
         accountId: calendar.accountId,
         flavor: providerFlavor(calendar),
-        label: calendar.accountLabel?.trim() || providerDisplayName(calendar),
+        label: calendar.accountLabel?.trim() || providerName(language, calendar),
         provider: calendar.provider,
       });
     }
     return [...seen.values()];
-  }, [calendars]);
+  }, [calendars, language]);
 
   const destinationOptions = [
-    { description: "This server", icon: <AccountMark flavor={null} size="compact" />, label: "Musubi", value: "" },
+    { description: t("calendars.thisServer"), icon: <AccountMark flavor={null} size="compact" />, label: "Musubi", value: "" },
     ...destinations.map((account) => ({
-      description: providerDisplayName({ provider: account.provider }),
+      description: providerName(language, { provider: account.provider }),
       icon: <AccountMark flavor={account.flavor} size="compact" />,
       label: account.label,
       value: `${account.provider}:${account.accountId}`,
@@ -114,19 +120,19 @@ export function CalendarsPanel({
       <ItemGroup>
         <RowAction
           icon={<Plus />}
-          label="New calendar"
+          label={t("calendars.new")}
           ref={createRef}
           onClick={(event) => open({ kind: "create" }, event.currentTarget)}
         />
         <RowAction
           icon={<FileUp />}
-          label="Import .ics"
+          label={t("calendars.import")}
           onClick={(event) => open({ kind: "import" }, event.currentTarget)}
         />
         <RowAction
           disabled={calendars.length === 0}
           icon={<Download />}
-          label="Export .ics"
+          label={t("calendars.export")}
           onClick={(event) => open({ kind: "export" }, event.currentTarget)}
         />
       </ItemGroup>
@@ -203,6 +209,11 @@ function CalendarGroup({
   onEdit: (calendar: Calendar, trigger: HTMLElement) => void;
   onManageMembers: (calendar: Calendar) => void;
 }) {
+  const t = useText(settings);
+  const language = useLanguage();
+  // Calendars of this server are under the name of the product.
+  const [first] = group.calendars;
+  const title = group.key === "musubi" || !first ? group.title : first.accountLabel?.trim() || providerName(language, first);
   const headingId = `calendar-group-${group.key}`;
   return (
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-3">
@@ -210,10 +221,10 @@ function CalendarGroup({
       <div className="flex min-h-5 items-center gap-3 px-4">
         <AccountMark flavor={group.flavor} size="compact" />
         <SectionLabel id={headingId} level={3}>
-          {group.title}
+          {title}
         </SectionLabel>
       </div>
-      <ItemGroup aria-label={`${group.title} calendars`} role="list">
+      <ItemGroup aria-label={t("calendars.group", { name: title })} role="list">
         {group.calendars.map((calendar) => {
           const federatedId = connectionOfCalendar(calendar);
           const organizer =
@@ -222,7 +233,7 @@ function CalendarGroup({
             !federatedId;
           return (
             <Row
-              detail={calendarDetail(calendar)}
+              detail={calendarDetail(t, calendar)}
               icon={<CalendarDot color={calendar.color} data-calendar-swatch="" />}
               key={calendar.id}
               label={
@@ -231,7 +242,7 @@ function CalendarGroup({
                     {calendar.name}
                   </span>
                   {/* Marks the account's own calendar, unless its name already says so. */}
-                  {calendar.isDefault && calendar.name.trim().toLocaleLowerCase() !== "personal" ? <Badge variant="muted">Personal</Badge> : null}
+                  {calendar.isDefault && calendar.name.trim().toLocaleLowerCase() !== "personal" ? <Badge variant="muted">{t("calendars.personal")}</Badge> : null}
                 </>
               }
               role="listitem"
@@ -245,9 +256,9 @@ function CalendarGroup({
                     />
                   ) : null}
                   {federatedId ? null : (
-                    <Hint label="Members and sharing">
+                    <Hint label={t("calendars.sharing")}>
                       <Button
-                        aria-label={`Share ${calendar.name}`}
+                        aria-label={t("calendars.share", { name: calendar.name })}
                         size="icon-compact"
                         variant="ghost"
                         onClick={() => onManageMembers(calendar)}
@@ -258,9 +269,9 @@ function CalendarGroup({
                   )}
                   {/* Everyone gets this, editor or not: what it holds for a
                       viewer is when their own phone rings. */}
-                  <Hint label="Calendar settings">
+                  <Hint label={t("calendars.settingsHint")}>
                     <Button
-                      aria-label={`Settings for ${calendar.name}`}
+                      aria-label={t("calendars.settingsFor", { name: calendar.name })}
                       size="icon-compact"
                       variant="ghost"
                       onClick={(event) => onEdit(calendar, event.currentTarget)}

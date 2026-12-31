@@ -1,0 +1,14 @@
+{
+  "cancel": "Cancel",
+  "save": "Save",
+  "retry": "Retry",
+  "tryAgain": "Try again",
+  "list": {
+    "more": "{{before}}, {{next}}",
+    "last": "{{before}} and {{next}}"
+  },
+  "provider": {
+    "musubi": "another Musubi server",
+    "caldav": "the CalDAV server"
+  }
+}

@@ -1,5 +1,8 @@
 import { SyncReadWorkChanged } from "@musubi/db";
+import { textFor } from "@musubi/i18n";
+import { settings } from "@musubi/i18n/areas/settings";
 import { BadRequestError, type CaldavConnectedAccount, type CaldavUnreadCalendar, type CaldavUnreadCode } from "@musubi/types";
+import { READER_LANGUAGE } from "../reader_language";
 import { DavReadResponseError } from "./caldav_properties";
 import { ProviderEventWriteError } from "./event_write";
 import { syncDeferral } from "./sync_outcome";
@@ -44,16 +47,9 @@ export function initialSyncError(intro: string, error: unknown): Error {
 }
 
 /** The fixed sentence of each reason code. The error itself can carry the
- * provider's answer or an address, so none of its text reaches the person. */
-const unreadSentence: Record<CaldavUnreadCode, string> = {
-  not_allowed: "Musubi is not allowed to read it.",
-  credentials: "The server did not accept the password for it.",
-  timeout: "The server did not answer in time. Try again later.",
-  busy: "The server asked Musubi to wait. Try again later.",
-  unavailable: "The server is unavailable. Try again later.",
-  changed: "It changed while it was being read.",
-  failed: "Musubi could not read it.",
-};
+ * provider's answer or an address, so none of its text reaches the person.
+ * Clients that know the code show it in their own language. */
+const unreadSentence = (code: CaldavUnreadCode) => textFor(READER_LANGUAGE, settings)(`unread.reason.${code}`);
 
 // Connection failures under a calendar read, by the code on the error's cause chain.
 const TIMEOUT_CODES = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
@@ -84,7 +80,7 @@ function unreadCode(error: unknown): CaldavUnreadCode {
   return "failed";
 }
 
-const unread = (name: string, code: CaldavUnreadCode): CaldavUnreadCalendar => ({ name, code, reason: unreadSentence[code] });
+const unread = (name: string, code: CaldavUnreadCode): CaldavUnreadCalendar => ({ name, code, reason: unreadSentence(code) });
 
 export function unreadCalendars(report: CalendarReadReport): CaldavUnreadCalendar[] {
   return [
