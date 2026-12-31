@@ -368,6 +368,9 @@ export const tasks = pgTable(
     priority: integer("priority").notNull().default(0),
     recurrence: text("recurrence"),
     relatedTo: text("related_to"),
+    /** ISO 8601, `estimatedDuration` of a task. No provider keeps it, so only
+     * people's edits write it and a sync leaves it alone. */
+    estimatedDuration: text("estimated_duration"),
     sequence: integer("sequence").notNull().default(0),
     url: text("url"),
     deletedAt: timestamp("deleted_at"),

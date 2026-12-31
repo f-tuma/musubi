@@ -260,9 +260,20 @@ All routes below require authentication. The task contract is defined in
 
 `Task` has `id`, `creatorID`, `calendarID`, `title`, `description`, `status`,
 `start`, `due`, `isAllDay`, `completedAt`, `percentComplete`, `priority`,
-`recurrence`, `relatedTo`, `sequence`, and `url`. Date values are ISO strings
+`recurrence`, `relatedTo`, `estimatedDuration`, `sequence`, and `url`. Date values are ISO strings
 on the wire. Status is `needs-action`, `in-process`, `completed`, or `cancelled`;
 progress is an integer from 0 to 100 and priority an integer from 0 to 9.
+
+`estimatedDuration` is how long the task should take, as ISO 8601 hours and
+minutes (`PT45M`, `PT1H30M`), or `null` for none. It is expected effort, not the
+time between `start` and `due`. Writes accept whole minutes above zero and save
+equal lengths as equal text; `estimatedMinutes` and `estimatedDurationOf` in
+`@musubi/types` convert it. No provider keeps it, so it lives only in Musubi: an
+edit of the length alone raises `revision`, not `sequence`, and is sent to no
+calendar, and a sync never changes it. A client that does not know the field may
+leave it out of a PUT and the saved length stays. An older server omits it and
+refuses a PATCH that contains it, so clients offer the length only when the task
+has the field.
 
 The v0.2.2 response adds `originCalendarID`, readable `calendarIDs`, a positive
 `revision`, optional `providerReadRetiredGeneration`, and

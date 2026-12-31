@@ -1,6 +1,6 @@
 import type { Fields, Op, State } from "@musubi/optimistic";
 import { EVENT_FIELD_LABELS, withFields, type ShownField } from "@musubi/calendar/event-fields";
-import { TASK_FIELD_LABELS, TASK_STATUS_LABELS, type TaskField, type TaskProgress, type TaskTime } from "@musubi/calendar/task-fields";
+import { TASK_FIELD_LABELS, TASK_STATUS_LABELS, taskDurationText, type TaskField, type TaskProgress, type TaskTime } from "@musubi/calendar/task-fields";
 import { eventEditable, taskCapabilities } from "@musubi/calendar";
 import { useStore } from "zustand";
 import { hasKnownEventTime, type Event, type Task } from "@musubi/types";
@@ -64,6 +64,7 @@ function eventText(event: Event, name: string, value: unknown, { dateFormat, tim
 
 function taskText(name: string, value: unknown, { dateFormat, timeFormat }: Formats) {
   if (isEmpty(value)) return undefined;
+  if (name === "estimatedDuration") return taskDurationText(value as string);
   if (name === "progress") return TASK_STATUS_LABELS[(value as TaskProgress).status];
   if (name === "priority") return value === 0 ? undefined : taskPriorityLabel(value as number);
   if (name !== "time") return String(value);

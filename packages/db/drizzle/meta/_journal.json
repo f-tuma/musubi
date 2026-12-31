@@ -680,6 +680,13 @@
       "when": 1798703148953,
       "tag": "0096_settings_hidden_parts",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1798703884005,
+      "tag": "0097_task_estimated_duration",
+      "breakpoints": true
     }
   ]
 }
