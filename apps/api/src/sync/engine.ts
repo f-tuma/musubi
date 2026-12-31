@@ -531,7 +531,7 @@ export async function syncProviderCollection(
   if (!offersCollection(link)) {
     // A read asked for before the service was switched off: settled unread,
     // with its checkpoint kept for when the service is back.
-    await setCursor(link.calendarID, link.cursor, accessContext, readWork);
+    await setCursor(link.calendarID, link.cursor, accessContext, readWork, { unread: true });
     return { kind: "complete", changedCalendarIDs };
   }
   const taskOnly = link.supportsTasks && !link.supportsEvents;

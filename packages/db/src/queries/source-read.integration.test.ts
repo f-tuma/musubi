@@ -72,6 +72,8 @@ async function main() {
     assert.equal(after.source[0].providerAccessRevision, before.source[0].providerAccessRevision);
     assert.equal(after.source[0].checkpointRevision, before.source[0].checkpointRevision + 1);
     assert.deepEqual(after.source[0].readCoverage, coverage);
+    assert.equal(before.source[0].readAt, null);
+    assert.ok(after.source[0].readAt, "A saved read is dated");
     await rejected(admission);
     assert.deepEqual(await snapshot(f), after);
   });

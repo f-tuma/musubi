@@ -438,6 +438,13 @@ ignores them and the `.ics` export leaves them out. The colour stays shared.
 - A change reaches only the caller's devices, as `calendar_updated`.
 - Both fields are missing in answers of older servers.
 
+`readAt` in `GET /api/v1/calendars` is when this server last finished reading a
+connected calendar, also when nothing in it had changed. Only the person whose
+account connects the calendar gets it. It is `null` until the first whole read, and
+missing for everyone else, for a calendar that lives only in Musubi and from older
+servers. A read that failed does not move it, and neither does a service that is
+switched off. No realtime message announces it.
+
 New invite members start as `viewer`. An invite can have nullable `expiresAt`
 (never expires) and nullable `maxUses` (unlimited); `uses` increments only for a
 new membership.

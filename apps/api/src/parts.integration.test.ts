@@ -49,10 +49,11 @@ async function parts(userID: string, other: string) {
   assert.equal((await db.$client.query("select 1 from user_settings where id = $1", [userID])).rowCount, 0);
 }
 
-async function services(userID: string) {
-  const { db, events, tasks, saveCaldavAccount } = await import("@musubi/db");
+async function services(userID: string, readerID: string) {
+  const { db, events, getUserExternalCalendars, tasks, saveCaldavAccount } = await import("@musubi/db");
+  const { handlerGetCalendars } = await import("./handlers/calendars");
   const { config } = await import("@musubi/config");
-  const { syncProvider } = await import("./sync/engine");
+  const { syncProvider, syncProviderCollection } = await import("./sync/engine");
   const { deliverTaskOutbox } = await import("./sync/task_delivery");
   const account = { id: (await saveCaldavAccount(userID, "https://calendar.example.test/", "fixture", "secret")).id, label: "Fixture" };
   const collection = (externalId: string, supportsEvents: boolean, supportsTasks: boolean): ExternalCalendarInfo =>
@@ -60,11 +61,13 @@ async function services(userID: string) {
   let offered = [collection("mixed", true, true), collection("events", true, false), collection("list", false, true)];
   let version = 1;
   let reads: [string, string | null][] = [];
+  let unreachable = false;
   const adapter = {
     provider: "caldav",
     async listCalendars() { return { calendars: offered, taskListsComplete: true }; },
     async fetchChanges(_user: string, _account: string, id: string, cursor: string | null) {
       reads.push([id, cursor]);
+      if (unreachable) throw new Error("The calendar server does not answer.");
       const info = offered.find(({ externalId }) => externalId === id)!;
       const changes: NormalizedChange[] = [
         ...(info.supportsEvents ? [{ kind: "event" as const, data: { externalId: `${id}-event`, title: `Event ${version}`, isAllDay: false, status: "active" as const,
@@ -83,8 +86,21 @@ async function services(userID: string) {
     return [...await kept(events), ...await kept(tasks)].map(({ title }) => title).sort();
   };
 
+  const readTimes = async (reader = userID) => Object.fromEntries((await call(handlerGetCalendars, reader)).body
+    .filter(({ provider }: { provider: string | null }) => provider).map(({ name, ...calendar }: { name: string }) => [name, (calendar as { readAt?: string }).readAt]));
+
   assert.deepEqual(await sync(), { mixed: null, events: null, list: null });
+  await db.$client.query("insert into calendar_members(user_id,calendar_id,role) select $1, calendar_id, 'viewer' from external_calendars where external_calendar_id = 'mixed'", [readerID]);
+  const firstRead = await readTimes();
+  for (const name of ["mixed", "events", "list"]) assert.ok(Math.abs(Date.now() - Date.parse(firstRead[name]!)) < 60_000);
+  assert.deepEqual(await readTimes(readerID), { mixed: undefined }, "Only the owner of the account learns when it was read");
   assert.deepEqual(await titles(), ["Event 1", "Event 1", "Task 1", "Task 1"]);
+  unreachable = true;
+  await sync().catch(() => undefined);
+  assert.deepEqual(await readTimes(), firstRead, "A read that failed is not a read");
+  unreachable = false;
+  await sync();
+  assert.ok(Date.parse((await readTimes()).events!) > Date.parse(firstRead.events!), "A read that found nothing new is one");
   const { rows: [task] } = await db.$client.query(`select t.id, t.revision, e.calendar_id, s.id as source, s.provider_access_revision as access from tasks t
     join external_tasks e on e.task_id = t.id join external_calendars s on s.calendar_id = e.calendar_id where e.external_task_id = 'mixed-task' and t.creator_id = $1`, [userID]);
   const operation = randomUUID();
@@ -94,6 +110,10 @@ async function services(userID: string) {
 
   // Tasks are off, and meanwhile a task list goes away at the provider.
   config.api.services = ["calendar"];
+  const listRead = (await readTimes()).list;
+  const list = (await getUserExternalCalendars("caldav", userID, account.id)).find(({ externalCalendarID }) => externalCalendarID === "list")!;
+  assert.equal((await syncProviderCollection(adapter, userID, account, list)).kind, "complete");
+  assert.equal((await readTimes()).list, listRead, "Nothing was read for a service that is off");
   offered = offered.filter(({ externalId }) => externalId !== "list");
   version = 2;
   assert.deepEqual(await sync(), { mixed: "v1", events: "v1" });
@@ -122,14 +142,14 @@ async function main() {
     const pool = new pg.Pool({ connectionString: url.toString() });
     try {
       await migrateUpTo(pool, "0095_calendar_member_takes_my_time");
-      const [ada, bo] = [randomUUID(), randomUUID()];
-      for (const id of [ada, bo]) await pool.query('insert into "user"(id,name,email) values ($1,$1,$2)', [id, `${id}@example.test`]);
+      const [ada, bo, guest] = [randomUUID(), randomUUID(), randomUUID()];
+      for (const id of [ada, bo, guest]) await pool.query('insert into "user"(id,name,email) values ($1,$1,$2)', [id, `${id}@example.test`]);
       await pool.query("insert into user_settings(id,theme) values ($1,'light')", [ada]);
       await migrate(drizzle(pool), { migrationsFolder: fileURLToPath(new URL("../../../packages/db/drizzle", import.meta.url)) });
       const { db } = await import("@musubi/db");
       try {
         await parts(ada, bo);
-        await services(bo);
+        await services(bo, guest);
       } finally { await db.$client.end(); }
     } finally { await pool.end(); }
   } finally {
