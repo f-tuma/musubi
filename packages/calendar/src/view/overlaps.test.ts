@@ -26,6 +26,7 @@ assert.deepEqual(shape([item("a", 9, 10), item("b", 9.5, 12), item("c", 10, 11)]
 // Same start: longest first, then the left column. The phone puts them side by side.
 const same = [item("short", 9, 10, 0), item("right", 9, 11, 1), item("left", 9, 11, 0)];
 assert.deepEqual(shape(same, "steps").blocks, ["left 0-3/3", "right 1-3/3", "short 2-3/3"]);
+assert.deepEqual(shape([item("a", 9, 10, 1), item("b", 9, 10, 0)], "steps").blocks, ["b 0-2/2", "a 1-2/2"], "the left column, not the id");
 assert.deepEqual(shape(same, "phone-week").blocks, ["left 0-1/1 1of3", "right 0-1/1 2of3", "short 0-1/1 3of3"]);
 assert.deepEqual(shape([...same.slice(1), item("later", 10, 11)], "phone-week").blocks, ["left 0-2/2 1of2", "right 0-2/2 2of2", "later 1-2/2"]);
 
