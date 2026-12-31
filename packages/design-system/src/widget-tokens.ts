@@ -3,7 +3,7 @@ import {
   controlHeights,
   fineSpacing,
   layoutSpacing,
-  radii,
+  nativeRadii,
   spacing,
   typeSizes,
 } from "./foundation-tokens";
@@ -12,8 +12,8 @@ import { themeTokens, type ThemeScheme } from "./theme-tokens";
 /**
  * Appearance contract shared by Musubi's home-screen widgets. Values keep the
  * same optical roles as the app; native renderers supply their own units and
- * supported fonts. RemoteViews may use system serif/sans rather than the app's
- * runtime-loaded font assets, so metadata retains the readable 12-point step.
+ * supported fonts. RemoteViews use the system sans rather than the app's own
+ * font assets, so metadata retains the readable 12-point step.
  */
 export const widgetTokens = {
   layout: {
@@ -22,8 +22,8 @@ export const widgetTokens = {
     minCalendarWidth: 250,
     minCalendarHeight: 280,
     inset: spacing[4],
-    radius: radii.sheet,
-    rowRadius: radii.control,
+    radius: nativeRadii.surface,
+    rowRadius: nativeRadii.row,
     headerHeight: controlHeights.touch.control,
     controlSize: controlHeights.touch.compact,
     // Named control symbols are icons, so their visual size uses dp while
@@ -60,6 +60,9 @@ export const widgetTokens = {
     calendarPillHeight: spacing[5],
     calendarPillGap: fineSpacing[0.5],
     calendarPillInset: spacing[1],
+    calendarPillRadius: nativeRadii.weekBar,
+    // A ring, so today never looks like another event.
+    calendarTodayRingWidth: fineSpacing[0.5],
     calendarOverflowHeight: spacing[3],
     yearWidth: spacing[8],
     yearHeight: spacing[6],
@@ -85,26 +88,23 @@ export const widgetTokens = {
 
 function palette(scheme: ThemeScheme) {
   const theme = themeTokens[scheme];
-  const { rgb } = parseColor(theme.accentPrimary);
+  const { rgb } = parseColor(theme.textPrimary);
   return {
     surface: theme.surfacePanel,
     surfaceRaised: theme.surfaceRaised,
     foreground: theme.textPrimary,
     foregroundSecondary: theme.textSecondary,
-    foregroundMuted: theme.textMuted,
     accent: theme.accentPrimary,
-    // Small accent words need stronger contrast than the decorative brand hue.
-    accentText: scheme === "light" ? "#a7442d" : "#df745c",
-    onAccent: theme.accentOnPrimary,
+    // The ring around today. The day number inside keeps the foreground.
+    today: theme.nowLine,
     controlFill: theme.controlFill,
     onControl: theme.controlOnFill,
     line: theme.borderSubtle,
     dayFeedback: `rgba(${rgb.join(", ")}, ${widgetTokens.pressFeedbackOpacity})`,
-    // Calendar colours belong to user data. Their text must choose between
-    // full black and white independently of the widget's own theme; borrowing
-    // onAccent in dark mode would accidentally supply two dark candidates.
-    pillInk: themeTokens.dark.accentOnPrimary,
-    pillInkLight: themeTokens.light.accentOnPrimary,
+    // The app sends one of the ten calendar colours, all of which take the dark
+    // text. The light one is for a snapshot saved by an older version.
+    pillInk: themeTokens.light.textPrimary,
+    pillInkLight: themeTokens.light.controlOnFill,
   };
 }
 

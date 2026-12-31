@@ -1,10 +1,11 @@
+import type { CSSProperties } from "react";
+import { calendarPigment } from "@musubi/design-system";
 import { isCalendarTask } from "@musubi/calendar";
 import type { Calendar, Event, Settings } from "@musubi/types";
 import {
   getEventDateLabel,
   getEventRangeLabel,
 } from "../calendar-math";
-import { getReadableEventTextColor } from "../event-color";
 import {
   EventDetailsPopover,
   type EventActionHandlers,
@@ -25,12 +26,12 @@ type ChipShape = { allDay: boolean; continuesAfter?: boolean; continuesBefore?: 
  */
 export function eventChipClassName({ allDay, continuesAfter = false, continuesBefore = false, labelVisible = false }: ChipShape) {
   return cn(
-    "group/chip relative z-1 flex min-h-(--month-chip-height) w-full min-w-0 cursor-pointer items-center gap-1 overflow-hidden rounded-sm border-0 bg-pigment shadow-raised px-1.5 py-0.5 text-left text-(--event-foreground) transition-transform duration-fast hover:-translate-y-px focus-visible:-translate-y-px focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--event-foreground) data-[state=open]:translate-y-0 motion-reduce:transition-none",
+    "group/chip relative z-1 flex min-h-(--month-chip-height) w-full min-w-0 cursor-pointer items-center gap-1 overflow-hidden rounded-bar border-0 bg-pigment px-1.5 py-0.5 text-left text-pigment-ink transition-transform duration-fast hover:-translate-y-px focus-visible:-translate-y-px focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pigment-ink data-[state=open]:translate-y-0 motion-reduce:transition-none",
     "data-[draggable]:cursor-grab data-[pending]:cursor-progress",
-    "data-[ghost]:pointer-events-none data-[ghost]:border data-[ghost]:border-dashed data-[ghost]:border-pigment/60 data-[ghost]:bg-pigment/20 data-[ghost]:shadow-none",
+    "data-[ghost]:pointer-events-none data-[ghost]:bg-pigment/20 data-[ghost]:text-muted-foreground",
     // Narrow cells trim the inset; a phone cell holds the title alone.
     "max-md:px-1 max-sm:min-h-5 max-sm:gap-0",
-    allDay && "font-medium",
+    allDay && "font-semibold",
     continuesBefore && "-ml-(--event-bleed)",
     continuesBefore && continuesAfter && "w-(--bleed-both) rounded-none",
     continuesBefore !== continuesAfter && "w-(--bleed-one)",
@@ -38,7 +39,7 @@ export function eventChipClassName({ allDay, continuesAfter = false, continuesBe
     continuesAfter && !continuesBefore && "rounded-r-none",
     labelVisible && "z-2 overflow-visible",
     // Inside "+N more" the chip is a row of the list, not a slice of a cell.
-    "in-data-[event-list=overflow]:ml-0 in-data-[event-list=overflow]:min-h-10 in-data-[event-list=overflow]:w-full in-data-[event-list=overflow]:gap-2 in-data-[event-list=overflow]:rounded-chip in-data-[event-list=overflow]:px-3",
+    "in-data-[event-list=overflow]:ml-0 in-data-[event-list=overflow]:min-h-10 in-data-[event-list=overflow]:w-full in-data-[event-list=overflow]:gap-2 in-data-[event-list=overflow]:rounded-bar in-data-[event-list=overflow]:px-3",
   );
 }
 
@@ -106,21 +107,15 @@ export function EventPopover({
         data-event-id={event.id}
         data-task-completed={isCalendarTask(event) && event.calendarTask.status === "completed" ? "" : undefined}
         onPointerDown={onBeginDrag}
-        style={{
-          "--pigment": eventColor,
-          // A ghost is drawn as an outline over the page, not as a filled
-          // block, so the event's own foreground would be white on a 18%
-          // tint. Ink is what stays readable there.
-          "--event-foreground": ghost ? "var(--text-secondary)" : getReadableEventTextColor(eventColor),
-        } as React.CSSProperties}
+        style={{ "--pigment": calendarPigment(eventColor).color, "--pigment-ink": calendarPigment(eventColor).ink } as CSSProperties}
         onClick={(clickEvent) => clickEvent.stopPropagation()}
       >
         {!event.isAllDay && showTime ? (
-          <span className="flex-none font-mono text-10 group-data-compact/month:not-in-data-[event-list=overflow]:hidden" aria-hidden="true" data-event-time="">
+          <span className="flex-none tabular-nums text-11 group-data-compact/month:not-in-data-[event-list=overflow]:hidden" aria-hidden="true" data-event-time="">
             {getEventRangeLabel(event, timeFormat).split(" ")[0]}
           </span>
         ) : null}
-        <span className={cn("min-w-0 flex-1 truncate text-10 group-data-[task-completed]/chip:line-through in-data-[event-list=overflow]:text-13", showLabel && continuesAfter && "overflow-visible text-clip whitespace-nowrap")} aria-hidden="true" data-event-title="">
+        <span className={cn("min-w-0 flex-1 truncate text-11 group-data-[task-completed]/chip:line-through in-data-[event-list=overflow]:text-13", showLabel && continuesAfter && "overflow-visible text-clip whitespace-nowrap")} aria-hidden="true" data-event-title="">
           {pending && showLabel ? <EventSavingMark /> : null}
           {showLabel ? event.title : ""}
         </span>

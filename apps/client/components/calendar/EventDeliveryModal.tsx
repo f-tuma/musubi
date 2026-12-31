@@ -8,7 +8,7 @@ import { Tap } from "@/components/ui/Tap";
 import { SettingRowAction } from "@/components/SettingRow";
 import { ProviderIcon } from "./ProviderIcon";
 import { uuidv7 } from "uuidv7";
-import { spacing, typeSizes } from "@musubi/design-system";
+import { spacing, typeSizes, nativeRadii } from "@musubi/design-system";
 import {
   eventDeliveryActions,
   eventDeliveryRetryLabel,
@@ -233,12 +233,12 @@ export function DeliveryBody({
   const copy = {
     fontFamily: fonts.sans,
     fontSize: typeSizes[12],
-    color: colors.fg2,
+    color: colors.textSecondary,
   };
   return (
     <ModalPortal visible onRequestClose={close}>
       <BottomSheetFrame motion={motion} onClose={close} dismissible={!busy} header={<View style={[styles.modalTitleRow, { gap: spacing[1] }]}>
-{selectedId && !eventId && !comparison ? <Tap accessibilityLabel="Back to saved deliveries" disabled={busy} onPress={() => { setSelectedId(undefined); setError(""); setNotice(""); }} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="arrow-left" size={18} color={colors.fg3} /></Tap> : null}
+{selectedId && !eventId && !comparison ? <Tap accessibilityLabel="Back to saved deliveries" disabled={busy} onPress={() => { setSelectedId(undefined); setError(""); setNotice(""); }} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="arrow-left" size={18} color={colors.textSecondary} /></Tap> : null}
           <Text accessibilityRole="header" style={[styles.modalTitle, { flex: 1 }]}>
             {comparison
               ? "Review remote changes"
@@ -246,13 +246,13 @@ export function DeliveryBody({
                 ? "Delivery"
                 : "Unfinished deliveries"}
           </Text>
-          {!comparison ? <Tap accessibilityLabel="Refresh status" disabled={busy || loading} onPress={refresh} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="refresh-cw" size={18} color={colors.fg3} /></Tap> : null}
+          {!comparison ? <Tap accessibilityLabel="Refresh status" disabled={busy || loading} onPress={refresh} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="refresh-cw" size={18} color={colors.textSecondary} /></Tap> : null}
           <Tap accessibilityLabel="About deliveries" accessibilityHint="Shows more information"
             onPress={() => Alert.alert("About deliveries", "Status of saved changes. Unsaved edits in a form are not included.\n\nUnfinished deliveries includes changes that still need delivery or attention, including deleted events. An empty list does not certify every connected calendar.")}
             style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-            <Feather name="info" size={18} color={colors.fg3} />
+            <Feather name="info" size={18} color={colors.textSecondary} />
           </Tap>
-<Tap accessibilityLabel="Close delivery" disabled={busy} onPress={close} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="x" size={18} color={colors.fg3} /></Tap>
+<Tap accessibilityLabel="Close delivery" disabled={busy} onPress={close} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="x" size={18} color={colors.textSecondary} /></Tap>
         </View>}>
         <ScrollView
           contentContainerStyle={{
@@ -335,7 +335,7 @@ export function DeliveryBody({
               {receipt && receipt.eventId === selectedId ? (
                 <>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: spacing[2] }}>
-                    <Feather name="archive" size={15} color={colors.fg3} accessible={false} />
+                    <Feather name="archive" size={15} color={colors.textSecondary} accessible={false} />
                   <Text style={copy}>
                     {receipt.localRevision !== null
                       ? "Saved version in Musubi"
@@ -356,15 +356,15 @@ export function DeliveryBody({
                           <ProviderIcon provider={target.provider} />
                         <Text
                           accessibilityRole="header"
-                          style={[copy, { fontFamily: fonts.sansMedium, flex: 1 }]}
+                          style={[copy, { fontFamily: fonts.sansSemibold, flex: 1 }]}
                         >
                           {target.calendarName ?? "Former calendar"} ·{" "}
                           {target.provider}
                         </Text>
                         </View>
-                        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing[2], padding: spacing[3], backgroundColor: colors.bg3, borderColor: colors.line, borderWidth: 1, borderRadius: 8 }}>
-                        <Feather name="file-text" size={15} color={colors.fg3} accessible={false} />
-                        <Text style={[copy, { fontFamily: fonts.serif, flex: 1 }]}>
+                        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing[2], padding: spacing[3], backgroundColor: colors.surfaceSunken, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: nativeRadii.free }}>
+                        <Feather name="file-text" size={15} color={colors.textSecondary} accessible={false} />
+                        <Text style={[copy, { fontFamily: fonts.sans, flex: 1 }]}>
                           {eventDeliveryLabel(target)}.{" "}
                           {eventDeliveryExplanation(target)}
                           {target.latestRevision !== target.revision
@@ -374,7 +374,7 @@ export function DeliveryBody({
                         </View>
                         {target.updatedAt ? (
                           <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing[2] }}>
-                            <Feather name="clock" size={15} color={colors.fg3} accessible={false} />
+                            <Feather name="clock" size={15} color={colors.textSecondary} accessible={false} />
                           <Text style={[copy, { flex: 1 }]}>
                             Record updated {target.updatedAt.toLocaleString()}
                           </Text>
@@ -382,7 +382,7 @@ export function DeliveryBody({
                         ) : null}
                         {target.retryAt ? (
                           <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing[2] }}>
-                            <Feather name="refresh-cw" size={15} color={colors.fg3} accessible={false} />
+                            <Feather name="refresh-cw" size={15} color={colors.textSecondary} accessible={false} />
                           <Text style={[copy, { flex: 1 }]}>
                             Next attempt no earlier than{" "}
                             {target.retryAt.toLocaleString()}
@@ -391,7 +391,7 @@ export function DeliveryBody({
                         ) : null}
                         {!target.owned ? (
                           <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing[2] }}>
-                            <Feather name="lock" size={15} color={colors.fg3} accessible={false} />
+                            <Feather name="lock" size={15} color={colors.textSecondary} accessible={false} />
                           <Text style={[copy, { flex: 1 }]}>
                             Only the connection owner can retry or resolve this
                             operation.
@@ -528,13 +528,13 @@ function DeliveryContent({
   const copy = {
     fontFamily: fonts.sans,
     fontSize: typeSizes[12],
-    color: colors.fg2,
+    color: colors.textSecondary,
   };
   return (
     <View style={{ gap: spacing[2] }}>
       <Text
         accessibilityRole="header"
-        style={[copy, { fontFamily: fonts.sansMedium }]}
+        style={[copy, { fontFamily: fonts.sansSemibold }]}
       >
         {title}
       </Text>

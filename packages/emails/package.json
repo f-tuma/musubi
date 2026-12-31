@@ -14,6 +14,7 @@
   "license": "MIT",
   "dependencies": {
     "@musubi/config": "workspace:*",
+    "@musubi/design-system": "workspace:*",
     "nodemailer": "^10.1.4"
   },
   "devDependencies": {

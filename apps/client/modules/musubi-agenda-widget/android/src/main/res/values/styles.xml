@@ -18,7 +18,6 @@
   <style name="MusubiWidgetGroup" parent="MusubiWidgetMeta">
     <item name="android:textSize">@dimen/musubi_widget_group_size</item>
     <item name="android:layout_width">wrap_content</item>
-    <item name="android:textAllCaps">true</item>
   </style>
   <style name="MusubiWidgetEventRow">
     <item name="android:layout_width">match_parent</item><item name="android:layout_height">wrap_content</item>
@@ -34,7 +33,7 @@
     <item name="android:includeFontPadding">false</item><item name="android:maxLines">1</item>
   </style>
   <style name="MusubiWidgetDate" parent="MusubiWidgetTime">
-    <item name="android:fontFamily">sans-serif</item><item name="android:textColor">@color/musubi_widget_foreground_muted</item>
+    <item name="android:fontFamily">sans-serif</item><item name="android:textColor">@color/musubi_widget_foreground_secondary</item>
   </style>
   <style name="MusubiWidgetTitle" parent="MusubiWidgetTime">
     <item name="android:textColor">@color/musubi_widget_foreground</item><item name="android:textSize">@dimen/musubi_widget_title_size</item>
@@ -54,7 +53,7 @@
     <item name="android:layout_width">0dp</item><item name="android:layout_height">wrap_content</item><item name="android:layout_weight">1</item>
     <item name="android:minHeight">@dimen/musubi_widget_calendar_weekday_height</item>
     <item name="android:fontFamily">sans-serif-medium</item><item name="android:gravity">center</item><item name="android:includeFontPadding">false</item>
-    <item name="android:textColor">@color/musubi_widget_foreground_muted</item><item name="android:textSize">@dimen/musubi_widget_date_size</item>
+    <item name="android:textColor">@color/musubi_widget_foreground_secondary</item><item name="android:textSize">@dimen/musubi_widget_date_size</item>
   </style>
   <style name="MusubiCalendarDay">
     <item name="android:layout_width">0dp</item><item name="android:layout_height">match_parent</item><item name="android:layout_weight">1</item>
@@ -79,8 +78,8 @@
   </style>
   <style name="MusubiCalendarYearStamp">
     <item name="android:layout_width">@dimen/musubi_widget_year_width</item><item name="android:layout_height">@dimen/musubi_widget_year_height</item>
-    <item name="android:background">@drawable/musubi_calendar_year_stamp</item><item name="android:fontFamily">serif</item><item name="android:gravity">center</item>
-    <item name="android:includeFontPadding">false</item><item name="android:textColor">@color/musubi_widget_foreground_muted</item>
+    <item name="android:background">@drawable/musubi_calendar_year_stamp</item><item name="android:fontFamily">sans-serif</item><item name="android:gravity">center</item>
+    <item name="android:includeFontPadding">false</item><item name="android:textColor">@color/musubi_widget_foreground_secondary</item>
     <item name="android:textSize">@dimen/musubi_widget_year_size</item>
   </style>
   <style name="MusubiCalendarMonthTitle" parent="MusubiWidgetHeaderLabel">

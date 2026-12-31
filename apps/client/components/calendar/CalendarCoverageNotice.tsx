@@ -12,7 +12,7 @@ export function CalendarCoverageNotice({ calendars }: { calendars: readonly Cale
     <Tap accessibilityLabel="Calendar sync information" accessibilityHint="Shows provider calendar coverage details"
       onPress={() => Alert.alert("Calendar sync", message)}
       style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-      <Feather name="info" size={18} color={colors.fg3} />
+      <Feather name="info" size={18} color={colors.textSecondary} />
     </Tap>
   );
 }

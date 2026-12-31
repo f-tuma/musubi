@@ -9,8 +9,8 @@ const maskCanvas = "M0 0h48v48H0z";
 function Arms({ inkMask, accentMask }: { inkMask?: string; accentMask?: string }) {
   return (
     <>
-      <path fill="currentColor" d={inkMask ? maskCanvas : inkPath} mask={inkMask} />
-      <path fill="var(--accent-primary)" d={accentMask ? maskCanvas : accentPath} mask={accentMask} />
+      <path fill="var(--brand-neutral)" d={inkMask ? maskCanvas : inkPath} mask={inkMask} />
+      <path fill="var(--brand-accent)" d={accentMask ? maskCanvas : accentPath} mask={accentMask} />
     </>
   );
 }

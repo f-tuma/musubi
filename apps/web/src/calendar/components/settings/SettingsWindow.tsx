@@ -174,7 +174,7 @@ function SettingsWindowContent({
       >
         <div
           className={cn(
-            "flex min-h-0 flex-col max-sm:flex-1 sm:w-48 sm:flex-none sm:border-r sm:border-border-subtle sm:bg-panel",
+            "flex min-h-0 flex-col max-sm:flex-1 sm:w-48 sm:flex-none sm:border-r sm:border-border sm:bg-panel",
             view === "detail" && "max-sm:hidden",
           )}
         >
@@ -216,7 +216,7 @@ function SettingsWindowContent({
                   <ChevronLeft aria-hidden="true" />
                   Settings
                 </Button>
-                <h2 className="font-serif text-19 leading-tight font-normal text-foreground">{item.label}</h2>
+                <h2 className="font-display text-20 leading-tight font-bold text-foreground">{item.label}</h2>
               </DialogHeader>
               <DialogBody>
                 <div data-settings-panel="" className="flex w-full flex-col gap-8">{panel(item.id)}</div>

@@ -5,7 +5,7 @@ import * as projector from "./widgetSnapshot";
 const fixture = vi.hoisted(() => ({
   platform: "android",
   events: [] as CachedEvent[], lifecycle: 0,
-  calendars: [{ id: "calendar", name: "Home", color: "#c8553d" }],
+  calendars: [{ id: "calendar", name: "Home", color: "#fe967d" }],
   snapshot: vi.fn(async (_snapshot: string) => true),
   claim: vi.fn(async (_token: string, _scope: string) => ({ taskId: "task", revision: 1, providerReadRetiredGeneration: 0, scope: _scope })),
   begin: vi.fn(async (_scope: string) => 1), clear: vi.fn(async () => {}),

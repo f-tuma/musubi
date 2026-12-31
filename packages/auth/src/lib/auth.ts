@@ -18,7 +18,7 @@ import {
   releaseContactAddress,
 } from "@musubi/db";
 import { config, isFederatedAddress, isSignUpAllowed, logger } from "@musubi/config";
-import { defaultPageConfig } from "@musubi/types";
+import { defaultPageConfig, PERSONAL_CALENDAR_COLOR } from "@musubi/types";
 import {
   sendEmail,
   getPasswordResetHtml,
@@ -372,7 +372,7 @@ export const auth = betterAuth({
           try {
             await createCalendar({
               name: user.name?.trim() || "Personal",
-              color: "#C8553D",
+              color: PERSONAL_CALENDAR_COLOR,
               creatorID: user.id,
               isDefault: true,
             });

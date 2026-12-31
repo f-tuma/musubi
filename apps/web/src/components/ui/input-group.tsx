@@ -11,7 +11,7 @@ function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
       data-slot="input-group"
       role="group"
       className={cn(
-        "group/input-group relative flex h-control w-full min-w-0 items-center rounded-control border border-border bg-raised text-foreground transition-colors duration-fast hover:border-border-strong has-[[data-slot=input-group-control]:focus-visible]:border-border-strong has-[[aria-invalid=true]]:border-shu",
+        "group/input-group relative flex h-control w-full min-w-0 items-center rounded-button border border-transparent bg-input text-foreground transition-colors duration-fast in-data-[slot=item-group]:bg-panel has-[[data-slot=input-group-control]:focus-visible]:border-border-strong has-[[aria-invalid=true]]:border-destructive",
         className,
       )}
       {...props}
@@ -43,7 +43,7 @@ function InputGroupInput({ className, ...props }: React.ComponentProps<"input">)
     <input
       data-slot="input-group-control"
       className={cn(
-        "h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-14 text-foreground outline-none placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+        "h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-14 text-foreground outline-none placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:text-muted-foreground",
         className,
       )}
       {...props}

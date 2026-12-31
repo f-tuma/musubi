@@ -58,7 +58,7 @@ function useDrawerViewport(): boolean {
 
 /** Sidebar rows keep the control radius, so the selected fill reads as a pill. */
 function SidebarRow({ children }: { children: ReactNode }) {
-  return <div className="flex-none overflow-hidden rounded-control">{children}</div>;
+  return <div className="flex-none overflow-hidden rounded-button">{children}</div>;
 }
 
 type SidebarProps = {
@@ -291,7 +291,7 @@ export function Sidebar({
       ) : null}
       <aside
         className={cn(
-          "relative z-30 flex h-dvh min-w-0 flex-col border-r border-border-subtle bg-panel md:w-sidebar md:flex-none",
+          "relative z-30 flex h-dvh min-w-0 flex-col border-r border-border bg-canvas md:w-sidebar md:flex-none",
           // Visibility changes immediately so opening focus can land. Only
           // the position animates; inert and aria-hidden own the closed state.
           "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:w-80 max-md:max-w-4/5 max-md:transition-transform max-md:duration-standard max-md:ease-out motion-reduce:transition-none",
@@ -303,7 +303,7 @@ export function Sidebar({
         inert={overlay && !isOpen}
       >
         <div className="flex min-h-16 flex-none items-center justify-center px-5 py-3 max-md:justify-between">
-          <div className="flex items-center gap-2 text-10 tracking-wide text-foreground">
+          <div className="flex items-center gap-2 text-11 tracking-wide text-foreground">
             <BrandMark aria-hidden="true" className="size-7" focusable="false" />
             <span>MUSUBI</span>
             {/* Said once, quietly, where the product names itself. */}
@@ -428,7 +428,7 @@ export function Sidebar({
           </SidebarRow>
         </nav>
 
-        <footer className="grid flex-none gap-2 border-t border-border-subtle px-3.5 pt-2.5 pb-4 max-md:pb-safe-bottom">
+        <footer className="grid flex-none gap-2 border-t border-border px-3.5 pt-2.5 pb-4 max-md:pb-safe-bottom">
           {/* The one place that says how current the calendar is. A slot of a
               fixed height with one line of text: the three states are different
               lengths, and letting the row grow would move the profile below it
@@ -441,7 +441,7 @@ export function Sidebar({
           <div className="ml-2.5 flex items-center gap-2">
           <p
             aria-live="polite"
-            className="flex min-h-5 min-w-0 flex-1 items-center gap-2 text-11 text-muted-foreground data-[tone=offline]:text-shu [&>svg]:size-3.5 [&>svg]:flex-none"
+            className="flex min-h-5 min-w-0 flex-1 items-center gap-2 text-11 text-muted-foreground data-[tone=offline]:text-destructive [&>svg]:size-3.5 [&>svg]:flex-none"
             data-tone={syncTone}
             title={syncLabel}
           >
@@ -456,7 +456,7 @@ export function Sidebar({
           </p>
           {onRefreshServer && <Button variant="ghost" size="icon-compact" aria-label="Refresh from server" title="Refresh from server" ref={refreshButtonRef} loading={refreshingServer} onClick={() => { restoreRefreshFocus.current = document.activeElement === refreshButtonRef.current; onRefreshServer(); }}><RefreshCw aria-hidden="true" /></Button>}
           </div>
-          <div className="min-w-0 border-t border-border-subtle pt-2">
+          <div className="min-w-0 border-t border-border pt-2">
             <Menu>
               <SidebarRow>
                 <MenuTrigger asChild>
@@ -528,7 +528,7 @@ const PageRow = forwardRef<
 ) {
   return (
     <div
-      className="group/page-row relative flex-none translate-y-(--row-shift) overflow-hidden rounded-control transition-all duration-standard ease-out data-[held]:z-10 data-[held]:cursor-grabbing data-[held]:bg-raised data-[held]:shadow-overlay data-[held]:transition-shadow in-data-[settling]:transition-shadow motion-reduce:transition-none"
+      className="group/page-row relative flex-none translate-y-(--row-shift) overflow-hidden rounded-button transition-all duration-standard ease-out data-[held]:z-10 data-[held]:cursor-grabbing data-[held]:bg-hover data-[held]:shadow-floating data-[held]:transition-shadow in-data-[settling]:transition-shadow motion-reduce:transition-none"
       data-held={held ? "" : undefined}
       data-page-row=""
       /* The edit action sits on the sumi fill of the selected row. */

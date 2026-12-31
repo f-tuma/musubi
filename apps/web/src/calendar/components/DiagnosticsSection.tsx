@@ -32,9 +32,9 @@ function StatusIcon({ status }: { status: CheckStatus }) {
     <span
       className={cn(
         "inline-flex",
-        status === "pass" && "text-success",
-        status === "warn" && "text-warning",
-        status === "fail" && "text-shu",
+        status === "pass" && "text-accepted",
+        status === "warn" && "text-foreground",
+        status === "fail" && "text-destructive",
       )}
       data-status={status}
     >
@@ -196,7 +196,7 @@ export function DiagnosticsSection({
             snapshot ? "Server, browser, and notification state" : "Gathering…"
           }
         >
-          <pre className="max-h-64 w-full overflow-auto rounded-md bg-panel p-3 font-mono text-11 leading-normal whitespace-pre text-muted-foreground">
+          <pre className="max-h-64 w-full overflow-auto rounded-block bg-sunken p-3 tabular-nums text-11 leading-normal whitespace-pre text-muted-foreground">
             {snapshot ? buildReport(snapshot) : ""}
           </pre>
           <Button

@@ -1,12 +1,15 @@
+import { calendarTokens } from "./calendar-tokens";
 import {
   componentDimensions,
   controlHeights,
+  fontFamilies,
   motionDurations,
+  nativeRadii,
   radii,
+  shadows,
   spacing,
   typeSizes,
 } from "./foundation-tokens";
-import { parseColor } from "./contrast";
 import { themeTokens, type ThemeScheme } from "./theme-tokens";
 
 /**
@@ -22,41 +25,48 @@ import { themeTokens, type ThemeScheme } from "./theme-tokens";
  * needs no mapping table and cannot silently rename anything.
  */
 
-type Token = { $type: "color" | "dimension" | "duration"; $value: string };
+type Token = {
+  $type: "color" | "dimension" | "duration" | "fontFamily" | "shadow";
+  $value: string | readonly string[] | Record<string, string>;
+};
 type TokenGroup = { [key: string]: Token | TokenGroup };
 
-/**
- * `rgba(28, 27, 24, 0.08)` as `#1c1b1814`.
- *
- * Design tools read 8-digit hex; several do not read CSS `rgba()`. Opaque colours
- * come back as plain 6-digit hex so a palette stays readable by eye.
- */
-function toHex(value: string): string {
-  const { alpha, rgb } = parseColor(value);
-  const [red, green, blue] = rgb;
-  const pair = (channel: number) =>
-    Math.round(channel).toString(16).padStart(2, "0");
-  const base = `#${pair(red)}${pair(green)}${pair(blue)}`;
-
-  return alpha >= 1 ? base : `${base}${pair(alpha * 255)}`;
+function color(value: string): Token {
+  return { $type: "color", $value: value };
 }
 
-/**
- * Every theme token that is a colour.
- *
- * `shadowOverlay` is a whole CSS shadow — offsets, blur and a colour — so it is
- * not one, and a design tool's shadow type is a structured value rather than a
- * string. Left in the code, where the one place it is written is the one place it
- * is read.
- */
 function colors(scheme: ThemeScheme): TokenGroup {
   return Object.fromEntries(
-    Object.entries(themeTokens[scheme])
-      .filter(([name]) => !name.startsWith("shadow"))
-      .map(([name, value]) => [
-        name,
-        { $type: "color", $value: toHex(value) } satisfies Token,
+    Object.entries(themeTokens[scheme]).map(([name, value]) => [name, color(value)]),
+  );
+}
+
+/** `sky`, `skyTop`, `skyBottom`, `skyPast`, `skyInk`, `skyPastInk`, … */
+function calendarColors(scheme: ThemeScheme): TokenGroup {
+  return Object.fromEntries(
+    Object.entries(calendarTokens[scheme]).flatMap(([name, shades]) =>
+      Object.entries(shades).map(([shade, value]) => [
+        shade === "flat" ? name : `${name}${shade[0]!.toUpperCase()}${shade.slice(1)}`,
+        color(value),
       ]),
+    ),
+  );
+}
+
+function shadowTokens(): TokenGroup {
+  return Object.fromEntries(
+    Object.entries(shadows).map(([name, { color: tint, ...lengths }]) => [
+      name,
+      {
+        $type: "shadow",
+        $value: {
+          color: tint,
+          ...Object.fromEntries(
+            Object.entries(lengths).map(([length, value]) => [length, `${value}px`]),
+          ),
+        },
+      } satisfies Token,
+    ]),
   );
 }
 
@@ -85,10 +95,13 @@ export function penpotTokens(): TokenGroup {
     // unrelated palettes.
     dark: colors("dark"),
     light: colors("light"),
+    calendarDark: calendarColors("dark"),
+    calendarLight: calendarColors("light"),
     // Scheme-independent, so they sit outside both.
     motion: durations(motionDurations.web),
     motionNative: durations(motionDurations.native),
     radius: dimensions(radii),
+    radiusNative: dimensions(nativeRadii),
     size: dimensions({
       ...componentDimensions,
       controlPointer: controlHeights.pointer.control,
@@ -98,6 +111,13 @@ export function penpotTokens(): TokenGroup {
     }),
     spacing: dimensions(spacing),
     text: dimensions(typeSizes),
+    font: Object.fromEntries(
+      Object.entries(fontFamilies).map(([role, families]) => [
+        role,
+        { $type: "fontFamily", $value: families } satisfies Token,
+      ]),
+    ),
+    shadow: shadowTokens(),
   };
 }
 
@@ -119,7 +139,10 @@ export function flattenTokens(
 
   const value = (node as Leaf).$value;
   if (value !== undefined) {
-    found.set(path.join("."), String(value));
+    found.set(
+      path.join("."),
+      typeof value === "string" ? value.toLowerCase() : JSON.stringify(value),
+    );
     return found;
   }
 
@@ -132,21 +155,4 @@ export function flattenTokens(
   }
 
   return found;
-}
-
-/**
- * `#1c1b1814` back to the `rgba()` form `theme-tokens.ts` is written in.
- *
- * The source keeps translucent colours as `rgba()` so the alpha is a number
- * somebody can reason about — 0.08 is a hairline, 0x14 is a lookup.
- */
-export function toSourceColor(hex: string): string {
-  const digits = hex.replace(/^#/, "");
-  if (digits.length !== 8) return hex.toLowerCase();
-
-  const channel = (index: number) =>
-    Number.parseInt(digits.slice(index * 2, index * 2 + 2), 16);
-  const alpha = Number((channel(3) / 255).toFixed(2));
-
-  return `rgba(${channel(0)}, ${channel(1)}, ${channel(2)}, ${alpha})`;
 }

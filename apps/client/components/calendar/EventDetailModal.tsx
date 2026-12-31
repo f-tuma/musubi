@@ -1,3 +1,4 @@
+import { calendarPigment, nativeRadii } from "@musubi/design-system";
 import { ProviderEventDetails } from "./ProviderEventDetails";
 import { uuidv7 } from "uuidv7";
 import { Event, hasKnownEventTime, providerFlavor } from "@musubi/types";
@@ -216,10 +217,10 @@ export default function EventDetailModal({
 	};
 
 	// Identity color: origin calendar first, else first visible linked calendar.
-	const accent =
-		(calendars.find((c) => c.id === event?.originCalendarID) ??
-			calendars.find((c) => event?.calendars.includes(c.id)))
-			?.color ?? colors.fg3;
+	const identity =
+		calendars.find((c) => c.id === event?.originCalendarID) ??
+		calendars.find((c) => event?.calendars.includes(c.id));
+	const accent = identity ? calendarPigment(identity.color).color : colors.textSecondary;
 
 	const sameDay =
 		event &&
@@ -275,7 +276,7 @@ export default function EventDetailModal({
 								}}
 							/>
 							<View style={{ flex: 1, gap: 6 }}>
-								<Text style={[styles.modalTitle, { fontSize: 26, lineHeight: 32 }]}>
+								<Text style={[styles.modalTitle, { fontSize: 28, lineHeight: 32 }]}>
 									{event ? <WaitingMark item={event} size={18} /> : null}
 									{event?.title}
 								</Text>
@@ -283,7 +284,7 @@ export default function EventDetailModal({
 									style={{
 										fontFamily: fonts.sans,
 										fontSize: 14,
-										color: colors.fg2,
+										color: colors.textSecondary,
 									}}
 								>
 									{event && formatDateLong(event.start, dateFormat)}
@@ -296,7 +297,7 @@ export default function EventDetailModal({
 										style={{
 											fontFamily: fonts.sans,
 											fontSize: 13,
-											color: colors.fg3,
+											color: colors.textSecondary,
 										}}
 									>
 										{event && formatTime(event.start, timeFormat)}
@@ -310,7 +311,7 @@ export default function EventDetailModal({
 										style={{
 											fontFamily: fonts.sans,
 											fontSize: 13,
-											color: colors.fg3,
+											color: colors.textSecondary,
 										}}
 									>
 										All day
@@ -351,23 +352,23 @@ export default function EventDetailModal({
 													key={cal}
 													accessible
 													accessibilityLabel={`${calendar.name} calendar${isOrigin ? ", Home calendar" : ""}${locked ? ", read-only" : ""}`}
-													style={[styles.pill, isOrigin && styles.pillEmphasized, isOrigin && { borderColor: colors.line3 }]}
+													style={[styles.pill, isOrigin && styles.pillEmphasized, isOrigin && { borderColor: colors.borderMedium }]}
 												>
 													{calendar.provider ? (
-														<ProviderIcon provider={providerFlavor(calendar)} color={calendar.color} />
+														<ProviderIcon provider={providerFlavor(calendar)} color={calendarPigment(calendar.color).color} />
 													) : locked ? (
-														<Feather name="lock" size={11} color={calendar.color} />
+														<Feather name="lock" size={11} color={calendarPigment(calendar.color).color} />
 													) : (
 														<View
-															style={[styles.colorDot, { backgroundColor: calendar.color }]}
+															style={[styles.colorDot, { backgroundColor: calendarPigment(calendar.color).color }]}
 														/>
 													)}
-													{calendar.provider && locked ? <Feather name="lock" size={11} color={colors.fg3} /> : null}
+													{calendar.provider && locked ? <Feather name="lock" size={11} color={colors.textSecondary} /> : null}
 													<Text
 														style={{
 															fontFamily: fonts.sans,
 															fontSize: 12,
-															color: colors.fg2,
+															color: colors.textSecondary,
 														}}
 													>
 														{calendar.name}
@@ -382,13 +383,13 @@ export default function EventDetailModal({
 								<View style={styles.fieldContainer}>
 									{event?.location && (
 										<View style={styles.modalDetailRow}>
-											<Feather size={20} name="map-pin" color={colors.fg4} />
+											<Feather size={20} name="map-pin" color={colors.textSecondary} />
 											<Tap style={{ flex: 1 }} onPress={() => openMaps(event.location!)}>
 												<Text
 													numberOfLines={1}
 													ellipsizeMode="tail"
 													style={{
-														color: colors.fg2,
+														color: colors.textSecondary,
 														textDecorationLine: "underline",
 													}}
 												>
@@ -399,7 +400,7 @@ export default function EventDetailModal({
 									)}
 									{event?.url && (
 										<View style={styles.modalDetailRow}>
-											<Feather size={20} name="link" color={colors.fg4} />
+											<Feather size={20} name="link" color={colors.textSecondary} />
 											<Tap
 												style={{ flex: 1 }}
 												onPress={() => {
@@ -411,7 +412,7 @@ export default function EventDetailModal({
 													numberOfLines={1}
 													ellipsizeMode="tail"
 													style={{
-														color: colors.fg2,
+														color: colors.textSecondary,
 														textDecorationLine: "underline",
 													}}
 												>
@@ -424,19 +425,19 @@ export default function EventDetailModal({
 							) : null}
 							{event?.description && (
 								<View style={styles.fieldContainer}>
-									<Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>
+									<Text style={styles.fieldLabel}>
 										Note
 									</Text>
 									<View
 										style={{
 											padding: 12,
-											backgroundColor: colors.bg3,
-											borderColor: colors.line,
+											backgroundColor: colors.surfaceSunken,
+											borderColor: colors.borderSubtle,
 											borderWidth: 1,
-											borderRadius: 8,
+											borderRadius: nativeRadii.free,
 										}}
 									>
-										<Text style={{ fontFamily: fonts.serif, color: colors.fg2 }}>
+										<Text style={{ fontFamily: fonts.sans, color: colors.textSecondary }}>
 											{noteParts(event.description).map((part, index) =>
 												part.href ? (
 													<Text
@@ -444,7 +445,7 @@ export default function EventDetailModal({
 														accessibilityRole="link"
 														key={`${part.href}-${index}`}
 														onPress={() => Linking.openURL(part.href!)}
-														style={{ color: colors.accent, textDecorationLine: "underline" }}
+														style={{ color: colors.accentPrimary, textDecorationLine: "underline" }}
 													>
 														{part.text}
 													</Text>
@@ -497,7 +498,7 @@ export default function EventDetailModal({
 											<Feather
 												name={attendeesOpen ? "chevron-up" : "chevron-down"}
 												size={14}
-												color={colors.fg4}
+												color={colors.textSecondary}
 											/>
 										</Tap>
 										<View style={{ flexDirection: "row", gap: 4 }}>
@@ -510,10 +511,10 @@ export default function EventDetailModal({
 														haptic={chosen ? "warn" : "success"}
 														style={{
 															borderWidth: 1,
-															borderColor: colors.line2,
-															borderRadius: 999,
+															borderColor: colors.borderMedium,
+															borderRadius: nativeRadii.pill,
 															padding: 2,
-															backgroundColor: chosen ? colors.fill : "transparent",
+															backgroundColor: chosen ? colors.controlFill : "transparent",
 														}}
 													>
 														<View
@@ -525,8 +526,8 @@ export default function EventDetailModal({
 															<Text
 																style={{
 																	fontFamily: fonts.sans,
-																	fontSize: 10,
-																	color: chosen ? colors.onFill : colors.fg2,
+																	fontSize: 11,
+																	color: chosen ? colors.controlOnFill : colors.textSecondary,
 																}}
 															>
 																{choice.label}
@@ -548,8 +549,8 @@ export default function EventDetailModal({
 														style={{
 															marginLeft: i === 0 ? 0 : -10,
 															borderWidth: 2,
-															borderColor: colors.bg1,
-															borderRadius: 999,
+															borderColor: colors.surfacePanel,
+															borderRadius: nativeRadii.pill,
 														}}
 													>
 														<Avatar name={a.name} image={a.image} size={32} />
@@ -563,8 +564,8 @@ export default function EventDetailModal({
 															height: 36,
 															borderRadius: 18,
 															borderWidth: 2,
-															borderColor: colors.bg1,
-															backgroundColor: colors.bg3,
+															borderColor: colors.surfacePanel,
+															backgroundColor: colors.surfaceSunken,
 															alignItems: "center",
 															justifyContent: "center",
 														}}
@@ -573,7 +574,7 @@ export default function EventDetailModal({
 															style={{
 																fontFamily: fonts.sans,
 																fontSize: 11,
-																color: colors.fg2,
+																color: colors.textSecondary,
 															}}
 														>
 															+{going.length - 7}
@@ -595,9 +596,7 @@ export default function EventDetailModal({
 															style={{
 																fontFamily: fonts.sans,
 																fontSize: 11,
-																letterSpacing: 1,
-																color: colors.fg4,
-																textTransform: "uppercase",
+																color: colors.textSecondary,
 															}}
 														>
 															{group.title}
@@ -616,7 +615,7 @@ export default function EventDetailModal({
 																	style={{
 																		fontFamily: fonts.sans,
 																		fontSize: 14,
-																		color: colors.fg,
+																		color: colors.textPrimary,
 																		flex: 1,
 																	}}
 																	numberOfLines={1}
@@ -641,7 +640,7 @@ export default function EventDetailModal({
 								justifyContent: "space-between",
 								paddingBottom: insets.bottom,
 								borderTopWidth: 1,
-								borderTopColor: colors.line,
+								borderTopColor: colors.borderSubtle,
 							}}
 						>
 							{canEditContent && (
@@ -657,8 +656,8 @@ export default function EventDetailModal({
 											handleClose();
 										}}
 									>
-										<Feather size={20} name="edit-2" color={colors.fg} />
-										<Text style={{ color: colors.fg, fontSize: 10 }}>Edit</Text>
+										<Feather size={20} name="edit-2" color={colors.textPrimary} />
+										<Text style={{ color: colors.textPrimary, fontSize: 11 }}>Edit</Text>
 									</Tap>
 									<View style={styles.modalActionDivider} />
 								</>
@@ -668,8 +667,8 @@ export default function EventDetailModal({
 								disabled={event ? false : true}
 								onPress={() => setLinkVisible(true)}
 							>
-								<Feather size={20} name="link" color={colors.fg2} />
-								<Text style={{ color: colors.fg2, fontSize: 10 }}>Link</Text>
+								<Feather size={20} name="link" color={colors.textSecondary} />
+								<Text style={{ color: colors.textSecondary, fontSize: 11 }}>Link</Text>
 							</Tap>
 							<View style={styles.modalActionDivider} />
 							<Tap
@@ -677,8 +676,8 @@ export default function EventDetailModal({
 								disabled={event ? false : true}
 								onPress={() => setForkVisible(true)}
 							>
-								<Feather size={20} name="copy" color={colors.fg2} />
-								<Text style={{ color: colors.fg2, fontSize: 10 }}>Fork</Text>
+								<Feather size={20} name="copy" color={colors.textSecondary} />
+								<Text style={{ color: colors.textSecondary, fontSize: 11 }}>Fork</Text>
 							</Tap>
 							{canUnlink && (
 								<>
@@ -688,8 +687,8 @@ export default function EventDetailModal({
 										disabled={event ? false : true}
 										onPress={() => setUnlinkVisible(true)}
 									>
-										<Feather size={20} name="minus-circle" color={colors.fg2} />
-										<Text style={{ color: colors.fg2, fontSize: 10 }}>Unlink</Text>
+										<Feather size={20} name="minus-circle" color={colors.textSecondary} />
+										<Text style={{ color: colors.textSecondary, fontSize: 11 }}>Unlink</Text>
 									</Tap>
 								</>
 							)}
@@ -730,8 +729,8 @@ export default function EventDetailModal({
 											}
 										}}
 									>
-										<Feather size={20} name="trash" color={colors.accent} />
-										<Text style={{ color: colors.accent, fontSize: 10 }}>Delete</Text>
+										<Feather size={20} name="trash" color={colors.accentPrimary} />
+										<Text style={{ color: colors.accentPrimary, fontSize: 11 }}>Delete</Text>
 									</Tap>
 								</>
 							)}

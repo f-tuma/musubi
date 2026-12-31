@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { Bell, CalendarDays, Globe, LogOut, Moon, Trash2, Users } from "lucide-react";
 import { useState, type CSSProperties } from "react";
@@ -115,7 +116,7 @@ export const CustomItems: Story = {
           {calendars.map((calendar) => (
             <Item key={calendar.name}>
               <ItemMedia>
-                <span className="size-3 rounded-full bg-pigment" style={{ "--pigment": calendar.color } as CSSProperties} />
+                <span className="size-3 rounded-full bg-pigment" style={{ "--pigment": calendarPigment(calendar.color).color } as CSSProperties} />
               </ItemMedia>
               <ItemContent>
                 <ItemTitle>
@@ -154,17 +155,17 @@ export const Disclosures: Story = {
     <div className="grid gap-8">
       <ItemGroup>
         <Disclosure detail="Server and browser state" label="Diagnostics">
-          <p className="text-13 text-foreground-secondary">Last sync 2 minutes ago. 142 events in Studio.</p>
+          <p className="text-13 text-muted-foreground">Last sync 2 minutes ago. 142 events in Studio.</p>
           <Button size="compact" variant="secondary">
             Copy report
           </Button>
         </Disclosure>
         <Disclosure icon={<CalendarDays />} label="Advanced repeat" value="Every 2 weeks">
-          <p className="text-13 text-foreground-secondary">Ends after 10 occurrences.</p>
+          <p className="text-13 text-muted-foreground">Ends after 10 occurrences.</p>
         </Disclosure>
       </ItemGroup>
       <Disclosure density="compact" label="More options">
-        <p className="text-13 text-foreground-secondary">Visibility, availability and attachments.</p>
+        <p className="text-13 text-muted-foreground">Visibility, availability and attachments.</p>
       </Disclosure>
     </div>
   ),

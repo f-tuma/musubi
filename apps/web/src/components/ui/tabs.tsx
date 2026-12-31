@@ -22,7 +22,7 @@ function TabsList({ className, ...props }: React.ComponentProps<typeof TabsPrimi
     <TabsPrimitive.List
       data-slot="tabs-list"
       className={cn(
-        "flex gap-1 group-data-[orientation=horizontal]/tabs:border-b group-data-[orientation=horizontal]/tabs:border-border-subtle group-data-[orientation=vertical]/tabs:flex-col",
+        "flex gap-1 group-data-[orientation=horizontal]/tabs:border-b group-data-[orientation=horizontal]/tabs:border-border group-data-[orientation=vertical]/tabs:flex-col",
         className,
       )}
       {...props}
@@ -35,8 +35,8 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "relative inline-flex h-control-compact cursor-pointer items-center gap-3 rounded-md px-3 text-14 whitespace-nowrap text-foreground-secondary transition-colors duration-fast hover:enabled:text-foreground disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4",
-        "group-data-[orientation=vertical]/tabs:w-full group-data-[orientation=vertical]/tabs:justify-start group-data-[orientation=vertical]/tabs:hover:enabled:bg-raised/60 group-data-[orientation=vertical]/tabs:data-[state=active]:bg-raised group-data-[orientation=vertical]/tabs:data-[state=active]:text-foreground",
+        "relative inline-flex h-control-compact cursor-pointer items-center gap-3 rounded-block px-3 text-15 font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-fast hover:enabled:text-foreground disabled:cursor-not-allowed [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4",
+        "group-data-[orientation=vertical]/tabs:w-full group-data-[orientation=vertical]/tabs:justify-start group-data-[orientation=vertical]/tabs:hover:enabled:bg-hover group-data-[orientation=vertical]/tabs:data-[state=active]:bg-sunken group-data-[orientation=vertical]/tabs:data-[state=active]:font-bold group-data-[orientation=vertical]/tabs:data-[state=active]:text-foreground",
         "group-data-[orientation=horizontal]/tabs:rounded-none group-data-[orientation=horizontal]/tabs:px-1 group-data-[orientation=horizontal]/tabs:data-[state=active]:text-foreground group-data-[orientation=horizontal]/tabs:data-[state=active]:after:absolute group-data-[orientation=horizontal]/tabs:data-[state=active]:after:inset-x-0 group-data-[orientation=horizontal]/tabs:data-[state=active]:after:-bottom-px group-data-[orientation=horizontal]/tabs:data-[state=active]:after:h-0.5 group-data-[orientation=horizontal]/tabs:data-[state=active]:after:bg-foreground",
         "data-[state=active]:[&_svg]:text-foreground",
         className,

@@ -11,8 +11,8 @@
 
 Studie Google Calendar je **referenční úroveň disciplíny, ne vizuální předloha**.
 Kopírujeme způsob skládání vrstev a míru závaznosti akcí. Nekopírujeme paletu,
-ikony, typografii ani microcopy — Musubi má vlastní identitu (sumi tonalita,
-Inter Tight + Noto Serif, kanji akcenty, pigmenty dune/moss/ochre/indigo) a
+ikony, typografii ani microcopy — Musubi má vlastní identitu (klidný modrý podklad,
+Bricolage Grotesque + Figtree, deset jemných barev kalendářů) a
 vlastní doménový koncept **Pages**, který referenční produkt nemá.
 
 ## 1. Jak rozhodovat, když si pravidla odporují
@@ -121,7 +121,7 @@ Klávesová cesta tím nepřijde o nic, což je ta nediskutovatelná část.
 
 **R11c — Vyplněná plocha je vlastní kontext, ne výjimka.** Vybraný řádek nebo
 filled chip musí zachovat kontrast textu i vnořených akcí. Kontext a jeho stavy
-vlastní sdílená komponenta (například `data-inverse` pro quiet akce na sumi
+vlastní sdílená komponenta (například `data-inverse` pro quiet akce na tmavé
 ploše), nikoli descendant selektor obrazovky. Kontrast ověř v obou tématech
 i při hoveru, focusu a disabled stavu.
 

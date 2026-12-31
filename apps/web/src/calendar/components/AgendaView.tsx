@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import { isCalendarTask } from "@musubi/calendar";
 import { providerFlavor, type Calendar, type Event, type Settings } from "@musubi/types";
 import { MapPin } from "lucide-react";
@@ -136,7 +137,7 @@ export function AgendaView({
 						<Fragment key={group.key}>
 							{isNewYear ? (
 								<li
-									className="sticky top-0 z-3 flex min-h-8 items-center border-b border-border-subtle bg-canvas text-13 text-foreground-secondary"
+									className="sticky top-0 z-3 flex min-h-8 items-center border-b border-border bg-panel text-13 text-muted-foreground"
 									aria-hidden="true"
 									data-agenda-year={group.date.getFullYear()}
 								>
@@ -144,36 +145,36 @@ export function AgendaView({
 								</li>
 							) : null}
 							{isNewMonth ? (
-								<li className="pt-5 pb-2 font-serif text-18" aria-hidden="true">
+								<li className="pt-5 pb-2 font-display text-18" aria-hidden="true">
 									<span>{monthFormatter.format(group.date)}</span>
 								</li>
 							) : null}
 							{freeDays >= AGENDA_FREE_DAYS_MIN ? (
 								// Indented to the events' edge: the date column plus its gap.
-								<li className="py-3 text-12 text-foreground-secondary sm:pl-32">
+								<li className="py-3 text-12 text-muted-foreground sm:pl-32">
 									<span>{freeDays} free days</span>
 								</li>
 							) : null}
 							<li
-								className="flex flex-col gap-3 border-b border-border-subtle py-5 sm:flex-row sm:gap-8"
+								className="flex flex-col gap-3 border-b border-border py-5 sm:flex-row sm:gap-8"
 								data-agenda-date={group.key}
 							>
 								{/* Sticky under the year, so a long day keeps saying which day it is. */}
 								<time
-									className="sticky top-8 z-2 flex items-baseline gap-3 self-start bg-canvas pt-3 pb-2 sm:w-24 sm:flex-none sm:flex-col sm:items-start sm:gap-1 sm:pb-0"
+									className="sticky top-8 z-2 flex items-baseline gap-3 self-start bg-panel pt-3 pb-2 sm:w-24 sm:flex-none sm:flex-col sm:items-start sm:gap-1 sm:pb-0"
 									dateTime={group.key}
 								>
 									<strong
 										className={
 											isToday
-												? "font-serif text-28 leading-tight font-normal text-shu"
-												: "font-serif text-28 leading-tight font-normal"
+												? "font-display text-28 leading-tight font-bold text-foreground"
+												: "font-display text-28 leading-tight font-bold"
 										}
 									>
 										{group.date.getDate()}
 									</strong>
 									<span className="text-13">{weekdayFormatter.format(group.date)}</span>
-									<small className="text-12 text-foreground-secondary">
+									<small className="text-12 text-muted-foreground">
 										{relative || shortMonthFormatter.format(group.date)}
 									</small>
 								</time>
@@ -198,8 +199,8 @@ export function AgendaView({
 												{...eventActions}
 											>
 												<button
-													className="flex w-full min-w-0 cursor-pointer items-start gap-4 rounded-control bg-transparent px-3 py-4 text-left text-foreground transition-colors duration-fast not-first:border-t not-first:border-border-subtle hover:bg-raised focus-inset motion-reduce:transition-none max-sm:gap-2"
-													style={{ "--pigment": eventColor } as CSSProperties}
+													className="flex w-full min-w-0 cursor-pointer items-start gap-4 rounded-button bg-transparent px-3 py-4 text-left text-foreground transition-colors duration-fast not-first:border-t not-first:border-border hover:bg-hover focus-inset motion-reduce:transition-none max-sm:gap-2"
+													style={{ "--pigment": calendarPigment(eventColor).color } as CSSProperties}
 													type="button"
 													aria-label={`${event.title}, ${getEventDateLabel(
 														event,
@@ -211,21 +212,21 @@ export function AgendaView({
 													data-agenda-event={event.id}
 												>
 													<span className="flex w-20 flex-none flex-col gap-1 text-13 leading-normal tabular-nums max-sm:w-14">
-														<strong className="font-medium">{starts}</strong>
-														{ends ? <span className="text-12 text-foreground-secondary">{ends}</span> : null}
+														<strong className="font-semibold">{starts}</strong>
+														{ends ? <span className="text-12 text-muted-foreground">{ends}</span> : null}
 													</span>
 													{/* The pigment is the rule down the copy: colour marks the
                               item without filling it. */}
 													<span className="min-w-0 flex-1 border-l-3 border-pigment pl-4 max-sm:pl-3">
-														<span className="block text-15 leading-normal font-medium wrap-anywhere" data-event-title="">
+														<span className="block text-15 leading-normal font-semibold wrap-anywhere" data-event-title="">
 															{pending ? <EventSavingMark size={14} /> : null}
 															{isCalendarTask(event) && event.calendarTask.status === "completed" ? (
-																<s className="text-foreground-secondary">{event.title}</s>
+																<s className="text-muted-foreground">{event.title}</s>
 															) : (
 																event.title
 															)}
 														</span>
-														<span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-12 leading-snug text-foreground-secondary">
+														<span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-12 leading-snug text-muted-foreground">
 															<span className="inline-flex min-w-0 items-center gap-1 wrap-anywhere">
 																<AccountMark
 																	flavor={calendar ? providerFlavor(calendar) : null}

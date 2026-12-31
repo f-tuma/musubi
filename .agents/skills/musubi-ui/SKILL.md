@@ -55,23 +55,23 @@ Tailwind's defaults are cleared. Only Musubi's values exist, so a wrong class
 is an unknown class, not quiet drift.
 
 - **Colour:** surfaces `bg-canvas`, `bg-panel`, `bg-raised`, `bg-sunken`,
-  `bg-overlay`; ink `text-foreground`, `text-foreground-secondary`,
-  `text-muted-foreground`, `text-faint` (never for words); rules `border-border`,
-  `border-border-subtle`, `border-border-strong`; action `bg-primary`
-  (sumi) / `text-primary-foreground`; accent `shu` (vermilion) for emphasis,
-  destructive and focus only; `success`, `warning` (+ `-fill`); a calendar
-  colour is `bg-pigment` / `text-pigment` with `style={{ "--pigment": color }}`.
-  The shadcn names (`background`, `card`, `popover`, `muted`, `accent`,
-  `destructive`, `ring`, `input`) map onto the same values.
-- **Type:** `text-10`…`text-32` (pixel names), `text-display` for the auth and
-  route-state title, `font-sans` (Inter Tight, working UI), `font-serif`
-  (Noto Serif, titles and orientation), `font-medium` / `font-normal` only,
-  `tracking-label` for small caps.
+  `bg-overlay`; ink `text-foreground`, `text-foreground-secondary`; rules
+  `border-border`, `border-border-medium`, `border-border-strong`; action
+  `bg-primary` / `text-primary-foreground`, the same fill as a selection;
+  `destructive` for red text and the red button; `now` for the present moment
+  only; `accepted`; a calendar colour is `bg-pigment` / `text-pigment-ink` with
+  the values of `calendarPigment(color)`. The shadcn names (`background`,
+  `card`, `popover`, `muted`, `accent`, `destructive`, `ring`, `input`) map onto
+  the same values.
+- **Type:** `text-11`…`text-32` (pixel names), `font-sans` (Figtree),
+  `font-display` (Bricolage Grotesque, headings), `font-normal`,
+  `font-semibold` and `font-bold` only. Sentence case, no letter spacing.
 - **Spacing:** `1`…`8` = 4…32 px; half steps `0.5 1.5 2.5 3.5 4.5 5.5` for
   component anatomy; layout steps `9 10 12 14 16 20 24 32 40 48 64 80 96`.
   Named sizes: `h-control`, `h-control-compact`, `min-h-row`, `w-sidebar`,
   `max-w-inspector`, `w-popover`, `h-dialog`, `pb-safe-bottom`.
-- **Radii:** `rounded-sm md lg chip control card sheet full`.
+- **Radii:** `rounded-bar block profile row button column control steps panel
+  surface full`.
 - **Widths:** `max-w-compact` 440, `max-w-form` 560, `max-w-default` 720,
   `max-w-wide` 960.
 - **Breakpoints:** `sm:` ≥ 600, `md:` ≥ 1024, `lg:` ≥ 1440 (mobile first;
@@ -144,9 +144,11 @@ on `*.module.css` and Radix imports outside `src/components/ui`.
 
 ## Visual language
 
-- Warm washi surfaces, sumi ink, restrained shu, muted calendar pigments.
+- Blue canvas, opaque neutral surfaces, dark ink for the main action and the
+  selection, ten soft calendar colours as the only other colour.
 - Quiet geometry, low-contrast grid, dominant event content.
-- No gradients, glassmorphism, floating card mosaics, oversized headings or
+- No outlines on calendar shapes, no shadows on cards and rows.
+- No decorative gradients, glassmorphism, floating card mosaics, oversized headings or
   generic blue SaaS chrome.
 
 ## Interaction contracts

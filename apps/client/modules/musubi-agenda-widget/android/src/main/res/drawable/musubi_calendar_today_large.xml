@@ -1,0 +1,3 @@
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+  <stroke android:width="@dimen/musubi_widget_calendar_today_ring_width" android:color="@color/musubi_widget_today" />
+</shape>

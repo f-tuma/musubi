@@ -13,9 +13,17 @@ uniformity.
 
 ## 1. Direction
 
-Musubi is not a skin for another calendar application. Its identity is sumi ink
-on washi paper, muted pigments, Inter Tight for working UI, Noto Serif for
-orientation and meaningful emphasis, and calm geometry without extra decoration.
+Musubi is not a skin for another calendar application. Its identity is a quiet
+blue ground with opaque surfaces on it, ten soft calendar colours that carry the
+picture, dark ink for the main action and the selection, Bricolage Grotesque for
+headings and Figtree for everything else, and rounded shapes without outlines.
+
+- Colour belongs to calendars. Everything around them is neutral.
+- Red small text is `accentPrimary`; `nowLine` is only for the present moment.
+- What is closer is lighter in the dark scheme. Only floating layers cast a
+  shadow; cards and rows do not.
+- An outline means something: focus, a selection, an uncertain event, a task's
+  circle. It never decorates a calendar shape.
 
 The design evolves rather than resets: preserve the recognizable character and
 make hierarchy, rhythm, states, and consistency more precise. Storybook is the
@@ -55,7 +63,7 @@ class merging is `cn` from `~/lib/utils`, which knows Musubi's scale.
 
 ### System layers
 
-1. **Primitive tokens** — raw pigment, dimension, and timing values.
+1. **Primitive tokens** — raw colour, dimension, and timing values.
 2. **Semantic tokens** — surface, text, border, action, feedback, and motion.
 3. **Component contracts** — roles, sizes, states, and anatomy, as `cva` variants.
 4. **Patterns** — confirmation, forms, settings lists, selection, and feedback.
@@ -95,10 +103,9 @@ radii, shadows and breakpoints, then declares only Musubi's:
 - colours reference the runtime variables (`@theme inline`), so one utility
   serves both schemes; shadcn role names (`background`, `primary`, `muted`,
   `destructive`, …) map onto Musubi's surfaces and inks, and Musubi adds
-  `canvas panel raised sunken overlay`, `foreground-secondary`, `faint`,
-  `border-subtle/strong`, `shu`, `success`, `warning`, `pigment`, `pigment-ink`;
-- type sizes keep their pixel names (`text-13`), plus `text-display` and
-  `text-ambient` for orientation;
+  `canvas panel raised sunken overlay`, `foreground-secondary`,
+  `border-subtle/strong`, `now`, `accepted`, `pigment`, `pigment-ink`;
+- type sizes keep their pixel names (`text-13`);
 - spacing is the 4 px scale (`1`–`8`), half steps for component anatomy and
   larger layout steps, plus named sizes (`h-control`, `min-h-row`, `w-sidebar`,
   `h-dialog`, `pb-safe-bottom`) that follow the touch densities;
@@ -108,10 +115,29 @@ radii, shadows and breakpoints, then declares only Musubi's:
 
 A missing value is added here by role, never inlined.
 
-- A primitive token does not say where it is used (`shu-600`, `space-4`).
+- A primitive token does not say where it is used (`sky`, `space-4`).
 - A semantic token communicates purpose (`text-secondary`, `surface-raised`).
 - Responsive values use one ladder: 599 / 1023 / 1439 px.
 - Web px and native dp may differ, but the role and optical result should match.
+
+### Calendar colours
+
+A calendar stores one of ten named colours (`MUSUBI_CALENDAR_COLORS` in
+`@musubi/types`), or whatever hex another calendar app gave it. The stored value
+is never rewritten: `calendarPigment(stored)` finds the nearest of the ten by hue
+and strength and returns what to draw and the ink that reads on it at 4.5:1 or
+better. A picker shows the nearest colour as chosen and saves only what a person
+picks. `calendarTokens` holds each colour's gradient, finished tone and inks for
+both schemes.
+
+### Fonts
+
+Bricolage Grotesque and Figtree are bundled with the apps from
+`@expo-google-fonts/*`. Both are under the SIL Open Font License 1.1; its text is
+in `LICENSE_FONT` of each package.
+
+`pnpm --filter @musubi/design-system check-tokens <tokens.json>` compares the
+values with an exported token file and lists what differs.
 
 ## 4. Geometry and rhythm
 
@@ -194,8 +220,8 @@ insets belong to the outermost region.
 `SettingsSection` is the canonical scan unit for related preferences. Its title
 and group edge follow the layer axis (24 px regular, 20 px touch), the title sits
 12 px above the group, and separate sections use the 32 px section break. The
-group uses the panel surface, a subtle border, and the 14 px shared radius with
-no gradient or shadow. Rows retain their own 16 px component inset inside that
+group uses the sunken surface and the panel radius, with no border, gradient or
+shadow. Rows retain their own 16 px component inset inside that
 edge; this is nested component rhythm, not a competing layer axis.
 
 The parent `DialogBody` supplies the outer inset; `SettingsSection` adds no
@@ -312,8 +338,8 @@ rhythm and the standard compact touch target on narrow or coarse-pointer screens
 
 `Toast` is a single transient notice, never a stack or activity log. A new
 notice replaces the current one. Neutral feedback uses a polite `status`; an
-error uses an assertive `alert`, a visible error icon, and the error border tone
-so color is not its only signal. Keep messages concise and self-contained. A
+error uses an assertive `alert` and a visible error icon, so color is not its
+only signal. Keep messages concise and self-contained. A
 persistent failure, multiple recovery choices, or content that requires reading
 belongs inline or in a dialog instead.
 
@@ -406,9 +432,7 @@ shape, motion, and responsive contracts. It also covers Authentication,
 Avatar, Button, Checkbox, ColorPicker, ConfirmationDialog, DatePicker, Dialog,
 Empty, Field, Menu, Page settings, Popover, RouteState, Row, SectionLabel,
 Segmented, Select, SettingsSection, Switch, TimePicker, and Toast without
-forking their production implementations. Muted and faint color tokens may be
-shown as decorative swatches, but must not be presented as readable text when
-they do not satisfy the required contrast ratio.
+forking their production implementations.
 
 Page settings composes standard section labels, rows, buttons, fields, and
 confirmation dialogs. `Set as default` is an immediate row action with inline

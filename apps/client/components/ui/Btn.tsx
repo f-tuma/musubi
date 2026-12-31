@@ -18,11 +18,12 @@ type Props = {
 export function Btn({ label, onPress, variant = "primary", icon, disabled, loading, style }: Props) {
   // Resolved at render, not module scope — styles/colors mutate on theme switch.
   const v = {
-    primary: { box: styles.btnPrimary, text: styles.btnPrimaryText, spinner: colors.onFill },
-    secondary: { box: styles.btnSecondary, text: styles.btnSecondaryText, spinner: colors.fg2 },
-    destructive: { box: styles.btnRemove, text: styles.btnPrimaryText, spinner: colors.onFill },
+    primary: { box: styles.btnPrimary, label: colors.controlOnFill },
+    secondary: { box: styles.btnSecondary, label: colors.textPrimary },
+    destructive: { box: styles.btnRemove, label: colors.accentOnPrimary },
   }[variant];
   const blocked = disabled || loading;
+  const labelColor = blocked ? colors.textSecondary : v.label;
   return (
     <Tap
       onPress={onPress}
@@ -33,8 +34,8 @@ export function Btn({ label, onPress, variant = "primary", icon, disabled, loadi
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!blocked, busy: !!loading }}
     >
-      {loading ? <ActivityIndicator size="small" color={v.spinner} /> : icon}
-      <Text style={v.text}>{label}</Text>
+      {loading ? <ActivityIndicator size="small" color={labelColor} /> : icon}
+      <Text style={[styles.btnText, { color: labelColor }]}>{label}</Text>
     </Tap>
   );
 }

@@ -30,8 +30,9 @@ role URLs. `website:` means the separate `musubi-website` repository.
 | `brand/web-app/touch-icon` | Apple touch icon and web push notification icon | Opaque 180×180 PNG |
 | `brand/web-app/og` | Shared default app/marketing social image | Existing 1200×630 PNG composition |
 
-The app's two arm images are alpha masks. The app still supplies theme and
-calendar colours through `currentColor` and `var(--accent-primary)`. Both
+The app's two arm images are alpha masks. The app draws
+them in the masters' colours from `--brand-neutral` and `--brand-accent`
+(`packages/design-system/src/brand-tokens.ts`), light or dark with the theme. Both
 images must load before the component switches from its local original paths;
 an image failure restores the complete local mark. SSR, loading and offline
 fallbacks remain bundled artwork until a later app release. Native SVG image
