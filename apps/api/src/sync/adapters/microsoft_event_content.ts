@@ -93,10 +93,11 @@ export async function updateMicrosoftPersonalContent(session: MicrosoftContentSe
 /** User-approved compromise: check the current version immediately before a
  * normal DELETE. Outlook ignores the condition, so a concurrent edit after the
  * read can still be deleted. Durable delivery must reconcile ambiguous attempts
- * read-only and require a fresh explicit intent before sending another DELETE. */
-export async function deleteMicrosoftPersonalEvent(session: MicrosoftContentSession) {
+ * read-only and require a fresh explicit intent before sending another DELETE.
+ * True once Graph accepted the delete; false when it only answered that the event is missing. */
+export async function deleteMicrosoftPersonalEvent(session: MicrosoftContentSession): Promise<boolean> {
   const current = await assertMicrosoftPersonalContent(session, "delete");
-  if (!current) return;
+  if (!current) return false;
   const path = pathFor(session.calendarID, session.eventID);
   let response: Response;
   try {
@@ -119,4 +120,5 @@ export async function deleteMicrosoftPersonalEvent(session: MicrosoftContentSess
     // downgrade it to not-written and permit an automatic resend.
     throw new ProviderEventWriteError("provider-write-failed", "unconfirmed");
   }
+  return response.status !== 404;
 }

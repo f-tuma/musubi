@@ -46,6 +46,7 @@ import {
   strongEventEtag,
   ProviderEventWriteError,
 } from "../event_write";
+import { assertEventAbsent } from "../event_absence";
 
 const GCAL = "https://www.googleapis.com/calendar/v3";
 const GTASKS = "https://tasks.googleapis.com/tasks/v1";
@@ -1202,10 +1203,10 @@ export const googleAdapter: CalendarAdapter = scopeCalendarAdapter({
         headers: { Authorization: `Bearer ${accessToken}`, "If-Match": etag },
       },
     );
-    // 404/410 = already gone = success (idempotent)
-    if (res.status !== 404 && res.status !== 410) {
-      assertProviderEventMutationResponse(res);
-    }
+    // Already gone is success, once the calendar itself still answers.
+    if (res.status === 404 || res.status === 410)
+      await assertEventAbsent(googleAdapter, { userID, accountID: accountId, externalCalendarID: externalCalendarId }, externalEventId, signal);
+    else assertProviderEventMutationResponse(res);
   },
 
   projectTask: toGoogleTask,

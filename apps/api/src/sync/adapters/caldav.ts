@@ -75,6 +75,7 @@ import {
   requireEventPatch,
   strongEventEtag,
 } from "../event_write";
+import { assertEventAbsent } from "../event_absence";
 import { appendEventComponent, eventComponentBytes, removeEventComponents, replaceEventProperties } from "./caldav_event_ical";
 import {
   caldavAllows,
@@ -2144,9 +2145,9 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
   },
 
   async pushDelete(
-    _userID,
+    userID,
     accountId,
-    _externalCalendarId,
+    externalCalendarId,
     externalEventId,
     ref,
     signal,
@@ -2158,7 +2159,10 @@ export const caldavAdapter: CalendarAdapter = scopeCalendarAdapter({
       method: "DELETE",
       headers: { authorization, "If-Match": etag },
     });
-    if (res.status !== 404) assertProviderEventMutationResponse(res);
+    // Already gone is success, once the calendar itself still answers.
+    if (res.status === 404)
+      await assertEventAbsent(caldavAdapter, { userID, accountID: accountId, externalCalendarID: externalCalendarId }, externalEventId, signal);
+    else assertProviderEventMutationResponse(res);
   },
 
   projectTask: projectCaldavTask,

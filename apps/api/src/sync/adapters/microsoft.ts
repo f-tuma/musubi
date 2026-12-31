@@ -46,6 +46,7 @@ import { graphTaskListDiscoveryHttpError, type GraphTaskListDiscoveryPhase } fro
 import { graphDiscoveryInventory, MICROSOFT_TASK_LIST_PREFIX as TASK_LIST_PREFIX, type TaskListItem } from "./microsoft_discovery_inventory";
 import { graphTaskReadFailureKind, graphTaskReadHttpError, type GraphTaskReadPhase } from "./microsoft_task_read_error";
 import { GraphTaskReadResponseError, graphTaskReadPage, graphTaskReadTraversal } from "./microsoft_task_read_page";
+import { assertEventAbsent } from "../event_absence";
 import { assertEventWriteEvidence, assertEventWriteResponse, assertOAuthEventWriteGrant, assertProviderEventMutationResponse, ProviderEventWriteError } from "../event_write";
 import { assertCompleteEventReadResponse, assertCreatedEventEvidence, eventCreateOperationID } from "../event_create_identity";
 
@@ -1615,7 +1616,9 @@ export const microsoftAdapter: CalendarAdapter = scopeCalendarAdapter({
     if (!ref || ref.externalEventId !== externalEventId || !microsoftEventVersion(ref.etag)) throw new ProviderEventWriteError("provider-version-unavailable");
     const token = await getAccessToken(userID, accountId);
     await assertOAuthEventWriteGrant(userID, "microsoft", accountId);
-    await deleteMicrosoftPersonalEvent({ token, calendarID: externalCalendarId, eventID: externalEventId, etag: ref.etag, signal });
+    const deleted = await deleteMicrosoftPersonalEvent({ token, calendarID: externalCalendarId, eventID: externalEventId, etag: ref.etag, signal });
+    // Already gone is success, once the calendar itself still answers.
+    if (!deleted) await assertEventAbsent(microsoftAdapter, { userID, accountID: accountId, externalCalendarID: externalCalendarId }, externalEventId, signal);
   },
 
   projectTask: toGraphTask,

@@ -12,6 +12,7 @@ import {
   type RuntimeDeleteFinishOutcome, type RuntimeDeleteNativeFacts,
 } from "@musubi/sync-runtime";
 import type { CalendarAdapter, ExternalEventRef, GooglePersonalDeleteV1Bridge } from "./adapter";
+import { assertDeleteAbsence } from "./event_absence";
 import { ProviderEventWriteError } from "./event_write";
 import { ProviderAuthError } from "./errors";
 import { deliveryNextAttemptAt } from "./delivery_policy";
@@ -31,7 +32,7 @@ export function usesSharedGoogleDelete(envelope: SyncOperationEnvelope, adapter:
 /** Host bridge for one already-claimed attempt. SQL, canonical deletion/successor proof,
  * source authority and atomic mapping acceptance remain Musubi responsibilities. */
 export async function deliverSharedGoogleDelete(row: EventOutboxRow & { reconciling: boolean }, envelope: SyncOperationEnvelope,
-  factory: NonNullable<CalendarAdapter["googlePersonalDeleteV1"]>, options: RuntimeAttemptOptions = {}) {
+  factory: NonNullable<CalendarAdapter["googlePersonalDeleteV1"]>, calendar: Pick<CalendarAdapter, "readCalendarVersion">, options: RuntimeAttemptOptions = {}) {
   const token = row.leaseToken!;
   const capture = SyncOperationCaptureSchema.parse(row.payload.operationCapture);
   let expectedRef: ExternalEventRef | null = null;
@@ -108,6 +109,7 @@ export async function deliverSharedGoogleDelete(row: EventOutboxRow & { reconcil
   };
   const ack = async (evidence: RuntimeDeleteCompletionEvidence, signal: AbortSignal) => {
     signal.throwIfAborted(); record(evidence.facts);
+    await assertDeleteAbsence(calendar, row, evidence.facts.provider, signal);
     const completed = await completeEventOutbox(row.id, token, null, expectedRef, undefined, signal);
     return completed && ["completed", "not-needed"].includes(completed.status)
       ? { kind: "acknowledged" as const } : { kind: completed?.status === "conflict" ? "mapping-conflict" as const : "authority-rejected" as const };

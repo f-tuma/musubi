@@ -48,7 +48,7 @@ async function main() {
       if (url.pathname === "/v1.0/me") return json({ id: "self", mail: "owner@example.test" });
       if (url.pathname === `/v1.0/me/calendars/${encodeURIComponent(nativeCalendar)}`) {
         calendars++; await onCalendar?.();
-        return json({ id: nativeCalendar, canEdit: mode !== "canedit-false", owner: { address: mode === "owner-other" ? "other@example.test" : "owner@example.test" } });
+        return json({ id: nativeCalendar, canViewPrivateItems: true, canEdit: mode !== "canedit-false", owner: { address: mode === "owner-other" ? "other@example.test" : "owner@example.test" } });
       }
       assert.equal(url.pathname, `/v1.0/me/calendars/${encodeURIComponent(nativeCalendar)}/events/${encodeURIComponent(nativeID)}`);
       if (method === "GET") {
@@ -58,7 +58,7 @@ async function main() {
         if (mode === "initial-range") res.setHeader("content-range", "items 0-0/2");
         if (mode === "verify-denied" && requests.some(value => value.method === "DELETE")) return json({}, 403);
         if (mode === "preflight-absent" && reads >= 2 || mode === "final-preflight-absent" && reads >= 3) absent = true;
-        if (absent || mode === "absent-404") return json({}, 404);
+        if (absent || mode === "absent-404") return json({ error: { code: "ErrorItemNotFound" } }, 404);
         return json(remote);
       }
       assert.equal(method, "DELETE"); assert.equal(body, ""); assert.equal(header("if-match"), acceptedEtag);
@@ -66,10 +66,10 @@ async function main() {
         if (mode === "429") res.setHeader("retry-after", "1");
         return json({}, mode === "delete-410" ? 410 : Number(mode));
       }
-      if (mode !== "retained" && mode !== "lost-retained") absent = true;
+      if (mode !== "retained" && mode !== "delete-404-kept" && mode !== "lost-retained") absent = true;
       await afterDelete?.();
       if (mode === "lost" || mode === "lost-retained") return res.destroy();
-      res.writeHead(mode === "delete-404" ? 404 : 204); res.end();
+      res.writeHead(mode.startsWith("delete-404") ? 404 : 204); res.end();
     } catch (error) { failures.push(error); res.writeHead(500); res.end("Owned Graph fixture assertion failed"); }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -162,7 +162,7 @@ async function main() {
   try {
     const variants = ["success", "absent-404", "absent-410", "initial-partial", "initial-range", "changed", "missing-validator", "strong-validator",
       "meeting", "missing-attendees", "occurrence", "cancelled", "owner-other", "canedit-false", "preflight-absent", "final-preflight-absent",
-      "delete-404", "delete-410", "400", "401", "403", "412", "429", "500", "408", "202", "lost", "retained", "verify-denied", "malformed-subject", "malformed-body", "malformed-location", "removed-record"];
+      "delete-404", "delete-404-kept", "delete-410", "400", "401", "403", "412", "429", "500", "408", "202", "lost", "retained", "verify-denied", "malformed-subject", "malformed-body", "malformed-location", "removed-record"];
     for (const variant of variants) {
       let oldWire: Wire[] = [], oldOutcome: unknown;
       for (const [label, adapter] of [["original", oldAdapter], ["shared", newAdapter]] as const) {
@@ -186,6 +186,7 @@ async function main() {
             assert.deepEqual(requests, oldWire); assert.deepEqual(await outcome(result, f), oldOutcome);
           }
           if (variant === "success") { assert.equal(requests.length, 9); assert.equal(result.status, "completed"); }
+          if (variant === "delete-404-kept") { assert.notEqual(result.status, "completed"); assert(await f.mapped(), "a calendar that still holds the event keeps the delete open"); }
           assert(requests.filter(value => value.method === "DELETE").length <= 1);
           if (variant === "429") assert(result.nextAttemptAt.getTime() - Date.now() >= 900);
         });
@@ -232,7 +233,8 @@ async function main() {
       mode = "lost"; assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "unconfirmed");
       assert.equal(requests.length, 8); mode = "success"; await due(f.operationID);
       assert.equal((await deliverEventOutbox(f.operationID, () => newAdapter))?.status, "completed");
-      assert.equal(requests.filter(value => value.method === "DELETE").length, 1); assert.equal(requests.length, 9);
+      assert.equal(requests.filter(value => value.method === "DELETE").length, 1);
+      assert.equal(requests.length, 12, "the read that misses it, then the event, its calendar and the event again");
     });
     await fixture("retained remote requires a fresh explicit intent and its first attempt only", async f => {
       mode = "lost-retained";
@@ -297,7 +299,7 @@ async function main() {
       assert.equal((await f.row(fresh.id)).payload.resolution?.expectedRemoteExists, false);
       const before = requests.length, deletes = requests.filter(value => value.method === "DELETE").length;
       assert.equal((await deliverEventOutbox(fresh.id, () => newAdapter))?.status, "completed");
-      assert.deepEqual(requests.slice(before).map(value => value.method), ["GET"]);
+      assert.deepEqual(requests.slice(before).map(value => value.method), ["GET", "GET", "GET", "GET"]);
       assert.equal(requests.filter(value => value.method === "DELETE").length, deletes);
     });
     await fixture("source generation changes after final preflight block dispatch", async f => {
@@ -458,7 +460,7 @@ async function main() {
         } } } };
       };
       try {
-        assert.equal((await deliverSharedMicrosoftDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, { timeoutMs: 800, heartbeatMs: 5 }))?.status, "unconfirmed");
+        assert.equal((await deliverSharedMicrosoftDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, newAdapter, { timeoutMs: 800, heartbeatMs: 5 }))?.status, "unconfirmed");
         assert(transaction); assert(await f.mapped()); await blocker.query("COMMIT"); transaction = false; await pause(35);
         assert.equal((await f.row()).status, "unconfirmed"); assert(await f.mapped());
       } finally { if (transaction) await blocker.query("ROLLBACK"); blocker.release(); }
@@ -476,7 +478,7 @@ async function main() {
         } } } };
       };
       try {
-        const delivery = deliverSharedMicrosoftDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, { timeoutMs: 600, heartbeatMs: 5 });
+        const delivery = deliverSharedMicrosoftDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, newAdapter, { timeoutMs: 600, heartbeatMs: 5 });
         await dispatched; assert.equal((await delivery)?.status, "unconfirmed"); assert.equal(intervals, 1); assert(await f.mapped());
         release(); await pause(35); assert.equal((await f.row()).status, "unconfirmed"); assert(await f.mapped());
         assert.equal(requests.length, 8, "An aborted late continuation cannot verify or acknowledge");
@@ -489,7 +491,7 @@ async function main() {
         assert.equal((await worker.exited).signal, "SIGKILL"); const before = requests.length;
         await due(f.operationID); const restarted = await child(f.operationID).exited;
         assert.equal(restarted.code, 0, restarted.stderr); assert.equal(restarted.signal, null);
-        assert.equal(JSON.stringify((await f.row()).payload), payload); assert.deepEqual(requests.slice(before).map(value => value.method), ["GET"]);
+        assert.equal(JSON.stringify((await f.row()).payload), payload); assert.deepEqual(requests.slice(before).map(value => value.method), phase === "beforeDelete" ? ["GET"] : ["GET", "GET", "GET", "GET"]);
         assert.equal(requests.filter(value => value.method === "DELETE").length, phase === "beforeDelete" ? 0 : 1);
         assert.equal((await f.row()).status, phase === "beforeDelete" ? "unconfirmed" : "completed");
       });
