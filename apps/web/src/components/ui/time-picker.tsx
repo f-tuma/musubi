@@ -3,6 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 import { createTimeGeometry } from "~/calendar/time-geometry";
 import { cn } from "~/lib/utils";
+import { FieldError } from "~/components/ui/field";
 import { inputClassName } from "~/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "~/components/ui/popover";
 import { Segmented } from "~/components/ui/segmented";
@@ -564,9 +565,9 @@ export function TimePicker({
           }
           {/* Only when it is wrong: the columns are the instruction. */}
           {invalid ? (
-            <p className="border-t border-border px-4 pt-2 pb-3 text-12 leading-snug text-destructive" role="alert">
+            <FieldError className="border-t border-border px-4 pt-2 pb-3">
               {error}
-            </p>
+            </FieldError>
           ) : null}
         </PopoverContent>
       ) : null}

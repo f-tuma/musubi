@@ -291,7 +291,7 @@ export function Sidebar({
       ) : null}
       <aside
         className={cn(
-          "relative z-30 flex h-dvh min-w-0 flex-col border-r border-border bg-panel md:w-sidebar md:flex-none",
+          "relative z-30 flex h-dvh min-w-0 flex-col border-r border-border bg-canvas md:w-sidebar md:flex-none",
           // Visibility changes immediately so opening focus can land. Only
           // the position animates; inert and aria-hidden own the closed state.
           "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:w-80 max-md:max-w-4/5 max-md:transition-transform max-md:duration-standard max-md:ease-out motion-reduce:transition-none",
@@ -441,7 +441,7 @@ export function Sidebar({
           <div className="ml-2.5 flex items-center gap-2">
           <p
             aria-live="polite"
-            className="flex min-h-5 min-w-0 flex-1 items-center gap-2 text-11 text-muted-foreground data-[tone=offline]:text-destructive [&>svg]:size-3.5 [&>svg]:flex-none"
+            className="flex min-h-5 min-w-0 flex-1 items-center gap-2 text-11 text-muted-foreground data-[tone=offline]:text-foreground [&>svg]:size-3.5 [&>svg]:flex-none"
             data-tone={syncTone}
             title={syncLabel}
           >

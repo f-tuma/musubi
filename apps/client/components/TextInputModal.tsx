@@ -3,6 +3,7 @@ import { colors, fonts, styles } from "@/constants/theme";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import Animated from "react-native-reanimated";
 import { KeyboardAvoidingView, Pressable, TextInput, View, Text, type TextInputProps } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { ModalPortal as Modal } from "@/components/ui/ModalPortal";
 import { useState } from "react";
 import { Btn } from "@/components/ui/Btn";
@@ -115,7 +116,7 @@ export default function InputModal({ visible, isDelete, title, placeholder, onCo
             editable={!isWaiting}
             accessibilityLabel={title}
           />
-          {valueError ? <Text style={[styles.errorText, { alignSelf: "center" }]}>{valueError}</Text> : null}
+          {valueError ? <ErrorText style={{ alignSelf: "center" }}>{valueError}</ErrorText> : null}
           <View style={{
             flexDirection: "row",
             gap: 16,

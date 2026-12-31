@@ -826,7 +826,7 @@ export function TimeGridView({
 		>
 			{/* Above the events, so a draft or block scrolled up passes under the
 			    date it belongs to rather than over it. */}
-			<div className="sticky top-0 z-8 bg-canvas">
+			<div className="sticky top-0 z-8 bg-panel">
 				<div className="grid min-h-12 grid-cols-(--time-grid-columns) border-b border-border">
 					{/* The corner above the hour axis: this names the zone every hour on
               the axis is written in, so it belongs at the top of that axis. */}

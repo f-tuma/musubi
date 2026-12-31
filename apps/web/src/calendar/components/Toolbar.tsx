@@ -86,7 +86,7 @@ export function Toolbar({
   return (
     /* The toolbar is a size container: beside an inspector the calendar can be
        narrow on a wide window, and the controls answer to the room they have. */
-    <header className="@container relative z-20 min-w-0 border-b border-border bg-canvas">
+    <header className="@container relative z-20 min-w-0 border-b border-border bg-panel">
       {/* The page name lives in the sidebar, its settings in the page dialog and
           the theme in Settings, so the toolbar carries no page strip at all. */}
       <h1 className="sr-only">{pageTitle}</h1>

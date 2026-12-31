@@ -7,6 +7,7 @@ import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { ProviderIcon } from "@/components/calendar/ProviderIcon";
 import { useEffect, useMemo, useState } from "react";
 import { Text, Pressable, ScrollView, View, TextInput, Alert } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { ModalPortal as Modal } from "@/components/ui/ModalPortal";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -205,7 +206,7 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
                     placeholderTextColor={colors.textSecondary}
                     style={styles.fieldValueBig}
                   />
-                  {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
+                  {nameError ? <ErrorText>{nameError}</ErrorText> : null}
                 </View>
 
                 <View style={styles.fieldContainer}>

@@ -267,7 +267,7 @@ const makeStyles = () => StyleSheet.create({
     color: colors.textPrimary,
   },
   errorText: {
-    color: colors.accentPrimary,
+    color: colors.textPrimary,
     fontFamily: fonts.sans,
     fontSize: typeSizes[12],
   },

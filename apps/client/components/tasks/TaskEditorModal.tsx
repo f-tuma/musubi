@@ -3,6 +3,7 @@ import { taskCapabilities, taskHomeCalendarID } from "@musubi/calendar";
 import { contentPatch } from "@musubi/calendar/task-fields";
 import { useRef, useState } from "react";
 import { Platform, ScrollView, Switch, Text, TextInput, View } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -123,7 +124,7 @@ export function TaskEditorModal({ task, unsaved, calendarID, calendars, onSave, 
         <View style={styles.fieldContainer}><View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginBottom: 8 }}><Feather name="file-text" size={16} color={colors.textSecondary} /><Text style={[styles.fieldValueText, { color: colors.textSecondary }]}>Notes</Text></View><TextInput accessibilityLabel="Task notes" placeholder="Add notes" placeholderTextColor={colors.textSecondary} multiline editable={!busy && editable} value={draft.description ?? ""} onChangeText={description => patch({ description })} style={[styles.fieldValueText, { minHeight: 60, textAlignVertical: "top" }]} /></View>
         <View style={styles.fieldContainer}><Text style={styles.fieldLabel}>Link</Text><TextInput accessibilityLabel="Task link" placeholder="Add link" placeholderTextColor={colors.textSecondary} autoCapitalize="none" editable={!busy && editable} value={draft.url ?? ""} onChangeText={url => patch({ url: url || null })} style={styles.fieldValueText} /></View>
         </>}
-        {error || !editable ? <Text accessibilityRole="alert" style={styles.errorText}>{error || "This calendar is no longer editable."}</Text> : null}
+        {error || !editable ? <ErrorText>{error || "This calendar is no longer editable."}</ErrorText> : null}
       </ScrollView>
       <View style={[styles.modalButtons, { paddingBottom: 16 + insets.bottom }]}>
         <Btn label="Cancel" style={{ flex: 1 }} variant="secondary" disabled={busy} onPress={close} />

@@ -137,7 +137,7 @@ export function AgendaView({
 						<Fragment key={group.key}>
 							{isNewYear ? (
 								<li
-									className="sticky top-0 z-3 flex min-h-8 items-center border-b border-border bg-canvas text-13 text-muted-foreground"
+									className="sticky top-0 z-3 flex min-h-8 items-center border-b border-border bg-panel text-13 text-muted-foreground"
 									aria-hidden="true"
 									data-agenda-year={group.date.getFullYear()}
 								>
@@ -161,7 +161,7 @@ export function AgendaView({
 							>
 								{/* Sticky under the year, so a long day keeps saying which day it is. */}
 								<time
-									className="sticky top-8 z-2 flex items-baseline gap-3 self-start bg-canvas pt-3 pb-2 sm:w-24 sm:flex-none sm:flex-col sm:items-start sm:gap-1 sm:pb-0"
+									className="sticky top-8 z-2 flex items-baseline gap-3 self-start bg-panel pt-3 pb-2 sm:w-24 sm:flex-none sm:flex-col sm:items-start sm:gap-1 sm:pb-0"
 									dateTime={group.key}
 								>
 									<strong

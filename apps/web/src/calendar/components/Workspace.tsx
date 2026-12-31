@@ -1212,7 +1212,7 @@ export function Workspace({
         {gridAvailability.notice ? <CoverageBanner message={gridAvailability.notice} /> : null}
         <div
           className={cn(
-            "relative min-h-0 min-w-0 flex-1 overflow-auto bg-canvas select-none max-sm:pb-20",
+            "relative min-h-0 min-w-0 flex-1 overflow-auto bg-panel select-none max-sm:pb-20",
             activeView === "month" && "overflow-hidden overscroll-none",
           )}
           ref={wheelPeriodRef}

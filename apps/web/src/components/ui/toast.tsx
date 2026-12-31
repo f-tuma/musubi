@@ -53,7 +53,7 @@ function Toast({ action, announce = true, message, placement = "page", tone = "n
           action ? "pr-1.5" : "pr-4",
         )}
       >
-        {isError ? <CircleAlert aria-hidden="true" className="size-4 flex-none text-destructive" strokeWidth={1.7} /> : null}
+        {isError ? <CircleAlert aria-hidden="true" className="size-4 flex-none" strokeWidth={1.7} /> : null}
         <p aria-atomic="true" className="min-w-0 flex-auto leading-snug" role={announce ? (isError ? "alert" : "status") : undefined}>
           {message}
         </p>

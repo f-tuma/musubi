@@ -4,6 +4,7 @@ import { useServer } from "@/contexts/ServerContext";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { View, Text, TextInput, Alert, KeyboardAvoidingView, Platform, ScrollView } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { Btn } from "@/components/ui/Btn";
 import { success, warn } from "@/lib/haptics";
 import SocialAuthButtons from "@/components/auth/SocialAuthButtons";
@@ -111,7 +112,7 @@ export default function SignIn() {
             <SocialAuthButtons separatorLabel="or with email" />
             <View style={{ gap: 16 }}>
               <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>EMAIL</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Email</Text>
                 <TextInput
                   value={email}
                   onChangeText={setEmail}
@@ -127,10 +128,10 @@ export default function SignIn() {
                   returnKeyType="next"
                   onSubmitEditing={() => passwordRef.current?.focus()}
                 />
-                {emailError ? <Text style={styles.errorText}>{emailError}</Text> : null}
+                {emailError ? <ErrorText>{emailError}</ErrorText> : null}
               </View>
               <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>PASSPHRASE</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Passphrase</Text>
                 <TextInput
                   ref={passwordRef}
                   value={password}
@@ -147,7 +148,7 @@ export default function SignIn() {
                   returnKeyType="done"
                   onSubmitEditing={handleSignIn}
                 />
-                {passwordError ? <Text style={styles.errorText}>{passwordError}</Text> : null}
+                {passwordError ? <ErrorText>{passwordError}</ErrorText> : null}
               </View>
             </View>
           </View>

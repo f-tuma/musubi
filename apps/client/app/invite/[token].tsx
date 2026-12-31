@@ -9,6 +9,7 @@ import { useServer } from "@/contexts/ServerContext";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, View, Text, StyleSheet } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { Avatar } from "@/components/Avatar";
 import { Btn } from "@/components/ui/Btn";
 import { success, warn } from "@/lib/haptics";
@@ -142,13 +143,13 @@ export default function Invite() {
               </Text>
             </View>
           </View>
-          <Text style={[local.invitedBy, { color: colors.textSecondary }]}>YOU ARE INVITED TO JOIN</Text>
+          <Text style={[local.invitedBy, { color: colors.textSecondary }]}>You are invited to join</Text>
           <Text style={[local.calendarName, { color: colors.textPrimary }]}>{calendarData?.name ?? '…'}</Text>
           {isLoading ? (
             <ActivityIndicator size="small" color={colors.textSecondary} style={{ marginTop: 6 }} />
           ) : loadError ? (
             <View style={[local.errorCard, { borderColor: colors.borderMedium, backgroundColor: colors.surfacePanel }]}>
-              <Feather name="wifi-off" size={18} color={colors.accentPrimary} />
+              <Feather name="wifi-off" size={18} color={colors.textPrimary} />
               <Text style={[local.errorText, { color: colors.textSecondary }]}>{loadError}</Text>
               <Btn label="Try again" variant="secondary" onPress={() => setLoadAttempt(v => v + 1)} />
             </View>
@@ -159,7 +160,7 @@ export default function Invite() {
 
         {!loadError && calendarData?.members?.length! > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>MEMBERS</Text>
+            <Text style={styles.sectionLabel}>Members</Text>
             <View style={local.membersRow}>
               <View style={local.avatarStack}>
                 {calendarData?.members?.slice(0, 4).map((m) => (
@@ -209,7 +210,7 @@ export default function Invite() {
 
       </ScrollView>
 
-      {!!acceptError && <Text style={[local.acceptError, { color: colors.accentPrimary }]}>{acceptError}</Text>}
+      {!!acceptError && <ErrorText style={local.acceptError}>{acceptError}</ErrorText>}
       <View style={styles.screenActions}>
         <Btn
           label="Decline"

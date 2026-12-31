@@ -34,6 +34,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { ModalPortal as Modal } from "@/components/ui/ModalPortal";
 import Animated, {
   runOnJS,
@@ -872,7 +873,7 @@ export function AddEventModal({
         </View>
       </ScrollView>
       {calendarsError ? (
-        <Text style={styles.errorText}>{calendarsError}</Text>
+        <ErrorText>{calendarsError}</ErrorText>
       ) : null}
     </View>
   );
@@ -947,7 +948,7 @@ export function AddEventModal({
                 ]}
               />
               {nameError ? (
-                <Text style={styles.errorText}>{nameError}</Text>
+                <ErrorText>{nameError}</ErrorText>
               ) : null}
             </View>
           ) : (
@@ -988,7 +989,7 @@ export function AddEventModal({
               ]}
             />
             {nameError ? (
-              <Text style={styles.errorText}>{nameError}</Text>
+              <ErrorText>{nameError}</ErrorText>
             ) : null}
           </View>
         )}
@@ -1127,7 +1128,7 @@ export function AddEventModal({
                   )}
                 </View>
               </View>
-              {error ? <Text style={styles.errorText}>{error}</Text> : null}
+              {error ? <ErrorText>{error}</ErrorText> : null}
             </View>
           ))}
 
@@ -1272,7 +1273,7 @@ export function AddEventModal({
                 setDateFromDatePicker(selectedDate);
               }}
             /> : null}
-            {additionalDateError ? <Text style={styles.errorText}>{additionalDateError}</Text> : null}
+            {additionalDateError ? <ErrorText>{additionalDateError}</ErrorText> : null}
           </> : null}
           {event?.timeModel?.kind === "all-day" && restorationAvailable && allDayExclusionDates(restoredRecurrence ?? event.recurrence)?.map(date => <SettingRowAction key={date} label={`Restore ${date}`} detail="Excluded from this series" onPress={isLoading ? undefined : () => { const restored = restoreAllDayExclusion(restoredRecurrence ?? event.recurrence!, date); setRestoredRecurrence(restored); setRecurrenceExtras(splitRecurrence(restored).extras); }} />)}
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -1867,7 +1868,7 @@ export function AddEventModal({
                 style={styles.fieldValueText}
               />
               {urlError ? (
-                <Text style={styles.errorText}>{urlError}</Text>
+                <ErrorText>{urlError}</ErrorText>
               ) : null}
             </View>
           </>

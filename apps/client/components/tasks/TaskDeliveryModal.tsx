@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { Feather } from "@expo/vector-icons";
 import type { TaskDelivery, TaskDeliveryTarget } from "@musubi/types";
 import { taskDeliveryCanApply, taskDeliveryCanDiscard, taskDeliveryCanRemove, taskDeliveryCanResend, taskDeliveryCanRetry, taskDeliveryCreateDetail, taskDeliveryDiscardDetail, taskDeliveryLabel, taskDeliveryReason, taskDeliveryResendWarning, taskDeliveryUnseenDetail } from "@musubi/calendar";
@@ -81,7 +82,7 @@ function ScopedTaskDelivery({ taskId, onClose }: { taskId: string; onClose: () =
   return <ModalPortal visible onRequestClose={close}><BottomSheetFrame motion={motion} onClose={close} dismissible={!pending} header={<View style={styles.modalTitleRow}><Text style={styles.modalTitle}>Task delivery</Text><Tap accessibilityLabel="Close task delivery" disabled={!!pending} onPress={close}><Feather name="x" size={20} color={colors.textSecondary} /></Tap></View>}>
     <ScrollView contentContainerStyle={{ padding: 20, gap: 16 }}>
       {loading ? <ActivityIndicator color={colors.textSecondary} /> : null}
-      {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
+      {error ? <ErrorText>{error}</ErrorText> : null}
       {delivery?.targets.map(target => <View key={target.operationId} style={{ gap: 8 }}><Text style={styles.fieldLabel}>{target.calendarName ?? "Calendar"}</Text><Text style={styles.fieldValueText}>{taskDeliveryLabel[target.status]}</Text>{target.reason ? <Text style={styles.fieldValueText}>{taskDeliveryReason[target.reason]}</Text> : null}{detail(target) ? <Text style={styles.fieldValueText}>{detail(target)}</Text> : null}{actions(target)}</View>)}
       {delivery && !delivery.targets.length ? <Text style={styles.fieldValueText}>No provider deliveries</Text> : null}
       <Btn label="Refresh" variant="secondary" loading={loading} disabled={!!pending} onPress={() => void refresh()} />

@@ -445,7 +445,7 @@ export default function EventDetailModal({
 														accessibilityRole="link"
 														key={`${part.href}-${index}`}
 														onPress={() => Linking.openURL(part.href!)}
-														style={{ color: colors.accentPrimary, textDecorationLine: "underline" }}
+														style={{ color: colors.textPrimary, textDecorationLine: "underline" }}
 													>
 														{part.text}
 													</Text>
