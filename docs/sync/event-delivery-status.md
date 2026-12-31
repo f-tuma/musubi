@@ -163,6 +163,12 @@ resource, needs only acknowledgement. Provider-owned fields stay with the existi
 preserving patch serializers. An older deletion observation may be superseded
 only with fresh evidence and the same observation CAS.
 
+A missing event counts as absent only when the calendar itself still answers this
+account and a second read misses the event too. A calendar the account lost
+returns 404 for every event. This proof guards the preview, the resolution and
+every deletion that settles on a missing event. Without it the resolution is
+unavailable and the deletion stays open.
+
 A missing former update target can be explicitly recreated with a new stable
 create identity. **Absence after an ambiguous create cannot authorize another
 identity or a claimed deletion**: the old request might still arrive remotely.
@@ -190,6 +196,11 @@ after a lost response, a still-denied permission, restored permission and 429.
 `apps/api/src/sync/event_discard.integration.test.ts` and its `_caldav` and
 `_outlook` siblings discard real changes against local provider fixtures and
 disposable PostgreSQL. They run in `test:db:operation-admission`.
+
+`apps/api/src/sync/event_resolution_absence.integration.test.ts` takes the calendar
+away before, during and after a conflict on Google, CalDAV and Outlook fixtures
+and checks that no copy appears and no deletion is reported early. It runs in
+`test:db:operation-admission`.
 
 `apps/api/src/handlers/event_resolution.integration.test.ts` uses authenticated
 HTTP, disposable PostgreSQL and actual Google/CalDAV adapters against local HTTP

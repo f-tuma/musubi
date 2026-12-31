@@ -55,6 +55,7 @@ import {
   caldavEventCreateIdentity,
   googleEventCreateID,
 } from "./event_create_identity";
+import { assertEventAbsent } from "./event_absence";
 import { ProviderEventWriteError, strongEventEtag } from "./event_write";
 import { isIcloudPersonalContentDestination } from "./caldav_personal_content";
 import { deliveryNextAttemptAt, validateDeliveryAttemptOptions } from "./delivery_policy";
@@ -433,6 +434,7 @@ export function eventCompatibilityPorts(original: EventOutboxRow & { reconciling
           if (!account || isIcloudPersonalContentDestination(account.serverUrl, row.externalCalendarID, input.ref.externalEventId))
             throw new ProviderEventWriteError("provider-write-failed", "unconfirmed");
         }
+        if (!evidence && row.action === "delete") await assertEventAbsent(adapter!, row, input.ref.externalEventId, signal);
         value = evidence ? { ref: evidence.ref, event: evidence.event } : null;
       }
       else if (input.family === "find-created") { const evidence = own(await adapter!.findCreatedEvent!(row.userID, row.accountID, row.externalCalendarID, input.identity)); value = evidence ? { ref: evidence.ref, event: evidence.event } : null; }

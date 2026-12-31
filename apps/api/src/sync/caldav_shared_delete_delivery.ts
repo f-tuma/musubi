@@ -11,6 +11,7 @@ import {
   type CaldavRuntimeDeleteFinishOutcome, type CaldavRuntimeDeleteNativeFacts,
 } from "@musubi/sync-runtime";
 import type { CalendarAdapter, ExternalEventRef, CaldavPersonalDeleteV1Bridge } from "./adapter";
+import { assertDeleteAbsence } from "./event_absence";
 import { ProviderEventWriteError } from "./event_write";
 import { ProviderAuthError } from "./errors";
 import { deliveryNextAttemptAt } from "./delivery_policy";
@@ -29,7 +30,7 @@ export function usesSharedCaldavDelete(envelope: SyncOperationEnvelope, adapter:
 /** One already-claimed conditional DAV DELETE. Native UID/address and the
  * accepted strong validator remain frozen; host SQL owns final acceptance. */
 export async function deliverSharedCaldavDelete(row: EventOutboxRow & { reconciling: boolean }, envelope: SyncOperationEnvelope,
-  factory: NonNullable<CalendarAdapter["caldavPersonalDeleteV1"]>, options: RuntimeAttemptOptions = {}) {
+  factory: NonNullable<CalendarAdapter["caldavPersonalDeleteV1"]>, calendar: Pick<CalendarAdapter, "readCalendarVersion">, options: RuntimeAttemptOptions = {}) {
   const token = row.leaseToken!, capture = SyncOperationCaptureSchema.parse(row.payload.operationCapture);
   const uid = typeof envelope.nativePlan.data.uid === "string" ? envelope.nativePlan.data.uid : "";
   let expectedRef: ExternalEventRef | null = null, remoteSnapshot: EventOutboxRow["remoteSnapshot"] = null;
@@ -93,6 +94,7 @@ export async function deliverSharedCaldavDelete(row: EventOutboxRow & { reconcil
   };
   const ack = async (evidence: CaldavRuntimeDeleteCompletionEvidence, signal: AbortSignal) => {
     signal.throwIfAborted(); record(evidence.facts);
+    await assertDeleteAbsence(calendar, row, evidence.facts.provider, signal);
     // Absence of this native target is not a new global tombstone and cannot
     // erase an independently retained pull conflict or mapping incarnation.
     const completed = await completeEventOutbox(row.id, token, null, expectedRef, undefined, signal);

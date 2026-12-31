@@ -93,12 +93,12 @@ export async function deliverEventOutbox(
     !parsedPersonal.data.seriesID && !parsedPersonal.data.originalStart && !parsedPersonal.data.hasAttendees && !parsedPersonal.data.isMeeting &&
     !parsedPersonal.data.isAllDay && !parsedPersonal.data.recurrence && !parsedPersonal.data.isCanceled && row.externalEventID &&
     ![...specialized, "timeEdit", "graphOccurrence"].some(key => Object.prototype.hasOwnProperty.call(row.payload, key)) && usesSharedCaldavDelete(pinned, adapter))
-    return deliverSharedCaldavDelete(row, pinned, adapter!.caldavPersonalDeleteV1!.bind(adapter), options);
+    return deliverSharedCaldavDelete(row, pinned, adapter!.caldavPersonalDeleteV1!.bind(adapter), adapter!, options);
   if (pinned && parsedPersonal.success && !hasKnownEventTime(parsedPersonal.data) &&
     !parsedPersonal.data.seriesID && !parsedPersonal.data.originalStart && !parsedPersonal.data.hasAttendees && !parsedPersonal.data.isMeeting &&
     !parsedPersonal.data.isAllDay && !parsedPersonal.data.recurrence && !parsedPersonal.data.isCanceled && row.externalEventID &&
     ![...specialized, "timeEdit", "graphOccurrence"].some(key => Object.prototype.hasOwnProperty.call(row.payload, key)) && usesSharedMicrosoftDelete(pinned, adapter))
-    return deliverSharedMicrosoftDelete(row, pinned, adapter!.microsoftPersonalDeleteV1!.bind(adapter), options);
+    return deliverSharedMicrosoftDelete(row, pinned, adapter!.microsoftPersonalDeleteV1!.bind(adapter), adapter!, options);
   if (pinned && parsedPersonal.success && !hasKnownEventTime(parsedPersonal.data) &&
     !parsedPersonal.data.seriesID && !parsedPersonal.data.originalStart && !parsedPersonal.data.hasAttendees && !parsedPersonal.data.isMeeting &&
     !parsedPersonal.data.isAllDay && !parsedPersonal.data.recurrence && !parsedPersonal.data.isCanceled &&
@@ -121,7 +121,7 @@ export async function deliverEventOutbox(
     !parsedPersonal.data.seriesID && !parsedPersonal.data.originalStart &&
     !specialized.some(key => Object.prototype.hasOwnProperty.call(row.payload, key)) &&
     row.externalEventID && strongEventEtag(row.expectedEtag) && usesSharedGoogleDelete(pinned, adapter))
-    return deliverSharedGoogleDelete(row, pinned, adapter!.googlePersonalDeleteV1!.bind(adapter), options);
+    return deliverSharedGoogleDelete(row, pinned, adapter!.googlePersonalDeleteV1!.bind(adapter), adapter!, options);
   const { host, native } = eventCompatibilityPorts(row, adapter, pinned, nativePlan);
   await withProviderCallMetrics(row.provider, "event", () => runClaimedEventCompatibility({
     reconciling: row.reconciling, caldavDispatchPossible: row.payload.rsvp?.request.provider === "caldav" &&

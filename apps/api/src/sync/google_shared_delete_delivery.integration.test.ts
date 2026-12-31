@@ -52,7 +52,7 @@ async function main() {
       assert.equal(url.pathname, `/calendar/v3/calendars/${encodeURIComponent(nativeCalendar)}/events/${encodeURIComponent(nativeId)}`);
       if (method === "GET") {
         reads++;
-        if (absent || mode === "absent-404" || mode === "preflight-absent" && reads === 2) return json({}, 404);
+        if (absent || mode === "absent-404" || mode === "preflight-absent" && reads >= 2) return json({}, 404);
         if (mode === "absent-410") return json({}, 410);
         return json(remote);
       }
@@ -61,9 +61,9 @@ async function main() {
         if (mode === "429") res.setHeader("retry-after", "1");
         return json({}, Number(mode));
       }
-      absent = true;
+      absent = mode !== "delete-404-kept";
       if (mode === "lost") return res.destroy();
-      res.writeHead(mode === "delete-404" ? 404 : mode === "delete-410" ? 410 : 204); res.end();
+      res.writeHead(mode.startsWith("delete-404") ? 404 : mode === "delete-410" ? 410 : 204); res.end();
     } catch (error) { failures.push(error); res.writeHead(500); res.end("Owned fixture assertion failed"); }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -128,7 +128,7 @@ async function main() {
     return { owner, event, operationID, row, mapped, source: source!, grantID };
   }
   try {
-    const variants = ["success", "lost", "absent-404", "absent-410", "cancelled", "preflight-absent", "delete-404", "delete-410",
+    const variants = ["success", "lost", "absent-404", "absent-410", "cancelled", "preflight-absent", "delete-404", "delete-404-kept", "delete-410",
       "weak", "missing", "changed", "attendee-copy", "false-without-email", "email-without-self", "attendees-omitted", "meeting", "unknown-organizer", "401", "403", "412", "429", "500"];
     for (const variant of variants) {
       let oldWire: typeof requests = [], oldOutcome: unknown;
@@ -188,9 +188,14 @@ async function main() {
           assert.equal(oldWire.filter(r => r.method === "DELETE").length, 1);
           assert.equal(requests.filter(r => r.method === "DELETE").length, 0,
             "Safety correction: exact absence during fresh preflight settles without a redundant mutation");
-          assert.deepEqual(requests, oldWire.filter(r => r.method !== "DELETE"));
+          const path = (suffix: string) => `/calendar/v3/${suffix}`, event = path(`calendars/${encodeURIComponent(nativeCalendar)}/events/${encodeURIComponent(nativeId)}`);
+          const proof = [event, path(`users/me/calendarList/${encodeURIComponent(nativeCalendar)}`), event].map(value => ({ method: "GET", path: value, body: null, ifMatch: undefined }));
+          assert.deepEqual(requests, [...oldWire.filter(r => r.method !== "DELETE"), ...proof], "the calendar still answers and the event is missing twice");
+        } else if (variant === "delete-404-kept") {
+          assert.deepEqual(requests, oldWire.slice(0, -1), "the original reads the event once more to show what it met");
         } else assert.deepEqual(requests, oldWire);
-        assert.deepEqual(await outcome(result, f), oldOutcome);
+        assert.deepEqual(await outcome(result, f), variant === "delete-404-kept" ? { ...oldOutcome as object, snapshot: null } : oldOutcome);
+        if (variant === "delete-404-kept") { assert.notEqual(result.status, "completed"); assert(await f.mapped(), "a calendar that still holds the event keeps the delete open"); }
       });
     }
     await fixture("source generation changes before conditional dispatch", async f => {
@@ -274,7 +279,7 @@ async function main() {
           return response;
         } } } };
       };
-      const result = await deliverSharedGoogleDelete(row, SyncOperationEnvelopeSchema.parse(row.payload.operationEnvelope), factory);
+      const result = await deliverSharedGoogleDelete(row, SyncOperationEnvelopeSchema.parse(row.payload.operationEnvelope), factory, newAdapter);
       assert.equal(result?.status, "conflict"); assert.equal(result?.errorCode, "mapping-version-changed");
       assert.equal((await f.mapped()).etag, '\"new-mapping\"'); assert.equal(requests.filter(r => r.method === "DELETE").length, 1);
     });
@@ -289,7 +294,7 @@ async function main() {
           return response;
         } } } };
       };
-      const result = await deliverSharedGoogleDelete(row, SyncOperationEnvelopeSchema.parse(row.payload.operationEnvelope), factory);
+      const result = await deliverSharedGoogleDelete(row, SyncOperationEnvelopeSchema.parse(row.payload.operationEnvelope), factory, newAdapter);
       assert.equal(result?.status, "blocked"); assert.equal(result?.errorCode, "operation-source-changed"); assert(await f.mapped()); assert.equal(requests.filter(r => r.method === "DELETE").length, 1);
     });
     await fixture("one heartbeat and late signal-ignoring DELETE cannot ACK", async f => {
@@ -308,7 +313,7 @@ async function main() {
         } } } };
       };
       try {
-        const delivery = deliverSharedGoogleDelete(row, SyncOperationEnvelopeSchema.parse(row.payload.operationEnvelope), factory, { timeoutMs: 600, heartbeatMs: 5 });
+        const delivery = deliverSharedGoogleDelete(row, SyncOperationEnvelopeSchema.parse(row.payload.operationEnvelope), factory, newAdapter, { timeoutMs: 600, heartbeatMs: 5 });
         await entered; assert.equal((await delivery)?.status, "unconfirmed"); assert.equal(intervals, 1); assert(await f.mapped());
         release(); await pause(35); assert.equal((await f.row()).status, "unconfirmed"); assert(await f.mapped());
       } finally { release(); globalThis.setInterval = originalInterval; }
@@ -326,7 +331,7 @@ async function main() {
         } } } };
       };
       try {
-        const result = await deliverSharedGoogleDelete(row, SyncOperationEnvelopeSchema.parse(row.payload.operationEnvelope), factory, { timeoutMs: 800, heartbeatMs: 5 });
+        const result = await deliverSharedGoogleDelete(row, SyncOperationEnvelopeSchema.parse(row.payload.operationEnvelope), factory, newAdapter, { timeoutMs: 800, heartbeatMs: 5 });
         assert(transaction); assert.equal(result?.status, "unconfirmed"); assert.equal(result.resultRef, null); assert(await f.mapped());
         await blocker.query("COMMIT"); transaction = false; await pause(35);
         assert.equal((await f.row()).status, "unconfirmed"); assert(await f.mapped());

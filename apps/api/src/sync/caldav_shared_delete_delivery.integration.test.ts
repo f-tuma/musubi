@@ -62,7 +62,7 @@ async function main() {
           if (mode === "acl-redirect" && url.pathname === "/dav/calendar/") return respond(307, "", { location: "/dav/acl-alias/" });
           if (mode === "acl-malformed") return respond(207, "<broken", { "content-type": "application/xml" });
           const property = mode === "acl-missing" ? "<d:displayname>Calendar</d:displayname>" :
-            `<d:current-user-privilege-set>${mode === "acl-denied" ? "" : "<d:privilege><d:unbind/></d:privilege>"}</d:current-user-privilege-set>`;
+            `<d:current-user-privilege-set>${mode === "acl-denied" ? "" : "<d:privilege><d:read/></d:privilege><d:privilege><d:unbind/></d:privilege>"}</d:current-user-privilege-set>`;
           return respond(207, xml(collection(), property), { "content-type": "application/xml" });
         }
         if (body.includes("current-user-principal")) {
@@ -97,10 +97,10 @@ async function main() {
       }
       if (["400", "401", "403", "410", "412", "429", "408", "500", "202"].includes(mode))
         return respond(Number(mode), "", mode === "429" ? { "retry-after": "1" } : {});
-      if (mode !== "lost-retained") absent = true;
+      if (mode !== "lost-retained" && mode !== "delete-404-kept") absent = true;
       await afterDelete?.();
       if (mode === "lost" || mode === "lost-retained") return res.destroy();
-      return respond(mode === "delete-200" ? 200 : mode === "delete-201" ? 201 : mode === "delete-404" ? 404 : 204);
+      return respond(mode === "delete-200" ? 200 : mode === "delete-201" ? 201 : mode.startsWith("delete-404") ? 404 : 204);
     } catch (error) { failures.push(error); res.writeHead(500); res.end("Owned DAV fixture assertion failed"); }
   };
   const server = createServer(handler("primary")), secondary = createServer(handler("secondary"));
@@ -201,7 +201,7 @@ async function main() {
       "read-404", "read-410", "read-400", "read-401", "read-403", "read-429", "read-500", "read-206", "range", "read-drop",
       "changed", "weak", "missing-etag", "wrong-uid", "missing-uid", "duplicate-uid", "cancelled", "broken-ical", "invalid-utf8", "missing-dates",
       "acl-400", "acl-401", "acl-403", "acl-404", "acl-410", "acl-429", "acl-500", "acl-denied", "acl-missing", "acl-malformed", "acl-drop",
-      "preflight-404", "delete-200", "delete-201", "delete-404", "400", "401", "403", "410", "412", "429", "408", "500", "202", "lost",
+      "preflight-404", "delete-200", "delete-201", "delete-404", "delete-404-kept", "400", "401", "403", "410", "412", "429", "408", "500", "202", "lost",
       "get-redirect", "acl-redirect", "delete-redirect307", "delete-cross-origin307", "delete-redirect303"];
     for (const variant of variants) {
       let oldWire: Wire[] = [], oldOutcome: unknown;
@@ -209,8 +209,15 @@ async function main() {
         await fixture(`${variant} ${label} HTTP/host/hop-metric parity`, async f => {
           configure(variant); const result = await deliverEventOutbox(f.operationID, () => adapter); assert(result);
           if (label === "original") { oldWire = structuredClone(requests); oldOutcome = await outcome(result, f); }
-          else { assert.equal(legacyCalls, 0); assert.equal(factoryCalls, 1); assert.deepEqual(requests, oldWire); assert.deepEqual(await outcome(result, f), oldOutcome); }
+          else {
+            // The original reads a kept event once more, to show what it met.
+            const kept = variant === "delete-404-kept";
+            assert.equal(legacyCalls, 0); assert.equal(factoryCalls, 1); assert.deepEqual(requests, kept ? oldWire.slice(0, -1) : oldWire);
+            assert.deepEqual(await outcome(result, f), kept ? { ...oldOutcome as object, snapshot: null } : oldOutcome);
+          }
           if (variant === "success") { assert.equal(result.status, "completed"); assert.equal(requests.length, 4); }
+          if (variant === "delete-404-kept") { assert.notEqual(result.status, "completed"); assert(await f.mapped(), "a calendar that still holds the event keeps the delete open"); }
+          if (["read-404", "delete-404"].includes(variant)) assert.equal(result.status, "completed", variant);
           if (variant === "organizer") { assert.equal(result.status, "completed"); assert.equal(requests.length, 6); }
           if (variant === "delete-redirect307" || variant === "delete-cross-origin307") assert.equal(requests.filter(value => value.method === "DELETE").length, 2);
           if (variant === "delete-cross-origin307") assert.equal(requests[requests.length - 1]?.authorization, undefined);
@@ -373,7 +380,7 @@ async function main() {
         } } } };
       };
       try {
-        assert.equal((await deliverSharedCaldavDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, { timeoutMs: 800, heartbeatMs: 5 }))?.status, "unconfirmed");
+        assert.equal((await deliverSharedCaldavDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, newAdapter, { timeoutMs: 800, heartbeatMs: 5 }))?.status, "unconfirmed");
         assert(transaction); assert(await f.mapped()); await blocker.query("COMMIT"); transaction = false; await pause(35);
         assert.equal((await f.row()).status, "unconfirmed"); assert(await f.mapped());
       } finally { if (transaction) await blocker.query("ROLLBACK"); blocker.release(); }
@@ -391,7 +398,7 @@ async function main() {
         } } } };
       };
       try {
-        const delivery = deliverSharedCaldavDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, { timeoutMs: 600, heartbeatMs: 5 });
+        const delivery = deliverSharedCaldavDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, newAdapter, { timeoutMs: 600, heartbeatMs: 5 });
         await dispatched; assert.equal((await delivery)?.status, "unconfirmed"); assert.equal(intervals, 1); assert(await f.mapped());
         release(); await pause(35); assert.equal((await f.row()).status, "unconfirmed"); assert(await f.mapped());
         assert.equal(requests.length, 4);
@@ -408,7 +415,7 @@ async function main() {
         } } } };
       };
       try {
-        const delivery = deliverSharedCaldavDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, { timeoutMs: 600, heartbeatMs: 5 });
+        const delivery = deliverSharedCaldavDelete(claimed, SyncOperationEnvelopeSchema.parse(claimed.payload.operationEnvelope), factory, newAdapter, { timeoutMs: 600, heartbeatMs: 5 });
         await Promise.race([resolving, delivery.then(() => { throw new Error("DNS lookup was not reached"); })]);
         assert.equal((await delivery)?.status, "retry"); assert.equal(requests.length, 0);
         release(); await pause(35); assert.equal((await f.row()).status, "retry"); assert.equal(requests.length, 0); assert(await f.mapped());
@@ -421,7 +428,7 @@ async function main() {
       await due(f.operationID); const restarted = await child(f.operationID).exited; assert.equal(restarted.code, 0, restarted.stderr);
       assert.equal((await f.row()).status, "completed"); assert.equal(JSON.stringify((await f.row()).payload), payload);
       assert.equal(requests.filter(value => value.method === "DELETE").length, 1);
-      assert.deepEqual(requests.slice(before).map(value => value.method), phase === "beforeDelete" ? ["GET", "PROPFIND", "GET", "DELETE"] : ["GET"]);
+      assert.deepEqual(requests.slice(before).map(value => value.method), phase === "beforeDelete" ? ["GET", "PROPFIND", "GET", "DELETE"] : ["GET", "GET", "PROPFIND", "GET"]);
     }, false);
     console.log(`DAV shared DELETE PostgreSQL/HTTP: ${cases} scenarios passed`);
   } finally {

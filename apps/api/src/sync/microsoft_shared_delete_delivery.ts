@@ -11,6 +11,7 @@ import {
   type MicrosoftRuntimeDeleteFinishOutcome, type MicrosoftRuntimeDeleteNativeFacts,
 } from "@musubi/sync-runtime";
 import type { CalendarAdapter, ExternalEventRef, MicrosoftPersonalDeleteV1Bridge } from "./adapter";
+import { assertDeleteAbsence } from "./event_absence";
 import { ProviderEventWriteError } from "./event_write";
 import { ProviderAuthError } from "./errors";
 import { deliveryNextAttemptAt } from "./delivery_policy";
@@ -29,7 +30,7 @@ export function usesSharedMicrosoftDelete(envelope: SyncOperationEnvelope, adapt
 /** One already-claimed guarded Graph DELETE. A native weak ETag is a comparison
  * before dispatch, never CAS authority. Host SQL still owns final acceptance. */
 export async function deliverSharedMicrosoftDelete(row: EventOutboxRow & { reconciling: boolean }, envelope: SyncOperationEnvelope,
-  factory: NonNullable<CalendarAdapter["microsoftPersonalDeleteV1"]>, options: RuntimeAttemptOptions = {}) {
+  factory: NonNullable<CalendarAdapter["microsoftPersonalDeleteV1"]>, calendar: Pick<CalendarAdapter, "readCalendarVersion">, options: RuntimeAttemptOptions = {}) {
   const token = row.leaseToken!, capture = SyncOperationCaptureSchema.parse(row.payload.operationCapture);
   let expectedRef: ExternalEventRef | null = null, remoteSnapshot: EventOutboxRow["remoteSnapshot"] = null;
   let bridge: MicrosoftPersonalDeleteV1Bridge | undefined;
@@ -92,6 +93,7 @@ export async function deliverSharedMicrosoftDelete(row: EventOutboxRow & { recon
   };
   const ack = async (evidence: MicrosoftRuntimeDeleteCompletionEvidence, signal: AbortSignal) => {
     signal.throwIfAborted(); record(evidence.facts);
+    await assertDeleteAbsence(calendar, row, evidence.facts.provider, signal);
     // Absence of this native target is not a new global tombstone and cannot
     // erase an independently retained pull conflict or mapping incarnation.
     const completed = await completeEventOutbox(row.id, token, null, expectedRef, undefined, signal);

@@ -315,7 +315,8 @@
       },
       "adapter": [
         "assertEventWrite",
-        "readEvent"
+        "readEvent",
+        "readCalendarVersion"
       ],
       "steps": [
         {
@@ -335,6 +336,10 @@
           "result": null
         },
         {
+          "port": "native.readCalendarVersion",
+          "result": null
+        },
+        {
           "port": "db.completeEventOutbox",
           "result": true
         }
@@ -348,12 +353,84 @@
           "db.getExternalLinkForCalendar",
           "db.getEventOutboxExpectedRef",
           "native.readEvent",
+          "native.readCalendarVersion",
           "db.completeEventOutbox",
           "db.get"
         ],
         "returnedStatus": "completed",
         "completions": [],
         "finishes": [],
+        "native": []
+      }
+    },
+    {
+      "id": "google-generic-delete-absence-unproven",
+      "title": "google generic delete absence unproven",
+      "row": {
+        "provider": "google",
+        "action": "delete",
+        "payload": {}
+      },
+      "adapter": [
+        "assertEventWrite",
+        "readEvent",
+        "readCalendarVersion"
+      ],
+      "steps": [
+        {
+          "port": "db.getExternalLinkForCalendar",
+          "result": "<current-destination>"
+        },
+        {
+          "port": "db.getEventOutboxExpectedRef",
+          "result": {
+            "externalEventId": "native-event",
+            "etag": "\"v1\"",
+            "icalUid": "native-uid"
+          }
+        },
+        {
+          "port": "native.readEvent",
+          "result": null
+        },
+        {
+          "port": "native.readCalendarVersion",
+          "error": {
+            "code": "provider-write-failed",
+            "outcome": "unconfirmed",
+            "status": 404
+          }
+        },
+        {
+          "port": "db.finishEventOutbox",
+          "result": true
+        }
+      ],
+      "returnedStatus": "retry",
+      "expected": {
+        "boundary": "actual-event-delivery-with-fixture-db-and-native-ports",
+        "events": [
+          "db.claim",
+          "db.decode",
+          "db.getExternalLinkForCalendar",
+          "db.getEventOutboxExpectedRef",
+          "native.readEvent",
+          "native.readCalendarVersion",
+          "db.finishEventOutbox",
+          "db.get"
+        ],
+        "returnedStatus": "retry",
+        "completions": [],
+        "finishes": [
+          {
+            "status": "retry",
+            "code": "provider-write-failed",
+            "details": {
+              "uncertain": false,
+              "nextAttemptAt": "<time>"
+            }
+          }
+        ],
         "native": []
       }
     },
@@ -691,7 +768,8 @@
       },
       "adapter": [
         "assertEventWrite",
-        "readEvent"
+        "readEvent",
+        "readCalendarVersion"
       ],
       "steps": [
         {
@@ -711,6 +789,10 @@
           "result": null
         },
         {
+          "port": "native.readCalendarVersion",
+          "result": null
+        },
+        {
           "port": "db.completeEventOutbox",
           "result": true
         }
@@ -724,12 +806,84 @@
           "db.getExternalLinkForCalendar",
           "db.getEventOutboxExpectedRef",
           "native.readEvent",
+          "native.readCalendarVersion",
           "db.completeEventOutbox",
           "db.get"
         ],
         "returnedStatus": "completed",
         "completions": [],
         "finishes": [],
+        "native": []
+      }
+    },
+    {
+      "id": "microsoft-generic-delete-absence-unproven",
+      "title": "microsoft generic delete absence unproven",
+      "row": {
+        "provider": "microsoft",
+        "action": "delete",
+        "payload": {}
+      },
+      "adapter": [
+        "assertEventWrite",
+        "readEvent",
+        "readCalendarVersion"
+      ],
+      "steps": [
+        {
+          "port": "db.getExternalLinkForCalendar",
+          "result": "<current-destination>"
+        },
+        {
+          "port": "db.getEventOutboxExpectedRef",
+          "result": {
+            "externalEventId": "native-event",
+            "etag": "\"v1\"",
+            "icalUid": "native-uid"
+          }
+        },
+        {
+          "port": "native.readEvent",
+          "result": null
+        },
+        {
+          "port": "native.readCalendarVersion",
+          "error": {
+            "code": "provider-write-failed",
+            "outcome": "unconfirmed",
+            "status": 404
+          }
+        },
+        {
+          "port": "db.finishEventOutbox",
+          "result": true
+        }
+      ],
+      "returnedStatus": "retry",
+      "expected": {
+        "boundary": "actual-event-delivery-with-fixture-db-and-native-ports",
+        "events": [
+          "db.claim",
+          "db.decode",
+          "db.getExternalLinkForCalendar",
+          "db.getEventOutboxExpectedRef",
+          "native.readEvent",
+          "native.readCalendarVersion",
+          "db.finishEventOutbox",
+          "db.get"
+        ],
+        "returnedStatus": "retry",
+        "completions": [],
+        "finishes": [
+          {
+            "status": "retry",
+            "code": "provider-write-failed",
+            "details": {
+              "uncertain": false,
+              "nextAttemptAt": "<time>"
+            }
+          }
+        ],
         "native": []
       }
     },
@@ -1067,7 +1221,8 @@
       },
       "adapter": [
         "assertEventWrite",
-        "readEvent"
+        "readEvent",
+        "readCalendarVersion"
       ],
       "steps": [
         {
@@ -1087,6 +1242,10 @@
           "result": null
         },
         {
+          "port": "native.readCalendarVersion",
+          "result": null
+        },
+        {
           "port": "db.completeEventOutbox",
           "result": true
         }
@@ -1100,12 +1259,84 @@
           "db.getExternalLinkForCalendar",
           "db.getEventOutboxExpectedRef",
           "native.readEvent",
+          "native.readCalendarVersion",
           "db.completeEventOutbox",
           "db.get"
         ],
         "returnedStatus": "completed",
         "completions": [],
         "finishes": [],
+        "native": []
+      }
+    },
+    {
+      "id": "caldav-generic-delete-absence-unproven",
+      "title": "caldav generic delete absence unproven",
+      "row": {
+        "provider": "caldav",
+        "action": "delete",
+        "payload": {}
+      },
+      "adapter": [
+        "assertEventWrite",
+        "readEvent",
+        "readCalendarVersion"
+      ],
+      "steps": [
+        {
+          "port": "db.getExternalLinkForCalendar",
+          "result": "<current-destination>"
+        },
+        {
+          "port": "db.getEventOutboxExpectedRef",
+          "result": {
+            "externalEventId": "native-event",
+            "etag": "\"v1\"",
+            "icalUid": "native-uid"
+          }
+        },
+        {
+          "port": "native.readEvent",
+          "result": null
+        },
+        {
+          "port": "native.readCalendarVersion",
+          "error": {
+            "code": "provider-write-failed",
+            "outcome": "unconfirmed",
+            "status": 404
+          }
+        },
+        {
+          "port": "db.finishEventOutbox",
+          "result": true
+        }
+      ],
+      "returnedStatus": "retry",
+      "expected": {
+        "boundary": "actual-event-delivery-with-fixture-db-and-native-ports",
+        "events": [
+          "db.claim",
+          "db.decode",
+          "db.getExternalLinkForCalendar",
+          "db.getEventOutboxExpectedRef",
+          "native.readEvent",
+          "native.readCalendarVersion",
+          "db.finishEventOutbox",
+          "db.get"
+        ],
+        "returnedStatus": "retry",
+        "completions": [],
+        "finishes": [
+          {
+            "status": "retry",
+            "code": "provider-write-failed",
+            "details": {
+              "uncertain": false,
+              "nextAttemptAt": "<time>"
+            }
+          }
+        ],
         "native": []
       }
     },

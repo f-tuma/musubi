@@ -22,10 +22,10 @@ async function main() {
     const url = new URL(String(input));
     assert.equal(url.origin, 'https://graph.microsoft.com', 'fixture cannot access real providers');
     if (url.pathname === '/v1.0/me') return response({ id: 'me', mail: 'owner@example.test' });
-    if (url.pathname === '/v1.0/me/calendars/remote-calendar') return response({ id: 'remote-calendar', canEdit: true, owner: { address: 'owner@example.test' } });
+    if (url.pathname === '/v1.0/me/calendars/remote-calendar') return response({ id: 'remote-calendar', canViewPrivateItems: true, canEdit: true, owner: { address: 'owner@example.test' } });
     assert.match(url.pathname, /^\/v1\.0\/me\/calendars\/remote-calendar\/events\/[^/]+$/);
     const id = url.pathname.substring(url.pathname.lastIndexOf('/') + 1), native = remote.get(id);
-    if (!options.method || options.method === 'GET') return response(native ?? {}, native ? 200 : 404);
+    if (!options.method || options.method === 'GET') return response(native ?? { error: { code: 'ErrorItemNotFound' } }, native ? 200 : 404);
     assert.equal(options.method, 'DELETE'); deletes++;
     assert.equal(new Headers(options.headers).get('If-Match'), native?.['@odata.etag']);
     if (mode !== 'lost-retained' && mode !== 'retained') remote.delete(id);

@@ -31,6 +31,7 @@ import {
   type Event,
 } from "@musubi/types";
 import { getAdapter } from "./engine";
+import { assertEventAbsent } from "./event_absence";
 import type {
   CalendarAdapter,
   CreatedEventEvidence,
@@ -391,7 +392,7 @@ async function prepare(
         row.userID,
         row.accountID,
         row.externalCalendarID,
-        { operationID: row.id, signal },
+        { operationID: row.id, signal, proveAbsence: true },
       );
     } else {
       if (!ref || !adapter.readEvent)
@@ -405,6 +406,7 @@ async function prepare(
         ref,
         signal,
       );
+      if (!remote) await assertEventAbsent(adapter, row, ref.externalEventId, signal);
     }
   } catch {
     throw new EventDeliveryResolutionError("delivery-resolution-unavailable");
