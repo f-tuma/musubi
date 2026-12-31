@@ -102,24 +102,25 @@ async function main() {
   config.api.eventTimeEditsEnabled = true;
   try {
     // Messages and direct answers.
-    const writes: [string, string[], object, (eventID: string) => [method: string, path: string, body: object], string[]][] = [
+    const writes: [string, string[], object, (eventID: string) => [method: string, path: string, body: object], string[], Name?][] = [
       ["edit", all, {}, (eventID) => ["PATCH", "/events", { id: eventID, expectedRevision: 1, patch: { title: "New" } }], all],
       ["time edit", all, resolveEventTimeEdit(time), (eventID) => ["PUT", `/events/${eventID}/time`, { expectedRevision: 1, time: { ...time, endLocal: "2026-09-01T11:00:00" } }], all],
       ["link", all, {}, (eventID) => ["POST", `/events/${eventID}/link`, { calendarID: own, expectedRevision: 1 }], [...all, own]],
       ["unlink", all, {}, (eventID) => ["DELETE", "/events", { id: eventID, expectedRevision: 1, unlinkCalendarID: shared }], [home, secret]],
       ["delete", all, {}, (eventID) => ["DELETE", "/events", { id: eventID, expectedRevision: 1 }], []],
+      ["delete from a copy", all, {}, (eventID) => ["DELETE", "/events", { id: eventID, expectedRevision: 1 }], [home, secret], "guest"],
     ];
     const seenBy = { author: [home, shared, own], owner: all, guest: [shared] };
-    for (const [label, calendars, extra, request, left] of writes) {
+    for (const [label, calendars, extra, request, left, writer = "author"] of writes) {
       const eventID = await newEvent(calendars, extra);
       const [method, path, body] = request(eventID), key = randomUUID();
       let answer!: Answer;
-      const heard = await messagesDuring(async () => { answer = await send("author", method, path, body, key); });
+      const heard = await messagesDuring(async () => { answer = await send(writer, method, path, body, key); });
       assert.equal(answer.status, 200, `${label}: ${JSON.stringify(answer.body)}`);
       assert.deepEqual(await saved(eventID), sorted(left), label);
-      for (const [when, { body: told }] of [["answer", answer], ["repeated answer", await send("author", method, path, body, key)]] as const) {
-        hides(told, [secret], `${label}, ${when}`);
-        const expected = sorted(left.filter((calendarID) => seenBy.author.includes(calendarID)));
+      for (const [when, { body: told }] of [["answer", answer], ["repeated answer", await send(writer, method, path, body, key)]] as const) {
+        hides({ ...told, event: { ...told.event, originCalendarID: undefined } }, all.filter((calendarID) => !seenBy[writer].includes(calendarID)), `${label}, ${when}`);
+        const expected = sorted(left.filter((calendarID) => seenBy[writer].includes(calendarID)));
         assert.deepEqual(sorted(told.calendars), expected, `${label}, ${when}`);
         if (told.event) assert.deepEqual(sorted(told.event.calendars), expected, `${label}, ${when}`);
       }
