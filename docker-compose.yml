@@ -119,6 +119,10 @@ services:
     # host means there is no second origin that could bypass the gateway.
     expose:
       - "${API_SERVER_PORT:-7531}"
+    networks:
+      default: {}
+      # musubi-syncd, when it is on.
+      syncd: {}
     # Musubi intentionally supports one API process per database today: SSE
     # connections live in memory and a startup advisory lock enforces it.
     deploy:
@@ -144,8 +148,63 @@ services:
       retries: 5
     restart: unless-stopped
 
+  # Optional: musubi-syncd, which keeps each person's provider calendars. Starts
+  # only with COMPOSE_PROFILES=syncd in .env; the settings are listed there under
+  # "musubi-syncd".
+  syncd:
+    profiles: [syncd]
+    # There is no published image yet: built locally under this name.
+    image: ${MUSUBI_SYNCD_IMAGE:-musubi-syncd}
+    pull_policy: missing
+    # The image's own command reads a config file; `serve` alone reads these.
+    command: ["serve"]
+    # One by one, never env_file: a MUSUBI_ name it does not know stops its start.
+    environment:
+      MUSUBI_LISTEN: 0.0.0.0:8080
+      MUSUBI_DATA_DIR: /data
+      MUSUBI_PUBLIC_URL: ${SYNCD_PUBLIC_URL:-http://musubi-syncd-internal:8080}
+      MUSUBI_ADMIN_KEY: ${SYNCD_ADMIN_KEY:-}
+      MUSUBI_SIGNING_KEY: ${SYNCD_SIGNING_KEY:-}
+      MUSUBI_TOKEN_KEY: ${SYNCD_TOKEN_KEY:-}
+      MUSUBI_GOOGLE_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
+      MUSUBI_GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    volumes:
+      - syncd-data:/data
+    # Not published: only the API reaches it. The second network is its way out
+    # to the calendar providers.
+    networks:
+      syncd:
+        aliases:
+          - musubi-syncd-internal
+      syncd-egress: {}
+    healthcheck:
+      test: ["CMD", "musubi-syncd", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      # Never more: one node owns the volume, a second one refuses to start.
+      replicas: 1
+      resources:
+        limits:
+          memory: 512M
+    ulimits:
+      # About six open files for each person who wrote recently.
+      nofile: 65536
+    # A clean stop takes up to 10 s.
+    stop_grace_period: 30s
+    restart: unless-stopped
+
 volumes:
   data:
   media:
+  syncd-data:
   caddy-data:
   caddy-config:
+
+networks:
+  # Between the API and musubi-syncd only; no route out.
+  syncd:
+    internal: true
+  syncd-egress:

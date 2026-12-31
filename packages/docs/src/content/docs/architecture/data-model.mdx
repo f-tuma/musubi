@@ -154,6 +154,8 @@ The `(calendarID)` scoping on `externalEvents` is deliberate: two users can mirr
 | Table | Purpose | Notes |
 | --- | --- | --- |
 | `memberTokens` | Bearer tokens for federated shadow members (origin side) | `tokenHash` unique (SHA-256 — raw value never stored); `createdAt` enforces the 90-day lifetime. Rotation is compare-and-swap; removing the final membership deletes the rows transactionally. Authorization remains in `calendar_members`. |
+| `coreTenants` (`core_tenants`) | A person's data space in [musubi-syncd](/docs/guides/self-hosting/#musubi-syncd-optional) | `tenantID` is random; `userID` unique, null once the account is gone and until musubi-syncd confirms the deletion; `sealedKey` AES-GCM encrypted (same key as CalDAV passwords); `feedCursor` is the place in its change feed, null = read everything |
+| `coreLinks` (`core_links`) | Maps a Musubi calendar, event, task or contact ↔ its object in musubi-syncd | Primary key `(tenantID, coreID)`; unique `(musubiID, kind, tenantID)`, because each person has their own copy of a shared event. Empty so far |
 | `musubiAccounts` | This user's connections to *other* Musubi servers (home side) | member token AES-GCM encrypted (same key as CalDAV passwords); `unique(userID, server)` — accept once, every device inherits. See [Federation](/docs/architecture/federation/). |
 
 ## Legacy avatar migration

@@ -23,6 +23,7 @@ COPY packages/provider-google packages/provider-google
 COPY packages/provider-caldav packages/provider-caldav
 COPY packages/provider-microsoft packages/provider-microsoft
 COPY packages/sync-runtime packages/sync-runtime
+COPY packages/syncd-client packages/syncd-client
 COPY packages/config packages/config
 COPY packages/emails packages/emails
 COPY packages/i18n packages/i18n

@@ -26,6 +26,7 @@ export * from './queries/notifications';
 export * from './queries/pages';
 export * from './queries/external';
 export * from './queries/caldav';
+export * from './queries/core';
 export * from './queries/oauth';
 export * from './queries/federation';
 export * from './queries/tasks';

@@ -1235,6 +1235,40 @@ export const caldavAccounts = pgTable(
 
 export type NewCaldavAccount = typeof caldavAccounts.$inferInsert;
 
+// CORE (musubi-syncd, only on a server that runs one)
+
+/**
+ * One person's tenant in the core. The row outlives the person: without a
+ * `user_id` it records that the core still has to delete the tenant, and it goes
+ * once the core confirms that. Such a tenant is neither read nor written.
+ */
+export const coreTenants = pgTable("core_tenants", {
+  // Random, chosen by the core; says nothing about the person.
+  tenantID: text("tenant_id").primaryKey(),
+  userID: text("user_id").unique().references(() => user.id, { onDelete: "set null" }),
+  // The tenant's API key, sealed by the app layer like the CalDAV passwords.
+  // Null between the creation of the tenant and of its key.
+  sealedKey: text("sealed_key"),
+  // How far the tenant's change feed is taken over; null asks for a full read.
+  feedCursor: bigint("feed_cursor", { mode: "number" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Which record of a tenant holds which Musubi item. One item has a record in
+ * each tenant it is written to: a shared event goes to several people.
+ */
+export const coreLinks = pgTable("core_links", {
+  tenantID: text("tenant_id").notNull().references(() => coreTenants.tenantID, { onDelete: "cascade" }),
+  coreID: text("core_id").notNull(),
+  kind: text("kind").$type<"calendar" | "event" | "task" | "contact">().notNull(),
+  musubiID: uuid("musubi_id").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.tenantID, t.coreID] }),
+  uniqueIndex("core_links_musubi_idx").on(t.musubiID, t.kind, t.tenantID),
+  check("core_links_kind_check", sql`${t.kind} in ('calendar', 'event', 'task', 'contact')`),
+]);
+
 // FEDERATION (Musubi ↔ Musubi)
 
 // Bearer tokens for external (shadow) members. The raw token is shown once and

@@ -2,6 +2,7 @@ import { appleRevocationClient, observeAccountDeletion, type RemovedProviderAcco
 import { logger } from "@musubi/config";
 import type { ProviderAccessOutcome } from "@musubi/types";
 import { getCaldavAccountsByUser, getProviderGrantRows, providerAccountHasGrant, providerAccountLinked } from "@musubi/db";
+import { endCoreTenant } from "./core";
 import { withProviderRevokeBudgetScope } from "./sync/provider_budget";
 import { observedProviderFetch } from "./sync/provider_http_metrics";
 import { UnreadableStoredTokenError } from "@musubi/auth";
@@ -253,6 +254,7 @@ const held = new Map<string, { grants: ProviderGrant[]; drop: NodeJS.Timeout }>(
  * `handlerConfirmDeleteUser`. Grants are read before it deletes and withdrawn
  * after; they are held in memory in between and dropped after a minute if the
  * deletion never completes. A failure to read them never stops the deletion.
+ * The core is told to delete the person's tenant before it as well.
  */
 export function registerAccountDeletionWithdrawal() {
   observeAccountDeletion({
@@ -266,6 +268,7 @@ export function registerAccountDeletionWithdrawal() {
       } catch (error) {
         logger.warn("provider_access.collect_failed", { reason: "account_deleted", error: errorName(error) });
       }
+      await endCoreTenant(userID);
     },
     async after(userID) {
       const entry = held.get(userID);

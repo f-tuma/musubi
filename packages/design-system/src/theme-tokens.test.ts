@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderFoundationTokensCss, renderThemeTokensCss } from "./css";
-import { paletteFailures } from "./palette-rules";
+import { calendarTokens } from "./calendar-tokens";
+import { calendarPaletteFailures, paletteFailures } from "./palette-rules";
 import {
   controlHeights,
   motionDurations,
@@ -55,15 +56,19 @@ assert.ok(
   "Native standard motion must remain at least as legible as web motion",
 );
 
-// Every token that carries words must be legible on every surface it can land
-// on, and `textFaint` must stay under the bar so it cannot become a second text
-// colour. The rules live in `palette-rules.ts` because a palette edited in a
-// design tool has to clear the same ones before it comes back in.
+// Every token that carries words must be legible wherever it can land. The
+// rules live in `palette-rules.ts` because a palette edited in a design tool has
+// to clear the same ones before it comes back in.
 for (const scheme of ["light", "dark"] as const) {
   assert.deepEqual(
     paletteFailures(scheme, themeTokens[scheme]),
     [],
     `${scheme} palette fails its own contrast rules`,
+  );
+  assert.deepEqual(
+    calendarPaletteFailures(scheme, calendarTokens[scheme]),
+    [],
+    `${scheme} calendar colours are not readable`,
   );
 }
 

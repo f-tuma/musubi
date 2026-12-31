@@ -414,6 +414,46 @@ these two right:
   `X-Forwarded-For`, set `GATEWAY_CDN_CLIENT_HEADER` and `GATEWAY_CDN_RANGES`
   instead, so the proxy in front keeps its default.
 
+## musubi-syncd (optional)
+
+[musubi-syncd](https://github.com/f-tuma/musubi-sync) is a second service that
+keeps what people have at their calendar providers. Calendars made in Musubi,
+sharing and accounts stay in PostgreSQL. **Nothing uses it for people's
+calendars yet**, and without it the server works as before, so turn it on only
+to try it.
+
+All three production Compose files contain it, switched off. It needs a Google
+OAuth client (`GOOGLE_WEB_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) and does not start
+without one. No image is published yet, so build it first:
+
+```sh
+git clone https://github.com/f-tuma/musubi-sync && cd musubi-sync
+docker build --build-arg REVISION="$(git rev-parse HEAD)" -t musubi-syncd .
+```
+
+Then add to `.env`, with `CALDAV_ENC_KEY` set as well, and run
+`docker compose up -d`:
+
+```sh
+COMPOSE_PROFILES=syncd
+SYNCD_URL=http://musubi-syncd-internal:8080
+SYNCD_ADMIN_KEY=     # openssl rand -hex 32
+SYNCD_SIGNING_KEY=   # openssl rand -base64 32
+SYNCD_TOKEN_KEY=     # openssl rand -base64 32
+```
+
+- Only the API reaches it, over a private network. It publishes no port.
+- Run exactly one. It owns its volume `syncd-data`, and a second one refuses to
+  start.
+- When it is away, the app goes on. The API logs `core.unavailable` with the
+  reason, and `musubi_core_up` is 0.
+- Deleting an account deletes the person's data there too. When the service is
+  away, the API finishes that once it is back;
+  `musubi_core_tenants_awaiting_deletion` counts what is left. Before you remove
+  the service for good, wait until it is 0, or delete the volume with it.
+
+[Back it up together with PostgreSQL](#musubi-syncd).
+
 ## 4. Point the mobile app at your server
 
 When users open Musubi for the first time, they can enter a custom server URL on the welcome screen. Give them your server's address — e.g. `https://musubi.yourdomain.com`. Until they do, the app uses `https://musubi.pro` and contacts it when it first opens, to read the server information and to check for a session.
@@ -514,6 +554,38 @@ MUSUBI_BACKUP_RETENTION_DAYS=30 \
 ```
 
 Copy or sync that directory to a separate machine or object-storage bucket.
+
+### musubi-syncd
+
+Skip this without [musubi-syncd](#musubi-syncd-optional). Its volume and
+PostgreSQL belong together: PostgreSQL holds the key to each person's data in the
+volume and the links between the two. Back both up one right after the other,
+and restore them as a pair. With only one of them, people's data in the service
+cannot be opened, or their provider calendars are missing.
+
+Its own command makes a complete copy while it runs:
+
+```sh
+name="syncd-$(date -u +%Y%m%dT%H%M%SZ)"
+docker compose exec syncd musubi-syncd backup --to "/tmp/$name"
+docker compose cp "syncd:/tmp/$name" "./backups/$name"
+docker compose exec syncd rm -rf "/tmp/$name"
+```
+
+Keep `SYNCD_TOKEN_KEY` and `CALDAV_ENC_KEY` apart from the backups. Without them
+the stored sign-ins and keys cannot be opened.
+
+A restore needs the service stopped and an empty volume, and the copy must belong
+to its user, `10001`:
+
+```sh
+docker compose rm --stop --force syncd
+docker volume rm <project>_syncd-data
+sudo chown -R 10001:10001 "./backups/$name"
+docker compose run --rm --no-deps -v "$PWD/backups/$name:/backup:ro" \
+  syncd restore --from /backup
+docker compose up -d syncd
+```
 
 ### Verify that a dump really restores
 

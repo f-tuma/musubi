@@ -35,7 +35,7 @@ async function start(env: Record<string, string>) {
 
 async function main() {
   Object.assign(process.env, required);
-  const { parseCaldavEncKey, parseEnvironment, parseExternalSyncInterval, parseFlag, parsePort,
+  const { parseCaldavEncKey, parseCoreConfig, parseEnvironment, parseExternalSyncInterval, parseFlag, parsePort,
     parseProviderBudgetLimits, parseSignUpAllowlist, parseTrustedProxies } = await import("./index");
 
   const refuses = (name: string, value: string, parse: () => unknown) =>
@@ -74,6 +74,17 @@ async function main() {
   assert.equal(parseCaldavEncKey(` ${key}\n`), key);
   for (const value of [key.slice(1), `${key}a`, `${key}zz`, key.replace("0", "g"), "private-config-value"]) {
     refuses("CALDAV_ENC_KEY", value, () => parseCaldavEncKey(value));
+  }
+
+  const core = { SYNCD_URL: "http://core:8080/", SYNCD_ADMIN_KEY: "private-admin-key-of-the-local-core" };
+  for (const none of [{}, { SYNCD_URL: "", SYNCD_ADMIN_KEY: " " }]) assert.equal(parseCoreConfig(none, ""), null);
+  assert.deepEqual(parseCoreConfig(core, key), { url: "http://core:8080", adminKey: core.SYNCD_ADMIN_KEY });
+  refuses("SYNCD_ADMIN_KEY", core.SYNCD_URL, () => parseCoreConfig({ SYNCD_URL: core.SYNCD_URL }, key));
+  refuses("SYNCD_URL", core.SYNCD_ADMIN_KEY, () => parseCoreConfig({ SYNCD_ADMIN_KEY: core.SYNCD_ADMIN_KEY }, key));
+  refuses("SYNCD_ADMIN_KEY", "too-short", () => parseCoreConfig({ ...core, SYNCD_ADMIN_KEY: "too-short" }, key));
+  refuses("CALDAV_ENC_KEY", core.SYNCD_ADMIN_KEY, () => parseCoreConfig(core, ""));
+  for (const value of ["core:8080", "ftp://core:8080", "http://admin:secret@core:8080"]) {
+    refuses("SYNCD_URL", value, () => parseCoreConfig({ ...core, SYNCD_URL: value }, key));
   }
 
   // Lists name the position of the entry, not the entry.

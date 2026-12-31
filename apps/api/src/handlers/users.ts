@@ -3,6 +3,7 @@ import { deleteUserAvatar, getUserAvatar, isAwaitingConversion, userExists } fro
 import { config, logger } from "@musubi/config";
 import { auth, refuseUnfinished } from "@musubi/auth";
 import { BadRequestError, NotFoundError } from "@musubi/types";
+import { endCoreTenant } from "../core";
 import {
   collectProviderGrants,
   withdrawProviderGrants,
@@ -70,6 +71,7 @@ export async function handlerConfirmDeleteUser(req: Request, res: Response) {
       providersUnknown = true;
       logger.warn("provider_access.collect_failed", { reason: "account_deleted" });
     }
+    await endCoreTenant(userId);
     await ctx.internalAdapter.deleteUser(userId);
     await ctx.internalAdapter.deleteUserSessions(userId);
     await ctx.internalAdapter.deleteAccounts(userId);

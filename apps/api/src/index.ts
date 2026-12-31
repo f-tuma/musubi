@@ -156,6 +156,7 @@ import { nameClientAddress, trustProxies } from "./middleware/proxy";
 import { middlewareResponseHeaders } from "./middleware/response_headers";
 import { middlewareSessionEnds, observeSessionEnds } from "./session_ends";
 import { registerAccountDeletionWithdrawal } from "./provider_access";
+import { startCore } from "./core";
 import { checkStoredSignIns } from "./stored_token_key";
 
 const app = express();
@@ -723,6 +724,7 @@ async function start() {
 
   void runCleanup(); // run once at boot (setInterval's first tick is delayed)
   setInterval(() => void runCleanup(), 60 * 60 * 1000);
+  startCore();
   startUsage();
   void startTelemetry();
 

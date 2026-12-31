@@ -293,11 +293,31 @@ The key protects CalDAV passwords and remote Musubi member tokens with
 AES-256-GCM. The database stores only ciphertext.
 
 <Aside type="danger" title="Keep encryption keys stable">
-Changing `CALDAV_ENC_KEY` makes existing CalDAV credentials and federated
-connection tokens undecryptable. Changing `BETTER_AUTH_SECRET` invalidates
+Changing `CALDAV_ENC_KEY` makes existing CalDAV credentials, federated
+connection tokens and the keys to musubi-syncd undecryptable. Changing `BETTER_AUTH_SECRET` invalidates
 sessions and leaves the stored provider sign-ins unreadable: the API refuses to
 start until the previous value is back, and changes nothing. Back up both outside the database before rotating or restoring.
 </Aside>
+
+## musubi-syncd
+
+Optional; see [self-hosting](/docs/guides/self-hosting/#musubi-syncd-optional).
+The API reads the first two:
+
+| Variable | Required when | Format |
+| --- | --- | --- |
+| `SYNCD_URL` | Running musubi-syncd | `http://musubi-syncd-internal:8080` with the Compose files. Needs `SYNCD_ADMIN_KEY` and `CALDAV_ENC_KEY`; the server does not start with only some of them. Empty means no musubi-syncd |
+| `SYNCD_ADMIN_KEY` | With `SYNCD_URL` | At least 32 characters, the same in both services: `openssl rand -hex 32` |
+
+Only the Compose files read the others:
+
+| Variable | Required when | Format |
+| --- | --- | --- |
+| `COMPOSE_PROFILES` | Running musubi-syncd | `syncd` starts the service |
+| `SYNCD_SIGNING_KEY` | Running musubi-syncd | 32 random bytes: `openssl rand -base64 32` |
+| `SYNCD_TOKEN_KEY` | Running musubi-syncd | 32 random bytes: `openssl rand -base64 32`. Seals the provider sign-ins in the volume; after a change they cannot be opened |
+| `MUSUBI_SYNCD_IMAGE` | No | `musubi-syncd`, the name of a local build |
+| `SYNCD_PUBLIC_URL` | No | The address where providers reach the service. By default its private one |
 
 ## Capability discovery
 

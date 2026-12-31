@@ -1,0 +1,19 @@
+{
+  "name": "@musubi/syncd-client",
+  "private": true,
+  "type": "module",
+  "description": "Typed client of musubi-syncd, copied unchanged from the musubi-sync repository.",
+  "main": "./src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "compare": "node compare.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "typescript": "~6.0.3"
+  }
+}
