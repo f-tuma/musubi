@@ -1,3 +1,4 @@
+import { nativeRadii } from "@musubi/design-system";
 import { colors } from "@/constants/theme";
 import { useEffect } from "react";
 import { View } from "react-native";
@@ -31,13 +32,13 @@ export function CalendarSkeleton() {
     <View style={{ flex: 1, padding: 6, gap: 3 }}>
       <Animated.View style={[{ flexDirection: 'row', gap: 3, marginBottom: 4 }, animStyle]}>
         {Array.from({ length: 7 }).map((_, i) => (
-          <View key={i} style={{ flex: 1, height: 12, borderRadius: 4, backgroundColor: colors.bg3 }} />
+          <View key={i} style={{ flex: 1, height: 12, borderRadius: 4, backgroundColor: colors.surfaceSunken }} />
         ))}
       </Animated.View>
       {Array.from({ length: 5 }).map((_, row) => (
         <Animated.View key={row} style={[{ flexDirection: 'row', gap: 3, flex: 1 }, animStyle]}>
           {Array.from({ length: 7 }).map((_, col) => (
-            <View key={col} style={{ flex: 1, borderRadius: 6, backgroundColor: colors.bg2 }} />
+            <View key={col} style={{ flex: 1, borderRadius: nativeRadii.weekBar, backgroundColor: colors.surfaceSunken }} />
           ))}
         </Animated.View>
       ))}

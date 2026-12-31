@@ -1,3 +1,4 @@
+import { calendarPigment, nativeRadii } from "@musubi/design-system";
 import { TaskDeliveryModal } from "./TaskDeliveryModal";
 import { taskCapabilities, taskCalendarIDs, taskHomeCalendarID, taskSharingTargets } from "@musubi/calendar";
 import { useApi } from "@/services/api";
@@ -33,12 +34,12 @@ const statuses: PickerOption[] = [
 ];
 function DetailRow({ icon, label, value, link = false }: { icon: React.ComponentProps<typeof Feather>["name"]; label: string; value: string; link?: boolean }) {
   return <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
-    <Feather name={icon} size={17} color={colors.fg3} style={{ marginTop: 2 }} />
+    <Feather name={icon} size={17} color={colors.textSecondary} style={{ marginTop: 2 }} />
     <View style={{ flex: 1, gap: 5 }}><Text style={styles.sectionLabel}>{label}</Text><Text selectable={!link} numberOfLines={link ? 2 : undefined} ellipsizeMode="tail" style={[copy(), link && { textDecorationLine: "underline" }]}>{value}</Text></View>
   </View>;
 }
 // Read theme colors while rendering, including after a light/dark switch.
-const copy = () => ({ fontFamily: fonts.sans, fontSize: 14, color: colors.fg2 });
+const copy = () => ({ fontFamily: fonts.sans, fontSize: 14, color: colors.textSecondary });
 
 export function TaskDetailModal({ task, calendar, calendars = calendar ? [calendar] : [], editable, scope, busy: externalBusy = false, onClose, onStatus, onPriority, onSaved, relatedTask, onOpenRelated }: {
   relatedTask?: Task; onOpenRelated?: (id: string) => void;
@@ -100,36 +101,36 @@ export function TaskDetailModal({ task, calendar, calendars = calendar ? [calend
         <View style={styles.modalHandle} />
         <View style={{ flexDirection: "row", gap: 14, alignItems: "flex-start", paddingTop: 6, paddingBottom: multilineTitle ? 12 : 0 }}>
           <View style={{ flex: 1, flexDirection: "row", gap: 14, alignItems: "stretch" }}>
-          <View style={{ width: 3, borderRadius: 2, backgroundColor: calendar?.color ?? colors.fg3, marginVertical: 4 }} />
-          <Text accessibilityRole="header" onTextLayout={event => setMultilineTitle(event.nativeEvent.lines.length > 1)} style={{ flex: 1, fontFamily: fonts.serif, fontSize: 26, lineHeight: 32, color: colors.fg, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}><WaitingMark item={task} size={18} />{task.title}</Text>
+          <View style={{ width: 3, borderRadius: 2, backgroundColor: calendar ? calendarPigment(calendar.color).color : colors.textSecondary, marginVertical: 4 }} />
+          <Text accessibilityRole="header" onTextLayout={event => setMultilineTitle(event.nativeEvent.lines.length > 1)} style={{ flex: 1, fontFamily: fonts.display, fontSize: 28, lineHeight: 32, color: colors.textPrimary, textDecorationLine: task.status === "completed" ? "line-through" : "none" }}><WaitingMark item={task} size={18} />{task.title}</Text>
           </View>
-          <Tap onPress={close} accessibilityLabel="Close task" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="x" size={20} color={colors.fg3} /></Tap>
+          <Tap onPress={close} accessibilityLabel="Close task" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Feather name="x" size={20} color={colors.textSecondary} /></Tap>
         </View>
           </View>
         </GestureDetector>
         <ScrollView contentContainerStyle={{ gap: 20, paddingTop: 4, paddingBottom: 24 }}>
           {memberships.length ? (
             <View style={[styles.horizontalPillView, { flexWrap: "wrap" }]}>
-              {memberships.map(member => <View key={member.id} accessible accessibilityLabel={`${member.name} · ${member.id === taskHomeCalendarID(task) ? "Home calendar" : "Linked calendar, read-only"}`} style={[styles.pill, styles.pillEmphasized, { borderColor: colors.line3 }]}>
-                {member.provider ? <ProviderIcon provider={providerFlavor(member)} color={member.color} /> : <View style={[styles.colorDot, { backgroundColor: member.color }]} />}
-                {member.id !== taskHomeCalendarID(task) ? <Feather name="lock" size={11} color={colors.fg3} /> : null}
-                <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.fg2 }}>{member.name}{member.id === taskHomeCalendarID(task) ? " · Home" : !calendarSupportsTaskLinks(member) ? " · Unsupported link" : ""}</Text>
+              {memberships.map(member => <View key={member.id} accessible accessibilityLabel={`${member.name} · ${member.id === taskHomeCalendarID(task) ? "Home calendar" : "Linked calendar, read-only"}`} style={[styles.pill, styles.pillEmphasized, { borderColor: colors.borderMedium }]}>
+                {member.provider ? <ProviderIcon provider={providerFlavor(member)} color={calendarPigment(member.color).color} /> : <View style={[styles.colorDot, { backgroundColor: calendarPigment(member.color).color }]} />}
+                {member.id !== taskHomeCalendarID(task) ? <Feather name="lock" size={11} color={colors.textSecondary} /> : null}
+                <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.textSecondary }}>{member.name}{member.id === taskHomeCalendarID(task) ? " · Home" : !calendarSupportsTaskLinks(member) ? " · Unsupported link" : ""}</Text>
               </View>)}
             </View>
           ) : null}
           {/* Side by side while the words fit; one below the other when the text is large. */}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            <Tap disabled={!editable || busy} onPress={() => setPicker("status")} accessibilityLabel={`Task status: ${status}`} style={{ flexGrow: 1, minWidth: "45%", maxWidth: "100%", minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3 }}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><TaskStatusIcon status={task.status} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{status}</Text></View></Tap>
-            <Tap disabled={!editable || busy} onPress={() => setPicker("priority")} accessibilityLabel={`Task priority: ${taskPriorityLabel(task.priority)}`} style={{ flexGrow: 1, minWidth: "45%", maxWidth: "100%", minHeight: 48, padding: 12, borderRadius: 12, backgroundColor: colors.bg3, flexDirection: "row", alignItems: "center", gap: 8 }}><Feather name="flag" size={15} color={colors.fg3} /><Text style={[copy(), { flexShrink: 1 }]}>{taskPriorityLabel(task.priority)}</Text></Tap>
+            <Tap disabled={!editable || busy} onPress={() => setPicker("status")} accessibilityLabel={`Task status: ${status}`} style={{ flexGrow: 1, minWidth: "45%", maxWidth: "100%", minHeight: 48, padding: 12, borderRadius: nativeRadii.block, backgroundColor: colors.surfaceSunken }}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><TaskStatusIcon status={task.status} color={colors.textSecondary} /><Text style={[copy(), { flexShrink: 1 }]}>{status}</Text></View></Tap>
+            <Tap disabled={!editable || busy} onPress={() => setPicker("priority")} accessibilityLabel={`Task priority: ${taskPriorityLabel(task.priority)}`} style={{ flexGrow: 1, minWidth: "45%", maxWidth: "100%", minHeight: 48, padding: 12, borderRadius: nativeRadii.block, backgroundColor: colors.surfaceSunken, flexDirection: "row", alignItems: "center", gap: 8 }}><Feather name="flag" size={15} color={colors.textSecondary} /><Text style={[copy(), { flexShrink: 1 }]}>{taskPriorityLabel(task.priority)}</Text></Tap>
           </View>
-          {busy ? <ActivityIndicator color={colors.fg3} /> : null}
+          {busy ? <ActivityIndicator color={colors.textSecondary} /> : null}
           {task.description ? <View style={{ gap: 8 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Feather name="file-text" size={17} color={colors.fg3} accessible={false} />
+              <Feather name="file-text" size={17} color={colors.textSecondary} accessible={false} />
               <Text style={styles.sectionLabel}>Notes</Text>
             </View>
-            <View style={{ padding: 12, backgroundColor: colors.bg3, borderColor: colors.line, borderWidth: 1, borderRadius: 8 }}>
-              <Text selectable style={{ fontFamily: fonts.serif, fontSize: 13, color: colors.fg2 }}>{task.description}</Text>
+            <View style={{ padding: 12, backgroundColor: colors.surfaceSunken, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: nativeRadii.free }}>
+              <Text selectable style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary }}>{task.description}</Text>
             </View>
           </View> : null}
           <View style={{ gap: 12 }}>
@@ -148,14 +149,14 @@ export function TaskDetailModal({ task, calendar, calendars = calendar ? [calend
             }} accessibilityRole="link" accessibilityLabel="Open task link"><DetailRow icon="link" label="Link" value={task.url} link /></Tap> : null}
           </View>
         </ScrollView>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", marginHorizontal: -22, paddingBottom: insets.bottom, borderTopWidth: 1, borderTopColor: colors.line }}>
-          {editable ? <Tap style={styles.modalActionBtn} accessibilityLabel="Edit task" disabled={busy} onPress={() => setEditing(task)}><Feather name="edit-2" size={20} color={colors.fg} /><Text style={{ color: colors.fg, fontSize: 10 }}>Edit</Text></Tap> : null}
-          {canShare ? <Tap style={styles.modalActionBtn} accessibilityLabel="Task sharing actions" disabled={busy} onPress={() => setSharingMenu(true)}><Feather name="link" size={20} color={colors.fg} /><Text style={{ color: colors.fg, fontSize: 10 }}>Share</Text></Tap> : null}
+        <View style={{ flexDirection: "row", justifyContent: "space-between", marginHorizontal: -22, paddingBottom: insets.bottom, borderTopWidth: 1, borderTopColor: colors.borderSubtle }}>
+          {editable ? <Tap style={styles.modalActionBtn} accessibilityLabel="Edit task" disabled={busy} onPress={() => setEditing(task)}><Feather name="edit-2" size={20} color={colors.textPrimary} /><Text style={{ color: colors.textPrimary, fontSize: 11 }}>Edit</Text></Tap> : null}
+          {canShare ? <Tap style={styles.modalActionBtn} accessibilityLabel="Task sharing actions" disabled={busy} onPress={() => setSharingMenu(true)}><Feather name="link" size={20} color={colors.textPrimary} /><Text style={{ color: colors.textPrimary, fontSize: 11 }}>Share</Text></Tap> : null}
           {capabilities.delete ? <Tap style={styles.modalActionBtn} accessibilityLabel="Delete task" haptic="warn" disabled={busy} onPress={() => confirm({ title: "Delete task?", message: task.title, confirmLabel: "Delete" }, () => {
             if (busy) return;
             void removeTask(task, { api, scope }).then(onClose).catch(showUnlisted("Could not delete task."));
-          })}><Feather name="trash" size={20} color={colors.accent} /><Text style={{ color: colors.accent, fontSize: 10 }}>Delete</Text></Tap> : null}
-          <Tap style={styles.modalActionBtn} accessibilityLabel="Task delivery" disabled={busy} onPress={() => setShowDelivery(true)}><Feather name="send" size={20} color={colors.fg} /><Text style={{ color: colors.fg, fontSize: 10 }}>Delivery</Text></Tap>
+          })}><Feather name="trash" size={20} color={colors.accentPrimary} /><Text style={{ color: colors.accentPrimary, fontSize: 11 }}>Delete</Text></Tap> : null}
+          <Tap style={styles.modalActionBtn} accessibilityLabel="Task delivery" disabled={busy} onPress={() => setShowDelivery(true)}><Feather name="send" size={20} color={colors.textPrimary} /><Text style={{ color: colors.textPrimary, fontSize: 11 }}>Delivery</Text></Tap>
         </View>
       </Animated.View>
 

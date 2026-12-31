@@ -58,7 +58,6 @@ export default function OnboardingShare() {
     <>
       <OnboardingScaffold
         step={4}
-        kanji="共"
         title="Plan together"
         subtitle="Create a separate calendar for a partner, family, team, or trip — then share one link."
         actions={
@@ -81,15 +80,15 @@ export default function OnboardingShare() {
               borderRadius: 19,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: colors.bg3,
+              backgroundColor: colors.surfaceAvatar,
             }}>
-              <Feather name="users" size={17} color={colors.fg2} />
+              <Feather name="users" size={17} color={colors.textSecondary} />
             </View>
             <View style={{ flex: 1, gap: 5 }}>
-              <Text style={{ fontFamily: fonts.sansMedium, fontSize: 15, color: colors.fg }}>
+              <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 15, color: colors.textPrimary }}>
                 Your first shared calendar
               </Text>
-              <Text style={{ fontFamily: fonts.sans, fontSize: 12, lineHeight: 17, color: colors.fg3 }}>
+              <Text style={{ fontFamily: fonts.sans, fontSize: 12, lineHeight: 17, color: colors.textSecondary }}>
                 Choose a name and color. Musubi will open an invite link you can send right away.
               </Text>
             </View>
@@ -97,15 +96,15 @@ export default function OnboardingShare() {
           <View style={{ marginTop: 18 }}>
             <Btn
               label={inviteCalendar ? "Create another" : "Create & invite"}
-              icon={<Feather name="send" size={14} color={colors.bg3} />}
+              icon={<Feather name="send" size={14} color={colors.controlOnFill} />}
               onPress={() => setCreateVisible(true)}
             />
           </View>
         </View>
 
         <View style={[styles.fieldContainer, { flexDirection: "row", alignItems: "center", gap: 12 }]}>
-          <Feather name="link" size={16} color={colors.fg3} />
-          <Text style={{ flex: 1, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17, color: colors.fg3 }}>
+          <Feather name="link" size={16} color={colors.textSecondary} />
+          <Text style={{ flex: 1, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17, color: colors.textSecondary }}>
             Already invited? Open the link you received — Musubi will take you straight to the calendar preview.
           </Text>
         </View>

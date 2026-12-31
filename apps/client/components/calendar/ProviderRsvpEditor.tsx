@@ -38,7 +38,7 @@ export function ProviderRsvpEditor({ event, observation, onClose }: { event: Eve
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not submit your response. Your choice is still here."); }
     finally { pending.current = false; setBusy(false); }
   }
-  const copy = { fontFamily: fonts.sans, color: colors.fg2 };
+  const copy = { fontFamily: fonts.sans, color: colors.textSecondary };
   return <ModalPortal visible onRequestClose={close}>
       <BottomSheetFrame motion={motion} onClose={close} dismissible={!busy} header={<View style={styles.modalTitleRow}><Text accessibilityRole="header" style={styles.modalTitle}>{hasSeries ? "Respond in Outlook" : occurrence ? "Respond to this occurrence" : graph ? "Respond in Outlook" : caldav ? "Respond in calendar" : "Respond in Google"}</Text></View>}>
       <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: spacing[4], paddingBottom: spacing[4] + insets.bottom, gap: spacing[3] }}>

@@ -12,8 +12,8 @@ export function CalendarExpansionError({
   refreshing?: boolean;
 }) {
   return (
-    <View style={{ padding: 16, gap: 12, backgroundColor: colors.bg1 }}>
-      <Text accessibilityRole="alert" style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg2 }}>
+    <View style={{ padding: 16, gap: 12, backgroundColor: colors.surfacePanel }}>
+      <Text accessibilityRole="alert" style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary }}>
         {message}
       </Text>
       {onRetry && <Btn label="Try again" variant="secondary" loading={refreshing} onPress={onRetry} />}

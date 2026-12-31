@@ -1,4 +1,5 @@
-import { colors, fonts } from "@/constants/theme";
+import { nativeRadii } from "@musubi/design-system";
+import { colors, fonts, nativeShadow } from "@/constants/theme";
 import { Tap } from "@/components/ui/Tap";
 import { Feather } from "@expo/vector-icons";
 import { ReactNode, useState } from "react";
@@ -47,12 +48,10 @@ export function ModeSwitch({ mode, onChange, trigger, onAgenda }: Props) {
             exiting={FadeOut.duration(100)}
             style={{
               position: "absolute", top: 40, left: 0, minWidth: 150,
-              backgroundColor: colors.bg1,
-              borderWidth: 1, borderColor: colors.line2,
-              borderRadius: 14, borderCurve: "continuous",
+              backgroundColor: colors.surfaceOverlay,
+              borderRadius: nativeRadii.block, borderCurve: "continuous",
               paddingVertical: 6,
-              shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 16, shadowOffset: { width: 0, height: 6 },
-              elevation: 8,
+              boxShadow: nativeShadow("floating"),
             }}
           >
             {(["day", "week", "month", ...(onAgenda ? ["agenda"] : [])]).map(m => (
@@ -65,12 +64,12 @@ export function ModeSwitch({ mode, onChange, trigger, onAgenda }: Props) {
                 style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 11 }}
               >
                 <Text style={{
-                  fontFamily: m === mode ? fonts.sansMedium : fonts.sans,
-                  fontSize: 14, color: m === mode ? colors.fg : colors.fg2,
+                  fontFamily: m === mode ? fonts.sansSemibold : fonts.sans,
+                  fontSize: 14, color: m === mode ? colors.textPrimary : colors.textSecondary,
                 }}>
                   {m.charAt(0).toUpperCase() + m.slice(1)}
                 </Text>
-                {m === mode && <Feather name="check" size={14} color={colors.accent} />}
+                {m === mode && <Feather name="check" size={14} color={colors.textPrimary} />}
               </Tap>
             ))}
           </Animated.View>

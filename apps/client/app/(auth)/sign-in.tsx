@@ -101,8 +101,8 @@ export default function SignIn() {
         >
           <View style={[{ gap: 28 }, styles.container]}>
             <View>
-              <Text style={{ color: colors.fg3 }}>Welcome back</Text>
-              <Text style={{ color: colors.fg, fontFamily: fonts.serif, fontSize: 28 }}>
+              <Text style={{ color: colors.textSecondary }}>Welcome back</Text>
+              <Text style={{ color: colors.textPrimary, fontFamily: fonts.display, fontSize: 28 }}>
                 Pick up where you left off
               </Text>
             </View>
@@ -110,13 +110,13 @@ export default function SignIn() {
                 land here too — don't make them hunt for the button. */}
             <SocialAuthButtons separatorLabel="or with email" />
             <View style={{ gap: 16 }}>
-              <View style={{ borderBottomWidth: 1, borderColor: colors.line }}>
-                <Text style={{ color: colors.fg3, fontSize: 12 }}>EMAIL</Text>
+              <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>EMAIL</Text>
                 <TextInput
                   value={email}
                   onChangeText={setEmail}
                   placeholder="you@example.com"
-                  placeholderTextColor={colors.fg4}
+                  placeholderTextColor={colors.textSecondary}
                   style={styles.textInput}
                   keyboardType="email-address"
                   autoCapitalize="none"
@@ -129,15 +129,15 @@ export default function SignIn() {
                 />
                 {emailError ? <Text style={styles.errorText}>{emailError}</Text> : null}
               </View>
-              <View style={{ borderBottomWidth: 1, borderColor: colors.line }}>
-                <Text style={{ color: colors.fg3, fontSize: 12 }}>PASSPHRASE</Text>
+              <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>PASSPHRASE</Text>
                 <TextInput
                   ref={passwordRef}
                   value={password}
                   onChangeText={setPassword}
                   secureTextEntry={true}
                   placeholder="At least 8 characters"
-                  placeholderTextColor={colors.fg4}
+                  placeholderTextColor={colors.textSecondary}
                   style={styles.textInput}
                   autoCapitalize="none"
                   autoCorrect={false}

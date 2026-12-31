@@ -1,3 +1,4 @@
+import { calendarPigment, nativeRadii } from "@musubi/design-system";
 import { counted } from "@musubi/calendar/text";
 import { colors, fonts, styles } from "@/constants/theme";
 import { CalendarInvitePreview } from "@musubi/types";
@@ -135,24 +136,24 @@ export default function Invite() {
 
         <View style={local.hero}>
           <View style={{ marginBottom: 20 }}>
-            <View style={[local.calendarIcon, { backgroundColor: colors.bg3, borderColor: calendarData?.color ?? colors.line2 }]}>
-              <Text style={[local.calendarIconText, { color: calendarData?.color }]}>
+            <View style={[local.calendarIcon, { backgroundColor: colors.surfaceSunken, borderColor: calendarData ? calendarPigment(calendarData.color).color : colors.borderMedium }]}>
+              <Text style={[local.calendarIconText, { color: colors.textPrimary }]}>
                 {calendarData?.name?.charAt(0).toUpperCase() ?? '…'}
               </Text>
             </View>
           </View>
-          <Text style={[local.invitedBy, { color: colors.fg3 }]}>YOU ARE INVITED TO JOIN</Text>
-          <Text style={[local.calendarName, { color: colors.fg }]}>{calendarData?.name ?? '…'}</Text>
+          <Text style={[local.invitedBy, { color: colors.textSecondary }]}>YOU ARE INVITED TO JOIN</Text>
+          <Text style={[local.calendarName, { color: colors.textPrimary }]}>{calendarData?.name ?? '…'}</Text>
           {isLoading ? (
-            <ActivityIndicator size="small" color={colors.fg3} style={{ marginTop: 6 }} />
+            <ActivityIndicator size="small" color={colors.textSecondary} style={{ marginTop: 6 }} />
           ) : loadError ? (
-            <View style={[local.errorCard, { borderColor: colors.line2, backgroundColor: colors.bg1 }]}>
-              <Feather name="wifi-off" size={18} color={colors.accent} />
-              <Text style={[local.errorText, { color: colors.fg2 }]}>{loadError}</Text>
+            <View style={[local.errorCard, { borderColor: colors.borderMedium, backgroundColor: colors.surfacePanel }]}>
+              <Feather name="wifi-off" size={18} color={colors.accentPrimary} />
+              <Text style={[local.errorText, { color: colors.textSecondary }]}>{loadError}</Text>
               <Btn label="Try again" variant="secondary" onPress={() => setLoadAttempt(v => v + 1)} />
             </View>
           ) : (
-            <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg3 }}>{calendarData?.members ? counted(calendarData.members.length, "member") : null}</Text>
+            <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary }}>{calendarData?.members ? counted(calendarData.members.length, "member") : null}</Text>
           )}
         </View>
 
@@ -162,14 +163,14 @@ export default function Invite() {
             <View style={local.membersRow}>
               <View style={local.avatarStack}>
                 {calendarData?.members?.slice(0, 4).map((m) => (
-                  <View key={m.id} style={[local.avatarStackItem, { borderColor: colors.bg }]}>
+                  <View key={m.id} style={[local.avatarStackItem, { borderColor: colors.surfaceCanvas }]}>
                     <Avatar name={m.name} image={m.image} size={34} />
                   </View>
                 ))}
                 {calendarData?.members?.length! > 4 && (
-                  <View style={[local.avatarStackItem, { borderColor: colors.bg }]}>
-                    <View style={[local.avatar, { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg3, borderColor: colors.line2 }]}>
-                      <Text style={[local.avatarText, { fontSize: 11, color: colors.fg2 }]}>+{calendarData?.members?.length! - 4}</Text>
+                  <View style={[local.avatarStackItem, { borderColor: colors.surfaceCanvas }]}>
+                    <View style={[local.avatar, { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.surfaceSunken, borderColor: colors.borderMedium }]}>
+                      <Text style={[local.avatarText, { fontSize: 11, color: colors.textSecondary }]}>+{calendarData?.members?.length! - 4}</Text>
                     </View>
                   </View>
                 )}
@@ -188,7 +189,7 @@ export default function Invite() {
                 <Text style={styles.timelineMonth}>{event.start.toLocaleString("en-UK", { month: "long" })}</Text>
               </View>
               <View style={{ flexDirection: 'row', flex: 4 }}>
-                <View style={{ width: 1, backgroundColor: event.color ?? colors.line2, alignSelf: 'stretch' }} />
+                <View style={{ width: 1, backgroundColor: event.color ? calendarPigment(event.color).color : colors.borderMedium, alignSelf: 'stretch' }} />
                 <View style={{ paddingLeft: 16, justifyContent: 'center' }}>
                   <Text style={styles.timelineTitle}>{event.title}</Text>
                   <View style={{ flexDirection: "row", gap: 4 }}>
@@ -208,7 +209,7 @@ export default function Invite() {
 
       </ScrollView>
 
-      {!!acceptError && <Text style={[local.acceptError, { color: colors.accent }]}>{acceptError}</Text>}
+      {!!acceptError && <Text style={[local.acceptError, { color: colors.accentPrimary }]}>{acceptError}</Text>}
       <View style={styles.screenActions}>
         <Btn
           label="Decline"
@@ -273,18 +274,17 @@ const local = StyleSheet.create({
     borderWidth: 1,
   },
   calendarIconText: {
-    fontSize: 36,
-    fontFamily: fonts.serif,
+    fontSize: 32,
+    fontFamily: fonts.display,
   },
   invitedBy: {
-    fontFamily: fonts.sansMedium,
-    fontSize: 10,
-    letterSpacing: 2,
+    fontFamily: fonts.sansSemibold,
+    fontSize: 11,
     marginBottom: 8,
   },
   calendarName: {
-    fontFamily: fonts.serif,
-    fontSize: 34,
+    fontFamily: fonts.display,
+    fontSize: 32,
     marginBottom: 6,
   },
   errorCard: {
@@ -294,7 +294,7 @@ const local = StyleSheet.create({
     marginTop: 18,
     padding: 18,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: nativeRadii.block,
   },
   errorText: {
     fontFamily: fonts.sans,
@@ -328,6 +328,6 @@ const local = StyleSheet.create({
     borderWidth: 1,
   },
   avatarText: {
-    fontFamily: fonts.sansMedium,
+    fontFamily: fonts.sansSemibold,
   },
 });

@@ -1,3 +1,4 @@
+import type { EventPigment } from "@/lib/eventPigment";
 import { colors, fonts } from "@/constants/theme";
 import { MonthView } from "@/components/cal/MonthView";
 import { TimelineView } from "@/components/cal/TimelineView";
@@ -58,17 +59,17 @@ const DayTransitionPreview = memo(function DayTransitionPreview({
         flexDirection: "row",
         alignItems: "center",
         borderBottomWidth: allDayLaneCount > 0 ? 0 : 1,
-        borderColor: colors.line,
+        borderColor: colors.borderSubtle,
       }}>
         <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 }}>
-          <Text style={{ fontFamily: fonts.sans, fontSize: 10, color: colors.fg4, letterSpacing: 1 }}>
+          <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary }}>
             {dayjs(date).format("dddd").toUpperCase()}
           </Text>
           <View style={{
             minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 3,
             alignItems: "center", justifyContent: "center",
           }}>
-            <Text style={{ fontFamily: fonts.sansMedium, fontSize: 12, color: colors.fg2 }}>
+            <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 12, color: colors.textPrimary }}>
               {date.getDate()}
             </Text>
           </View>
@@ -80,7 +81,7 @@ const DayTransitionPreview = memo(function DayTransitionPreview({
           marginLeft: GUTTER,
           height: allDayLaneCount * PREVIEW_ALL_DAY_H + 4,
           borderBottomWidth: 1,
-          borderColor: colors.line,
+          borderColor: colors.borderSubtle,
         }} />
       ) : null}
 
@@ -94,11 +95,11 @@ const DayTransitionPreview = memo(function DayTransitionPreview({
         }}>
           {PREVIEW_HOURS.map((hour) => (
             <View key={hour} style={{ position: "absolute", left: 0, right: 0, top: hour * HOUR_H }}>
-              <View style={{ position: "absolute", left: GUTTER, right: 0, height: 1, backgroundColor: colors.line }} />
+              <View style={{ position: "absolute", left: GUTTER, right: 0, height: 1, backgroundColor: colors.borderSubtle }} />
               {hour > 0 ? (
                 <Text style={{
                   position: "absolute", top: -6, width: GUTTER - 8, textAlign: "right",
-                  fontFamily: fonts.sans, fontSize: 10, color: colors.fg4,
+                  fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary,
                 }}>
                   {hour}:00
                 </Text>
@@ -240,7 +241,7 @@ type Props = {
   base: Date;
   events: Event[];
   weekStartsOn: 0 | 1;
-  eventColorOf: (event: Event) => string;
+  eventPigmentOf: (event: Event) => EventPigment;
   onDayPress: (date: Date, rect: Rect) => void;
   onPageChange: (date: Date) => void;
   onPressEvent: (event: Event) => void;
@@ -262,11 +263,11 @@ type Props = {
 
 /** Shared calendar body used by both full-screen and modal calendars. */
 export function CalendarDrillView({
-  calMode, base, events, weekStartsOn, eventColorOf, onDayPress,
+  calMode, base, events, weekStartsOn, eventPigmentOf, onDayPress,
   onPageChange, onPressEvent, draft, onDraftChange, canMoveEvent,
   onMoveEvent, scrollPosRef, drillScrollPosRef, bottomPad, drillBottomPad,
   drill, drillContentReady, zoom, monthTransition, drillOpacity,
-  backgroundColor = colors.bg,
+  backgroundColor = colors.surfaceCanvas,
 }: Props) {
   const contentReveal = useSharedValue(0);
   useEffect(() => {
@@ -304,7 +305,7 @@ export function CalendarDrillView({
             base={base}
             events={events}
             weekStartsOn={weekStartsOn}
-            eventColorOf={eventColorOf}
+            eventPigmentOf={eventPigmentOf}
             onDayPress={onDayPress}
             onPageChange={onPageChange}
           />
@@ -316,7 +317,7 @@ export function CalendarDrillView({
           base={base}
           events={events}
           weekStartsOn={weekStartsOn}
-          eventColorOf={eventColorOf}
+          eventPigmentOf={eventPigmentOf}
           onPressEvent={onPressEvent}
           draft={draft}
           onDraftChange={onDraftChange}
@@ -360,7 +361,7 @@ export function CalendarDrillView({
                 base={drill.date}
                 events={events}
                 weekStartsOn={weekStartsOn}
-                eventColorOf={eventColorOf}
+                eventPigmentOf={eventPigmentOf}
                 onPressEvent={onPressEvent}
                 draft={draft}
                 onDraftChange={onDraftChange}

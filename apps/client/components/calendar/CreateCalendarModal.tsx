@@ -1,6 +1,6 @@
-import { appColors } from "@/constants/colors";
+import { nativeRadii, calendarPigment } from "@musubi/design-system";
 import { colors, fonts, styles } from "@/constants/theme";
-import { Calendar, MICROSOFT_CALENDAR_COLORS, nearestMicrosoftCalendarColor, providerFlavor } from "@musubi/types";
+import { Calendar, DEFAULT_CALENDAR_COLOR, MICROSOFT_CALENDAR_COLORS, MUSUBI_CALENDAR_COLORS, nearestMicrosoftCalendarColor, providerFlavor } from "@musubi/types";
 import { useServer } from "@/contexts/ServerContext";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
@@ -15,7 +15,6 @@ import { CALENDAR_HINTS } from "@/constants/calendar_hints";
 import { Tap } from "@/components/ui/Tap";
 import { Btn } from "@/components/ui/Btn";
 import * as haptics from "@/lib/haptics";
-import ColorPickerModal from "@/components/ColorPickerModal";
 import { Feather } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
@@ -39,14 +38,13 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
   const insets = useSafeAreaInsets();
   const { authClient } = useServer();
   const [newName, setNewName] = useState("");
-  const [newColor, setNewColor] = useState(appColors[0].color);
+  const [newColor, setNewColor] = useState<string>(DEFAULT_CALENDAR_COLOR);
   const [calendarHint, setCalendarHint] = useState(
     () => CALENDAR_HINTS[Math.floor(Math.random() * CALENDAR_HINTS.length)],
   );
 
   const [nameError, setNameError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
 
   // Where to create: null = this Musubi server, otherwise a connected provider
   // account — one entry per (provider, accountId), derived from synced calendars.
@@ -64,19 +62,14 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
   }, [allCalendars]);
   const [account, setAccount] = useState<(typeof accounts)[number] | null>(null);
 
-  // Outlook calendars only accept Graph's 9 preset colors — swap the palette
-  // and drop the free color picker when the calendar lives (or will live) in
-  // a Microsoft account.
+  // Outlook calendars only accept Graph's 9 preset colors.
   const isMicrosoft = (calendar ? calendar.provider : account?.provider) === "microsoft";
-  const palette = isMicrosoft
-    ? MICROSOFT_CALENDAR_COLORS.map((c) => ({ name: c.name, color: c.hex }))
-    : appColors;
-  const isCustomColor = !palette.some(c => c.color === newColor);
-  useEffect(() => {
-    // Snap a non-preset color (custom pick before switching account, or an
-    // imported Outlook hexColor) to the nearest preset.
-    if (isMicrosoft && isCustomColor) setNewColor(nearestMicrosoftCalendarColor(newColor).hex);
-  }, [isMicrosoft, newColor, isCustomColor]);
+  const palette = isMicrosoft ? MICROSOFT_CALENDAR_COLORS : MUSUBI_CALENDAR_COLORS;
+  // A color from outside the palette shows as the nearest one. `newColor` stays
+  // what is stored, so saving a rename never recolors the calendar.
+  const selectedColor = isMicrosoft
+    ? nearestMicrosoftCalendarColor(newColor).name
+    : calendarPigment(newColor).name;
 
   const { data: session } = authClient.useSession();
   const userID = session?.user.id;
@@ -102,7 +95,7 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
   useEffect(() => {
     if (visible) {
       setNewName(calendar?.name ?? "");
-      setNewColor(calendar?.color ?? appColors[0].color);
+      setNewColor(calendar?.color ?? DEFAULT_CALENDAR_COLOR);
     }
   }, [calendar, visible]);
 
@@ -115,7 +108,7 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
       id: calendar?.id ?? "create",
       creatorID: userID!,
       name: newName,
-      color: newColor,
+      color: !calendar && isMicrosoft ? nearestMicrosoftCalendarColor(newColor).hex : newColor,
       members: calendar?.members ?? [],
       // create into a connected account — the server makes it on the provider first
       provider: calendar ? calendar.provider : account?.provider ?? null,
@@ -169,7 +162,7 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
 
     setNewName("");
     setNameError("");
-    setNewColor(appColors[0].color);
+    setNewColor(DEFAULT_CALENDAR_COLOR);
     setAccount(null);
     setImportFile(null);
     setCalendarHint(CALENDAR_HINTS[Math.floor(Math.random() * CALENDAR_HINTS.length)]);
@@ -204,19 +197,19 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
 
               <ScrollView showsVerticalScrollIndicator={false}>
                 <View style={styles.fieldContainer}>
-                  <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Name</Text>
+                  <Text style={styles.fieldLabel}>Name</Text>
                   <TextInput
                     value={newName}
                     onChangeText={setNewName}
                     placeholder={calendarHint}
-                    placeholderTextColor={colors.fg4}
-                    style={[styles.fieldValueBig, { fontFamily: fonts.sans }]}
+                    placeholderTextColor={colors.textSecondary}
+                    style={styles.fieldValueBig}
                   />
                   {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
                 </View>
 
                 <View style={styles.fieldContainer}>
-                  <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Colors</Text>
+                  <Text style={styles.fieldLabel}>Colors</Text>
                   <ScrollView
                     horizontal
                     nestedScrollEnabled
@@ -233,39 +226,18 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
                             justifyContent: "space-between",
                             gap: 18,
                           }}
-                          onPress={() => setNewColor(c.color)}
+                          onPress={() => setNewColor(c.hex)}
                           accessibilityLabel={`${c.name} calendar color`}
-                          accessibilityState={{ selected: c.color === newColor }}
+                          accessibilityState={{ selected: c.name === selectedColor }}
                         >
                           <View style={[styles.calendarCircle, {
-                            borderWidth: c.color === newColor ? 2 : 1,
-                            borderColor: c.color === newColor ? colors.fg3 : colors.line3,
+                            borderWidth: c.name === selectedColor ? 2 : 1,
+                            borderColor: c.name === selectedColor ? colors.textPrimary : colors.borderMedium,
                           }]}>
-                            <View style={[styles.calendarCircleInner, { backgroundColor: c.color }]} />
+                            <View style={[styles.calendarCircleInner, { backgroundColor: c.hex }]} />
                           </View>
                         </Tap>
                       ))}
-                      {/* Custom color — opens the picker; filled with the picked
-                          color once chosen, the plus stays on top. Outlook
-                          calendars are preset-only, so no free picker there. */}
-                      {!isMicrosoft && (
-                        <Tap
-                          haptic="select"
-                          onPress={() => setPickerOpen(true)}
-                          accessibilityLabel="Choose a custom calendar color"
-                          accessibilityState={{ selected: isCustomColor }}
-                        >
-                          <View style={[styles.calendarCircle, {
-                            borderWidth: isCustomColor ? 2 : 1,
-                            borderColor: isCustomColor ? colors.fg3 : colors.line3,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }]}>
-                            {isCustomColor && <View style={[styles.calendarCircleInner, { backgroundColor: newColor }]} />}
-                            <Feather name="plus" size={14} color={isCustomColor ? colors.bg : colors.fg3} />
-                          </View>
-                        </Tap>
-                      )}
                     </View>
                   </ScrollView>
                 </View>
@@ -275,7 +247,7 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
                     Only when creating: calendars can't move between accounts. */}
                 {!calendar && !musubiOnly && accounts.length > 0 && !importFile && (
                   <View style={styles.fieldContainer}>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Account</Text>
+                    <Text style={styles.fieldLabel}>Account</Text>
                     <ScrollView
                       horizontal
                       nestedScrollEnabled
@@ -299,14 +271,14 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
                                 gap: 6,
                                 paddingHorizontal: 12,
                                 paddingVertical: 7,
-                                borderRadius: 999,
+                                borderRadius: nativeRadii.pill,
                                 borderWidth: 1,
-                                borderColor: selected ? colors.fg3 : colors.line3,
-                                backgroundColor: selected ? colors.bg3 : "transparent",
+                                borderColor: selected ? colors.textPrimary : colors.borderMedium,
+                                backgroundColor: selected ? colors.surfaceSunken : "transparent",
                               }}
                             >
                               <ProviderIcon provider={a?.flavor} />
-                              <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: selected ? colors.fg : colors.fg2 }}>
+                              <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: selected ? colors.textPrimary : colors.textSecondary }}>
                                 {a?.label ?? "Musubi"}
                               </Text>
                             </Tap>
@@ -320,15 +292,15 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
                     so picking a file hides the account choice. Only when creating. */}
                 {!calendar && !musubiOnly && (
                   <View style={styles.fieldContainer}>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Import</Text>
+                    <Text style={styles.fieldLabel}>Import</Text>
                     {importFile ? (
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 }}>
-                        <Feather name="file-text" size={16} color={colors.fg3} />
-                        <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.sans, fontSize: 13, color: colors.fg }}>
+                        <Feather name="file-text" size={16} color={colors.textSecondary} />
+                        <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.sans, fontSize: 13, color: colors.textPrimary }}>
                           {importFile.name}
                         </Text>
                         <Tap hitSlop={14} onPress={() => setImportFile(null)} accessibilityLabel="Remove import file">
-                          <Feather name="x" size={16} color={colors.fg3} />
+                          <Feather name="x" size={16} color={colors.textSecondary} />
                         </Tap>
                       </View>
                     ) : (
@@ -337,8 +309,8 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
                         accessibilityLabel="Import events from an ICS file"
                         style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}
                       >
-                        <Feather name="upload" size={14} color={colors.fg2} />
-                        <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg2 }}>
+                        <Feather name="upload" size={14} color={colors.textSecondary} />
+                        <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary }}>
                           Import events from an .ics file
                         </Text>
                       </Tap>
@@ -352,15 +324,6 @@ export default function CreateCalendarModal({ calendar, visible, onClose, onCrea
               </View>
             </Animated.View >
 
-          {/* Rendered INSIDE the Modal window so its absolute overlay sits on
-              top of the sheet — as a Modal sibling it was a modal-in-modal
-              (broken on iOS: didn't show + ate touches). */}
-          <ColorPickerModal
-            visible={pickerOpen}
-            value={newColor}
-            onConfirm={setNewColor}
-            onClose={() => setPickerOpen(false)}
-          />
         </GestureHandlerRootView>
       </Modal >
     </>

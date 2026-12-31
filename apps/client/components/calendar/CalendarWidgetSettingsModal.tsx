@@ -99,14 +99,14 @@ export default function CalendarWidgetSettingsModal({ widgetId, onClose, kind = 
               fontFamily: fonts.sans,
               fontSize: 13,
               lineHeight: 18,
-              color: colors.fg3,
+              color: colors.textSecondary,
             }}>
               Choose which calendars appear in this widget. This won&apos;t change your filters in Musubi.
             </Text>
 
             {loading ? (
               <View style={{ height: 52, alignItems: "center", justifyContent: "center" }}>
-                <ActivityIndicator color={colors.fg3} />
+                <ActivityIndicator color={colors.textSecondary} />
               </View>
             ) : (
               <CalendarFilterBar
@@ -123,7 +123,7 @@ export default function CalendarWidgetSettingsModal({ widgetId, onClose, kind = 
               paddingTop: 12,
               fontFamily: fonts.sans,
               fontSize: 11,
-              color: colors.fg3,
+              color: colors.textSecondary,
             }}>
               Tap to show or hide · Long-press to show only one
             </Text>
