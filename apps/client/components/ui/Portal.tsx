@@ -28,17 +28,20 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   };
 
   const ids = Object.keys(nodes);
+  // Android has no `accessibilityViewIsModal`: a screen reader stays in the
+  // topmost overlay only when everything below it is hidden from it.
+  const covered = (below: boolean) => (below ? "no-hide-descendants" : "auto");
   return (
     <PortalContext.Provider value={ctx}>
-      {children}
+      <View importantForAccessibility={covered(ids.length > 0)} style={{ flex: 1 }}>{children}</View>
       {/* Mount the host ONLY when something is portaled. An always-present
           absoluteFill host — even with pointerEvents="box-none" — swallowed all
           touches on Android (box-none pass-through to a lower-z sibling is
           unreliable there); with no overlays there must be no host at all. */}
       {ids.length > 0 && (
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-          {ids.map((id) => (
-            <View key={id} pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+          {ids.map((id, index) => (
+            <View key={id} importantForAccessibility={covered(index < ids.length - 1)} pointerEvents="box-none" style={StyleSheet.absoluteFill}>
               {nodes[id]}
             </View>
           ))}
