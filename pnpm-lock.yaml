@@ -117,6 +117,9 @@ importers:
       '@musubi/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@musubi/design-system':
+        specifier: workspace:*
+        version: link:../../packages/design-system
       '@musubi/emails':
         specifier: workspace:*
         version: link:../../packages/emails
