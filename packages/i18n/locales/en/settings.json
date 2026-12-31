@@ -1,0 +1,14 @@
+{
+  "window": {
+    "title": "Settings",
+    "close": "Close settings",
+    "sections": "Settings sections"
+  },
+  "section": {
+    "general": "General",
+    "calendars": "Calendars",
+    "connections": "Connections",
+    "account": "Account",
+    "about": "About"
+  }
+}

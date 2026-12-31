@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { Pressable, Text, View, ScrollView } from "react-native";
@@ -52,7 +53,7 @@ export default function CalendarPickerModal({ title, visible, onClose, onSelect,
             </GestureDetector>
             <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 16, gap: 4 }} showsVerticalScrollIndicator={false}>
               {options.length === 0 ? (
-                <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg3 }}>
+                <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary }}>
                   {emptyLabel ?? "No calendars available."}
                 </Text>
               ) : options.map((c) => (
@@ -69,8 +70,8 @@ export default function CalendarPickerModal({ title, visible, onClose, onSelect,
                     finally { setPending(null); }
                   }}
                 >
-                  <View style={[styles.colorDot, { backgroundColor: c.color }]} />
-                  <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.fg }}>{c.name}</Text>
+                  <View style={[styles.colorDot, { backgroundColor: calendarPigment(c.color).color }]} />
+                  <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.textPrimary }}>{c.name}</Text>
                 </Tap>
               ))}
             </ScrollView>

@@ -1,9 +1,10 @@
+import { calendarPigment } from "@musubi/design-system";
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { cn } from "~/lib/utils";
 
 /**
  * The anatomy every object inspector shares — event preview, event editor,
- * new event, task: a serif title under the calendar's pigment bar, one
+ * new event, task: a title under the calendar's pigment bar, one
  * scrolling body, one footer of actions. Same insets everywhere, so moving
  * between a detail and its editor changes only what is inside.
  */
@@ -20,7 +21,7 @@ export function PanelHeader({ accent, children, className, ...props }: Component
       <span
         aria-hidden="true"
         className="absolute top-6 left-0 h-7 w-1 rounded-r-full bg-pigment"
-        style={{ "--pigment": accent } as CSSProperties}
+        style={accent ? ({ "--pigment": calendarPigment(accent).color } as CSSProperties) : undefined}
       />
       {children}
     </header>
@@ -30,7 +31,7 @@ export function PanelHeader({ accent, children, className, ...props }: Component
 export function PanelTitle({ className, ...props }: ComponentProps<"h2">) {
   return (
     <h2
-      className={cn("min-w-0 flex-1 font-serif text-22 leading-tight font-normal wrap-anywhere text-foreground", className)}
+      className={cn("min-w-0 flex-1 font-display text-24 leading-tight font-bold wrap-anywhere text-foreground", className)}
       {...props}
     />
   );
@@ -49,7 +50,7 @@ export function PanelBody({ className, ...props }: ComponentProps<"div">) {
 export function PanelFooter({ className, ...props }: ComponentProps<"footer">) {
   return (
     <footer
-      className={cn("mb-safe-bottom flex flex-none items-center gap-2 border-t border-border-subtle px-6 py-4", className)}
+      className={cn("mb-safe-bottom flex flex-none items-center gap-2 border-t border-border px-6 py-4", className)}
       {...props}
     />
   );
@@ -69,7 +70,7 @@ export function DetailRow({ icon, label, children, trailing }: {
 }) {
   return (
     <div className="flex min-h-8 items-center gap-2 text-13 leading-normal text-foreground">
-      <dt className="grid w-5 flex-none place-content-center self-start pt-1.5 text-foreground-secondary [&_svg]:size-4.5">
+      <dt className="grid w-5 flex-none place-content-center self-start pt-1.5 text-muted-foreground [&_svg]:size-4.5">
         <span className="sr-only">{label}</span><span aria-hidden="true">{icon}</span>
       </dt>
       <dd className="flex min-w-0 flex-1 items-center gap-2 py-1">

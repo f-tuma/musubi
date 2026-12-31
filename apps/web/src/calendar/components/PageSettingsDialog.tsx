@@ -285,7 +285,7 @@ export function PageSettingsDialog({
             >
               {conflict ? (
                 <InlineError>
-                  <span className="block font-medium">This page changed on another device</span>
+                  <span className="block font-semibold">This page changed on another device</span>
                   Your edits weren’t saved. Keep them as a new page, or discard them.
                 </InlineError>
               ) : null}
@@ -600,7 +600,7 @@ function IconField({
 
           return (
             <label
-              className="relative grid min-h-control cursor-pointer place-items-center rounded-md border border-border-subtle text-foreground-secondary transition-colors duration-fast hover:border-border hover:text-foreground has-checked:border-shu has-checked:bg-shu/10 has-checked:text-shu group-disabled/icons:cursor-not-allowed group-disabled/icons:text-faint group-disabled/icons:hover:border-border-subtle"
+              className="relative grid min-h-control cursor-pointer place-items-center rounded-block border border-border text-muted-foreground transition-colors duration-fast hover:text-foreground has-checked:border-primary has-checked:bg-primary has-checked:text-primary-foreground group-disabled/icons:cursor-not-allowed group-disabled/icons:text-muted-foreground group-disabled/icons:hover:border-border"
               key={choice.icon}
               title={choice.label}
             >
@@ -609,7 +609,7 @@ function IconField({
               <input
                 aria-label={choice.label}
                 checked={value === choice.icon}
-                className="absolute inset-0 m-0 cursor-pointer appearance-none rounded-md disabled:cursor-not-allowed"
+                className="absolute inset-0 m-0 cursor-pointer appearance-none rounded-block disabled:cursor-not-allowed"
                 name={name}
                 type="radio"
                 value={choice.icon}

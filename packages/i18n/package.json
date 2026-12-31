@@ -1,0 +1,29 @@
+{
+  "name": "@musubi/i18n",
+  "description": "Musubi's texts: one catalogue with typed keys for the web, the phone, the API and the emails.",
+  "private": true,
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./react": "./src/react.ts",
+    "./load": "./src/load.ts",
+    "./areas/*": "./src/areas/*.ts"
+  },
+  "scripts": {
+    "generate": "tsx scripts/generate.ts",
+    "check": "tsx scripts/generate.ts --check",
+    "test": "tsx --test src/*.test.ts src/*.test.tsx scripts/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "peerDependencies": {
+    "react": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "@types/react": "~19.2.18",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "tsx": "^4.23.12",
+    "typescript": "~6.0.3"
+  }
+}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { dayRun } from "./day-run";
 import { daySpan } from "./days";
 import type { BlockEvent } from "./event-block";
-import { busySpans, freeTime, joinOutsideProfile, joinSpans, type TimeSpan } from "./free-time";
+import { busySpans, freeTime, joinOutsideProfile, joinSpans, knownTime, type TimeSpan } from "./free-time";
 import type { OverlapItem } from "./overlaps";
 
 const HOUR = 3_600_000, PRAGUE = "Europe/Prague";
@@ -34,6 +34,12 @@ assert.deepEqual(busySpans([event(9, 10, ["prace"], { isCanceled: true })], mine
 assert.deepEqual(hours(freeTime(thursday, taken, [])).filter(span => span.startsWith("free")), []);
 assert.deepEqual(hours(freeTime(thursday, [{ start: at(9), end: at(12) }], [{ start: at(-5), end: at(10) }])), ["free 0-9", "busy 9-12", "unknown 12-24"]);
 assert.throws(() => freeTime(thursday, [{ start: Number.NaN, end: at(3) }], [thursday]), RangeError);
+
+// Known is what all calendars that take my time have loaded, not what any of them has.
+const loaded = new Map([["prace", [{ start: at(0), end: at(12) }]], ["osobni", [{ start: at(6), end: at(9) }, { start: at(9), end: at(20) }]], ["produkt", []]]);
+assert.deepEqual(knownTime(thursday, new Set(["prace", "osobni"]), loaded), [{ start: at(6), end: at(12) }]);
+assert.deepEqual(knownTime(thursday, new Set(["prace", "rodina"]), loaded), [], "one that is not loaded at all");
+assert.deepEqual(knownTime(thursday, new Set(), loaded), [thursday], "nothing takes my time");
 
 // The clock change: a free day has 23 and 25 hours, and a night event its real length.
 for (const [month, day, length] of [[2, 28, 23], [9, 31, 25]] as const) {
@@ -79,6 +85,9 @@ assert.deepEqual(run([drawn("a", 8, 9), drawn("b", 10, 11), drawn("c", 14, 15)],
 assert.deepEqual(run([drawn("a", 8, 9), drawn("b", 16, 17)], free([8, 9], [12, 13], [16, 17])).rows, ["a", "free -12 3h", "free 13- 3h", "b"]);
 // A first event that takes no time still has free time after it.
 assert.deepEqual(run([drawn("holiday", 9, 10), drawn("b", 16, 17)], free([16, 17])).rows, ["holiday", "free - 6h", "b"]);
+// A last event that takes no time still ends it, and nothing is free after the last one.
+assert.deepEqual(run([drawn("a", 8, 9), drawn("holiday", 16, 17)], free([8, 9])).rows, ["a", "free - 7h", "holiday"]);
+assert.deepEqual(run([drawn("a", 8, 9), drawn("holiday", 9, 10)], free([8, 9])).rows, ["a", "holiday"]);
 // Four at once stand under each other, the shared start written once.
 assert.deepEqual(run(["a", "b", "c", "d"].map((id, index) => drawn(id, index === 3 ? 9.5 : 9, 11 - index / 10)), free([9, 11])).rows, ["a/+b/+c/d"]);
 // An unloaded day never looks free.

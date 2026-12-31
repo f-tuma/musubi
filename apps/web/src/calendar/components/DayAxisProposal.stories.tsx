@@ -30,11 +30,11 @@ function AxisPreview({ axis, title }: { axis: TimeAxis; title: string }) {
         <Button variant="secondary" onClick={() => jump(60)}>Show clock change</Button>
         <Button variant="secondary" onClick={() => jump(540)}>Jump to 09:00</Button>
       </div>
-      <div className="max-h-96 overflow-auto border-t border-border-subtle focus-inset" ref={scroll} role="region" aria-label={`${title} timeline`} tabIndex={0}>
+      <div className="max-h-96 overflow-auto border-t border-border focus-inset" ref={scroll} role="region" aria-label={`${title} timeline`} tabIndex={0}>
         <div className="min-w-(--axis-min-width)" style={gridStyle}>
           <div className="sticky top-0 z-1 grid grid-cols-(--axis-columns) bg-canvas">
             {axis.days.map((day) => (
-              <div className="border-b border-border-subtle p-2 font-mono text-11" key={day.date}>
+              <div className="border-b border-border p-2 tabular-nums text-11" key={day.date}>
                 {day.date}
                 <strong className="block font-normal text-muted-foreground">{day.minutes.length / 60} real hours</strong>
               </div>
@@ -42,16 +42,16 @@ function AxisPreview({ axis, title }: { axis: TimeAxis; title: string }) {
           </div>
           <div className="relative grid h-(--axis-height) grid-cols-(--axis-columns)">
             {axis.days.map((day, column) => (
-              <div className="relative border-r border-border-subtle" key={day.date}>
+              <div className="relative border-r border-border" key={day.date}>
                 {axis.columns[column]!.map((value, row) => value && value.minute % 30 === 0 ? (
-                  <time key={value.key} className="absolute inset-x-0 top-(--tick-top) border-t border-border-subtle px-2 font-mono text-10 text-foreground" dateTime={new Date(value.instant).toISOString()} style={{ "--tick-top": `${row}px` } as CSSProperties}>
+                  <time key={value.key} className="absolute inset-x-0 top-(--tick-top) border-t border-border px-2 tabular-nums text-11 text-foreground" dateTime={new Date(value.instant).toISOString()} style={{ "--tick-top": `${row}px` } as CSSProperties}>
                     <span className="sr-only">{day.date} </span>
                     {civilMinuteLabel(value)}
                     <small className="block text-muted-foreground">{utcOffsetLabel(value.offsetMinutes)}{civilCandidates(day, value.minute).length > 1 ? ` · ${value.fold + 1 === 1 ? "first" : "second"}` : ""}</small>
                   </time>
                 ) : null)}
                 {missingRuns(axis, column).map((run) => (
-                  <div key={run.start} className="absolute inset-x-0 top-(--tick-top) flex h-(--run-height) items-center justify-center border-y border-border-subtle px-2 text-10 text-muted-foreground" data-missing-time="" role="note" style={{ "--tick-top": `${run.start}px`, "--run-height": `${run.end - run.start}px` } as CSSProperties}>
+                  <div key={run.start} className="absolute inset-x-0 top-(--tick-top) flex h-(--run-height) items-center justify-center border-y border-border px-2 text-11 text-muted-foreground" data-missing-time="" role="note" style={{ "--tick-top": `${run.start}px`, "--run-height": `${run.end - run.start}px` } as CSSProperties}>
                     No local time
                   </div>
                 ))}

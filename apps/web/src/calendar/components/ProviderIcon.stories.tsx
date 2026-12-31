@@ -25,7 +25,7 @@ type Story = StoryObj<typeof meta>;
 
 export const AccountAndInspectorRows: Story = {
   parameters: { chromatic: { modes: { ...DESKTOP_MODES, ...MOBILE_MODES } } },
-  render: () => <div className="grid w-full max-w-default gap-6 rounded-sheet border border-border-subtle bg-canvas p-6">
+  render: () => <div className="grid w-full max-w-default gap-6 rounded-surface border border-border bg-canvas p-6">
     <SettingsSection title="Connected accounts">
       {providers.map(provider => <Row key={provider.flavor} icon={<AccountMark flavor={provider.flavor} />} label={provider.label} detail={provider.account} />)}
     </SettingsSection>
@@ -39,7 +39,7 @@ export const AccountAndInspectorRows: Story = {
 
 export const CalendarPigments: Story = {
   parameters: { chromatic: { modes: { ...DESKTOP_MODES, ...MOBILE_MODES } } },
-  render: () => <div className="grid w-full max-w-default gap-6 rounded-sheet border border-border-subtle bg-canvas p-6">
+  render: () => <div className="grid w-full max-w-default gap-6 rounded-surface border border-border bg-canvas p-6">
     <SettingsSection title="Calendar colours">
       {providers.map((provider, index) => <Row
         key={provider.flavor}

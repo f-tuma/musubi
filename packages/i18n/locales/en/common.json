@@ -1,0 +1,7 @@
+{
+  "cancel": "Cancel",
+  "list": {
+    "more": "{{before}}, {{next}}",
+    "last": "{{before}} and {{next}}"
+  }
+}

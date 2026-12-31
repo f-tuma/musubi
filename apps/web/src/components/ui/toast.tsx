@@ -49,17 +49,16 @@ function Toast({ action, announce = true, message, placement = "page", tone = "n
       <div
         data-tone={tone}
         className={cn(
-          "pointer-events-auto flex min-h-12 w-max max-w-full items-center gap-3 rounded-control border border-border bg-overlay py-1.5 pl-4 text-13 text-foreground shadow-overlay duration-fast animate-in fade-in-0 zoom-in-95",
+          "pointer-events-auto flex min-h-12 w-max max-w-full items-center gap-3 rounded-control bg-overlay py-1.5 pl-4 text-14 text-foreground shadow-floating duration-fast animate-in fade-in-0 zoom-in-95",
           action ? "pr-1.5" : "pr-4",
-          isError && "border-shu/40",
         )}
       >
-        {isError ? <CircleAlert aria-hidden="true" className="size-4 flex-none text-shu" strokeWidth={1.7} /> : null}
+        {isError ? <CircleAlert aria-hidden="true" className="size-4 flex-none text-destructive" strokeWidth={1.7} /> : null}
         <p aria-atomic="true" className="min-w-0 flex-auto leading-snug" role={announce ? (isError ? "alert" : "status") : undefined}>
           {message}
         </p>
         {action ? (
-          <Button size="compact" variant="ghost" className="flex-none text-shu" onClick={action.onClick}>
+          <Button size="compact" variant="ghost" className="flex-none" onClick={action.onClick}>
             {action.label}
           </Button>
         ) : null}

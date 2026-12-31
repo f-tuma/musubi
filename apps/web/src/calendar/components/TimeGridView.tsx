@@ -3,7 +3,7 @@ import { isWaiting } from "../use-change-store";
 import { eventEditable, isCalendarTask } from "@musubi/calendar";
 import { buildDayAxis, singleDayAxis, sharedWeekAxis, coordinateToInstant, coordinateBoundaryInstant, instantToCoordinate, intervalAxisSegments, civilCandidates, utcOffsetLabel, type TimeAxis } from "../day-axis";
 import { availabilityDaySegments, type GridAvailabilityInterval } from "../availability-grid";
-import { DEFAULT_CALENDAR_COLOR, type Calendar, type Event, type Settings } from "@musubi/types";
+import { type Calendar, type Event, type Settings } from "@musubi/types";
 import {
 	addDays,
 	assignOverlapColumns,
@@ -30,7 +30,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover
 import { useNarrowViewport } from "~/design/use-narrow-viewport";
 import { cn } from "~/lib/utils";
 import { useLayerDismissGuard } from "../layer-focus";
-import { getReadableEventTextColor } from "../event-color";
+import { calendarPigment } from "@musubi/design-system";
 import {
 	durationToHeight,
 	minutesToY,
@@ -385,7 +385,7 @@ const TimelineEvent = memo(function TimelineEvent({
 					// The block is its own size container: its height is set from
 					// geometry, so what fits inside is answered by the box
 					// (`block-*` variants) rather than by a duration threshold.
-					"group/block pointer-events-auto absolute top-(--piece-top) left-0 z-(--lane-z) grid h-(--piece-height) w-full min-w-0 content-start gap-0.5 overflow-hidden rounded-sm bg-pigment px-1.5 py-1 text-left text-pigment-ink transition-transform duration-fast @container-size/event-block hover:-translate-y-px group-aria-expanded/action:hover:translate-y-0 max-sm:px-1 motion-reduce:transition-none",
+					"group/block pointer-events-auto absolute top-(--piece-top) left-0 z-(--lane-z) grid h-(--piece-height) w-full min-w-0 content-start gap-0.5 overflow-hidden rounded-bar bg-pigment px-1.5 py-1 text-left text-pigment-ink transition-transform duration-fast @container-size/event-block hover:-translate-y-px group-aria-expanded/action:hover:translate-y-0 max-sm:px-1 motion-reduce:transition-none",
 					realRunHeight(axis, dayIndex, piece.start, geometry) < 12 && "p-0 max-sm:px-0",
 					// A block laid over another needs an edge against it: the ring
 					// is the canvas, so it reads as space.
@@ -395,10 +395,10 @@ const TimelineEvent = memo(function TimelineEvent({
 					pending && "cursor-progress",
 					// Held: lifted and slightly translucent, so the grid underneath
 					// stays readable and it is obvious the block is in hand.
-					dragTimes && "z-40 cursor-grabbing opacity-90 shadow-overlay motion-reduce:opacity-100",
-					// What a moved event leaves behind: its outline with ink in it,
-					// not a faded copy whose text would lose contrast.
-					ghost && "pointer-events-none border border-dashed border-pigment/60 bg-pigment/18",
+					dragTimes && "z-40 cursor-grabbing opacity-90 shadow-floating motion-reduce:opacity-100",
+					// What a moved event leaves behind: a tint with ordinary text on
+					// it, not a faded copy whose text would lose contrast.
+					ghost && "pointer-events-none bg-pigment/18 text-muted-foreground",
 				)}
 				data-linked-segment={pieces.length > 1 ? "" : undefined}
 				data-draggable={draggable ? "" : undefined}
@@ -407,10 +407,7 @@ const TimelineEvent = memo(function TimelineEvent({
 				key={piece.start}
 				style={
 					{
-						"--pigment": eventColor,
-						"--pigment-ink": ghost
-							? "var(--text-secondary)"
-							: getReadableEventTextColor(eventColor),
+						"--pigment": calendarPigment(eventColor).color, "--pigment-ink": calendarPigment(eventColor).ink,
 						// A single piece fills the action box, so the container
 						// follows its actual rendered height.
 						"--piece-height": pieces.length === 1 ? "100%" : `${pieceHeight(piece)}px`,
@@ -419,7 +416,7 @@ const TimelineEvent = memo(function TimelineEvent({
 					} as CSSProperties
 				}
 			>
-				<span className="hidden truncate font-mono text-10 block-time:block" data-event-time="">
+				<span className="hidden truncate tabular-nums text-11 block-time:block" data-event-time="">
 					{/* While dragging, show the time the drop would produce — the
               answer the user is actually looking for. */}
 					{dragTimes
@@ -436,7 +433,7 @@ const TimelineEvent = memo(function TimelineEvent({
           {!isCalendarTask(event) ? <EventMarks event={event} readOnly={!editable} /> : null}
 				</span>
 				{event.location ? (
-					<span className="hidden truncate text-10 opacity-80 block-meta:block">{event.location}</span>
+					<span className="hidden truncate text-11 block-meta:block">{event.location}</span>
 				) : null}
 				{draggable ? (
 					<>
@@ -830,10 +827,10 @@ export function TimeGridView({
 			{/* Above the events, so a draft or block scrolled up passes under the
 			    date it belongs to rather than over it. */}
 			<div className="sticky top-0 z-8 bg-canvas">
-				<div className="grid min-h-12 grid-cols-(--time-grid-columns) border-b border-border-subtle">
+				<div className="grid min-h-12 grid-cols-(--time-grid-columns) border-b border-border">
 					{/* The corner above the hour axis: this names the zone every hour on
               the axis is written in, so it belongs at the top of that axis. */}
-					<span className="flex items-end justify-end pr-2.5 pb-1 pl-1 text-10 text-muted-foreground">
+					<span className="flex items-end justify-end pr-2.5 pb-1 pl-1 text-11 text-muted-foreground">
 						{timeZoneLabel(now)}
 					</span>
 					{days.map((day) => {
@@ -843,22 +840,22 @@ export function TimeGridView({
 							<time
 								className={
 									today
-										? "flex min-w-0 items-center justify-center gap-1.5 border-r border-border-subtle text-shu uppercase last:border-r-0 max-sm:flex-col max-sm:gap-0 max-sm:leading-tight"
-										: "flex min-w-0 items-center justify-center gap-1.5 border-r border-border-subtle text-foreground-secondary uppercase last:border-r-0 max-sm:flex-col max-sm:gap-0 max-sm:leading-tight"
+										? "flex min-w-0 items-center justify-center gap-1.5 border-r border-border text-foreground last:border-r-0 max-sm:flex-col max-sm:gap-0 max-sm:leading-tight"
+										: "flex min-w-0 items-center justify-center gap-1.5 border-r border-border text-muted-foreground last:border-r-0 max-sm:flex-col max-sm:gap-0 max-sm:leading-tight"
 								}
 								data-time-grid-day={dayKey(day)}
 								data-today={today ? "" : undefined}
 								dateTime={dayKey(day)}
 								key={dayKey(day)}
 							>
-								<span className="truncate text-10 font-medium tracking-label">
+								<span className="truncate text-12 font-semibold">
 									{(dayMode ? longWeekdayFormatter : shortWeekdayFormatter).format(day)}
 								</span>
 								<strong
 									className={
 										today
-											? "grid h-6 min-w-6 place-content-center rounded-full bg-shu text-12 font-medium text-shu-foreground"
-											: "grid h-6 min-w-6 place-content-center rounded-full text-12 font-medium text-foreground-secondary"
+											? "grid h-6 min-w-6 place-content-center rounded-full text-13 font-bold text-foreground ring-2 ring-now ring-inset"
+											: "grid h-6 min-w-6 place-content-center rounded-full text-13 font-semibold text-muted-foreground"
 									}
 								>
 									{day.getDate()}
@@ -868,8 +865,8 @@ export function TimeGridView({
 					})}
 				</div>
 
-				<div className="grid min-h-(--all-day-height) grid-cols-(--time-grid-columns) border-b border-border-subtle">
-					<span className="flex items-start justify-end border-r border-border-subtle pt-2 pr-2.5 pl-1 text-10 text-foreground-secondary">
+				<div className="grid min-h-(--all-day-height) grid-cols-(--time-grid-columns) border-b border-border">
+					<span className="flex items-start justify-end border-r border-border pt-2 pr-2.5 pl-1 text-11 text-muted-foreground">
 						All day
 					</span>
 					<div className="relative col-span-(--day-count) min-w-0">
@@ -893,7 +890,7 @@ export function TimeGridView({
 									{...eventActions}
 								>
 									<button
-										className="absolute top-(--event-top) left-(--event-left) block h-5 w-(--event-width) truncate rounded-sm bg-pigment px-1.5 text-left text-11 text-pigment-ink focus-inset"
+										className="absolute top-(--event-top) left-(--event-left) block h-5 w-(--event-width) truncate rounded-bar bg-pigment px-1.5 text-left text-11 text-pigment-ink focus-inset"
 										type="button"
 										aria-label={`${isCalendarTask(span.event) ? "Task deadline" : "All-day event"}, ${span.event.title}, ${getEventDateLabel(
 											span.event,
@@ -902,8 +899,7 @@ export function TimeGridView({
 										data-all-day-event={span.event.id}
 										style={
 											{
-												"--pigment": eventColor,
-												"--pigment-ink": getReadableEventTextColor(eventColor),
+												"--pigment": calendarPigment(eventColor).color, "--pigment-ink": calendarPigment(eventColor).ink,
 												"--event-left": `${(span.startCol / days.length) * 100}%`,
 												"--event-top": `${span.lane * ALL_DAY_LANE_PX + 4}px`,
 												"--event-width": `calc(${
@@ -923,7 +919,7 @@ export function TimeGridView({
 								<PopoverTrigger asChild>
 									<button
 										aria-label={counted(hiddenAllDayCount, "more all-day item")}
-										className="absolute top-(--event-top) right-1 rounded-sm bg-panel px-0.5 text-10 text-muted-foreground hover:text-foreground"
+										className="absolute top-(--event-top) right-1 rounded-bar bg-panel px-0.5 text-11 text-muted-foreground hover:text-foreground"
 										style={
 											{
 												"--event-top": `${Math.max(0, allDayLaneCount - 1) * ALL_DAY_LANE_PX + 8}px`,
@@ -965,12 +961,12 @@ export function TimeGridView({
 			<div className="relative h-(--axis-height)" data-time-grid-canvas="" ref={canvasRef}>
 				{ticks.map(({ row, coordinate }) => (
 					<div
-						className="absolute top-(--tick-top) right-0 left-(--timeline-gutter) h-px border-t border-border-subtle"
+						className="absolute top-(--tick-top) right-0 left-(--timeline-gutter) h-px border-t border-border"
 						key={row.key}
 						style={{ "--tick-top": `${minutesToY(coordinate, geometry)}px` } as CSSProperties}
 					>
 						{coordinate > 0 ? (
-							<span className="absolute -top-2 right-full mr-2.5 w-(--tick-label-width) text-right font-mono text-10 leading-tight text-muted-foreground">
+							<span className="absolute -top-2 right-full mr-2.5 w-(--tick-label-width) text-right tabular-nums text-11 leading-tight text-muted-foreground">
 								{tickLabel(axis, coordinate, timeFormat)}
 							</span>
 						) : null}
@@ -988,8 +984,8 @@ export function TimeGridView({
 							<div
 								className={
 									dropTarget
-										? "group/column relative min-w-0 border-r border-border-subtle bg-shu/7 first:border-l last:border-r-0 focus-inset"
-										: "group/column relative min-w-0 border-r border-border-subtle first:border-l last:border-r-0 focus-inset"
+										? "group/column relative min-w-0 border-r border-border bg-today first:border-l last:border-r-0 focus-inset"
+										: "group/column relative min-w-0 border-r border-border first:border-l last:border-r-0 focus-inset"
 								}
 								data-drop-target={dropTarget ? "" : undefined}
 								data-time-grid-column={dayKey(day)}
@@ -1084,14 +1080,14 @@ export function TimeGridView({
                 {keyboardSlot?.dayIndex === dayIndex ? (
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-(--slot-top) hidden h-(--slot-height) border border-shu group-focus-visible/column:block"
+                    className="pointer-events-none absolute inset-x-0 top-(--slot-top) hidden h-(--slot-height) border border-foreground group-focus-visible/column:block"
                     style={{ "--slot-top": `${minutesToY(keyboardSlot.coordinate, geometry)}px`, "--slot-height": `${geometry.snapMinutes * geometry.pxPerMinute}px` } as CSSProperties}
                   />
                 ) : null}
                 {holeSegments(axis, dayIndex).map(hole => (
                   <div
                     key={hole.start}
-                    className="pointer-events-none absolute inset-x-0 top-(--slot-top) flex h-(--slot-height) items-center justify-center border-y border-dashed border-border-subtle bg-panel text-10 text-muted-foreground"
+                    className="pointer-events-none absolute inset-x-0 top-(--slot-top) flex h-(--slot-height) items-center justify-center border-y border-dashed border-border bg-panel text-11 text-muted-foreground"
                     data-time-axis-hole=""
                     style={{ "--slot-top": `${minutesToY(hole.start, geometry)}px`, "--slot-height": `${(hole.end - hole.start) * geometry.pxPerMinute}px` } as CSSProperties}
                   >
@@ -1112,7 +1108,7 @@ export function TimeGridView({
 											// Translucent, over the events it is drawn among and under
 											// the sticky header. During the create gesture it stays
 											// transparent to the pointer; laid down it takes it back.
-											"pointer-events-none absolute top-(--event-top) left-0.5 z-5 flex h-(--event-height) w-(--column-inset-width) flex-col items-stretch overflow-hidden rounded-sm border border-(--draft-accent) bg-(--draft-fill) px-1 py-0.5 @container-size/event-block",
+											"pointer-events-none absolute top-(--event-top) left-0.5 z-5 flex h-(--event-height) w-(--column-inset-width) flex-col items-stretch overflow-hidden rounded-bar border border-(--draft-accent) bg-(--draft-fill) px-1 py-0.5 @container-size/event-block",
 											run < 12 && "p-0",
 											run < 2 && "border-0",
 											laidDown && "pointer-events-auto cursor-grab touch-none select-none",
@@ -1124,7 +1120,7 @@ export function TimeGridView({
 										data-time-grid-selection=""
 										style={
 											{
-												"--draft-accent": pendingCreate?.color ?? "var(--accent-primary)",
+												"--draft-accent": pendingCreate?.color ? calendarPigment(pendingCreate.color).color : "var(--text-primary)",
 												"--event-height": `${Math.min(run, durationToHeight(piece.end - piece.start, geometry))}px`,
 												"--event-top": `${minutesToY(piece.start, geometry)}px`,
 											} as CSSProperties
@@ -1133,7 +1129,7 @@ export function TimeGridView({
 									>
 										{/* Time then name, left aligned — the same reading order
                         as a real block. */}
-										<span className="font-mono text-10 text-foreground">
+										<span className="tabular-nums text-11 text-foreground">
 											{axisTimeLabel(axis, dayIndex, selection.startMinutes, timeFormat)}–
 											{axisTimeLabel(axis, dayIndex, selection.endMinutes, timeFormat, "end")}
 										</span>
@@ -1176,21 +1172,20 @@ export function TimeGridView({
 										aria-hidden="true"
 										className={
 											run < 12
-												? "pointer-events-none absolute top-(--event-top) left-0.5 z-41 flex h-(--event-height) w-(--preview-width) flex-col overflow-hidden rounded-sm bg-pigment p-0 text-pigment-ink shadow-overlay"
-												: "pointer-events-none absolute top-(--event-top) left-0.5 z-41 flex h-(--event-height) w-(--preview-width) flex-col overflow-hidden rounded-sm bg-pigment px-1.5 py-1 text-pigment-ink shadow-overlay"
+												? "pointer-events-none absolute top-(--event-top) left-0.5 z-41 flex h-(--event-height) w-(--preview-width) flex-col overflow-hidden rounded-bar bg-pigment p-0 text-pigment-ink shadow-floating"
+												: "pointer-events-none absolute top-(--event-top) left-0.5 z-41 flex h-(--event-height) w-(--preview-width) flex-col overflow-hidden rounded-bar bg-pigment px-1.5 py-1 text-pigment-ink shadow-floating"
 										}
                     key={piece.start}
 										data-drag-preview=""
 										style={
 											{
-												"--pigment": dragPreviewColor,
-												"--pigment-ink": getReadableEventTextColor(dragPreviewColor),
+												"--pigment": calendarPigment(dragPreviewColor).color, "--pigment-ink": calendarPigment(dragPreviewColor).ink,
 												"--event-height": `${Math.min(run, durationToHeight(piece.end - piece.start, geometry))}px`,
 												"--event-top": `${minutesToY(piece.start, geometry)}px`,
 											} as CSSProperties
 										}
 									>
-										<span className="font-mono text-10">
+										<span className="tabular-nums text-11">
 											{axisTimeLabel(axis, dayIndex, drag.times.startMinutes, timeFormat)}–
 											{axisTimeLabel(axis, dayIndex, drag.times.endMinutes, timeFormat, "end")}
 										</span>
@@ -1240,16 +1235,14 @@ export function TimeGridView({
                     key={`${segment.interval.sourceId}:${segment.interval.start}:${segment.interval.end}:${segment.startMin}`}
                     className={
                       height < 12
-                        ? "absolute top-(--event-top) left-(--event-left) z-0 grid h-(--event-height) w-(--event-width) min-w-0 content-start gap-0.5 overflow-hidden rounded-sm bg-pigment p-0 text-left text-pigment-ink @container-size/event-block"
-                        : "absolute top-(--event-top) left-(--event-left) z-0 grid h-(--event-height) w-(--event-width) min-w-0 content-start gap-0.5 overflow-hidden rounded-sm bg-pigment px-1.5 py-1 text-left text-pigment-ink @container-size/event-block"
+                        ? "absolute top-(--event-top) left-(--event-left) z-0 grid h-(--event-height) w-(--event-width) min-w-0 content-start gap-0.5 overflow-hidden rounded-bar bg-busy-outside p-0 text-left text-busy-outside-foreground @container-size/event-block"
+                        : "absolute top-(--event-top) left-(--event-left) z-0 grid h-(--event-height) w-(--event-width) min-w-0 content-start gap-0.5 overflow-hidden rounded-bar bg-busy-outside px-1.5 py-1 text-left text-busy-outside-foreground @container-size/event-block"
                     }
                     data-availability-interval=""
                     role="note"
                     aria-label={`Busy, ${segment.interval.label}, ${dayKey(day)}, ${axisTimeLabel(axis, dayIndex, segment.startMin, timeFormat)}–${axisTimeLabel(axis, dayIndex, segment.endMin, timeFormat, "end")}`}
                     style={
                       {
-                        "--pigment": DEFAULT_CALENDAR_COLOR,
-                        "--pigment-ink": getReadableEventTextColor(DEFAULT_CALENDAR_COLOR),
                         "--event-top": `${minutesToY(segment.startMin, geometry)}px`,
                         "--event-height": `${height}px`,
                         "--event-left": placement.left,
@@ -1257,19 +1250,19 @@ export function TimeGridView({
                       } as CSSProperties
                     }
                   >
-                    <span className="hidden truncate font-mono text-10 block-time:block">{axisTimeLabel(axis, dayIndex, segment.startMin, timeFormat)}–{axisTimeLabel(axis, dayIndex, segment.endMin, timeFormat, "end")}</span>
+                    <span className="hidden truncate tabular-nums text-11 block-time:block">{axisTimeLabel(axis, dayIndex, segment.startMin, timeFormat)}–{axisTimeLabel(axis, dayIndex, segment.endMin, timeFormat, "end")}</span>
                     <span className="truncate text-11 leading-tight">Busy</span>
-                    <span className="hidden truncate text-10 opacity-80 block-meta:block">{segment.interval.label}</span>
+                    <span className="hidden truncate text-11 block-meta:block">{segment.interval.label}</span>
                   </div>
                   );
                 })}
 								{today && nowMinutes !== null ? (
 									<div
-										className="pointer-events-none absolute inset-x-0 top-(--event-top) z-6 h-0.5 bg-shu"
+										className="pointer-events-none absolute inset-x-0 top-(--event-top) z-6 h-0.5 bg-now"
 										data-current-time
 										style={{ "--event-top": `${minutesToY(nowMinutes, geometry)}px` } as CSSProperties}
 									>
-										<span className="absolute -top-0.5 -left-0.5 size-1.5 rounded-full bg-shu" />
+										<span className="absolute -top-0.5 -left-0.5 size-1.5 rounded-full bg-now" />
 									</div>
 								) : null}
 							</div>

@@ -49,10 +49,10 @@ export function ProviderRsvpEditor({ eventId, connectionId, observation, onClose
           {scopeLine ? <DialogDescription>{scopeLine}</DialogDescription> : null}
         </DialogHeader>
         <DialogBody>
-          {notice ? <p role="status" className="text-14 text-foreground-secondary">{notice}</p> : <FieldGroup>
-            {hasSeries && observation.rsvpEdit?.scope === "series" ? <p className="text-13 text-foreground-secondary">Response applies to: Entire series</p> : hasSeries ? <Field label="Response applies to"><Select label="Response applies to" value={scope ?? "series"} disabled={busy} options={microsoftRsvpScopeOptions.filter(option => observation.rsvpEdit?.scope !== "series" || option.value === "series")} onChange={value => setScope(value as "occurrence" | "series")} /></Field> : null}
+          {notice ? <p role="status" className="text-14 text-muted-foreground">{notice}</p> : <FieldGroup>
+            {hasSeries && observation.rsvpEdit?.scope === "series" ? <p className="text-13 text-muted-foreground">Response applies to: Entire series</p> : hasSeries ? <Field label="Response applies to"><Select label="Response applies to" value={scope ?? "series"} disabled={busy} options={microsoftRsvpScopeOptions.filter(option => observation.rsvpEdit?.scope !== "series" || option.value === "series")} onChange={value => setScope(value as "occurrence" | "series")} /></Field> : null}
             <Field label={(caldav || graph) ? "Your response" : "Your Google response"}><Select label={(caldav || graph) ? "Your response" : "Your Google response"} placeholder="Choose a response" value={response} disabled={busy} options={[...providerRsvpOptions]} onChange={setResponse} /></Field>
-            {hasSeries ? <p className="text-13 text-foreground-secondary" role="status">{scope === "series" ? microsoftSeriesRsvpNotice(response) : "Only this occurrence will receive your response."}</p> : null}
+            {hasSeries ? <p className="text-13 text-muted-foreground" role="status">{scope === "series" ? microsoftSeriesRsvpNotice(response) : "Only this occurrence will receive your response."}</p> : null}
             {error ? <InlineError>{error}</InlineError> : null}
           </FieldGroup>}
         </DialogBody>

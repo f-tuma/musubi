@@ -107,8 +107,8 @@ export function AvailabilitySection({ userId, onReconnect, onRefresh, connection
         </DialogHeader>
         <DialogBody>
           <SettingsSection title="Add a calendar" variant="plain">
-            <ol className="grid list-decimal gap-3 pl-5 text-13 leading-normal text-foreground-secondary">
-              <li>Ask the owner to share it with the Google account you connected, choosing <strong className="font-medium text-foreground">See only free/busy (hide details)</strong>.</li>
+            <ol className="grid list-decimal gap-3 pl-5 text-13 leading-normal text-muted-foreground">
+              <li>Ask the owner to share it with the Google account you connected, choosing <strong className="font-semibold text-foreground">See only free/busy (hide details)</strong>.</li>
               <li>Open the sharing email and follow its link with that same account.</li>
               <li>Refresh here, switch the new calendar on, then check availability.</li>
             </ol>

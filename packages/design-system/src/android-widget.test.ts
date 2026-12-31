@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { MUSUBI_CALENDAR_COLORS } from "@musubi/types";
 import { renderAndroidWidgetTokensXml, toAndroidColor } from "./android-widget";
 import { contrastRatio } from "./contrast";
 import { controlHeights, typeSizes } from "./foundation-tokens";
@@ -22,35 +23,27 @@ function fromAndroidColor(value: string): string {
 for (const scheme of ["light", "dark"] as const) {
   const palette = widgetThemeTokens[scheme];
   assert.equal(palette.surface, themeTokens[scheme].surfacePanel);
-  assert.equal(palette.foregroundMuted, themeTokens[scheme].textMuted);
-  assert.equal(palette.onAccent, themeTokens[scheme].accentOnPrimary);
+  assert.equal(palette.foregroundSecondary, themeTokens[scheme].textSecondary);
 
   // Verify the colours the native renderer receives, including 8-bit alpha
   // rounding, rather than proving only the original CSS palette's contrast.
-  for (const ink of [palette.foreground, palette.foregroundSecondary, palette.foregroundMuted]) {
+  for (const ink of [palette.foreground, palette.foregroundSecondary]) {
     const exportedInk = fromAndroidColor(toAndroidColor(ink));
     for (const surface of [palette.surface, palette.surfaceRaised]) {
       assert.ok(contrastRatio(exportedInk, surface) >= 4.5,
         `${scheme} widget words must retain AA contrast after Android conversion`);
     }
   }
-  assert.ok(contrastRatio(palette.onAccent, palette.accent) >= 4.5);
+  assert.ok(contrastRatio(palette.today, palette.surface) >= 3, `${scheme} ring around today must stand out`);
   for (const surface of [palette.surface, palette.surfaceRaised]) {
-    assert.ok(contrastRatio(palette.accentText, surface) >= 4.5, `${scheme} small accent words must remain readable`);
+    assert.ok(contrastRatio(palette.accent, surface) >= 4.5, `${scheme} small accent words must remain readable`);
   }
   assert.ok(contrastRatio(palette.onControl, palette.controlFill) >= 4.5);
 
-  // User pigments can be any colour. Both candidates must remain available in
-  // both themes; accidentally using dark onAccent as the light one fails this.
-  for (const red of [0, 51, 102, 153, 204, 255]) {
-    for (const green of [0, 51, 102, 153, 204, 255]) {
-      for (const blue of [0, 51, 102, 153, 204, 255]) {
-        const pigment = `rgb(${red}, ${green}, ${blue})`;
-        assert.ok(Math.max(contrastRatio(palette.pillInk, pigment),
-          contrastRatio(palette.pillInkLight, pigment)) >= 4.5,
-        `${scheme} widget must have readable ink for ${pigment}`);
-      }
-    }
+  // The snapshot carries one of the ten calendar colours, so the dark ink has
+  // to be readable on each of them in both themes.
+  for (const { hex } of MUSUBI_CALENDAR_COLORS) {
+    assert.ok(contrastRatio(palette.pillInk, hex) >= 4.5, `${scheme} widget text on ${hex}`);
   }
 
   const xml = renderAndroidWidgetTokensXml(scheme);

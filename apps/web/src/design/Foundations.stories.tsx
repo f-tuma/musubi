@@ -1,8 +1,8 @@
+import { calendarPigment } from "@musubi/design-system";
 import { MUSUBI_CALENDAR_COLORS } from "@musubi/types";
-import { spacing, typeSizes } from "@musubi/design-system";
+import { radii, spacing, typeSizes } from "@musubi/design-system";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import type { CSSProperties, ReactNode } from "react";
-import { getReadableEventTextColor } from "~/calendar/event-color";
 import { DESKTOP_MODES, MOBILE_MODES } from "../../.storybook/modes";
 import { SectionLabel } from "~/components/ui/section-label";
 import { cn } from "~/lib/utils";
@@ -11,14 +11,20 @@ const SURFACE_TOKENS = [
   "--surface-canvas",
   "--surface-panel",
   "--surface-raised",
+  "--surface-sunken",
   "--surface-overlay",
+  "--surface-today",
+  "--surface-row",
+  "--surface-row-done",
+  "--surface-quiet",
+  "--surface-avatar",
+  "--surface-unloaded",
 ] as const;
 
 const TEXT_TOKENS = [
   "--text-primary",
   "--text-secondary",
-  "--text-muted",
-  "--text-faint",
+  "--text-on-selected-secondary",
 ] as const;
 
 const ACTION_TOKENS = [
@@ -26,6 +32,10 @@ const ACTION_TOKENS = [
   "--accent-on-primary",
   "--control-fill",
   "--control-on-fill",
+  "--control-off",
+  "--now-line",
+  "--status-accepted",
+  "--calendar-off",
   "--draft-fill",
 ] as const;
 
@@ -38,25 +48,13 @@ const BORDER_TOKENS = [
 const TYPE_SCALE = Object.values(typeSizes);
 
 const FONT_FAMILIES = [
-  { label: "Interface", token: "--font-sans", sample: "Plan the week" },
-  { label: "Editorial", token: "--font-serif", sample: "August 2026" },
-  { label: "Kanji accent", token: "--font-kanji", sample: "結び" },
-  { label: "Technical", token: "--font-mono", sample: "2026-08-01 09:30" },
+  { label: "Text", token: "--font-sans", sample: "Plan the week" },
+  { label: "Headings and day numbers", token: "--font-display", sample: "August 2026" },
 ] as const;
 
 const SPACING_SCALE = Object.keys(spacing);
 
-const RADIUS_TOKENS = [
-  "--radius-sm",
-  "--event-radius",
-  "--radius-chip",
-  "--radius-md",
-  "--radius-control",
-  "--radius-lg",
-  "--radius-card",
-  "--radius-sheet",
-  "--radius-pill",
-] as const;
+const RADIUS_TOKENS = Object.keys(radii).map((name) => `--radius-${name}`);
 
 const MOTION_TOKENS = [
   "--motion-fast",
@@ -95,13 +93,13 @@ const BREAKPOINTS = [
 
 type TokenStyle = CSSProperties & Record<`--story-${string}`, string>;
 
-const card = "grid min-w-0 gap-1 overflow-hidden rounded-card border border-border-subtle bg-panel p-3";
-const tokenName = "font-mono text-11 break-all text-foreground-secondary";
+const card = "grid min-w-0 gap-1 overflow-hidden rounded-panel border border-border bg-panel p-3";
+const tokenName = "tabular-nums text-11 break-all text-muted-foreground";
 
 function Page({ children, title }: { children: ReactNode; title: string }) {
   return (
     <main className="mx-auto grid w-full max-w-wide gap-8 px-4 py-10 sm:px-8">
-      <h1 className="font-serif text-26 font-normal text-foreground">{title}</h1>
+      <h1 className="font-display text-28 font-bold text-foreground">{title}</h1>
       {children}
     </main>
   );
@@ -109,7 +107,7 @@ function Page({ children, title }: { children: ReactNode; title: string }) {
 
 function Section({ children, title }: { children: ReactNode; title: string }) {
   return (
-    <section className="grid gap-4 border-t border-border-subtle pt-6">
+    <section className="grid gap-4 border-t border-border pt-6">
       <SectionLabel>{title}</SectionLabel>
       {children}
     </section>
@@ -125,7 +123,7 @@ function SwatchGrid({ tokens }: { tokens: readonly string[] }) {
     <Grid>
       {tokens.map((token) => (
         <article className={cn(card, "p-0")} key={token}>
-          <div className="h-24 border-b border-border-subtle bg-(--story-token)" style={{ "--story-token": `var(${token})` } as TokenStyle} />
+          <div className="h-24 border-b border-border bg-(--story-token)" style={{ "--story-token": `var(${token})` } as TokenStyle} />
           <code className={cn(tokenName, "px-3 py-2")}>{token}</code>
         </article>
       ))}
@@ -148,16 +146,16 @@ function ColorsStory() {
       <Section title="Borders">
         <SwatchGrid tokens={BORDER_TOKENS} />
       </Section>
-      <Section title="Calendar pigments">
+      <Section title="Calendar colors">
         <Grid>
           {MUSUBI_CALENDAR_COLORS.map((color) => (
             <article
-              className="grid min-h-32 content-between rounded-card bg-pigment p-3 text-(color:--story-foreground)"
+              className="grid min-h-32 content-between rounded-panel bg-pigment p-3 text-pigment-ink"
               key={color.hex}
-              style={{ "--pigment": color.hex, "--story-foreground": getReadableEventTextColor(color.hex) } as TokenStyle}
+              style={{ "--pigment": calendarPigment(color.hex).color, "--pigment-ink": calendarPigment(color.hex).ink } as CSSProperties}
             >
-              <strong className="font-medium">{color.name}</strong>
-              <span className="font-mono text-11">{color.hex}</span>
+              <strong className="font-semibold">{color.name}</strong>
+              <span className="tabular-nums text-11">{color.hex}</span>
             </article>
           ))}
         </Grid>
@@ -173,8 +171,8 @@ function TypographyStory() {
         <Grid>
           {FONT_FAMILIES.map((font) => (
             <article className={card} key={font.token}>
-              <span className="font-mono text-11 text-muted-foreground">{font.label}</span>
-              <p className="mt-2 font-(family-name:--story-font) text-19 leading-tight" style={{ "--story-font": `var(${font.token})` } as TokenStyle}>
+              <span className="tabular-nums text-11 text-muted-foreground">{font.label}</span>
+              <p className="mt-2 font-(family-name:--story-font) text-20 leading-tight" style={{ "--story-font": `var(${font.token})` } as TokenStyle}>
                 {font.sample}
               </p>
               <code className={tokenName}>{font.token}</code>
@@ -232,7 +230,7 @@ function SpacingStory() {
           {RADIUS_TOKENS.map((token) => (
             <Metric key={token} token={token}>
               <span
-                className="size-16 flex-none rounded-(--story-radius) border border-border-strong bg-raised"
+                className="size-16 flex-none rounded-(--story-radius) bg-primary"
                 style={{ "--story-radius": `var(${token})` } as TokenStyle}
               />
             </Metric>
@@ -243,13 +241,13 @@ function SpacingStory() {
         <Grid>
           {DIMENSION_TOKENS.map((token) => (
             <Metric key={token} token={token}>
-              <span className="h-(--story-size) w-6 flex-none rounded-control bg-primary" style={{ "--story-size": `var(${token})` } as TokenStyle} />
+              <span className="h-(--story-size) w-6 flex-none rounded-button bg-primary" style={{ "--story-size": `var(${token})` } as TokenStyle} />
             </Metric>
           ))}
         </Grid>
       </Section>
       <Section title="Elevation">
-        <div className="h-24 w-full rounded-card bg-overlay shadow-overlay" />
+        <div className="h-24 w-full rounded-panel bg-overlay shadow-floating" />
       </Section>
     </Page>
   );
@@ -264,7 +262,7 @@ function MotionStory() {
             <article className={card} key={token}>
               <div
                 aria-label={`${token} sample`}
-                className="group/motion grid min-h-20 place-items-center rounded-card border border-border-subtle bg-canvas"
+                className="group/motion grid min-h-20 place-items-center rounded-panel border border-border bg-canvas"
                 role="img"
                 style={{ "--story-duration": `var(${token})` } as TokenStyle}
                 tabIndex={0}
@@ -287,8 +285,8 @@ function ResponsiveStory() {
         <Grid>
           {BREAKPOINTS.map((breakpoint) => (
             <article className={cn(card, "min-h-32 content-start")} key={breakpoint.label}>
-              <span className="font-mono text-11 text-shu">{breakpoint.range}</span>
-              <strong className="font-serif text-19 font-normal text-foreground">{breakpoint.label}</strong>
+              <span className="tabular-nums text-12 text-muted-foreground">{breakpoint.range}</span>
+              <strong className="font-display text-20 font-bold text-foreground">{breakpoint.label}</strong>
               <p className="text-13 leading-normal text-muted-foreground">{breakpoint.description}</p>
             </article>
           ))}

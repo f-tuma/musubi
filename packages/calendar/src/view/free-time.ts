@@ -30,8 +30,27 @@ export function busySpans<E extends BlockEvent>(
 }
 
 /**
+ * Where everything that takes the viewer's time is loaded: what the loaded
+ * ranges of all those calendars have in common. A calendar without an entry is
+ * not loaded, so then nothing is known. This is the `known` of `freeTime`.
+ */
+export function knownTime(
+  range: Span,
+  takesMyTime: ReadonlySet<string>,
+  loaded: ReadonlyMap<string, readonly Span[]>,
+): Span[] {
+  let known: Span[] = [range];
+  for (const calendarID of takesMyTime) {
+    const spans = joinSpans(loaded.get(calendarID) ?? []);
+    known = known.flatMap(one => spans.map(two => ({ start: Math.max(one.start, two.start), end: Math.min(one.end, two.end) })))
+      .filter(span => span.start < span.end);
+  }
+  return known;
+}
+
+/**
  * Splits a range into free, busy and unknown time, in order and without gaps.
- * `known` is where every calendar that takes the viewer's time is loaded;
+ * `known` comes from `knownTime`;
  * anything outside it is unknown, unless something there is already busy.
  */
 export function freeTime(range: Span, busy: readonly Span[], known: readonly Span[]): TimeSpan[] {
