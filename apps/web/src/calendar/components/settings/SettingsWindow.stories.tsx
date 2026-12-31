@@ -1,3 +1,5 @@
+import { loadLanguage } from "@musubi/i18n/load";
+import { LanguageProvider } from "@musubi/i18n/react";
 import { SettingsSchema, type Calendar, type SettingsDocument } from "@musubi/types";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -211,5 +213,16 @@ export const MobileList: Story = {
     await userEvent.click(dialog.getByRole("button", { name: "Settings" }));
     await userEvent.click(dialog.getByRole("button", { name: "Connections" }));
     expect(dialog.getByRole("heading", { level: 2, name: "Connections" })).toBeVisible();
+  },
+};
+
+/** The pilot of a second language. Stories and tests are the only places that can show it. */
+export const Czech: Story = {
+  decorators: [(Story) => <LanguageProvider value="cs"><Story /></LanguageProvider>],
+  loaders: [() => loadLanguage("cs")],
+  play: async () => {
+    const dialog = await screen.findByRole("dialog", { name: "Nastavení" });
+    expect(await settled(dialog)).toBeVisible();
+    expect(await within(dialog).findByRole("radiogroup", { name: "Motiv" })).toBeVisible();
   },
 };
