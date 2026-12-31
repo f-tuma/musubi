@@ -1,11 +1,12 @@
 {
   "block": {
     "busy": "Busy",
-    "outsideProfile": "outside profile",
+    "busyOutside": "Busy, outside profile",
     "remaining": "{{time}} left",
     "until": "until {{day}}",
     "more_one": "{{count}} more",
-    "more_other": "{{count}} more"
+    "more_other": "{{count}} more",
+    "detail": "{{time}} · {{place}}"
   },
   "label": {
     "event": "{{title}}, {{when}}, {{calendar}}",
@@ -22,6 +23,7 @@
     "attention": "needs your decision",
     "waiting": "waiting to be sent",
     "done": "done",
+    "started": "started",
     "running": "running now",
     "past": "over"
   },

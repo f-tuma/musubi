@@ -4,10 +4,11 @@ import { area } from "../area";
 
 export type CalendarTexts = {
   "block.busy": {};
-  "block.outsideProfile": {};
+  "block.busyOutside": {};
   "block.remaining": { time: number | string };
   "block.until": { day: number | string };
   "block.more": { count: number };
+  "block.detail": { place: number | string; time: number | string };
   "label.event": { calendar: number | string; title: number | string; when: number | string };
   "label.eventWithState": { calendar: number | string; state: number | string; title: number | string; when: number | string };
   "label.task": { calendar: number | string; title: number | string; when: number | string };
@@ -20,6 +21,7 @@ export type CalendarTexts = {
   "state.attention": {};
   "state.waiting": {};
   "state.done": {};
+  "state.started": {};
   "state.running": {};
   "state.past": {};
   "time.allDay": {};
