@@ -6,12 +6,14 @@ import {
   connectFederatedServer,
   disconnectAccount,
   disconnectFederatedServer,
+  getCalendars,
   getInvitePreview,
   getServerCapabilities,
   joinCalendar,
   syncProviderCalendars,
 } from "~/api/resources";
 import { getServerOrigin, queryKeys } from "~/api/query-keys";
+import { useFederatedWorkspace } from "~/calendar/federated-workspace";
 import {
   caldavConnectedAccount,
   caldavHasFailedCalendar,
@@ -131,6 +133,19 @@ export function useProviderLinkReturn(userId: string) {
   }, [origin, queryClient, userId]);
 
   return state;
+}
+
+/** Whether an account waits for the person to sign in to it again. One that only
+ * does not answer is read again by itself and asks for nothing. */
+export function useAccountAttention(userId: string): boolean {
+  const origin = getServerOrigin();
+  const { data: ownAccount } = useQuery({
+    queryFn: ({ signal }) => getCalendars(signal),
+    queryKey: queryKeys.calendars(origin, userId),
+    select: (calendars) => calendars.some((calendar) => calendar.syncStatus === "reconnect_required"),
+  });
+  const { data: servers } = useFederatedWorkspace(userId);
+  return ownAccount || servers?.servers.some((server) => server.state === "unauthorized") || false;
 }
 
 export function useConnections(userId: string) {

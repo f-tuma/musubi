@@ -23,3 +23,16 @@ export function visibleParts(hidden: readonly string[] | null | undefined, offer
   const shown = here.filter((part) => !hidden?.includes(part));
   return shown.length ? shown : here;
 }
+
+/**
+ * The parts one app shows: `offered` are those it has a place for (`built`, in
+ * its order) that the server offers too, and `shown` those left after the
+ * person's choice for this device. Neither is ever empty, so an app older than
+ * the only part left still shows what it can.
+ */
+export function partsOf(built: readonly Part[], services: readonly string[] | undefined, hidden: readonly string[] | null | undefined): { offered: Part[]; shown: Part[] } {
+  const here = built.filter((part) => !services || services.includes(part));
+  const offered = here.length ? here : [...built];
+  const shown = offered.filter((part) => !hidden?.includes(part));
+  return { offered, shown: shown.length ? shown : offered };
+}

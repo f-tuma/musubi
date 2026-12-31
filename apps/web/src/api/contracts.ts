@@ -132,6 +132,9 @@ export const ServerCapabilitiesSchema = z
     // the phone's native flows. Absent on an API older than this field, and the
     // login screen falls back accordingly.
     socialsWeb: z.array(z.string()).optional(),
+    // What the operator offers of calendar, tasks and people. Absent on an API
+    // older than the field, which offers all of them.
+    services: z.array(z.string()).optional(),
     syncProviders: z.array(z.string()).default([]),
     googleAvailability: z.boolean().default(false),
     // VAPID public key, or null on a server with no push keys. Absent entirely
