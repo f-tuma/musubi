@@ -13,6 +13,7 @@ COPY packages/calendar packages/calendar
 COPY packages/design-system packages/design-system
 COPY packages/i18n packages/i18n
 COPY packages/optimistic packages/optimistic
+COPY packages/people packages/people
 COPY packages/types packages/types
 RUN pnpm --filter @musubi/web... install --frozen-lockfile
 RUN pnpm --filter @musubi/web build
