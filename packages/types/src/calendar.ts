@@ -2,17 +2,36 @@ import { z } from "zod";
 import { UserSchema } from "./user";
 import { EventSchema } from "./event";
 
-// One shared product palette for every client. Keep the names stable: they
-// describe the pigments in the UI and are more accessible than color alone.
+// The colours a calendar can be given, as stored and sent to providers. Other
+// colours still arrive from providers and older versions; clients show those as
+// the nearest of these (`nearestCalendarColor` in @musubi/design-system) and
+// never write that back. Names are stable: they are what people and screen
+// readers get instead of the hex.
 export const MUSUBI_CALENDAR_COLORS = [
-  { name: "dune", hex: "#B3A48A" },
-  { name: "shu", hex: "#C8553D" },
-  { name: "moss", hex: "#A8B5A0" },
-  { name: "ochre", hex: "#D4A574" },
-  { name: "indigo", hex: "#7A8BA3" },
+  { name: "sky", hex: "#88BDFE" },
+  { name: "coral", hex: "#FE967D" },
+  { name: "sun", hex: "#FFD249" },
+  { name: "mint", hex: "#87DBB2" },
+  { name: "orchid", hex: "#EAA2EA" },
+  { name: "lime", hex: "#C5DD63" },
+  { name: "aqua", hex: "#78D7E3" },
+  { name: "rose", hex: "#FFA8C2" },
+  { name: "apricot", hex: "#FFB364" },
+  { name: "sand", hex: "#D5C4A2" },
 ] as const;
 
+export type CalendarColorName = (typeof MUSUBI_CALENDAR_COLORS)[number]["name"];
+
 export const DEFAULT_CALENDAR_COLOR = MUSUBI_CALENDAR_COLORS[0].hex;
+
+/** The calendar every new account starts with. */
+export const PERSONAL_CALENDAR_COLOR = MUSUBI_CALENDAR_COLORS[1].hex;
+
+/** The six calendar shapes, in the order in which they are given out. */
+export const CALENDAR_SHAPES = ["circle", "flower", "sun", "triangle", "square", "diamond"] as const;
+
+export const CalendarShapeSchema = z.enum(CALENDAR_SHAPES);
+export type CalendarShape = z.infer<typeof CalendarShapeSchema>;
 
 export const CalendarSchema = z.object({
   id: z.string(),
@@ -33,7 +52,35 @@ export const CalendarSchema = z.object({
   supportsEvents: z.boolean().nullish(),
   supportsTasks: z.boolean().nullish(),
   supportsTaskLinks: z.boolean().nullish(), // safe maintenance of a canonical live task membership
+  // The requesting person's own two choices. No other member sees them and no
+  // provider gets them. They are missing in answers of servers from before them.
+  // A null shape is not given out yet: a guest from another server has calendars
+  // here and there, so only their client knows which shapes are taken.
+  shape: CalendarShapeSchema.nullish(),
+  takesMyTime: z.boolean().nullish(),
 });
+
+/** Changes only the caller's own choices, so any member may send it. */
+export const PatchCalendarMembershipRequestSchema = z
+  .object({ shape: CalendarShapeSchema.optional(), takesMyTime: z.boolean().optional() })
+  .refine((body) => body.shape !== undefined || body.takesMyTime !== undefined, "Nothing to change.");
+export type PatchCalendarMembershipRequest = z.infer<typeof PatchCalendarMembershipRequestSchema>;
+
+export const CalendarMembershipSchema = z.object({
+  id: z.string(),
+  shape: CalendarShapeSchema.nullable(),
+  takesMyTime: z.boolean(),
+});
+export type CalendarMembership = z.infer<typeof CalendarMembershipSchema>;
+
+/**
+ * Whether a calendar takes the time of a member who has not chosen: only their
+ * own does. A calendar shared by another member, one shared to their provider
+ * account and a subscribed one do not, even when they may write to it.
+ */
+export function takesMyTimeByDefault(member: { providerAccessRole: string | null; role: string }): boolean {
+  return member.role === "owner" && member.providerAccessRole !== "writer";
+}
 
 /** Independent copies only require task creation. Live memberships additionally
  * require verified update/delete semantics for their provider. */

@@ -58,6 +58,9 @@ export function handlerServer(_: Request, res: Response) {
     minClientVersion: MIN_CLIENT_VERSION,
     socials: enabledSocials(),
     socialsWeb: enabledWebSocials(),
+    // The services the operator offers here. One that is missing exists for
+    // nobody on this server: clients show nothing of it and nothing of it syncs.
+    services: config.api.services,
     syncProviders: enabledSyncProviders(),
     googleAvailability: config.api.googleAvailabilityEnabled,
     // Snapshot established during startup, so capability discovery never waits

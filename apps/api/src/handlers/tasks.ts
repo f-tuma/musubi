@@ -9,7 +9,7 @@ import {
 import {
   createTask, DuplicateTaskMutationError, forkTask, getTaskForkReplay, getExternalLinkForCalendar, getTaskDeliveryStatus,
   getTaskMutationOutboxIDs, getTaskMutationReceipt, getTaskSnapshot, getUserTask, getUserTasks, linkTask, rejectTaskFork, removeTask,
-  taskOutboxSnapshot, TaskDiscardError, discardUnconfirmedTaskChange, removeUnlinkedTaskCreate, resendUnconfirmedTaskCreate, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
+  taskOutboxSnapshot, TaskDiscardError, discardUnconfirmedTaskChange, removeUnlinkedTaskCreate, staysInMusubi, resendUnconfirmedTaskCreate, unlinkTask, updateTask, type TaskMutation, type TaskSnapshot,
 } from "@musubi/db";
 import { assertCan } from "../permissions";
 import { requireUUID } from "../request_validation";
@@ -23,7 +23,9 @@ function toMutation(task: TaskCreate | TaskUpdate): TaskMutation {
   return { calendarID: task.calendarID, title: task.title, description: task.description ?? null,
     status: task.status, start: task.start ?? null, due: task.due ?? null, isAllDay: task.isAllDay,
     completedAt: task.completedAt ?? null, percentComplete: task.percentComplete, priority: task.priority,
-    recurrence: task.recurrence ?? null, relatedTo: task.relatedTo ?? null, url: task.url ?? null };
+    recurrence: task.recurrence ?? null, relatedTo: task.relatedTo ?? null, url: task.url ?? null,
+    // A client that does not know the length sends none; its PUT keeps what is saved.
+    ...(task.estimatedDuration === undefined ? {} : { estimatedDuration: task.estimatedDuration }) };
 }
 export function parseTaskCreateBody(body: unknown) {
   try {
@@ -211,7 +213,7 @@ export async function handlerUpdateTask(req: Request, res: Response) {
     // cannot store it; one that leaves it alone never is, and a discard puts
     // back what the home calendar holds.
     const refuseRecurrence = (["recurrence", "isAllDay"] as const).some(key => patch[key] !== undefined && (patch[key] ?? null) !== (snapshot[key] ?? null));
-    const preparedDestinations = await prepareTaskWrites(next, snapshot.calendars.map(calendarID => ({ calendarID, action: "update" })),
+    const preparedDestinations = staysInMusubi(snapshot, patch) ? [] : await prepareTaskWrites(next, snapshot.calendars.map(calendarID => ({ calendarID, action: "update" })),
       { refuseRecurrence, from: taskOutboxSnapshot(snapshot, snapshot.calendars) });
     const task = await updateTask(taskID, patch, { ...identity, expectedRevision: request.expectedRevision,
       expectedProviderReadRetiredGeneration: request.expectedProviderReadRetiredGeneration, preparedDestinations });

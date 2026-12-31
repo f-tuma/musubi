@@ -136,7 +136,7 @@ regression self-check also verifies that neither protected read runs.
 
 | Method and path | Auth | Response |
 | --- | ---: | --- |
-| `GET /api/v1/server` | Public | `{ version, minClientVersion, socials, socialsWeb, syncProviders, googleAvailability, email, emailVerificationRequired, signUp, pushPublicKey, sentry }`; `sentry` is `{ dsn, environment, tracesSampleRate }` for browser error tracking, or `null` |
+| `GET /api/v1/server` | Public | `{ version, minClientVersion, services, socials, socialsWeb, syncProviders, googleAvailability, email, emailVerificationRequired, signUp, pushPublicKey, sentry }`; `sentry` is `{ dsn, environment, tracesSampleRate }` for browser error tracking, or `null`. `services` lists what the operator offers of `calendar`, `tasks` and `people`; a server without the field offers all three |
 | `GET /api/v1/server/ok` | Public | `{ ok: true, version }` |
 | `GET /api/stream` | Required | Long-lived `text/event-stream`; the server closes it when its session ends |
 
@@ -260,9 +260,20 @@ All routes below require authentication. The task contract is defined in
 
 `Task` has `id`, `creatorID`, `calendarID`, `title`, `description`, `status`,
 `start`, `due`, `isAllDay`, `completedAt`, `percentComplete`, `priority`,
-`recurrence`, `relatedTo`, `sequence`, and `url`. Date values are ISO strings
+`recurrence`, `relatedTo`, `estimatedDuration`, `sequence`, and `url`. Date values are ISO strings
 on the wire. Status is `needs-action`, `in-process`, `completed`, or `cancelled`;
 progress is an integer from 0 to 100 and priority an integer from 0 to 9.
+
+`estimatedDuration` is how long the task should take, as ISO 8601 hours and
+minutes (`PT45M`, `PT1H30M`), or `null` for none. It is expected effort, not the
+time between `start` and `due`. Writes accept whole minutes above zero and save
+equal lengths as equal text; `estimatedMinutes` and `estimatedDurationOf` in
+`@musubi/types` convert it. No provider keeps it, so it lives only in Musubi: an
+edit of the length alone raises `revision`, not `sequence`, and is sent to no
+calendar, and a sync never changes it. A client that does not know the field may
+leave it out of a PUT and the saved length stays. An older server omits it and
+refuses a PATCH that contains it, so clients offer the length only when the task
+has the field.
 
 The v0.2.2 response adds `originCalendarID`, readable `calendarIDs`, a positive
 `revision`, optional `providerReadRetiredGeneration`, and
@@ -404,11 +415,28 @@ compatibility is governed by the namespace, not that global baseline.
 | `POST /api/v1/calendars/members/:calendarId` | `{ token }`; join as viewer |
 | `DELETE /api/v1/calendars/members/:calendarId` | Leave; owner cannot leave |
 | `PUT /api/v1/calendars/:calendarId/members/:userId` | `{ role }`; ownership transfer is limited to non-default native calendars |
+| `PATCH /api/v1/calendars/:calendarId/members/me` | `{ shape?, takesMyTime? }`, at least one; any member, also a viewer. Returns `{ id, shape, takesMyTime }`. `403` for a non-member |
 | `DELETE /api/v1/calendars/:calendarId/members/:userId` | Remove member; owner cannot be removed |
 | `POST /api/v1/calendars/invites` | `Invite` |
 | `GET /api/v1/calendars/:calendarId/invites` | Active invite records |
 | `DELETE /api/v1/calendars/invites/:inviteId` | Revoke immediately |
 | `POST /api/v1/calendars/invites/:inviteId/send` | `{ email }`; mails the EXISTING link, so revoking still kills every copy. Needs `invite` on that calendar and is capped at 20/hour per **account** — an IP cap would punish an office and miss a roaming phone |
+
+`shape` (`circle`, `flower`, `sun`, `triangle`, `square` or `diamond`) and
+`takesMyTime` are the caller's own values in `GET /api/v1/calendars`. They stay in
+Musubi: no provider gets them, no other member sees them, `PUT /api/v1/calendars`
+ignores them and the `.ics` export leaves them out. The colour stays shared.
+
+- The server gives a calendar without a shape one when its member reads the list,
+  and saves it. For a member from another Musubi server it stays `null` until they
+  choose: that server sees only some of their calendars, so their client gives out
+  the shape with `assignCalendarShapes` from `@musubi/design-system`.
+- Until a member chooses, `takesMyTime` is `true` for their own calendars and
+  `false` for those shared with them, in Musubi or in Google, and for subscribed
+  ones. Outlook and CalDAV do not tell Musubi that a calendar which can be written
+  to belongs to another person, so such a calendar starts as `true`.
+- A change reaches only the caller's devices, as `calendar_updated`.
+- Both fields are missing in answers of older servers.
 
 New invite members start as `viewer`. An invite can have nullable `expiresAt`
 (never expires) and nullable `maxUses` (unlimited); `uses` increments only for a
@@ -429,6 +457,15 @@ new membership.
 
 `Settings` is defined in `packages/types/src/settings.ts`. Optional fields are
 intentional so older clients cannot reset newer settings when saving.
+
+`hiddenPartsWeb` and `hiddenPartsPhone` list the parts (`calendar`, `tasks`,
+`people`) the person turned off in the browser and in the phone app. A list
+that leaves nothing this server offers is refused with `400`. Hiding a part
+deletes nothing. With the calendar hidden on the web, no reminders are pushed to
+browsers; with it hidden on both, no emails about changed events are sent. The
+phone app rings its own reminders, so it has to follow `hiddenPartsPhone`
+itself. `visibleParts` in `packages/types/src/parts.ts` combines both lists with
+the services of the server.
 
 `timezone` and `defaultReminder` were added for reminders. The server keeps
 `notificationsOnByDefault` in step with `defaultReminder` in both directions, so

@@ -7,6 +7,8 @@ const settings = {
   createdAt: new Date("2026-07-26T10:00:00.000Z"),
   dateFormat: "dmy",
   defaultCalendarView: "month",
+  hiddenPartsPhone: [],
+  hiddenPartsWeb: [],
   id: "user-1",
   defaultReminder: {
     minutesBefore: 10,
@@ -106,6 +108,8 @@ async function run() {
         value: {
           calendarOrder: [],
           dateFormat: "dmy",
+          hiddenPartsPhone: [],
+          hiddenPartsWeb: [],
           defaultCalendarView: "month",
           defaultReminder: settings.defaultReminder,
           lastSeenAnnouncement: settings.lastSeenAnnouncement,

@@ -15,6 +15,7 @@ COPY patches patches
 COPY apps/api apps/api
 COPY packages/calendar packages/calendar
 COPY packages/db packages/db
+COPY packages/design-system packages/design-system
 COPY packages/auth packages/auth
 COPY packages/types packages/types
 COPY packages/optimistic packages/optimistic

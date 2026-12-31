@@ -15,6 +15,17 @@ it("names only what the person changed", () => {
   expect(changedFields(task, edited({ description: null, url: undefined }))).toEqual({});
 });
 
+it("changes a length on its own, and only where it is shown", () => {
+  const long = { ...task, estimatedDuration: "PT45M" };
+  const draft = edited({ start: new Date("2026-09-14T08:00:00Z") });
+  delete draft.estimatedDuration;
+  expect(Object.keys(changedFields(long, draft))).toEqual(["time"]);
+  const shorter = changedFields(long, { ...draft, start: long.start, estimatedDuration: "PT30M" });
+  expect(shorter).toEqual({ estimatedDuration: "PT30M" });
+  expect(contentPatch(shorter)).toEqual({ estimatedDuration: "PT30M" });
+  expect(changedFields(long, { ...long, estimatedDuration: null })).toEqual({ estimatedDuration: null });
+});
+
 it("keeps together what decides about each other", () => {
   const completedAt = new Date("2026-09-10T08:00:00Z");
   const done = changedFields(task, edited({ completedAt, percentComplete: 100, status: "completed" }));

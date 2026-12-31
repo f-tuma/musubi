@@ -47,7 +47,7 @@ You rarely edit these — Better Auth's Drizzle adapter owns them. See [Auth in 
 | --- | --- | --- |
 | `calendars` | A calendar | `creatorID`, `color`, `isDefault` (one auto-created per user, undeletable) |
 | `events` | An event | `title`, `start`/`end`, `isAllDay`, `hasAttendees`, `recurrence`, `creatorID`, **`originCalendarID`**, `deletedAt` |
-| `tasks` | One canonical task | `title`, status/progress, start/due/completion, **`originCalendarID`**, `revision`, privacy generation, `deletedAt` |
+| `tasks` | One canonical task | `title`, status/progress, start/due/completion, `estimatedDuration` (kept only in Musubi), **`originCalendarID`**, `revision`, privacy generation, `deletedAt` |
 | `calendarInvites` | Share links | `calendarID`, `createdBy`, `expiresAt`, `maxUses` |
 
 <Aside type="caution">
@@ -74,7 +74,7 @@ erDiagram
 
 | Table | Meaning | Cascade / constraint |
 | --- | --- | --- |
-| `calendarMembers` | who is in a calendar + their `role` | cascades from user & calendar; role defaults `"viewer"`; unique `(userID, calendarID)` — re-joins hit `onConflictDoNothing` instead of duplicating |
+| `calendarMembers` | who is in a calendar + their `role`, and what they chose for themselves alone: `reminder`, `shape`, `takesMyTime` (null = not chosen) | cascades from user & calendar; role defaults `"viewer"`; unique `(userID, calendarID)` — re-joins hit `onConflictDoNothing` instead of duplicating |
 | `calendarEvents` | which calendars an event is linked into (M:N) | cascades both sides; unique `(eventID, calendarID)` so retries cannot duplicate a link |
 | `calendarTasks` | which calendars a task belongs to (M:N) | cascades both sides; composite primary key `(taskID, calendarID)` |
 | `eventUsers` | attendees of an event (creator added on create; presence = attending) | cascades both sides; unique `(eventID, userID)` |

@@ -127,6 +127,7 @@ A partial read must not advance state or sweep missing tasks.
 | Status | `completed` or `needsAction`; other Musubi phases project to `needsAction` |
 | Due | Calendar day from the canonical UTC date; time is discarded |
 | Priority, start, recurrence and partial progress | No writable projection in this adapter |
+| Estimated duration | Google Tasks has no such field; it stays in Musubi |
 
 Google's `due` represents a scheduled calendar day, not an exact deadline.
 Musubi compares supported fields against the accepted provider baseline so an

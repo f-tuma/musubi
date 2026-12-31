@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseColor } from "./contrast";
-import {
-  flattenTokens,
-  penpotTokens,
-  toSourceColor,
-} from "./penpot-tokens";
+import { flattenTokens, penpotTokens } from "./penpot-tokens";
 import { themeTokens } from "./theme-tokens";
 
 const generatedPath = fileURLToPath(
@@ -23,26 +18,18 @@ const generatedPath = fileURLToPath(
     Record<string, { $type: string; $value: string }>
   >;
 
-  // Opaque colours stay readable by eye; a translucent one gains its alpha pair.
-  assert.equal(tokens.light!.surfaceCanvas!.$value, "#f4f1e8");
-  assert.equal(tokens.dark!.accentPrimary!.$value, "#c8553d");
-  assert.equal(tokens.light!.borderSubtle!.$value, "#1c1b1814");
-  assert.equal(tokens.light!.surfaceOverlay!.$value, "#f4f1e8f0");
-
-  // 0.08 × 255 = 20.4, which has to round rather than truncate: 0x14 is 20.
-  assert.match(tokens.light!.borderSubtle!.$value, /^#[\da-f]{8}$/);
-
-  // Every colour token is exported except the shadow, which is a whole CSS
-  // shadow rather than a colour.
-  const expected = Object.keys(themeTokens.light).filter(
-    (name) => !name.startsWith("shadow"),
-  );
-  assert.deepEqual(Object.keys(tokens.light!).sort(), [...expected].sort());
-  assert.deepEqual(Object.keys(tokens.dark!).sort(), [...expected].sort());
-  assert.ok(
-    !JSON.stringify(tokens).includes("px rgba"),
-    "a CSS shadow must not be exported as if it were a colour",
-  );
+  // Colours leave exactly as the source writes them.
+  assert.equal(tokens.light!.surfaceCanvas!.$value, themeTokens.light.surfaceCanvas);
+  assert.equal(tokens.light!.scrim!.$value, themeTokens.light.scrim);
+  assert.deepEqual(Object.keys(tokens.light!), Object.keys(themeTokens.light));
+  assert.deepEqual(Object.keys(tokens.dark!), Object.keys(themeTokens.dark));
+  for (const scheme of ["light", "dark", "calendarLight", "calendarDark"]) {
+    for (const [name, token] of Object.entries(tokens[scheme]!)) {
+      assert.match(token.$value, /^#(?:[\da-f]{6}|[\da-f]{8})$/, `${scheme}.${name}`);
+    }
+  }
+  assert.equal(tokens.calendarLight!.sky!.$value, "#88bdfe");
+  assert.equal(tokens.calendarLight!.skyPastInk!.$value, "#0a2a52");
 
   // Leaf names are the code's own names, so reading the file back needs no
   // mapping table. A group in between would be a place for one to go wrong.
@@ -66,7 +53,7 @@ const generatedPath = fileURLToPath(
   const nested = {
     light: {
       $description: "edited in a design tool",
-      surfaceCanvas: { $type: "color", $value: "#f4f1e8" },
+      surfaceCanvas: { $type: "color", $value: "#F4F1E8" },
     },
     spacing: { 4: { $type: "dimension", $value: "18px" } },
   };
@@ -77,33 +64,9 @@ const generatedPath = fileURLToPath(
 
   // The whole export flattens to one leaf per token and nothing else.
   const round = flattenTokens(penpotTokens());
-  assert.equal(round.get("light.borderSubtle"), "#1c1b1814");
+  assert.equal(round.get("light.borderSubtle"), themeTokens.light.borderSubtle);
   assert.equal(round.get("motion.standard"), "220ms");
-
-  // Translucent colours come home as the `rgba()` the source is written in, so a
-  // value can be pasted straight in. Opaque ones stay hex, as the source has them.
-  assert.equal(toSourceColor("#1c1b1814"), "rgba(28, 27, 24, 0.08)");
-  assert.equal(toSourceColor("#f4f1e8f0"), "rgba(244, 241, 232, 0.94)");
-  assert.equal(toSourceColor("#B3492F"), "#b3492f");
-
-  // Every colour survives the trip out and back — as a colour, which is the claim
-  // the loop actually makes. Not as a string: the source writes white as `#fff`
-  // and it comes home as `#ffffff`, which is the same white.
-  for (const [name, value] of Object.entries(themeTokens.light)) {
-    if (name.startsWith("shadow")) continue;
-    const returned = parseColor(toSourceColor(round.get(`light.${name}`)!));
-    const original = parseColor(value);
-    assert.deepEqual(
-      returned.rgb,
-      original.rgb,
-      `light.${name} changed colour on the round trip`,
-    );
-    // 8-bit alpha, so 0.74 comes home as 0.74 and not 0.7411764705882353.
-    assert.ok(
-      Math.abs(returned.alpha - original.alpha) < 0.005,
-      `light.${name} alpha drifted: ${original.alpha} → ${returned.alpha}`,
-    );
-  }
+  assert.equal(round.get("font.sans"), '["Figtree","system-ui","sans-serif"]');
 }
 
 // ── The committed file is the current one ────────────────────────────────────

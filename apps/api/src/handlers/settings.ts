@@ -12,6 +12,7 @@ import {
 } from "@musubi/types";
 import { Request, Response } from "express";
 import { notifyUser } from "../member_notices";
+import { assertPartLeft } from "../services";
 import { withProjectNewsReadMarker, type ProjectNewsReader } from "../project-news";
 
 function settingsDocument(
@@ -52,6 +53,7 @@ export function createSaveSettingsHandler(dependencies: {
   } catch (err) {
     throw new BadRequestError("Request is missing valid settings data...");
   }
+  assertPartLeft(settings);
 
   const values = await withProjectNewsReadMarker(settings, {
     getSettings: () => (dependencies.getSettings ?? getUserSettings)(req.user!.id), read: dependencies.readNews,
@@ -84,6 +86,7 @@ export function createPatchSettingsHandler(
         "Request is missing a valid settings patch.",
       );
     }
+    assertPartLeft(parsed.data.patch);
 
     const values = await withProjectNewsReadMarker(parsed.data.patch, {
       getSettings: () => (dependencies.getSettings ?? getUserSettings)(req.user!.id),

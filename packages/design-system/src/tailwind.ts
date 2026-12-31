@@ -1,8 +1,10 @@
 import {
   fineSpacing,
+  fontFamilies,
   layoutSpacing,
   motionDurations,
   radii,
+  shadows,
   spacing,
   typeSizes,
   type MotionRole,
@@ -27,53 +29,77 @@ const colorRoles = {
   foreground: "var(--text-primary)",
   card: "var(--surface-panel)",
   "card-foreground": "var(--text-primary)",
-  popover: "var(--surface-panel)",
+  popover: "var(--surface-overlay)",
   "popover-foreground": "var(--text-primary)",
   primary: "var(--control-fill)",
   "primary-foreground": "var(--control-on-fill)",
-  secondary: "var(--surface-raised)",
+  secondary: "var(--surface-sunken)",
   "secondary-foreground": "var(--text-primary)",
-  muted: "var(--surface-raised)",
-  "muted-foreground": "var(--text-muted)",
-  accent: "var(--surface-raised)",
+  muted: "var(--surface-sunken)",
+  "muted-foreground": "var(--text-secondary)",
+  accent: "var(--surface-sunken)",
   "accent-foreground": "var(--text-primary)",
   destructive: "var(--accent-primary)",
   "destructive-foreground": "var(--accent-on-primary)",
-  border: "var(--border-medium)",
-  input: "var(--border-medium)",
-  ring: "var(--accent-primary)",
+  border: "var(--border-subtle)",
+  input: "var(--surface-sunken)",
+  ring: "var(--text-primary)",
 
-  // Musubi surfaces, from the canvas up to the deepest well.
+  // Surfaces: the page, the white plane on it, and what lies in the plane.
   canvas: "var(--surface-canvas)",
   panel: "var(--surface-panel)",
   raised: "var(--surface-raised)",
   sunken: "var(--surface-sunken)",
   overlay: "var(--surface-overlay)",
-  // Ink tiers. `faint` never carries words; see theme-tokens.ts.
-  "foreground-secondary": "var(--text-secondary)",
-  faint: "var(--text-faint)",
+  today: "var(--surface-today)",
+  row: "var(--surface-row)",
+  "row-done": "var(--surface-row-done)",
+  quiet: "var(--surface-quiet)",
+  avatar: "var(--surface-avatar)",
+  unloaded: "var(--surface-unloaded)",
+  scrim: "var(--scrim)",
+  handle: "var(--sheet-handle)",
   // Rules.
-  "border-subtle": "var(--border-subtle)",
+  "border-medium": "var(--border-medium)",
   "border-strong": "var(--border-strong)",
-  // Shu vermilion: the one accent. Emphasis, destructive, focus.
-  shu: "var(--accent-primary)",
-  "shu-foreground": "var(--accent-on-primary)",
-  // Check verdicts. Colour never carries a verdict alone.
-  success: "var(--status-pass)",
-  "success-fill": "var(--status-pass-fill)",
-  warning: "var(--status-warn)",
-  "warning-fill": "var(--status-warn-fill)",
-  // The one colour a caller may set at runtime: a calendar's pigment,
-  // passed as `--pigment` on the owning element.
-  pigment: "var(--pigment, var(--text-muted))",
-  // Ink that stays readable on the pigment: the owner sets `--pigment-ink`
-  // from the calendar colour (getReadableEventTextColor) next to `--pigment`.
+  // Selection, beyond shadcn's `primary`.
+  "primary-foreground-secondary": "var(--text-on-selected-secondary)",
+  "control-off": "var(--control-off)",
+  // Pointer feedback: one step closer to the text. The plain pair goes over
+  // whatever is under it; a filled control mixes the step into its own fill.
+  hover: mix("--text-primary", 4, "transparent"),
+  press: mix("--text-primary", 8, "transparent"),
+  "secondary-hover": mix("--text-primary", 4, "var(--surface-sunken)"),
+  "secondary-press": mix("--text-primary", 8, "var(--surface-sunken)"),
+  "primary-hover": mix("--control-on-fill", 4, "var(--control-fill)"),
+  "primary-press": mix("--control-on-fill", 8, "var(--control-fill)"),
+  "destructive-hover": mix("--accent-on-primary", 4, "var(--accent-primary)"),
+  "destructive-press": mix("--accent-on-primary", 8, "var(--accent-primary)"),
+  // The line at the current time and the ring around today.
+  now: "var(--now-line)",
+  // A guest who said yes, a check that passed. Never without a sign or a word.
+  accepted: "var(--status-accepted)",
+  "calendar-off": "var(--calendar-off)",
+  "calendar-pad": "var(--calendar-pad)",
+  "busy-outside": "var(--busy-outside-fill)",
+  "busy-outside-foreground": "var(--busy-outside-text)",
+  "busy-private": "var(--busy-private-fill)",
+  "busy-private-foreground": "var(--busy-private-text)",
+  // The one colour a caller may set at runtime: a calendar's, passed as
+  // `--pigment` on the owning element with the text for it as `--pigment-ink`.
+  // Both come from `calendarPigment`, so an unknown colour is already one of
+  // the ten.
+  pigment: "var(--pigment, var(--calendar-off))",
   "pigment-ink": "var(--pigment-ink, var(--text-primary))",
   // Allows `bg-transparent`, `text-current` and friends.
   transparent: "transparent",
   current: "currentColor",
   inherit: "inherit",
 } as const;
+
+function mix(ink: string, percent: number, base: string): string {
+  return `color-mix(in srgb, var(${ink}) ${percent}%, ${base})`;
+}
 
 /** Heights and widths that change between pointer and touch layouts. */
 const responsiveSizes = {
@@ -106,18 +132,6 @@ const containers = {
   form: 560,
   default: 720,
   wide: 960,
-} as const;
-
-const shadows = {
-  raised: "var(--shadow-raised)",
-  overlay: "var(--shadow-overlay)",
-} as const;
-
-const fonts = {
-  sans: "var(--font-sans)",
-  serif: "var(--font-serif)",
-  kanji: "var(--font-kanji)",
-  mono: "var(--font-mono)",
 } as const;
 
 const layers = {
@@ -183,7 +197,8 @@ function renderStaticTheme(): string {
     ),
     ["--font-weight-*", "initial"],
     ["--font-weight-normal", "400"],
-    ["--font-weight-medium", "500"],
+    ["--font-weight-semibold", "600"],
+    ["--font-weight-bold", "700"],
     ["--tracking-*", "initial"],
     ["--tracking-normal", "0"],
     ["--tracking-label", "0.12em"],
@@ -192,7 +207,7 @@ function renderStaticTheme(): string {
     ["--leading-none", "1"],
     ["--leading-tight", "1.15"],
     ["--leading-snug", "1.3"],
-    ["--leading-normal", "1.45"],
+    ["--leading-normal", "1.35"],
     ["--leading-relaxed", "1.6"],
     ...Object.entries(gridTemplates).map(
       ([name, value]): [string, string] => [`--grid-template-${name}`, value],
@@ -206,16 +221,6 @@ function renderStaticTheme(): string {
 }
 
 /**
- * Two sizes outside the type scale, both for orientation rather than reading:
- * the page title on the sign-in and onboarding card, and the faint kanji that
- * sits behind full-page states.
- */
-const displaySizes = {
-  display: "clamp(1.75rem, 6vw, 2.25rem)",
-  ambient: "min(54vw, 42rem)",
-} as const;
-
-/**
  * Grid templates by role. `header-body`: a row sized to its content and a row
  * that takes the rest of the height, so the body's columns scroll on their own.
  */
@@ -225,20 +230,17 @@ const gridTemplates = {
 
 function renderInlineTheme(): string {
   const entries: Array<[string, string]> = [
-    ...Object.entries(displaySizes).map(
-      ([name, value]): [string, string] => [`--text-${name}`, value],
-    ),
     ...Object.entries(colorRoles).map(
       ([name, value]): [string, string] => [`--color-${name}`, value],
     ),
     ...Object.entries(responsiveSizes).map(
       ([name, value]): [string, string] => [`--spacing-${name}`, value],
     ),
-    ...Object.entries(shadows).map(
-      ([name, value]): [string, string] => [`--shadow-${name}`, value],
+    ...Object.keys(shadows).map(
+      (name): [string, string] => [`--shadow-${name}`, `var(--shadow-${name})`],
     ),
-    ...Object.entries(fonts).map(
-      ([name, value]): [string, string] => [`--font-${name}`, value],
+    ...Object.keys(fontFamilies).map(
+      (role): [string, string] => [`--font-${role}`, `var(--font-${role})`],
     ),
   ];
 

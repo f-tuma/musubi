@@ -8,6 +8,7 @@ export * from "./sync_operation";
 export * from "./event_delivery";
 export * from "./task";
 export * from "./invite";
+export * from "./parts";
 export * from "./settings";
 export * from "./announcement";
 export * from "./project-news";
