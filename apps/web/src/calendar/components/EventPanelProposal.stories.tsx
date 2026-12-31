@@ -61,13 +61,13 @@ function EventPanelProposal({ initialEdit = false, longNotes = false }: { initia
   const dateLabel = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${event.date}T12:00:00Z`));
   return <>
     <main className="fixed inset-0 h-dvh overflow-auto bg-canvas text-foreground">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle p-6">
-        <div><h1 className="font-serif text-22 font-normal">September 7–11</h1><p className="mt-1 text-12 text-foreground-secondary">Panel proposal · changes stay in this preview</p></div>
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-6">
+        <div><h1 className="font-display text-24 font-bold">September 7–11</h1><p className="mt-1 text-12 text-muted-foreground">Panel proposal · changes stay in this preview</p></div>
         <span className="text-13">Week</span>
       </header>
       <div className="grid sm:grid-cols-5" aria-label="Illustrative calendar week">
-        {["Mon 7", "Tue 8", "Wed 9", "Thu 10", "Fri 11"].map((day, dayIndex) => <section className="min-h-96 border-r border-border-subtle" key={day}>
-          <h2 className="border-b border-border-subtle p-4 text-13 font-medium">{day}</h2>
+        {["Mon 7", "Tue 8", "Wed 9", "Thu 10", "Fri 11"].map((day, dayIndex) => <section className="min-h-96 border-r border-border" key={day}>
+          <h2 className="border-b border-border p-4 text-13 font-semibold">{day}</h2>
           <div className="grid content-start gap-3 p-2 pt-24">{events.map((item, index) => item.date === `2026-09-${String(7 + dayIndex).padStart(2, "0")}` ? <Button className="w-full" key={index} variant={selected === index ? "primary" : "secondary"} aria-label={`Open ${item.title}`} aria-pressed={selected === index} onClick={e => open(index, e.currentTarget)}>{item.allDay ? "All day" : item.start} · {item.title}</Button> : null)}</div>
         </section>)}
       </div>
@@ -83,16 +83,16 @@ function EventPanelProposal({ initialEdit = false, longNotes = false }: { initia
             <FieldGroup>
               <Field label="Title"><Input ref={titleInput} required pattern={".*\\S.*"} value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} /></Field>
               <Field label="Date"><Input required type="date" value={draft.date} onChange={e => { const date = e.target.value; setDraft({ ...draft, date, endDate: date && draft.endDate <= date ? shiftDate(date, 1) : draft.endDate }); }} /></Field>
-              <div className="flex items-center justify-between gap-3"><span className="text-13 font-medium">All day</span><Switch label="All day" checked={draft.allDay} onCheckedChange={allDay => setDraft({ ...draft, allDay })} /></div>
+              <div className="flex items-center justify-between gap-3"><span className="text-13 font-semibold">All day</span><Switch label="All day" checked={draft.allDay} onCheckedChange={allDay => setDraft({ ...draft, allDay })} /></div>
               {draft.allDay && <Field label="End date" help="This day is not included."><Input required type="date" min={shiftDate(draft.date, 1)} value={draft.endDate} onChange={e => setDraft({ ...draft, endDate: e.target.value })} /></Field>}
               {!draft.allDay && <div className="grid grid-cols-2 gap-3"><Field label="Start"><Input required type="time" value={draft.start} onChange={e => setDraft({ ...draft, start: e.target.value })} /></Field><Field label="End"><Input required type="time" min={draft.start} value={draft.end} onChange={e => setDraft({ ...draft, end: e.target.value })} /></Field></div>}
-              <p className="text-12 text-foreground-secondary">{draft.allDay ? "Calendar date · single event" : "Europe/Prague · single event"}</p>
+              <p className="text-12 text-muted-foreground">{draft.allDay ? "Calendar date · single event" : "Europe/Prague · single event"}</p>
               <Field label="Calendar"><Select label="Calendar" value="team" onChange={() => {}} options={[{ value: "team", label: "Team calendar", icon: <ProviderIcon flavor="google" /> }]} /></Field>
               <Field label="Location"><Input value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} /></Field>
               <Field label="Notes"><Textarea rows={8} value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></Field>
             </FieldGroup>
           </form> : <div className="grid content-start gap-6">
-            {saved && <p role="status" className="text-12 text-foreground-secondary">Saved in this preview</p>}
+            {saved && <p role="status" className="text-12 text-muted-foreground">Saved in this preview</p>}
             <DetailList>
               <DetailRow icon={<CalendarDays strokeWidth={1.5} />} label="Date">{dateLabel}</DetailRow>
               <DetailRow icon={<Clock3 strokeWidth={1.5} />} label="Time">{event.allDay ? `All day · through ${shiftDate(event.endDate, -1)}` : `${event.start}–${event.end} · Europe/Prague`}</DetailRow>
@@ -104,13 +104,13 @@ function EventPanelProposal({ initialEdit = false, longNotes = false }: { initia
               <Row size="compact" icon={<Avatar name="Sam" size="compact" />} label="Sam" detail="Awaiting response" />
             </Disclosure>
             <section className="flex gap-2" aria-label="Notes">
-              <FileText aria-hidden="true" className="mt-0.5 w-5 flex-none text-foreground-secondary" size={18} strokeWidth={1.5} />
+              <FileText aria-hidden="true" className="mt-0.5 w-5 flex-none text-muted-foreground" size={18} strokeWidth={1.5} />
               <div className="grid min-w-0 flex-1 gap-1">
-                <p className="line-clamp-3 text-13 leading-normal whitespace-pre-wrap text-foreground-secondary">{event.notes.split("\n\n")[0]}</p>
-                {event.notes && <Disclosure density="compact" label="Read full notes" icon={<FileText strokeWidth={1.5} />}><p className="text-13 leading-normal whitespace-pre-wrap text-foreground-secondary">{event.notes}</p></Disclosure>}
+                <p className="line-clamp-3 text-13 leading-normal whitespace-pre-wrap text-muted-foreground">{event.notes.split("\n\n")[0]}</p>
+                {event.notes && <Disclosure density="compact" label="Read full notes" icon={<FileText strokeWidth={1.5} />}><p className="text-13 leading-normal whitespace-pre-wrap text-muted-foreground">{event.notes}</p></Disclosure>}
               </div>
             </section>
-            <Disclosure density="compact" label="Google Calendar" icon={<Cloud strokeWidth={1.5} />}><div className="grid gap-1 pl-7 text-13 text-foreground-secondary"><p>Availability: Busy</p><p>Privacy: Calendar default</p><p>Provider reminder: 10 minutes before</p><p>Musubi reminder: Off</p></div></Disclosure>
+            <Disclosure density="compact" label="Google Calendar" icon={<Cloud strokeWidth={1.5} />}><div className="grid gap-1 pl-7 text-13 text-muted-foreground"><p>Availability: Busy</p><p>Privacy: Calendar default</p><p>Provider reminder: 10 minutes before</p><p>Musubi reminder: Off</p></div></Disclosure>
           </div>}
         </DialogBody>
         <DialogFooter>

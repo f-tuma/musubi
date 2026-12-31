@@ -1,9 +1,11 @@
+import { nativeRadii } from "@musubi/design-system";
+import type { EventPigment } from "@/lib/eventPigment";
 import { useWaits, waitingLabel, WaitingMark } from "@/components/WaitingMark";
 import { TaskStatusIcon } from "@/components/tasks/TaskStatusIcon";
 import { isCalendarTask } from "@musubi/calendar";
 import { Event } from "@musubi/types";
 import { Feather } from "@expo/vector-icons";
-import { activeScheme, colors, fonts } from "@/constants/theme";
+import { colors, fonts, nativeShadow } from "@/constants/theme";
 import { Tap } from "@/components/ui/Tap";
 import { tap as tapHaptic, thump } from "@/lib/haptics";
 import dayjs from "dayjs";
@@ -27,10 +29,13 @@ import {
   CASCADE_MAX_LEVELS, CASCADE_OFFSET, clamp, Draft,
   GHOST_DAY_RIGHT_INSET, GHOST_LEFT_INSET, GHOST_WEEK_RIGHT_INSET,
   GRAB_DOT_HIT, GRAB_SCALE, GRAB_SPRING, GUTTER, HOLD_CREATE_MS, HOLD_GRAB_MS,
-  HOUR_H, INK, SNAP_DRAG_MIN, SNAP_TAP_MIN, ZOOM_HOUR_MAX, ZOOM_HOUR_MIN,
+  HOUR_H, SNAP_DRAG_MIN, SNAP_TAP_MIN, ZOOM_HOUR_MAX, ZOOM_HOUR_MIN,
 } from "./layout";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { formatTime, TimeFormat } from "@/lib/datetimeFormat";
+
+// Outside the component: the animated style reads it on the UI thread.
+const LIFTED = nativeShadow("lifted");
 
 // The day/week timeline. Read this first if you're new to the calendar:
 //
@@ -57,7 +62,7 @@ type Props = {
   base: Date;                        // page 0 anchor (the day / any date in the week)
   events: Event[];                   // expanded + visibility-filtered, sorted by start
   weekStartsOn: 0 | 1;
-  eventColorOf: (e: Event) => string;
+  eventPigmentOf: (e: Event) => EventPigment;
   onPressEvent: (e: Event) => void;
   draft: Draft | null;
   onDraftChange: (d: Draft) => void;
@@ -75,7 +80,7 @@ type Props = {
 };
 
 export function TimelineView({
-  mode, base, events, weekStartsOn, eventColorOf, onPressEvent,
+  mode, base, events, weekStartsOn, eventPigmentOf, onPressEvent,
   draft, onDraftChange, canMoveEvent, onMoveEvent, onPageChange, scrollPosRef,
   bottomPad, onReady, coveredByTransition = false,
 }: Props) {
@@ -104,7 +109,7 @@ export function TimelineView({
               events={events}
               byDay={byDay}
               hourH={hourH}
-              eventColorOf={eventColorOf}
+              eventPigmentOf={eventPigmentOf}
               onPressEvent={onPressEvent}
               draft={draft}
               onDraftChange={onDraftChange}
@@ -132,7 +137,7 @@ type PageProps = {
   events: Event[];
   byDay: Map<string, Event[]>;
   hourH: SharedValue<number>;
-  eventColorOf: (e: Event) => string;
+  eventPigmentOf: (e: Event) => EventPigment;
   onPressEvent: (e: Event) => void;
   draft: Draft | null;
   onDraftChange: (d: Draft) => void;
@@ -145,7 +150,7 @@ type PageProps = {
 };
 
 function TimelinePage({
-  isActive, days, width, events, byDay, hourH, eventColorOf, onPressEvent, draft,
+  isActive, days, width, events, byDay, hourH, eventPigmentOf, onPressEvent, draft,
   onDraftChange, canMoveEvent, onMoveEvent, scrollPosRef, bottomPad, onReady,
   coveredByTransition,
 }: PageProps) {
@@ -463,12 +468,12 @@ function TimelinePage({
     <GestureDetector gesture={pinchGesture}>
       <View style={{ flex: 1 }}>
         {/* day header row */}
-        <View style={{ flexDirection: "row", paddingLeft: GUTTER, paddingVertical: 6, borderBottomWidth: hasAllDay ? 0 : 1, borderColor: colors.line }}>
+        <View style={{ flexDirection: "row", paddingLeft: GUTTER, paddingVertical: 6, borderBottomWidth: hasAllDay ? 0 : 1, borderColor: colors.borderSubtle }}>
           {days.map((d, i) => {
             const today = isSameDay(d, now);
             return (
               <View key={i} style={{ width: colW, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 }}>
-                <Text style={{ fontFamily: fonts.sans, fontSize: 10, color: today ? colors.accent : colors.fg4, letterSpacing: 1 }}>
+                <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: today ? colors.textPrimary : colors.textSecondary }}>
                   {dayjs(d).format(days.length === 1 ? "dddd" : "dd").toUpperCase()}
                 </Text>
                 <View style={{
@@ -479,10 +484,10 @@ function TimelinePage({
                   {today ? (
                     <View pointerEvents="none" style={{
                       position: "absolute", inset: 0, borderRadius: 11,
-                      backgroundColor: colors.accent,
+                      borderWidth: 2, borderColor: colors.nowLine,
                     }} />
                   ) : null}
-                  <Text style={{ fontFamily: fonts.sansMedium, fontSize: 12, color: today ? "#f4f1e8" : colors.fg2 }}>
+                  <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 12, color: colors.textPrimary }}>
                     {d.getDate()}
                   </Text>
                 </View>
@@ -495,7 +500,7 @@ function TimelinePage({
         {hasAllDay && (
           <View style={{
             marginLeft: GUTTER, height: laneCount * ALLDAY_LANE_H + 4,
-            borderBottomWidth: 1, borderColor: colors.line,
+            borderBottomWidth: 1, borderColor: colors.borderSubtle,
           }}>
             {visibleSpans.map(sp => (
               <Tap
@@ -508,14 +513,14 @@ function TimelinePage({
                 width: (sp.endCol - sp.startCol + 1) * colW - 2,
                 top: sp.lane * ALLDAY_LANE_H,
                 height: ALLDAY_LANE_H - 4,
-                backgroundColor: eventColorOf(sp.event),
-                borderRadius: 4, paddingHorizontal: 5, justifyContent: "center",
+                backgroundColor: eventPigmentOf(sp.event).color,
+                borderRadius: nativeRadii.weekBar, paddingHorizontal: 5, justifyContent: "center",
               }}>
-                <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 9.5, color: INK }}><WaitingMark color={INK} item={sp.event} size={10} />{isCalendarTask(sp.event) ? <><TaskStatusIcon status={sp.event.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: sp.event.calendarTask.status === "completed" ? "line-through" : "none" }}>{sp.event.title}</Text></> : sp.event.title}</Text>
+                <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 11, color: eventPigmentOf(sp.event).ink }}><WaitingMark color={eventPigmentOf(sp.event).ink} item={sp.event} size={10} />{isCalendarTask(sp.event) ? <><TaskStatusIcon status={sp.event.calendarTask.status} size={10} color={eventPigmentOf(sp.event).ink} />{" "}<Text style={{ textDecorationLine: sp.event.calendarTask.status === "completed" ? "line-through" : "none" }}>{sp.event.title}</Text></> : sp.event.title}</Text>
               </Tap>
             ))}
             {hiddenSpans > 0 && (
-              <Text style={{ position: "absolute", right: 4, bottom: 2, fontFamily: fonts.sans, fontSize: 9, color: colors.fg3 }}>
+              <Text style={{ position: "absolute", right: 4, bottom: 2, fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary }}>
                 +{hiddenSpans}
               </Text>
             )}
@@ -537,7 +542,7 @@ function TimelinePage({
             ))}
             {/* column separators */}
             {days.length > 1 && days.map((_, i) => i > 0 && (
-              <View key={i} style={{ position: "absolute", left: GUTTER + i * colW, top: 0, bottom: 0, width: 1, backgroundColor: colors.line }} />
+              <View key={i} style={{ position: "absolute", left: GUTTER + i * colW, top: 0, bottom: 0, width: 1, backgroundColor: colors.borderSubtle }} />
             ))}
 
             {/* empty-slot gestures — sits under the event blocks */}
@@ -568,7 +573,8 @@ function TimelinePage({
                   hourH={hourH}
                   showTime={s.endMin - s.startMin >= 40 && w > 60}
                   timeFormat={timeFormat}
-                  color={eventColorOf(s.event)}
+                  color={eventPigmentOf(s.event).color}
+                  ink={eventPigmentOf(s.event).ink}
                   dayIndex={di}
                   daysCount={days.length}
                   colW={colW}
@@ -585,7 +591,7 @@ function TimelinePage({
             {draft && (() => {
               const handleDot = {
                 position: "absolute" as const, width: 11, height: 11, borderRadius: 6,
-                backgroundColor: colors.bg, borderWidth: 2, borderColor: colors.accent,
+                backgroundColor: colors.surfaceCanvas, borderWidth: 2, borderColor: colors.controlFill,
               };
               return (
                 <GestureDetector key="draft" gesture={draftGesture}>
@@ -594,14 +600,14 @@ function TimelinePage({
                     // Keep some resting room at the screen edge; the original
                     // centered lift scale can then grow without being clipped.
                     width: ghostWidth,
-                    borderRadius: 5, borderWidth: 1.5,
+                    borderRadius: nativeRadii.weekBlock, borderWidth: 1.5,
                     // neutral scrim, not accent: reads over any event color beneath
                     // (dark mode darkens what's under, light mode lightens it)
-                    borderColor: colors.accent,
-                    backgroundColor: activeScheme === "dark" ? "rgba(12,12,14,0.5)" : "rgba(244,241,232,0.6)",
+                    borderColor: colors.controlFill,
+                    backgroundColor: `${colors.surfacePanel}99`,
                     paddingHorizontal: 5, paddingTop: 3,
                   }, ghostStyle, grabStyle]}>
-                    <Text style={{ fontFamily: fonts.sansMedium, fontSize: 9.5, color: colors.fg2 }}>
+                    <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 11, color: colors.textSecondary }}>
                       {formatTime(draft.start, timeFormat)} – {formatTime(draft.end, timeFormat)}
                     </Text>
                     <View style={[handleDot, { top: -6, left: 12 }]} />
@@ -627,9 +633,9 @@ function HourLine({ h, hourH }: { h: number; hourH: SharedValue<number> }) {
   const style = useAnimatedStyle(() => ({ top: h * hourH.get() }));
   return (
     <Animated.View style={[{ position: "absolute", left: 0, right: 0 }, style]}>
-      <View style={{ position: "absolute", left: GUTTER, right: 0, height: 1, backgroundColor: colors.line }} />
+      <View style={{ position: "absolute", left: GUTTER, right: 0, height: 1, backgroundColor: colors.borderSubtle }} />
       {h > 0 && (
-        <Text style={{ position: "absolute", top: -6, width: GUTTER - 8, textAlign: "right", fontFamily: fonts.sans, fontSize: 10, color: colors.fg4 }}>
+        <Text style={{ position: "absolute", top: -6, width: GUTTER - 8, textAlign: "right", fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary }}>
           {h}:00
         </Text>
       )}
@@ -641,8 +647,8 @@ function NowIndicator({ hourH, nowMin, left, colW }: { hourH: SharedValue<number
   const style = useAnimatedStyle(() => ({ top: (nowMin / 60) * hourH.get() - 1 }));
   return (
     <Animated.View pointerEvents="none" style={[{ position: "absolute", left, width: colW }, style]}>
-      <View style={{ height: 2, backgroundColor: colors.accent, borderRadius: 1 }} />
-      <View style={{ position: "absolute", left: -3, top: -2.5, width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent }} />
+      <View style={{ height: 2, backgroundColor: colors.nowLine, borderRadius: 1 }} />
+      <View style={{ position: "absolute", left: -3, top: -2.5, width: 7, height: 7, borderRadius: 4, backgroundColor: colors.nowLine }} />
     </Animated.View>
   );
 }
@@ -656,6 +662,7 @@ type BlockProps = {
   showTime: boolean;
   timeFormat: TimeFormat;
   color: string;
+  ink: string;                          // text on `color`
   dayIndex: number;
   daysCount: number;
   colW: number;
@@ -676,7 +683,7 @@ type BlockProps = {
 // memo is load-bearing: every draft snap-step re-renders the page — without it
 // each 15-min ghost move re-rendered EVERY block on screen.
 const TimelineEventBlock = memo(function TimelineEventBlock({
-  event, startMin, endMin, left, width, zIndex, hourH, showTime, timeFormat, color, dayIndex, daysCount, colW, movable, onPress, onMove,
+  event, startMin, endMin, left, width, zIndex, hourH, showTime, timeFormat, color, ink, dayIndex, daysCount, colW, movable, onPress, onMove,
 }: BlockProps) {
   const waits = useWaits();
   const live = useRef({ event, dayIndex, daysCount, colW, onMove });
@@ -792,11 +799,7 @@ const TimelineEventBlock = memo(function TimelineEventBlock({
     height: heightSV.get(),
     transform: [{ translateX: tx.get() }, { translateY: ty.get() }, { scale: lift.get() }],
     zIndex: lift.get() > 1 ? 10 : 0,
-    elevation: lift.get() > 1 ? 6 : 0,
-    shadowColor: "#000",
-    shadowOpacity: lift.get() > 1 ? 0.2 : 0,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 5 },
+    boxShadow: lift.get() > 1 ? LIFTED : [],
   }));
 
   const shiftMs = preview ? (preview.day * 24 * 60 + preview.min) * 60000 : 0;
@@ -811,22 +814,22 @@ const TimelineEventBlock = memo(function TimelineEventBlock({
           flex: 1,
           backgroundColor: color,
           // bg-colored hairline separates cascaded cards from the one beneath
-          borderWidth: 1, borderColor: colors.bg1,
-          borderRadius: 5, paddingHorizontal: 5, paddingTop: 3,
+          borderWidth: 1, borderColor: colors.surfacePanel,
+          borderRadius: nativeRadii.weekBlock, paddingHorizontal: 5, paddingTop: 3,
           overflow: "hidden",
         }}
       >
-        <Text numberOfLines={dur >= 30 ? 2 : 1} style={{ fontFamily: fonts.sansMedium, fontSize: 10.5, color: INK, paddingRight: movable ? 0 : 10 }}>
-          <WaitingMark color={INK} item={event} size={10} />
-          {isCalendarTask(event) ? <><TaskStatusIcon status={event.calendarTask.status} size={10} color={INK} />{" "}<Text style={{ textDecorationLine: event.calendarTask.status === "completed" ? "line-through" : "none" }}>{event.title}</Text></> : event.title}
+        <Text numberOfLines={dur >= 30 ? 2 : 1} style={{ fontFamily: fonts.sansSemibold, fontSize: 11, color: ink, paddingRight: movable ? 0 : 10 }}>
+          <WaitingMark color={ink} item={event} size={10} />
+          {isCalendarTask(event) ? <><TaskStatusIcon status={event.calendarTask.status} size={10} color={ink} />{" "}<Text style={{ textDecorationLine: event.calendarTask.status === "completed" ? "line-through" : "none" }}>{event.title}</Text></> : event.title}
         </Text>
         {(showTime || preview !== null) && (
-          <Text style={{ fontFamily: fonts.sans, fontSize: 9, color: INK, opacity: 0.65 }}>
+          <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: ink }}>
             {formatTime(new Date(event.start.getTime() + shiftMs), timeFormat)}{!isCalendarTask(event) ? ` – ${formatTime(new Date(event.end.getTime() + shiftMs), timeFormat)}` : ""}
           </Text>
         )}
         {!movable && !isCalendarTask(event) && (
-          <Feather name="lock" size={8} color={INK} style={{ position: "absolute", top: 3, right: 3, opacity: 0.5 }} />
+          <Feather name="lock" size={8} color={ink} style={{ position: "absolute", top: 3, right: 3, }} />
         )}
       </Tap>
     </Animated.View>

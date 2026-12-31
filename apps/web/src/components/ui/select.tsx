@@ -228,8 +228,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
 						aria-haspopup="listbox"
 						aria-label={triggerProps["aria-label"] ?? label}
 						className={cn(
-							"flex w-full cursor-pointer items-center justify-between gap-2 rounded-control border border-border bg-raised text-left font-sans text-foreground transition-colors duration-fast hover:enabled:border-border-strong disabled:cursor-not-allowed disabled:opacity-50",
-							size === "compact" ? "h-control-compact w-auto px-2 text-12" : "h-control px-3 text-14",
+							"flex w-full cursor-pointer items-center justify-between gap-2 rounded-button bg-input text-left font-sans text-foreground transition-colors duration-fast hover:enabled:bg-secondary-hover disabled:cursor-not-allowed disabled:text-muted-foreground in-data-[slot=item-group]:bg-panel",
+							size === "compact" ? "h-control-compact w-auto px-2 text-13" : "h-control px-3 text-14",
 							iconOnly && "w-auto justify-center",
 							className,
 						)}
@@ -292,7 +292,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
 						<h2 className="sr-only" id={titleId}>
 							{label}
 						</h2>
-                        {searchable ? <div className="border-b border-border-subtle p-2"><Input ref={searchRef} aria-label={`Search ${label}`} placeholder="Search city or time zone" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+                        {searchable ? <div className="border-b border-border p-2"><Input ref={searchRef} aria-label={`Search ${label}`} placeholder="Search city or time zone" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => {
                           if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); const option = event.key === "ArrowDown" ? enabledOptions[0] : enabledOptions.at(-1); if (option) focusOption(option.value); }
                           if (event.key === "Enter") { event.preventDefault(); if (enabledOptions.length === 1) choose(enabledOptions[0]!.value); }
                         }} /></div> : null}
@@ -317,7 +317,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
 								return (
 									<button
 										aria-selected={selected}
-										className="group/option flex min-h-control-compact w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-foreground-secondary focus-inset hover:enabled:bg-raised hover:enabled:text-foreground disabled:cursor-not-allowed disabled:opacity-50 data-[active]:bg-raised data-[active]:text-foreground"
+										className="group/option flex min-h-control-compact w-full cursor-pointer items-center gap-2 rounded-block px-3 py-2 text-left text-muted-foreground focus-inset hover:enabled:bg-hover hover:enabled:text-foreground disabled:cursor-not-allowed data-[active]:bg-hover data-[active]:text-foreground"
 										data-active={active ? "" : undefined}
 										disabled={option.disabled}
 										key={option.value}
@@ -356,12 +356,12 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
 										<span className="grid min-w-0 flex-1 gap-0.5">
 											<span className="truncate text-13">{option.label}</span>
 											{option.description ? (
-												<small className="text-11 leading-snug text-muted-foreground">{option.description}</small>
+												<small className="text-12 leading-snug text-muted-foreground">{option.description}</small>
 											) : null}
 										</span>
 										<Check
 											aria-hidden="true"
-											className="invisible w-5 flex-none text-shu group-aria-selected/option:visible"
+											className="invisible w-5 flex-none text-foreground group-aria-selected/option:visible"
 											size={16}
 											strokeWidth={1.8}
 										/>

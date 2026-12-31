@@ -36,16 +36,15 @@ export default function OnboardingSync() {
   }, [calendars]);
 
   const ProviderIcon = ({ flavor }: { flavor: string | null }) => {
-    if (flavor === "google") return <Ionicons name="logo-google" size={16} color={colors.fg2} />;
-    if (flavor === "microsoft") return <Ionicons name="logo-microsoft" size={16} color={colors.fg2} />;
-    if (flavor === "apple") return <Ionicons name="logo-apple" size={17} color={colors.fg2} />;
-    return <Ionicons name="cloud" size={16} color={colors.fg2} />;
+    if (flavor === "google") return <Ionicons name="logo-google" size={16} color={colors.textSecondary} />;
+    if (flavor === "microsoft") return <Ionicons name="logo-microsoft" size={16} color={colors.textSecondary} />;
+    if (flavor === "apple") return <Ionicons name="logo-apple" size={17} color={colors.textSecondary} />;
+    return <Ionicons name="cloud" size={16} color={colors.textSecondary} />;
   };
 
   return (
     <OnboardingScaffold
       step={3}
-      kanji="繋"
       title="Bring your schedule"
       subtitle="See your existing events alongside Musubi's."
       actions={
@@ -59,10 +58,10 @@ export default function OnboardingSync() {
         <Btn
           label={accounts.length > 0 ? "Connect another calendar" : "Connect a calendar"}
           variant="secondary"
-          icon={<Feather name="refresh-cw" size={14} color={colors.fg2} />}
+          icon={<Feather name="refresh-cw" size={14} color={colors.textSecondary} />}
           onPress={() => setSyncVisible(true)}
         />
-        <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg2, marginTop: 12, textAlign: "center" }}>
+        <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary, marginTop: 12, textAlign: "center" }}>
           {accounts.length > 0
             ? "Connected — events will appear after the first sync."
             : "Connect Google, Outlook, or Apple/iCloud. You can also do this anytime later from the Calendars tab."}
@@ -73,10 +72,10 @@ export default function OnboardingSync() {
           {accounts.map((a) => (
             <View key={a.label} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <ProviderIcon flavor={a.flavor} />
-              <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.fg, flex: 1 }} numberOfLines={1}>
+              <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.textPrimary, flex: 1 }} numberOfLines={1}>
                 {a.label}
               </Text>
-              <Feather name="check" size={16} color={colors.fg3} />
+              <Feather name="check" size={16} color={colors.textSecondary} />
             </View>
           ))}
         </View>

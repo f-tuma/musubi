@@ -110,10 +110,10 @@ export function AvailabilitySection({ userId, onReconnect, onRefresh, connection
         </DialogHeader>
         <DialogBody>
           <SettingsSection title={t("availability.setup.steps")} variant="plain">
-            <ol className="grid list-decimal gap-3 pl-5 text-13 leading-normal text-foreground-secondary">
+            <ol className="grid list-decimal gap-3 pl-5 text-13 leading-normal text-muted-foreground">
               <li>{withNode(
                 (option) => t("availability.setup.share", { option }),
-                <strong className="font-medium text-foreground">{t("availability.setup.shareOption")}</strong>,
+                <strong className="font-semibold text-foreground">{t("availability.setup.shareOption")}</strong>,
               )}</li>
               <li>{t("availability.setup.accept")}</li>
               <li>{t("availability.setup.enable")}</li>

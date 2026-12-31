@@ -148,7 +148,7 @@ export function TimeDial({ hour, minute, format, phase, hours, minutes, onPhase,
         aria-valuemin={available.length ? Math.min(...available) : 0}
         aria-valuenow={current}
         aria-valuetext={`${String(current).padStart(2, "0")} ${phase === "hour" ? "hours" : "minutes"}`}
-        className="relative mx-auto size-64 cursor-crosshair touch-none rounded-full bg-raised select-none"
+        className="relative mx-auto size-64 cursor-crosshair touch-none rounded-full bg-sunken select-none"
         role="slider"
         tabIndex={0}
         onPointerDown={(event) => {
@@ -217,7 +217,7 @@ export function TimeDial({ hour, minute, format, phase, hours, minutes, onPhase,
           })}
         </ClockFace>
       </div>
-      <p aria-live="polite" className="mt-3 text-center text-11 text-foreground-secondary">
+      <p aria-live="polite" className="mt-3 text-center text-12 text-muted-foreground">
         {phase === "hour" ? "Choose hour" : "Choose minute"}
       </p>
     </div>

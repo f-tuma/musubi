@@ -20,7 +20,7 @@ export function WorkspaceDataState({ detail, kind, onRetry, reload = false, requ
         ? <Button onClick={() => window.location.reload()}>Reload</Button>
         : onRetry ? <Button onClick={onRetry}>Try again</Button> : undefined}
       busy={kind === "loading"}
-      description={unsaved ? <>{detail}<strong className="mt-3 block font-medium wrap-break-word text-foreground">{unsaved}</strong></> : detail}
+      description={unsaved ? <>{detail}<strong className="mt-3 block font-semibold wrap-break-word text-foreground">{unsaved}</strong></> : detail}
       requestId={requestId}
       title={title}
     />

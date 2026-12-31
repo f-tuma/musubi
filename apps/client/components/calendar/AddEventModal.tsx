@@ -1,3 +1,4 @@
+import { calendarPigment, nativeRadii } from "@musubi/design-system";
 import { TimeZonePicker } from "./TimeZonePicker";
 import { refreshedPrivateField } from "@/lib/eventEditorPrivacy";
 import "react-native-get-random-values";
@@ -15,8 +16,9 @@ import {
   timedValue,
   withAllDay,
   withTimed,
+  DEFAULT_CALENDAR_COLOR,
 } from "@musubi/types";
-import { activeScheme, colors, fonts, styles } from "@/constants/theme";
+import { activeScheme, colors, fonts, styles, switchColors } from "@/constants/theme";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -45,7 +47,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { sortCalendars } from "@/lib/calendarOrder";
 import { formatDateMedium, formatTime } from "@/lib/datetimeFormat";
-import { appColors } from "@/constants/colors";
 import {
   Gesture,
   GestureDetector,
@@ -706,7 +707,7 @@ export function AddEventModal({
       color:
         event?.color ??
         calendars.find((c) => c.id === originEffective)?.color ??
-        appColors[0].color,
+        DEFAULT_CALENDAR_COLOR,
       start: allDayToggle ? allDayUTC(newStart) : newStart,
       end: allDayToggle ? allDayUTC(newEnd) : newEnd,
       isAllDay: allDayToggle,
@@ -845,13 +846,13 @@ export function AddEventModal({
                 >
                   {cal.provider ? (
                     <View style={{ opacity: active ? 1 : 0.4 }}>
-                      <ProviderIcon provider={providerFlavor(cal)} color={cal.color} />
+                      <ProviderIcon provider={providerFlavor(cal)} color={calendarPigment(cal.color).color} />
                     </View>
                   ) : <View
                     style={[
                       styles.colorDot,
                       {
-                        backgroundColor: cal.color,
+                        backgroundColor: calendarPigment(cal.color).color,
                         opacity: active ? 1 : 0.4,
                       },
                     ]}
@@ -860,7 +861,7 @@ export function AddEventModal({
                     style={{
                       fontFamily: fonts.sans,
                       fontSize: 12,
-                      color: active ? colors.fg : colors.fg3,
+                      color: active ? colors.controlOnFill : colors.textSecondary,
                     }}
                   >
                     {cal.name}
@@ -898,7 +899,7 @@ export function AddEventModal({
                   hitSlop={14}
                   accessibilityLabel="Close event editor"
                 >
-                  <Feather name="x" size={20} color={colors.fg2} />
+                  <Feather name="x" size={20} color={colors.textSecondary} />
                 </Tap>
                 <Tap
                   haptic="thump"
@@ -908,8 +909,8 @@ export function AddEventModal({
                   accessibilityLabel="Save event"
                   accessibilityState={{ disabled: isLoading, busy: isLoading }}
                   style={{
-                    backgroundColor: colors.fill,
-                    borderRadius: 999,
+                    backgroundColor: colors.controlFill,
+                    borderRadius: nativeRadii.pill,
                     borderCurve: "continuous",
                     paddingHorizontal: 20,
                     paddingVertical: 8,
@@ -918,13 +919,13 @@ export function AddEventModal({
                   }}
                 >
                   {isLoading ? (
-                    <ActivityIndicator size="small" color={colors.onFill} />
+                    <ActivityIndicator size="small" color={colors.controlOnFill} />
                   ) : (
                     <Text
                       style={{
-                        fontFamily: fonts.sansMedium,
+                        fontFamily: fonts.sansSemibold,
                         fontSize: 13,
-                        color: colors.onFill,
+                        color: colors.controlOnFill,
                       }}
                     >
                       Save
@@ -937,7 +938,7 @@ export function AddEventModal({
                 onChangeText={value => { editedPrivateFields.current.add("title"); setNewTitle(value); }}
                 onFocus={dockExpand}
                 placeholder={eventHint}
-                placeholderTextColor={colors.fg4}
+                placeholderTextColor={colors.textSecondary}
                 returnKeyType="done"
                 onSubmitEditing={handleSave}
                 style={[
@@ -971,14 +972,14 @@ export function AddEventModal({
       >
         {!docked && (
           <View style={styles.fieldContainer}>
-            <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>
+            <Text style={styles.fieldLabel}>
               Title
             </Text>
             <TextInput
               value={newTitle}
               onChangeText={value => { editedPrivateFields.current.add("title"); setNewTitle(value); }}
               placeholder={eventHint}
-              placeholderTextColor={colors.fg4}
+              placeholderTextColor={colors.textSecondary}
               multiline={true}
               autoFocus={!event} // creating: pen ready the moment the sheet lands
               style={[
@@ -1032,7 +1033,7 @@ export function AddEventModal({
                 <Text
                   style={[
                     styles.fieldValueText,
-                    { fontFamily: fonts.sans, color: colors.fg2 },
+                    { fontFamily: fonts.sans, color: colors.textSecondary },
                   ]}
                 >
                   {label}
@@ -1068,7 +1069,7 @@ export function AddEventModal({
                       value={value}
                       mode={allDayToggle ? "date" : "datetime"}
                       display="compact"
-                      accentColor={colors.accent}
+                      accentColor={colors.controlFill}
                       // Follow the app theme, not the phone's system appearance.
                       themeVariant={activeScheme}
                       onValueChange={(_event, selectedDate) => {
@@ -1090,7 +1091,7 @@ export function AddEventModal({
                         }}
                         hitSlop={{ top: 6, bottom: 6 }}
                         accessibilityLabel={`Choose ${label.toLowerCase()} date`}
-                        style={[local.chip, { backgroundColor: colors.bg3 }]}
+                        style={[local.chip, { backgroundColor: colors.surfaceSunken }]}
                       >
                         <Text
                           style={[
@@ -1110,7 +1111,7 @@ export function AddEventModal({
                           }}
                           hitSlop={{ top: 6, bottom: 6 }}
                           accessibilityLabel={`Choose ${label.toLowerCase()} time`}
-                          style={[local.chip, { backgroundColor: colors.bg3 }]}
+                          style={[local.chip, { backgroundColor: colors.surfaceSunken }]}
                         >
                           <Text
                             style={[
@@ -1141,15 +1142,13 @@ export function AddEventModal({
             <Text
               style={[
                 styles.fieldValueText,
-                { fontFamily: fonts.sans, color: colors.fg2 },
+                { fontFamily: fonts.sans, color: colors.textSecondary },
               ]}
             >
               All-day
             </Text>
             <Switch
-              thumbColor={allDayToggle ? colors.accent : colors.bg3}
-              trackColor={{ false: colors.line, true: colors.line3 }}
-              ios_backgroundColor={colors.line}
+              {...switchColors(allDayToggle)}
               onValueChange={(v) => {
                 setAllDayToggle(v);
                 if (timeDraft) setTimeDraft(chooseEventTimeKind(timeDraft, v ? "all-day" : "zoned"));
@@ -1192,12 +1191,12 @@ export function AddEventModal({
                       accessibilityState={{ checked: active }}
                       style={active ? styles.pillActive : styles.pill}
                     >
-                      <Feather name={icon} color={colors.fg2} />
+                      <Feather name={icon} color={active ? colors.controlOnFill : colors.textSecondary} />
                       <Text
                         style={{
                           fontFamily: fonts.sans,
                           fontSize: 12,
-                          color: active ? colors.fg : colors.fg3,
+                          color: active ? colors.controlOnFill : colors.textSecondary,
                         }}
                       >
                         {label}
@@ -1230,7 +1229,7 @@ export function AddEventModal({
               <Text
                 style={[
                   styles.fieldValueText,
-                  { fontFamily: fonts.sans, color: colors.fg2 },
+                  { fontFamily: fonts.sans, color: colors.textSecondary },
                 ]}
               >
                 Attendees
@@ -1239,7 +1238,7 @@ export function AddEventModal({
                 style={{
                   fontFamily: fonts.sans,
                   fontSize: 11,
-                  color: colors.fg4,
+                  color: colors.textSecondary,
                   marginTop: 2,
                 }}
               >
@@ -1247,9 +1246,7 @@ export function AddEventModal({
               </Text>
             </View>
             <Switch
-              thumbColor={attendeesToggle ? colors.accent : colors.bg3}
-              trackColor={{ false: colors.line, true: colors.line3 }}
-              ios_backgroundColor={colors.line}
+              {...switchColors(attendeesToggle)}
               onValueChange={(v) => {
                 setAttendeesToggle(v);
               }}
@@ -1259,7 +1256,7 @@ export function AddEventModal({
           </View>
         </View>
         <View style={styles.fieldContainer}>
-          <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>
+          <Text style={styles.fieldLabel}>
             Repeat
           </Text>
           {additionalDate ? <>
@@ -1268,7 +1265,7 @@ export function AddEventModal({
               value={getDatePickerValue()}
               mode="date"
               display="compact"
-              accentColor={colors.accent}
+              accentColor={colors.controlFill}
               themeVariant={activeScheme}
               onValueChange={(_event, selectedDate) => {
                 setDatePickerVisible(false);
@@ -1324,13 +1321,13 @@ export function AddEventModal({
                     <Feather
                       name={opt.icon as any}
                       size={12}
-                      color={active ? colors.fg : colors.fg3}
+                      color={active ? colors.controlOnFill : colors.textSecondary}
                     />
                     <Text
                       style={{
                         fontFamily: fonts.sans,
                         fontSize: 12,
-                        color: active ? colors.fg : colors.fg3,
+                        color: active ? colors.controlOnFill : colors.textSecondary,
                       }}
                     >
                       {isWeekly ? `Weekly (${weekDay})` : opt.label}
@@ -1363,7 +1360,7 @@ export function AddEventModal({
                   style={{
                     fontFamily: fonts.sans,
                     fontSize: 11,
-                    color: colors.fg4,
+                    color: colors.textSecondary,
                     marginTop: 8,
                   }}
                 >
@@ -1378,11 +1375,11 @@ export function AddEventModal({
               <View
                 style={{
                   marginTop: 12,
-                  backgroundColor: colors.bg2,
-                  borderRadius: 12,
+                  backgroundColor: colors.surfaceSunken,
+                  borderRadius: nativeRadii.block,
                   padding: 14,
                   borderWidth: 1,
-                  borderColor: colors.line,
+                  borderColor: colors.borderSubtle,
                   gap: 12,
                 }}
               >
@@ -1390,7 +1387,7 @@ export function AddEventModal({
                   style={{
                     fontFamily: fonts.sans,
                     fontSize: 12,
-                    color: colors.fg3,
+                    color: colors.textSecondary,
                   }}
                 >
                   This imported recurrence uses options this editor cannot
@@ -1414,7 +1411,7 @@ export function AddEventModal({
                     style={{
                       fontFamily: fonts.sans,
                       fontSize: 12,
-                      color: colors.fg3,
+                      color: colors.textSecondary,
                     }}
                   >
                     Replace with editable rule
@@ -1425,11 +1422,11 @@ export function AddEventModal({
               <View
                 style={{
                   marginTop: 12,
-                  backgroundColor: colors.bg2,
-                  borderRadius: 12,
+                  backgroundColor: colors.surfaceSunken,
+                  borderRadius: nativeRadii.block,
                   padding: 14,
                   borderWidth: 1,
-                  borderColor: colors.line,
+                  borderColor: colors.borderSubtle,
                   gap: 16,
                 }}
               >
@@ -1445,7 +1442,7 @@ export function AddEventModal({
                     style={{
                       fontFamily: fonts.sans,
                       fontSize: 12,
-                      color: colors.fg3,
+                      color: colors.textSecondary,
                       width: 38,
                     }}
                   >
@@ -1474,7 +1471,7 @@ export function AddEventModal({
                         width: 26,
                         height: 26,
                         borderRadius: 13,
-                        backgroundColor: colors.bg3,
+                        backgroundColor: colors.surfaceSunken,
                         alignItems: "center",
                         justifyContent: "center",
                       }}
@@ -1483,7 +1480,7 @@ export function AddEventModal({
                         style={{
                           fontFamily: fonts.sans,
                           fontSize: 16,
-                          color: colors.fg2,
+                          color: colors.textSecondary,
                           lineHeight: 20,
                         }}
                       >
@@ -1494,7 +1491,7 @@ export function AddEventModal({
                       style={{
                         fontFamily: fonts.sans,
                         fontSize: 15,
-                        color: colors.fg,
+                        color: colors.textPrimary,
                         minWidth: 22,
                         textAlign: "center",
                       }}
@@ -1515,7 +1512,7 @@ export function AddEventModal({
                         width: 26,
                         height: 26,
                         borderRadius: 13,
-                        backgroundColor: colors.bg3,
+                        backgroundColor: colors.surfaceSunken,
                         alignItems: "center",
                         justifyContent: "center",
                       }}
@@ -1524,7 +1521,7 @@ export function AddEventModal({
                         style={{
                           fontFamily: fonts.sans,
                           fontSize: 16,
-                          color: colors.fg2,
+                          color: colors.textSecondary,
                           lineHeight: 20,
                         }}
                       >
@@ -1554,17 +1551,17 @@ export function AddEventModal({
                         style={{
                           flex: 1,
                           paddingVertical: 5,
-                          borderRadius: 8,
+                          borderRadius: nativeRadii.free,
                           alignItems: "center",
                           backgroundColor:
-                            advFreq === f ? colors.fill : colors.bg3,
+                            advFreq === f ? colors.controlFill : colors.surfaceSunken,
                         }}
                       >
                         <Text
                           style={{
                             fontFamily: fonts.sans,
                             fontSize: 11,
-                            color: advFreq === f ? colors.onFill : colors.fg3,
+                            color: advFreq === f ? colors.controlOnFill : colors.textSecondary,
                           }}
                         >
                           {label}
@@ -1581,7 +1578,7 @@ export function AddEventModal({
                       style={{
                         fontFamily: fonts.sans,
                         fontSize: 12,
-                        color: colors.fg3,
+                        color: colors.textSecondary,
                         marginBottom: 8,
                       }}
                     >
@@ -1619,19 +1616,19 @@ export function AddEventModal({
                             style={{
                               flex: 1,
                               aspectRatio: 1,
-                              borderRadius: 8,
+                              borderRadius: nativeRadii.free,
                               alignItems: "center",
                               justifyContent: "center",
                               backgroundColor: active
-                                ? colors.fill
-                                : colors.bg3,
+                                ? colors.controlFill
+                                : colors.surfaceSunken,
                             }}
                           >
                             <Text
                               style={{
-                                fontFamily: fonts.sansMedium,
+                                fontFamily: fonts.sansSemibold,
                                 fontSize: 11,
-                                color: active ? colors.onFill : colors.fg3,
+                                color: active ? colors.controlOnFill : colors.textSecondary,
                               }}
                             >
                               {label}
@@ -1649,7 +1646,7 @@ export function AddEventModal({
                     style={{
                       fontFamily: fonts.sans,
                       fontSize: 12,
-                      color: colors.fg3,
+                      color: colors.textSecondary,
                       marginBottom: 8,
                     }}
                   >
@@ -1684,7 +1681,7 @@ export function AddEventModal({
                           style={{
                             fontFamily: fonts.sans,
                             fontSize: 12,
-                            color: advEndType === type ? colors.fg : colors.fg3,
+                            color: advEndType === type ? colors.controlOnFill : colors.textSecondary,
                           }}
                         >
                           {type === "never" ? "Never" : "After"}
@@ -1713,7 +1710,7 @@ export function AddEventModal({
                             width: 26,
                             height: 26,
                             borderRadius: 13,
-                            backgroundColor: colors.bg3,
+                            backgroundColor: colors.surfaceSunken,
                             alignItems: "center",
                             justifyContent: "center",
                           }}
@@ -1722,7 +1719,7 @@ export function AddEventModal({
                             style={{
                               fontFamily: fonts.sans,
                               fontSize: 16,
-                              color: colors.fg2,
+                              color: colors.textSecondary,
                               lineHeight: 20,
                             }}
                           >
@@ -1733,7 +1730,7 @@ export function AddEventModal({
                           style={{
                             fontFamily: fonts.sans,
                             fontSize: 15,
-                            color: colors.fg,
+                            color: colors.textPrimary,
                             minWidth: 22,
                             textAlign: "center",
                           }}
@@ -1754,7 +1751,7 @@ export function AddEventModal({
                             width: 26,
                             height: 26,
                             borderRadius: 13,
-                            backgroundColor: colors.bg3,
+                            backgroundColor: colors.surfaceSunken,
                             alignItems: "center",
                             justifyContent: "center",
                           }}
@@ -1763,7 +1760,7 @@ export function AddEventModal({
                             style={{
                               fontFamily: fonts.sans,
                               fontSize: 16,
-                              color: colors.fg2,
+                              color: colors.textSecondary,
                               lineHeight: 20,
                             }}
                           >
@@ -1774,7 +1771,7 @@ export function AddEventModal({
                           style={{
                             fontFamily: fonts.sans,
                             fontSize: 12,
-                            color: colors.fg3,
+                            color: colors.textSecondary,
                           }}
                         >
                           {advCount === 1 ? "time" : "times"}
@@ -1789,7 +1786,7 @@ export function AddEventModal({
                   style={{
                     fontFamily: fonts.sans,
                     fontSize: 11,
-                    color: colors.fg3,
+                    color: colors.textSecondary,
                     fontStyle: "italic",
                   }}
                 >
@@ -1815,12 +1812,12 @@ export function AddEventModal({
               { flexDirection: "row", alignItems: "center", gap: 8 },
             ]}
           >
-            <Feather name="plus" size={14} color={colors.fg3} />
+            <Feather name="plus" size={14} color={colors.textSecondary} />
             <Text
               style={{
                 fontFamily: fonts.sans,
                 fontSize: 13,
-                color: colors.fg3,
+                color: colors.textSecondary,
               }}
             >
               Add note, location or link
@@ -1829,7 +1826,7 @@ export function AddEventModal({
         ) : (
           <>
             <View style={styles.fieldContainer}>
-              <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>
+              <Text style={styles.fieldLabel}>
                 Note
               </Text>
               <TextInput
@@ -1837,13 +1834,13 @@ export function AddEventModal({
                 onChangeText={value => { editedPrivateFields.current.add("description"); setNewDescription(value); }}
                 onFocus={scrollToBottomField}
                 placeholder="..."
-                placeholderTextColor={colors.fg4}
+                placeholderTextColor={colors.textSecondary}
                 multiline={true}
-                style={[styles.fieldValueText, { fontFamily: fonts.sans }]}
+                style={styles.fieldValueText}
               />
             </View>
             <View style={styles.fieldContainer}>
-              <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>
+              <Text style={styles.fieldLabel}>
                 Location
               </Text>
               <TextInput
@@ -1851,13 +1848,13 @@ export function AddEventModal({
                 onChangeText={value => { editedPrivateFields.current.add("location"); setNewLocation(value); }}
                 onFocus={scrollToBottomField}
                 placeholder="..."
-                placeholderTextColor={colors.fg4}
+                placeholderTextColor={colors.textSecondary}
                 multiline={true}
-                style={[styles.fieldValueText, { fontFamily: fonts.sans }]}
+                style={styles.fieldValueText}
               />
             </View>
             <View style={styles.fieldContainer}>
-              <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>
+              <Text style={styles.fieldLabel}>
                 URL
               </Text>
               <TextInput
@@ -1865,9 +1862,9 @@ export function AddEventModal({
                 onChangeText={value => { editedPrivateFields.current.add("url"); setNewUrl(value); }}
                 onFocus={scrollToBottomField}
                 placeholder="https://..."
-                placeholderTextColor={colors.fg4}
+                placeholderTextColor={colors.textSecondary}
                 multiline={true}
-                style={[styles.fieldValueText, { fontFamily: fonts.sans }]}
+                style={styles.fieldValueText}
               />
               {urlError ? (
                 <Text style={styles.errorText}>{urlError}</Text>
@@ -1939,7 +1936,7 @@ export function AddEventModal({
               left: 0,
               right: 0,
               bottom: 0,
-              backgroundColor: "rgba(0,0,0,0.45)",
+              backgroundColor: colors.scrim,
             },
             backdropStyle,
           ]}
@@ -1994,7 +1991,7 @@ export function AddEventModal({
 // Colors stay out of module-level sheets — the theme can swap at runtime.
 const local = StyleSheet.create({
   chip: {
-    borderRadius: 8,
+    borderRadius: nativeRadii.free,
     borderCurve: "continuous",
     paddingHorizontal: 12,
     paddingVertical: 7,

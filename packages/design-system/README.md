@@ -1,11 +1,12 @@
 # @musubi/design-system
 
-The values every Musubi client shares: the two colour schemes, the spacing and
-type scales, radii, control heights and motion durations. Renderer-free — web
+The values every Musubi client shares: the two colour schemes, the ten calendar
+colours, the fonts, the spacing and type scales, corners, shadows, control
+heights and motion durations. Renderer-free — web
 turns them into CSS custom properties, native consumes the same numbers as
 density-independent points.
 
-Theme and foundation tokens name purposes (`textMuted`, `surfaceSunken`) rather
+Theme and foundation tokens name purposes (`textSecondary`, `surfaceSunken`) rather
 than renderers. `widget-tokens.ts` composes those values into the home-screen
 widget appearance contract, shared by Agenda, Calendar and Tasks.
 
@@ -28,16 +29,32 @@ The native paths are relative to the repository root. Never edit generated
 files by hand. Edit `theme-tokens.ts`, `foundation-tokens.ts` or `widget-tokens.ts`
 and regenerate. The Android adapter preserves alpha as `#AARRGGBB`; design tools
 receive `#RRGGBBAA`. Widget tests check generated-file staleness and contrast
-after Android's alpha rounding. User-calendar pigment text chooses between the
-generated black/white candidates independently of the current widget theme.
+after Android's alpha rounding. The widget snapshot carries one of the ten
+calendar colours, all of which take the same dark text in both themes.
 
-RemoteViews can use the native system serif/sans fallback when Musubi's runtime
-font assets are unavailable. Scalable type keeps titles at 14sp, metadata at
+RemoteViews use the system sans instead of the app's own fonts. Scalable type keeps titles at 14sp, metadata at
 12sp and calendar pills at 11sp; resize changes visible content rather than
 shrinking that type. Named control glyphs use a 24dp visual size inside 44dp
 touch targets, so enlarged text cannot clip the refresh/settings symbols.
-Native device checks must verify font scale and the optical
-result of that fallback.
+Native device checks must verify font scale and the optical result.
+
+## Calendar colours
+
+`MUSUBI_CALENDAR_COLORS` in `@musubi/types` holds the ten colours a calendar can
+be given, because the server stores them and sends them to providers.
+`calendar-tokens.ts` adds how each is drawn: the gradient of what is ahead, the
+colour of what is over, and the text on both.
+
+Other colours arrive from Google, Apple, Outlook and older versions of Musubi.
+`calendarPigment(stored)` returns the nearest of the ten and its text, for
+drawing only. Never save its result: the stored colour changes only when the
+owner picks another one.
+
+## Fonts
+
+Figtree and Bricolage Grotesque, both under the SIL Open Font License 1.1. Every
+client bundles them from `@expo-google-fonts`; nothing loads from Google at run
+time.
 
 ## Editing tokens in a design tool
 
@@ -47,8 +64,8 @@ spacing, export it back, and the values map onto the code one-for-one — leaf k
 are the token names exactly as the code spells them (`light.surfaceCanvas`, not
 `light.surface.canvas`), so nothing needs a translation table on the way home.
 
-Colours are 8-digit hex when translucent (`#1c1b1814`) and 6-digit when not.
-Dimensions and durations carry their unit (`16px`, `220ms`).
+Colours are 8-digit hex when translucent (`#14213d66`) and 6-digit when not, in
+the source as well. Dimensions and durations carry their unit (`16px`, `220ms`).
 
 Check an export before applying it:
 
@@ -56,32 +73,26 @@ Check an export before applying it:
 pnpm check-tokens ~/Downloads/musubi-tokens.json
 ```
 
-It prints what changed, in the form the source is written in (`#1c1b1814` comes
-back as `rgba(28, 27, 24, 0.08)`, so it can be pasted straight in), and then runs
-the palette's own contrast rules over the result. Exit 1 means a text colour
+It prints what changed and then runs the palette's own contrast rules over the
+result. Exit 1 means a text colour
 stopped clearing 4.5:1 somewhere — those lines must not be applied. Tokens the
 file omits are left alone; keys that are not Musubi tokens are listed and ignored.
 
 Exit 1 also means a colour lost its alpha. That check runs before the contrast
-one, because contrast cannot catch it: `#1c1b18a3` flattened to `#1c1b18` is
-near-black on cream and passes 4.5:1 comfortably while the border it draws has
-gone from a hairline to a solid rule.
+one, because contrast cannot catch it: a scrim flattened from `#14213d66` to
+`#14213d` hides the page it should only dim.
 
-It never writes `theme-tokens.ts`. That file carries the reasoning for each value
-— why `textMuted` is exactly 0.64, which surface is its worst case — and a
-generator would replace all of it with a hex code.
+It never writes `theme-tokens.ts`. That file says where each value may be used,
+and a generator would replace all of it with a hex code.
 
 ### What Penpot can hold
 
 Measured against Penpot 2.x through its plugin API, not assumed:
 
-- **Colour tokens are opaque.** `#1c1b1814`, `rgba(28, 27, 24, 0.64)` and
-  `#1c1b18a3` all resolve to 6-digit hex; `rgba(… 64%)` and `hsla()` are rejected
-  outright. So the seven translucent tokens — `surfaceOverlay`, the three
-  `border*` and `textSecondary`/`textMuted`/`textFaint` — are **not** pushed into
-  Penpot. They are alpha over a surface, which is the whole reason they work on
-  all four surfaces, and a solid stand-in would be a trap that looks editable.
-  The nine opaque ones are there, and the file says which are missing and why.
+- **Colour tokens are opaque.** Eight-digit hex and `rgba()` both resolve to
+  6-digit hex; `hsla()` is rejected outright. So `scrim`, `calendarPad` and the
+  shadow colours are **not** pushed into Penpot. A solid stand-in would be a trap
+  that looks editable.
 - **`tokens.addTheme()` is broken** — it rejects every argument shape with
   `Value not valid`. So there is no Light/Dark theme switch; the scheme is changed
   by activating the `light` or `dark` token set directly, which is the API's
@@ -90,19 +101,15 @@ Measured against Penpot 2.x through its plugin API, not assumed:
   `spacing`/`fontSizes`/`borderRadius`/`dimension` tokens. Motion durations do
   not: Penpot has no duration or number token type.
 
-Two things deliberately do not travel:
-
-- **`shadowRaised` and `shadowOverlay`** combine offsets, blur and colour;
-  they stay here because they cannot be exported as colour tokens.
-- **Components and screens.** A design tool can redraw a dialog, but nothing
-  keeps the drawing and the code in step afterwards. Storybook shows the
-  implemented components, screens and layers in both themes; the stories use
-  production components.
+Components and screens deliberately do not travel. A design tool can redraw a
+dialog, but nothing keeps the drawing and the code in step afterwards. Storybook
+shows the implemented components, screens and layers in both themes; the stories
+use production components.
 
 ## Contrast is checked, not asserted
 
 `contrast.ts` computes WCAG relative luminance, and `theme-tokens.test.ts` uses
-it to prove that every token carrying words clears 4.5:1 on every surface it can
-land on. A token edited in a design tool has to pass the same check before it
+it to prove that every token carrying words clears 4.5:1 wherever it can land,
+calendar colours included, and that marks without words clear 3:1. A token edited in a design tool has to pass the same check before it
 comes back in — which is the reason the check lives beside the values rather than
 in an audit somewhere.

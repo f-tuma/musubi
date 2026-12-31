@@ -720,7 +720,7 @@ function CalendarEventDetailsPopover({
 											<span>{getEventRangeLabel(event, timeFormat)}</span>
 											{!event.isAllDay ? <span className="text-muted-foreground">{getDurationLabel(event)}</span> : null}
 											{event.recurrence ? (
-												<span className="inline-flex items-center gap-1 text-foreground-secondary">
+												<span className="inline-flex items-center gap-1 text-muted-foreground">
 													<Repeat2 aria-hidden="true" className="size-3.5" strokeWidth={1.6} />
 													Recurring
 												</span>
@@ -740,7 +740,7 @@ function CalendarEventDetailsPopover({
 													return (
 														<li
 															aria-label={home ? `${item.name} · Home calendar` : undefined}
-															className={cn("inline-flex min-w-0 items-center gap-1.5", home ? "font-medium text-foreground" : "text-foreground-secondary")}
+															className={cn("inline-flex min-w-0 items-center gap-1.5", home ? "font-semibold text-foreground" : "text-muted-foreground")}
 															key={item.id}
 															title={home ? "Home calendar" : undefined}
 														>
@@ -781,7 +781,7 @@ function CalendarEventDetailsPopover({
 													<ul className="grid gap-3 pl-7">
 														{groupAttendees(attendees).map((group) => (
 															<li className="grid gap-2" key={group.status}>
-																<p className="text-11 font-medium tracking-label text-muted-foreground uppercase">{group.title}</p>
+																<p className="text-13 font-semibold text-muted-foreground">{group.title}</p>
 																<ul className="grid max-h-48 gap-2 overflow-y-auto overscroll-contain">
 																	{group.items.map((item) => (
 																		<li className="flex min-w-0 items-center gap-3" key={item.id}>
@@ -809,9 +809,9 @@ function CalendarEventDetailsPopover({
 								{event.description ? (
 									<section aria-labelledby={notesTitleId} className="flex gap-2">
 										<h3 className="sr-only" id={notesTitleId}>Notes</h3>
-										<FileText aria-hidden="true" className="mt-0.5 w-5 flex-none text-foreground-secondary" size={18} strokeWidth={1.5} />
+										<FileText aria-hidden="true" className="mt-0.5 w-5 flex-none text-muted-foreground" size={18} strokeWidth={1.5} />
 										<div className="grid min-w-0 flex-1 justify-items-start gap-1">
-											<p className="text-13 leading-normal whitespace-pre-wrap wrap-anywhere text-foreground-secondary">
+											<p className="text-13 leading-normal whitespace-pre-wrap wrap-anywhere text-muted-foreground">
 												{longNotes && !notesExpanded ? `${event.description.slice(0, 220)}…` : noteText(event.description)}
 											</p>
 											{longNotes ? (
@@ -827,8 +827,8 @@ function CalendarEventDetailsPopover({
 
 								{reminder ? (
 									<section aria-labelledby={reminderTitleId} className="flex min-h-8 items-center gap-2">
-										<BellRing aria-hidden="true" className="w-5 flex-none text-foreground-secondary" size={18} strokeWidth={1.5} />
-										<h3 className="min-w-0 flex-1 text-13 font-normal text-foreground" id={reminderTitleId}>
+										<BellRing aria-hidden="true" className="w-5 flex-none text-muted-foreground" size={18} strokeWidth={1.5} />
+										<h3 className="min-w-0 flex-1 text-13 font-bold text-foreground" id={reminderTitleId}>
 											{homeCalendar?.provider ? "Musubi reminder" : "Remind me"}
 										</h3>
 										<Menu>
@@ -881,7 +881,7 @@ function CalendarEventDetailsPopover({
 											>
 												<ArrowLeft aria-hidden="true" strokeWidth={1.6} />
 											</Button>
-											<h3 className="font-serif text-15 font-normal text-foreground" id={targetActionTitleId}>
+											<h3 className="font-display text-15 font-bold text-foreground" id={targetActionTitleId}>
 												{targetAction === "link" ? "Link to a calendar" : "Make an independent copy"}
 											</h3>
 											<HelpTooltip label={targetAction === "link" ? "About linking" : "About copies"}>

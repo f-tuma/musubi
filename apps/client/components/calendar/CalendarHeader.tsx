@@ -61,12 +61,12 @@ export function CalendarHeader({
               accessibilityLabel="Back to month"
               style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', marginLeft: -7, paddingRight: 4 }}
             >
-              <Feather name="chevron-left" size={22} color={colors.accent} />
-              <Text style={{ fontFamily: fonts.sansMedium, fontSize: 14, color: colors.accent }}>
+              <Feather name="chevron-left" size={22} color={colors.textPrimary} />
+              <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 14, color: colors.textPrimary }}>
                 Month
               </Text>
             </Tap>
-            <View style={{ width: 1, height: 20, backgroundColor: colors.line2 }} />
+            <View style={{ width: 1, height: 20, backgroundColor: colors.borderMedium }} />
           </Animated.View>
 
           <Animated.View style={[{ alignSelf: 'flex-start', maxWidth: '100%' }, titleStyle]}>
@@ -77,10 +77,10 @@ export function CalendarHeader({
               trigger={(open) => (
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
                   <YearStamp date={displayedDate} size={15} />
-                  <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: fonts.serif, fontSize: 20, color: colors.fg }}>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: fonts.display, fontSize: 20, color: colors.textPrimary }}>
                     {displayedDate.toLocaleString("en-UK", { month: "long" })}
                   </Text>
-                  <Feather name={open ? "chevron-up" : "chevron-down"} size={14} color={colors.fg3} />
+                  <Feather name={open ? "chevron-up" : "chevron-down"} size={14} color={colors.textSecondary} />
                 </View>
               )}
             />
@@ -94,18 +94,18 @@ export function CalendarHeader({
             style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 6 }}
             accessibilityLabel="Go to today"
           >
-            <Text style={{ color: colors.fg3, fontSize: 12, letterSpacing: 1.5 }}>TODAY</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>TODAY</Text>
           </Tap>
           {onRefresh ? (
             refreshing ? (
-              <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }} accessibilityLabel="Refreshing calendars"><ActivityIndicator size="small" color={colors.fg3} /></View>
+              <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }} accessibilityLabel="Refreshing calendars"><ActivityIndicator size="small" color={colors.textSecondary} /></View>
             ) : (
               <Tap
                 onPress={onRefresh}
                 style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
                 accessibilityLabel="Refresh calendars"
               >
-                <Feather name="refresh-cw" size={16} color={colors.fg3} />
+                <Feather name="refresh-cw" size={16} color={colors.textSecondary} />
               </Tap>
             )
           ) : null}

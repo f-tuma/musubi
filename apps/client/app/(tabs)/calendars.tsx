@@ -149,25 +149,25 @@ export default function CalendarsTab() {
       <View style={styles.header}>
         <Text style={styles.screenTitle}>Calendars</Text>
       </View>
-      <View style={[styles.modalButtons, { backgroundColor: colors.bg }]}>
+      <View style={[styles.modalButtons, { backgroundColor: colors.surfaceCanvas }]}>
         <Btn
           label="Create Calendar"
           style={{ flex: 1 }}
-          icon={<Feather size={14} name="plus" color={colors.bg3} />}
+          icon={<Feather size={14} name="plus" color={colors.controlOnFill} />}
           onPress={() => setCreateModalVisible(true)}
         />
         <Btn
           label="Sync Calendar"
           style={{ flex: 1 }}
           variant="secondary"
-          icon={<Feather size={14} name="refresh-cw" color={colors.fg2} />}
+          icon={<Feather size={14} name="refresh-cw" color={colors.textSecondary} />}
           onPress={() => setSyncModalVisible(true)}
         />
       </View>
       <ScrollView showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
-        <View style={{ height: 1, backgroundColor: colors.line }} />
+        <View style={{ height: 1, backgroundColor: colors.borderSubtle }} />
 
-        {calendars.length === 0 && <Empty kanji="暦" text="No calendars yet" />}
+        {calendars.length === 0 && <Empty text="No calendars yet" />}
 
         <ReorderableCalendarList
           groups={groups}

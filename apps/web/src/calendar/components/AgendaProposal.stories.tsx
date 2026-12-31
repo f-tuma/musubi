@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import type { Meta, StoryObj } from "@storybook/tanstack-react";
 import { useState, type CSSProperties } from "react";
 import { MapPin, Repeat2, Clock3, CircleCheck } from "lucide-react";
@@ -37,37 +38,37 @@ function AgendaProposal() {
   return (
     <main className="mx-auto w-full max-w-wide px-8 py-7 text-foreground max-sm:p-5">
       <header className="flex items-baseline gap-5 pb-7 max-sm:flex-wrap max-sm:gap-2">
-        <h1 className="m-0 font-serif text-28 font-normal">Agenda</h1>
-        <span className="text-14 text-foreground-secondary">September 2026</span>
+        <h1 className="m-0 font-display text-28 font-bold">Agenda</h1>
+        <span className="text-14 text-muted-foreground">September 2026</span>
       </header>
       <ol className="m-0 list-none p-0">
         {days.map((day) => (
-          <li key={day.date} className="flex flex-col gap-3 border-t border-border-subtle py-5 sm:flex-row sm:gap-8">
+          <li key={day.date} className="flex flex-col gap-3 border-t border-border py-5 sm:flex-row sm:gap-8">
             <time dateTime={day.date} className="flex items-baseline gap-3 pt-3 sm:w-24 sm:flex-none sm:flex-col sm:items-start sm:gap-1">
-              <strong className={day.label === "Today" ? "font-serif text-28 leading-tight font-normal text-shu" : "font-serif text-28 leading-tight font-normal"}>
+              <strong className={day.label === "Today" ? "font-display text-28 leading-tight font-bold text-foreground" : "font-display text-28 leading-tight font-bold"}>
                 {day.day}
               </strong>
               <span className="text-13">{day.weekday}</span>
-              <small className="text-12 text-foreground-secondary">{day.label || "September"}</small>
+              <small className="text-12 text-muted-foreground">{day.label || "September"}</small>
             </time>
             <ul className="m-0 min-w-0 flex-1 list-none p-0">
               {day.items.map((item) => (
-                <li key={item.title} className="not-first:border-t not-first:border-border-subtle">
+                <li key={item.title} className="not-first:border-t not-first:border-border">
                   <button
                     type="button"
-                    className="flex w-full min-w-0 cursor-pointer items-start gap-4 rounded-control bg-transparent px-3 py-4 text-left text-foreground transition-colors duration-fast hover:bg-raised focus-inset max-sm:gap-2"
-                    style={{ "--pigment": item.color } as CSSProperties}
+                    className="flex w-full min-w-0 cursor-pointer items-start gap-4 rounded-button bg-transparent px-3 py-4 text-left text-foreground transition-colors duration-fast hover:bg-hover focus-inset max-sm:gap-2"
+                    style={{ "--pigment": calendarPigment(item.color).color } as CSSProperties}
                     onClick={() => setSelected(item)}
                   >
                     <span className="flex w-20 flex-none flex-col gap-1 text-13 tabular-nums max-sm:w-14">
-                      <strong className="font-medium">{item.start}</strong>
-                      {item.end ? <span className="text-12 text-foreground-secondary">{item.end}</span> : null}
+                      <strong className="font-semibold">{item.start}</strong>
+                      {item.end ? <span className="text-12 text-muted-foreground">{item.end}</span> : null}
                     </span>
                     <span className="min-w-0 flex-1 border-l-3 border-pigment pl-4 max-sm:pl-3">
-                      <span className="block text-15 leading-normal font-medium wrap-anywhere">
-                        {item.kind === "done" ? <s className="text-foreground-secondary">{item.title}</s> : item.title}
+                      <span className="block text-15 leading-normal font-semibold wrap-anywhere">
+                        {item.kind === "done" ? <s className="text-muted-foreground">{item.title}</s> : item.title}
                       </span>
-                      <span className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-12 text-foreground-secondary">
+                      <span className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-12 text-muted-foreground">
                         <span className="inline-flex items-center gap-1">
                           <AccountMark flavor={item.provider} color={item.color} size="compact" />
                           {item.calendar}

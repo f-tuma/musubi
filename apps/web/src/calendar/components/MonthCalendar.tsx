@@ -20,7 +20,7 @@ import { calendarLaneSpans, visibleLaneLimit } from "../all-day-lanes";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { cn } from "~/lib/utils";
 import { dayDelta, shiftDayKey, toDateKey } from "../date-key";
-import { getReadableEventTextColor } from "../event-color";
+import { calendarPigment } from "@musubi/design-system";
 import { eventHomeCalendarId } from "../event-permissions";
 import { useLayerDismissGuard } from "../layer-focus";
 import { movePreviewRange } from "../time-grid-drag";
@@ -384,12 +384,12 @@ export function MonthCalendar({
       }
     >
       <div
-        className="grid h-8 flex-none grid-cols-7 border-b border-border-subtle md:h-9"
+        className="grid h-8 flex-none grid-cols-7 border-b border-border md:h-9"
         role="row"
       >
         {weekdayLabels.map((weekday) => (
           <div
-            className="flex items-center justify-center text-10 tracking-label text-muted-foreground uppercase not-first:border-l not-first:border-border-subtle"
+            className="flex items-center justify-center text-11 text-muted-foreground not-first:border-l not-first:border-border"
             role="columnheader"
             key={weekday}
           >
@@ -526,10 +526,10 @@ export function MonthCalendar({
                 return (
                   <div
                     className={cn(
-                      "relative min-w-0 overflow-hidden border-r border-b border-border-subtle px-1.5 pt-1.5 pb-1 transition-colors duration-fast last:border-r-0 hover:bg-raised/35 focus-inset group-data-compact/month:px-1 motion-reduce:transition-none",
-                      !inMonth && "bg-raised text-foreground-secondary hover:bg-sunken",
-                      isToday && "bg-shu/4",
-                      dropTarget && "bg-shu/7",
+                      "relative min-w-0 overflow-hidden border-r border-b border-border px-1.5 pt-1.5 pb-1 transition-colors duration-fast last:border-r-0 hover:bg-hover focus-inset group-data-compact/month:px-1 motion-reduce:transition-none",
+                      !inMonth && "bg-sunken text-muted-foreground hover:bg-secondary-hover",
+                      isToday && "bg-today",
+                      dropTarget && "bg-press",
                       // A cell clips its contents, which cuts the bleed a draft
                       // uses to reach across the divider; through its
                       // translucent fill the rule would show, so the cell
@@ -595,12 +595,8 @@ export function MonthCalendar({
                         <span
                           className={cn(
                             "grid size-6 place-content-center rounded-full text-12 tabular-nums",
-                            inMonth
-                              ? weekend
-                                ? "text-muted-foreground"
-                                : "text-foreground-secondary"
-                              : "text-foreground",
-                            isToday && "bg-shu text-shu-foreground",
+                            inMonth && !weekend ? "text-foreground" : "text-muted-foreground",
+                            isToday && "font-bold text-foreground ring-2 ring-now ring-inset",
                           )}
                         >
                           {day.getDate()}
@@ -609,7 +605,7 @@ export function MonthCalendar({
                       {/* The accent is already on the day number beside it; the
                           word carries itself in ink. */}
                       {isToday ? (
-                        <span className="text-10 tracking-label text-foreground-secondary uppercase max-sm:hidden">
+                        <span className="text-11 text-muted-foreground max-sm:hidden">
                           Today
                         </span>
                       ) : null}
@@ -624,7 +620,7 @@ export function MonthCalendar({
                         <div
                           aria-hidden="true"
                           className={cn(
-                            "relative z-4 flex min-h-(--month-chip-height) w-full items-center overflow-hidden rounded-sm border border-(--draft-accent) bg-(--draft-fill) px-1.5 text-11 whitespace-nowrap text-foreground",
+                            "relative z-4 flex min-h-(--month-chip-height) w-full items-center overflow-hidden rounded-bar border border-(--draft-accent) bg-(--draft-fill) px-1.5 text-11 whitespace-nowrap text-foreground",
                             draftBefore && "-ml-(--event-bleed) w-(--bleed-one) rounded-l-none border-l-0",
                             draftAfter && "w-(--bleed-one) rounded-r-none border-r-0",
                             draftBefore && draftAfter && "w-(--bleed-both)",
@@ -647,7 +643,7 @@ export function MonthCalendar({
                           style={
                             {
                               "--draft-accent":
-                                pendingCreate?.color ?? "var(--accent-primary)",
+                                pendingCreate?.color ? calendarPigment(pendingCreate.color).color : "var(--text-primary)",
                             } as CSSProperties
                           }
                           onPointerDown={
@@ -688,8 +684,8 @@ export function MonthCalendar({
                         <div
                           aria-hidden="true"
                           className={cn(
-                            "pointer-events-none relative z-3 flex min-h-(--month-chip-height) w-full min-w-0 items-center gap-1 overflow-hidden rounded-sm bg-pigment px-1.5 text-left text-pigment-ink shadow-overlay group-data-compact/month:px-1",
-                            drag.event.isAllDay && "font-medium",
+                            "pointer-events-none relative z-3 flex min-h-(--month-chip-height) w-full min-w-0 items-center gap-1 overflow-hidden rounded-bar bg-pigment px-1.5 text-left text-pigment-ink shadow-floating group-data-compact/month:px-1",
+                            drag.event.isAllDay && "font-semibold",
                             previewBefore && "-ml-(--event-bleed) w-(--bleed-one) rounded-l-none",
                             previewAfter && "w-(--bleed-one) rounded-r-none",
                             previewBefore && previewAfter && "w-(--bleed-both)",
@@ -697,14 +693,12 @@ export function MonthCalendar({
                           data-drag-preview=""
                           style={
                             {
-                              "--pigment": dragPreviewColor,
-                              "--pigment-ink":
-                                getReadableEventTextColor(dragPreviewColor),
+                              "--pigment": calendarPigment(dragPreviewColor).color, "--pigment-ink": calendarPigment(dragPreviewColor).ink,
                             } as CSSProperties
                           }
                         >
                           {!drag.event.isAllDay && dateKey === previewRange.from ? (
-                            <span className="flex-none font-mono text-10 group-data-compact/month:hidden" data-event-time="">
+                            <span className="flex-none tabular-nums text-11 group-data-compact/month:hidden" data-event-time="">
                               {
                                 getEventRangeLabel(
                                   drag.event,
@@ -788,7 +782,7 @@ export function MonthCalendar({
                         <Popover>
                           <PopoverTrigger asChild>
                             <button
-                              className="min-h-5 w-fit cursor-pointer rounded-sm bg-transparent px-1 text-11 text-muted-foreground hover:text-foreground"
+                              className="min-h-5 w-fit cursor-pointer rounded-bar bg-transparent px-1 text-11 text-muted-foreground hover:text-foreground"
                               type="button"
                               onClick={(event) => event.stopPropagation()}
                             >
@@ -804,11 +798,11 @@ export function MonthCalendar({
                             onPointerDown={(event) => event.stopPropagation()}
                           >
                             <div className="flex max-h-(--radix-popover-content-available-height) flex-col">
-                              <div className="flex flex-none items-baseline justify-between gap-3 border-b border-border-subtle p-4">
-                                <h2 className="m-0 font-serif text-19 font-normal">
+                              <div className="flex flex-none items-baseline justify-between gap-3 border-b border-border p-4">
+                                <h2 className="m-0 font-display text-20 font-bold">
                                   {day.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
                                 </h2>
-                                <p className="m-0 text-11 whitespace-nowrap text-foreground-secondary">
+                                <p className="m-0 text-11 whitespace-nowrap text-muted-foreground">
                                   {counted(itemCount, "item")}
                                 </p>
                               </div>

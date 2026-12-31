@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import { counted } from "@musubi/calendar/text";
 import { CalendarCoverageNotice } from "@/components/calendar/CalendarCoverageNotice";
 import { expandCalendarView } from "@/lib/calendarExpansion";
@@ -36,7 +37,7 @@ import { ProviderOrganizerCreateAction } from "./ProviderOrganizerEditor";
 import CreateCalendarModal from "./CreateCalendarModal";
 import { useVisibleEvents } from "@/hooks/useVisibleEvents";
 import { useApi } from "@/services/api";
-import { eventColor } from "@/lib/eventColor";
+import { eventPigment } from "@/lib/eventPigment";
 import { useServer } from "@/contexts/ServerContext";
 import { warn } from "@/lib/haptics";
 import { showToast, ToastHost } from "@/components/ui/Toast";
@@ -235,8 +236,8 @@ export default function CalendarDetail({
     () => new Map(calendars.map((c) => [c.id, c])),
     [calendars],
   );
-  const eventColorOf = useCallback(
-    (e: Event) => eventColor(e, calendarById),
+  const eventPigmentOf = useCallback(
+    (e: Event) => eventPigment(e, calendarById),
     [calendarById],
   );
 
@@ -304,13 +305,13 @@ export default function CalendarDetail({
                 <View
                   style={[
                     styles.calendarCircleInner,
-                    { backgroundColor: liveCalendar?.color ?? "" },
+                    liveCalendar && { backgroundColor: calendarPigment(liveCalendar.color).color },
                   ]}
                 />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.modalTitle}>{liveCalendar?.name}</Text>
-                <Text style={{ color: colors.fg3, fontSize: 12 }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
                   {counted(liveCalendar?.members.length ?? 0, "member")} ·{" "}
                   {counted(visibleEvents.length, "event")}
                 </Text>
@@ -322,7 +323,7 @@ export default function CalendarDetail({
                 style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
                 onPress={() => openCalendarSettings(liveCalendar!)}
               >
-                <Feather name="settings" size={24} color={colors.fg2} />
+                <Feather name="settings" size={24} color={colors.textSecondary} />
               </Tap>
               </View>
             </View>
@@ -347,7 +348,7 @@ export default function CalendarDetail({
                 base={base}
                 events={expansion.events}
                 weekStartsOn={weekStartsOn === "sunday" ? 0 : 1}
-                eventColorOf={eventColorOf}
+                eventPigmentOf={eventPigmentOf}
                 onDayPress={openDrill}
                 onPageChange={onPageChange}
                 onPressEvent={openEventDetail}
@@ -366,7 +367,7 @@ export default function CalendarDetail({
                 zoom={zoom}
                 monthTransition={monthTransition}
                 drillOpacity={drillOpacity}
-                backgroundColor={colors.bg1}
+                backgroundColor={colors.surfacePanel}
               />
             </View>
           </Animated.View>

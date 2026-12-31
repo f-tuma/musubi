@@ -1,6 +1,5 @@
+import { radii, shadows, typeSizes } from "@musubi/design-system";
 import { createCn } from "cn/config";
-
-const typeSizes = ["display", "ambient", "10", "11", "12", "13", "14", "15", "16", "18", "19", "20", "22", "24", "26", "28", "32"];
 
 /**
  * Class merging taught Musubi's theme. The default engine only knows
@@ -10,13 +9,13 @@ const typeSizes = ["display", "ambient", "10", "11", "12", "13", "14", "15", "16
 export const cn = createCn({
   extend: {
     theme: {
-      text: typeSizes,
-      radius: ["sm", "md", "lg", "sheet", "card", "control", "chip"],
+      text: Object.keys(typeSizes),
+      radius: Object.keys(radii),
       spacing: ["control", "control-compact", "row", "sidebar", "inspector", "popover", "dialog", "safe-bottom"],
-      shadow: ["raised", "overlay"],
+      shadow: Object.keys(shadows),
       breakpoint: ["sm", "md", "lg"],
       container: ["compact", "form", "default", "wide"],
-      tracking: ["normal", "label", "wide"],
+      tracking: ["normal", "wide"],
     },
     classGroups: {
       duration: [{ duration: ["panel", "fast", "standard", "slow"] }],

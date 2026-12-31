@@ -32,5 +32,5 @@ export const waitingLabel = (waits: boolean) => (waits ? ", waiting for the serv
 /** Stands before the title, where a title that is cut off does not hide it. */
 export function WaitingMark({ color, item, size = 13 }: { color?: string; item: Shown; size?: number }) {
   const waits = useWaits();
-  return waits(item) ? <><Feather accessibilityLabel="Waiting for the server" color={color ?? colors.fg3} name="upload-cloud" size={size} />{" "}</> : null;
+  return waits(item) ? <><Feather accessibilityLabel="Waiting for the server" color={color ?? colors.textSecondary} name="upload-cloud" size={size} />{" "}</> : null;
 }

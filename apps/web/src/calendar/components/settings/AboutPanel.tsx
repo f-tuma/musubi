@@ -32,7 +32,7 @@ function openProblemReport() {
   )}&body=${encodeURIComponent(body)}`;
 }
 
-const external = <ExternalLink aria-hidden="true" className="size-4 text-faint" />;
+const external = <ExternalLink aria-hidden="true" className="size-4 text-muted-foreground" />;
 
 /** Help, feedback, the legal pages and the version — and, for developers, diagnostics. */
 export function AboutPanel({ remindersLoaded }: { remindersLoaded: boolean }) {
