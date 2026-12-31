@@ -72,7 +72,13 @@ export function useCalendarText() {
       return parts.join(", ");
     }
 
-    return { day, detail, end, label, length, name, t, time };
+    /** Where a held block would land. */
+    function moveTime(on: DayNumber, minutes: number, milliseconds: number) {
+      const start = dateAt(on, minutes);
+      return t("move.when", { day: day(on, { weekday: "short" }), end: time(start.getTime() + milliseconds), start: time(start) });
+    }
+
+    return { day, detail, end, label, length, moveTime, name, t, time };
   }, [t, format, timeFormat]);
 }
 

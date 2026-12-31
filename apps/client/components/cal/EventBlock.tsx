@@ -3,7 +3,7 @@ import { nativeRadii, typeSizes } from "@musubi/design-system";
 import { Feather } from "@expo/vector-icons";
 import type { Event } from "@musubi/types";
 import { memo, type ReactNode } from "react";
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { PixelRatio, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { colors, fonts } from "@/constants/theme";
 import { BLOCK_SHAPE, CalendarShapeMark } from "./CalendarShapeMark";
 import { TaskCheck } from "./TaskCheck";
@@ -42,14 +42,15 @@ type Props = {
   shapeOnly?: boolean;
   /** Picked up: its place stays, faded. */
   faded?: boolean;
-  selected?: boolean;
+  /** Overlapped: the panel's colour parts it from what lies under it. */
+  raised?: boolean;
 };
 
 type Paint = { fill: string; past: string; top?: string; bottom?: string; ink: string; pastInk: string; dashed: boolean };
 
 const flat = (fill: string, ink: string, dashed = false): Paint => ({ dashed, fill, ink, past: fill, pastInk: ink });
 
-function paintOf({ block, task }: Drawn, viewer: Viewer, layout: BlockLayout, selected: boolean): Paint {
+function paintOf({ block, task }: Drawn, viewer: Viewer, layout: BlockLayout): Paint {
   if (task) {
     const done = task.status === "completed";
     const row = layout === "run" || layout === "line" || layout === "bar";
@@ -59,7 +60,6 @@ function paintOf({ block, task }: Drawn, viewer: Viewer, layout: BlockLayout, se
   if (block.kind === "outside-profile") return flat(colors.busyOutsideFill, colors.busyOutsideText);
   const tones = viewer.sign(block.calendarID)?.tones;
   if (!tones) return flat(colors.surfaceUnloaded, colors.textPrimary);
-  if (selected) return flat(colors.controlFill, colors.controlOnFill);
   if (block.look === "invitation") return flat(colors.surfacePanel, colors.textPrimary, true);
   if (block.look === "cancelled") return flat(tones.past, tones.pastInk);
   const { past, pastInk, ink } = tones;
@@ -75,18 +75,18 @@ const RADIUS: Record<BlockLayout, number> = {
 };
 
 export const EventBlock = memo(function EventBlock(props: Props) {
-  const { drawn, layout, viewer, onPress, style, straight, faded, over = 0, selected = false, day, height } = props;
+  const { drawn, layout, viewer, onPress, style, straight, faded, raised, over, day, height } = props;
   const text = useCalendarText();
-  const paint = paintOf(drawn, viewer, layout, selected);
+  const paint = paintOf(drawn, viewer, layout);
   const { event, block, task } = drawn;
   const phase = block?.phase;
-  const running = phase?.is === "running" && block?.kind === "event" && !selected && paint.past !== paint.fill ? phase.elapsed : 0;
-  // A bar passes day by day from the left, a timed event from the top.
-  const share = layout === "bar" || layout === "month" ? over : running;
-  const isPast = share >= 1 || (phase?.is === "past" && !selected);
+  const running = phase?.is === "running" && block?.kind === "event" && paint.past !== paint.fill ? phase.elapsed : 0;
+  // What lasts whole days passes from the left, a timed event from the top.
+  const share = over ?? running;
+  const isPast = share >= 1 || phase?.is === "past";
   const split = !isPast && share > 0 ? share : 0;
-  const vertical = running > 0;
-  const radius = layout === "bar" && height >= 40 ? nativeRadii.free : task && layout !== "week" && layout !== "month" ? nativeRadii.row : RADIUS[layout];
+  const vertical = over === undefined;
+  const radius = layout !== "line" ? RADIUS[layout] : over !== undefined ? nativeRadii.free : task ? nativeRadii.row : RADIUS.line;
   const left = straight?.left ? 0 : radius, right = straight?.right ? 0 : radius;
 
   const content = (ink: string) => <Content {...props} ink={ink} />;
@@ -96,11 +96,10 @@ export const EventBlock = memo(function EventBlock(props: Props) {
     <Pressable
       accessibilityLabel={text.label(drawn, viewer, day)}
       accessibilityRole={onPress ? "button" : undefined}
-      accessibilityState={selected ? { selected } : undefined}
       disabled={!onPress}
       // A scroll that starts on a block does not press it.
       unstable_pressDelay={90}
-      onPress={() => onPress?.(event)}
+      onPress={() => onPress?.(drawn.opens ?? event)}
       style={[{
         backgroundColor: isPast ? paint.past : paint.fill,
         borderBottomLeftRadius: left, borderBottomRightRadius: right,
@@ -109,6 +108,7 @@ export const EventBlock = memo(function EventBlock(props: Props) {
         opacity: faded ? 0.35 : 1,
         overflow: "hidden",
       },
+      raised ? { borderColor: colors.surfaceQuiet, borderWidth: 1 } : null,
       !isPast && paint.top ? gradient(`${paint.top} ${cut}, ${paint.bottom} 100%`) : null,
       style]}
     >
@@ -145,14 +145,16 @@ export const EventBlock = memo(function EventBlock(props: Props) {
 
 type ContentProps = Props & { ink: string };
 
+/** Text grows with the phone's setting, so what fits is counted with it. */
+const scaled = (size: number) => size * PixelRatio.getFontScale();
+
 function Content(props: ContentProps) {
-  const { layout, height } = props;
-  switch (layout) {
+  switch (props.layout) {
     case "run": return <Run {...props} />;
     case "line": return <Line {...props} />;
     case "column": return <Column {...props} />;
     case "week": return <Week {...props} />;
-    case "bar": return height >= 40 ? <Line {...props} /> : <Bar {...props} />;
+    case "bar":
     case "month": return <Bar {...props} />;
   }
 }
@@ -228,14 +230,13 @@ const PAD_INK = "#14213d";
 function Run(props: ContentProps) {
   const { drawn, ink, viewer, width, day, now, height } = props;
   const text = useCalendarText();
-  if (drawn.task || height < 60) return <Line {...props} />;
-  const outside = drawn.block.kind === "outside-profile";
+  const outside = drawn.block?.kind === "outside-profile";
   return (
     <View style={{ flex: 1, flexDirection: "row", gap: 8, paddingHorizontal: 18, paddingVertical: 11 }}>
       <View style={{ flex: 1 }}>
         {outside
           ? <Text numberOfLines={1} style={{ color: ink, fontFamily: fonts.sansSemibold, fontSize: typeSizes[16], includeFontPadding: false, lineHeight: 23 }}>{text.t("busy.outsideUntil", { end: text.end(drawn.event.end, day) })}</Text>
-          : <Name drawn={drawn} ink={ink} line={23} lines={height > 110 ? 2 : 1} size={typeSizes[18]} />}
+          : <Name drawn={drawn} ink={ink} line={23} lines={height > scaled(92) ? 2 : 1} size={typeSizes[18]} />}
         <Small ink={ink} shrink>{outside ? text.t("busy.outsideNote") : text.detail(drawn, day, now)}</Small>
       </View>
       <View style={{ height: 23, justifyContent: "center" }}><Marks drawn={drawn} ink={ink} viewer={viewer} width={width} /></View>
@@ -264,10 +265,10 @@ function Line({ drawn, ink, viewer, width, day, note, onCheck }: ContentProps) {
 
 function Column({ drawn, ink, viewer, width, height, day }: ContentProps) {
   const text = useCalendarText();
-  const low = height < 56;
+  const low = height < scaled(56);
   return (
     <View style={{ flex: 1, gap: 2, justifyContent: "space-between", paddingBottom: 7, paddingHorizontal: 10, paddingTop: low ? 5 : 9 }}>
-      <Name drawn={drawn} ink={ink} line={19} lines={Math.max(1, Math.floor((height - 36) / 19))} size={typeSizes[15]} />
+      <Name drawn={drawn} ink={ink} line={19} lines={Math.max(1, Math.floor((height - scaled(36)) / scaled(19)))} size={typeSizes[15]} />
       <View style={{ alignItems: "center", flexDirection: "row", gap: 4, justifyContent: "space-between" }}>
         <Small ink={ink} shrink size={typeSizes[13]}>{text.t("until", { end: text.end(drawn.event.end, day) })}</Small>
         <Marks drawn={drawn} ink={ink} viewer={viewer} width={width} />
@@ -282,12 +283,12 @@ function Week({ drawn, ink, viewer, width, height, shapeOnly }: ContentProps) {
   const wide = width > 90;
   const size = wide ? typeSizes[13] : typeSizes[11], line = wide ? 16 : 12;
   // The shape has the last line to itself, unless there is only one.
-  const lines = Math.max(1, Math.floor((height - 5) / line));
+  const lines = Math.max(1, Math.floor((height - 5) / scaled(line)));
   const marks = <Marks drawn={drawn} ink={ink} viewer={viewer} width={wide ? width : "phone-week"} />;
   if (shapeOnly) return <View style={{ alignItems: "center", flex: 1, paddingTop: 5 }}>{marks}</View>;
   const attention = block?.kind === "event" && block.sign;
   return (
-    <View style={{ flex: 1, paddingHorizontal: wide ? 6 : 3, paddingTop: lines === 1 ? Math.max(0, (Math.min(height, 24) - line) / 2) : 3 }}>
+    <View style={{ flex: 1, paddingHorizontal: wide ? 6 : 3, paddingTop: lines === 1 ? Math.max(0, (Math.min(height, scaled(line) + 9) - scaled(line)) / 2) : 3 }}>
       <View style={{ alignItems: "center", flexDirection: "row", gap: 3 }}>
         {task && <Feather color={task.status === "completed" ? colors.textSecondary : colors.borderStrong} name={task.status === "completed" ? "check-circle" : "circle"} size={size} />}
         <Name drawn={drawn} ink={ink} line={line} lines={task ? 1 : wide ? Math.max(1, Math.min(2, lines - 1)) : lines > 2 ? lines - 1 : lines} short signed={wide} size={size} />
@@ -302,7 +303,7 @@ function Week({ drawn, ink, viewer, width, height, shapeOnly }: ContentProps) {
 function Bar({ drawn, ink, viewer, width, height, layout, note }: ContentProps) {
   const { task } = drawn;
   const month = layout === "month";
-  const lines = height >= 28 ? 2 : 1;
+  const lines = height >= scaled(24) + 4 ? 2 : 1;
   const marks = <Marks drawn={drawn} ink={ink} singleLine viewer={viewer} width={month ? width : Math.max(width, 48)} />;
   return (
     <View style={{ alignItems: lines > 1 ? "flex-start" : "center", flex: 1, flexDirection: "row", gap: 3, paddingHorizontal: 4, paddingTop: lines > 1 ? 3 : 0 }}>

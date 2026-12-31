@@ -1,4 +1,5 @@
 import { calendarTasks, isCalendarTask, taskCapabilities, taskDisplayCalendar } from "@musubi/calendar";
+import type { Event } from "@musubi/types";
 import { useCallback, useMemo, useState } from "react";
 import { useFocusEffect } from "expo-router";
 import { useCalendarsStore } from "@/store/useCalendarsStore";
@@ -24,11 +25,18 @@ export function useCalendarTasks() {
     if (!detail || !editable) return;
     void changeTask(detail, change, { api: apiRef.current, scope }).catch(showUnlisted("Could not update task."));
   }
+  /** Ticks a task off, or on again, right in the calendar. */
+  const check = useCallback((event: Event) => {
+    const task = isCalendarTask(event) ? tasks.find(({ id }) => id === event.calendarTask.id) : undefined;
+    if (!task || !taskCapabilities(task, calendars).edit) return;
+    void changeTask(task, { status: task.status === "completed" ? "needs-action" : "completed" }, { api: apiRef.current, scope }).catch(showUnlisted("Could not update task."));
+  }, [apiRef, calendars, scope, tasks]);
   const openRelated = (id: string) => select({ scope, id });
   return {
     items: useMemo(() => calendarTasks(tasks, calendars), [tasks, calendars]),
+    check,
     refresh,
-    open: useCallback((event: import("@musubi/types").Event) => {
+    open: useCallback((event: Event) => {
       if (!isCalendarTask(event)) return false;
       select({ scope, id: event.calendarTask.id });
       return true;

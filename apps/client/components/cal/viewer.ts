@@ -15,9 +15,13 @@ import { useSettingsStore } from "@/store/useSettingsStore";
 export type CalendarSign = Readonly<{ name: string; shape: CalendarShape; tones: CalendarColorTokens }>;
 
 /** What the calendar draws for one item. A task has its own look and no block. */
-export type Drawn =
+export type Drawn = {
+  /** What a tap opens, when it is not `event` itself. */
+  opens?: Event;
+} & (
   | { event: Event; block: EventBlock; task: null }
-  | { event: CalendarTask; block: null; task: CalendarTask["calendarTask"] };
+  | { event: CalendarTask; block: null; task: CalendarTask["calendarTask"] }
+);
 
 /** The person who looks: their calendars, choices and changes on the way. */
 export type Viewer = Readonly<{
