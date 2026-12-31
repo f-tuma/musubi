@@ -34,6 +34,7 @@ export * from "./task-calendar";
 export * from "./task-sharing";
 export * from "./event-access";
 export * from "./task-delivery";
+export * from "./profile";
 
 export * from "./time-zone-options";
 export * from "./outlook-cancellation";
