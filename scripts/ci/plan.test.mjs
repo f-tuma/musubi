@@ -53,10 +53,19 @@ test("every job runs the same steps in the same order in both places", () => {
   for (const job of github.filter(job => !job.image)) {
     const local = jobs.find(({ name }) => name === job.name);
     const calls = localCalls(job.steps);
-    assert.deepEqual(local.steps.map(step => [step.id, ...step.args].join(" ")), calls.map(({ call }) => call), job.name);
-    calls.forEach((step, index) => step.name && assert.equal(local.steps[index].name, step.name));
+    const shared = local.steps.filter(step => !step.localOnly);
+    assert.deepEqual(shared.map(step => [step.id, ...step.args].join(" ")), calls.map(({ call }) => call), job.name);
+    calls.forEach((step, index) => step.name && assert.equal(shared[index].name, step.name));
     assert.equal(local.postgres ? POSTGRES_IMAGE : undefined, job.postgres, job.name);
   }
+});
+
+test("the only step GitHub does not list is one that pnpm check runs there", () => {
+  assert.deepEqual(jobs.flatMap(job => job.steps.filter(step => step.localOnly).map(step => step.id)), ["texts"]);
+  const { scripts } = JSON.parse(read("package.json"));
+  assert.match(script, /^step_texts\(\) \{ pnpm i18n:check; \}$/m);
+  assert.match(scripts.check, /pnpm check:contracts/);
+  assert.match(scripts["check:contracts"], /pnpm i18n:check/);
 });
 
 test("every image of the matrix is built locally or listed as NOT RUN", () => {

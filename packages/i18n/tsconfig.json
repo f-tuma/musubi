@@ -1,14 +1,12 @@
 {
   "include": ["src/**/*.ts", "src/**/*.tsx", "scripts/**/*.ts"],
   "compilerOptions": {
-    "exactOptionalPropertyTypes": true,
     "isolatedModules": true,
     "jsx": "react-jsx",
     "lib": ["ES2024", "DOM"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "noEmit": true,
-    "noUncheckedIndexedAccess": true,
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "strict": true,

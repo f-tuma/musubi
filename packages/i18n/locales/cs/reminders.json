@@ -1,0 +1,16 @@
+{
+  "preset": {
+    "off": "Vypnuto",
+    "10": "10 min",
+    "30": "30 min",
+    "60": "1 hodina",
+    "1440": "1 den",
+    "morning": "Ráno v ten den",
+    "evening": "Večer předem"
+  },
+  "custom": {
+    "hours": "{{count}} h",
+    "minutes": "{{count}} min",
+    "daysBefore": "{{days}} d předem, {{time}}"
+  }
+}

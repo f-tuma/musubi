@@ -1,3 +1,5 @@
+import { settings } from "@musubi/i18n/areas/settings";
+import { useText } from "@musubi/i18n/react";
 import { ExternalLink, FileText, Heart, LifeBuoy, MessageSquare, Shield } from "lucide-react";
 import { useRef, useState } from "react";
 import musubiPackage from "../../../../../../package.json";
@@ -15,6 +17,7 @@ function openExternal(url: string) {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
+/** i18n-english: we read the report. */
 function openProblemReport() {
   const body = [
     `Musubi web ${musubiPackage.version}`,
@@ -33,6 +36,7 @@ const external = <ExternalLink aria-hidden="true" className="size-4 text-faint" 
 
 /** Help, feedback, the legal pages and the version — and, for developers, diagnostics. */
 export function AboutPanel({ remindersLoaded }: { remindersLoaded: boolean }) {
+  const t = useText(settings);
   /**
    * Ten clicks on the version row show diagnostics; ten more hide them. Hidden
    * by default because a Diagnostics group in a calendar app is a group every
@@ -55,16 +59,16 @@ export function AboutPanel({ remindersLoaded }: { remindersLoaded: boolean }) {
 
   return (
     <>
-      <SettingsSection title="Help & feedback" help="Feedback & roadmap is where ideas are suggested and voted on. A problem report includes browser and server details.">
-        <RowAction icon={<MessageSquare />} label="Feedback & roadmap" showChevron={false} trailing={external} onClick={() => openExternal(FEEDBACK_URL)} />
-        <RowAction icon={<LifeBuoy />} label="Report a problem" showChevron={false} onClick={openProblemReport} />
-        <RowAction icon={<Heart />} label="Support us" showChevron={false} trailing={external} onClick={() => openExternal(KOFI_URL)} />
+      <SettingsSection title={t("about.title")} help={t("about.help")}>
+        <RowAction icon={<MessageSquare />} label={t("about.feedback")} showChevron={false} trailing={external} onClick={() => openExternal(FEEDBACK_URL)} />
+        <RowAction icon={<LifeBuoy />} label={t("about.report")} showChevron={false} onClick={openProblemReport} />
+        <RowAction icon={<Heart />} label={t("about.support")} showChevron={false} trailing={external} onClick={() => openExternal(KOFI_URL)} />
       </SettingsSection>
 
-      <SettingsSection title="Legal">
-        <RowAction icon={<Shield />} label="Privacy Policy" showChevron={false} trailing={external} onClick={() => openExternal(PRIVACY_URL)} />
-        <RowAction icon={<FileText />} label="Terms of Service" showChevron={false} trailing={external} onClick={() => openExternal(TERMS_URL)} />
-        <RowAction label="Version" showChevron={false} value={musubiPackage.version} onClick={clickVersion} />
+      <SettingsSection title={t("about.legal")}>
+        <RowAction icon={<Shield />} label={t("about.privacy")} showChevron={false} trailing={external} onClick={() => openExternal(PRIVACY_URL)} />
+        <RowAction icon={<FileText />} label={t("about.terms")} showChevron={false} trailing={external} onClick={() => openExternal(TERMS_URL)} />
+        <RowAction label={t("about.version")} showChevron={false} value={musubiPackage.version} onClick={clickVersion} />
       </SettingsSection>
 
       {developer ? <DiagnosticsSection remindersLoaded={remindersLoaded} /> : null}

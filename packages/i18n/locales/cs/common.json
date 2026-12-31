@@ -1,7 +1,14 @@
 {
   "cancel": "Zrušit",
+  "save": "Uložit",
+  "retry": "Zkusit znovu",
+  "tryAgain": "Zkusit znovu",
   "list": {
     "more": "{{before}}, {{next}}",
     "last": "{{before}} a {{next}}"
+  },
+  "provider": {
+    "musubi": "jiný server Musubi",
+    "caldav": "server CalDAV"
   }
 }

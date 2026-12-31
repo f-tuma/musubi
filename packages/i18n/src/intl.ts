@@ -1,4 +1,4 @@
-import type { Language } from "./languages";
+import { LANGUAGES, type Language } from "./languages";
 
 const cache = new Map<string, Intl.DateTimeFormat | Intl.NumberFormat>();
 
@@ -11,7 +11,7 @@ function cached<Formatter extends Intl.DateTimeFormat | Intl.NumberFormat>(id: s
 }
 
 export const dateFormat = (language: Language, options: Intl.DateTimeFormatOptions) =>
-  cached(`date ${language} ${JSON.stringify(options)}`, () => new Intl.DateTimeFormat(language, options));
+  cached(`date ${language} ${JSON.stringify(options)}`, () => new Intl.DateTimeFormat(LANGUAGES[language].locale, options));
 
 export const numberFormat = (language: Language, options: Intl.NumberFormatOptions = {}) =>
-  cached(`number ${language} ${JSON.stringify(options)}`, () => new Intl.NumberFormat(language, options));
+  cached(`number ${language} ${JSON.stringify(options)}`, () => new Intl.NumberFormat(LANGUAGES[language].locale, options));

@@ -1,0 +1,14 @@
+{
+  "eventChanges": {
+    "cancelled": "An event was cancelled",
+    "moved": "An event moved",
+    "several": "Some events changed",
+    "rowCancelled": "Cancelled",
+    "rowCancelledWas": "Cancelled — was {{was}}",
+    "rowMovedWas": "{{now}} — was {{was}}",
+    "intro": "Hi {{name}}, this is what changed on events you are attending.",
+    "why": "You are getting this because you are on the guest list. Turn it off under Email me when, in settings.",
+    "subject_one": "{{count}} event changed",
+    "subject_other": "{{count}} events changed"
+  }
+}

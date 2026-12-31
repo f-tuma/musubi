@@ -1,3 +1,5 @@
+import { textFor, type Language } from "@musubi/i18n";
+import { emails } from "@musubi/i18n/areas/emails";
 import { brandUrl, escapeHtml, logoMarkup } from "./brand";
 
 export type EventChange = {
@@ -18,22 +20,27 @@ export type EventChange = {
  * the whole content — there is no call to action, because there is nothing the
  * reader has to do, and a button here would only invite a pointless click.
  */
-export function getEventChangesHtml(userName: string, changes: EventChange[]) {
+export function getEventChangesHtml(userName: string, changes: EventChange[], language: Language) {
+  const t = textFor(language, emails);
   const heading =
     changes.length === 1
       ? changes[0]!.kind === "cancelled"
-        ? "An event was cancelled"
-        : "An event moved"
-      : "Some events changed";
+        ? t("eventChanges.cancelled")
+        : t("eventChanges.moved")
+      : t("eventChanges.several");
 
   const rows = changes
     .map((change) => {
+      const now = escapeHtml(change.when ?? "");
+      const was = change.wasWhen && escapeHtml(change.wasWhen);
       const detail =
         change.kind === "cancelled"
-          ? `Cancelled${change.wasWhen ? ` — was ${escapeHtml(change.wasWhen)}` : ""}`
-          : `${escapeHtml(change.when ?? "")}${
-              change.wasWhen ? ` — was ${escapeHtml(change.wasWhen)}` : ""
-            }`;
+          ? was
+            ? t("eventChanges.rowCancelledWas", { was })
+            : t("eventChanges.rowCancelled")
+          : was
+            ? t("eventChanges.rowMovedWas", { now, was })
+            : now;
 
       return `<tr>
                             <td style="padding-top:12px;padding-bottom:12px;border-bottom:1px solid #1f1f26">
@@ -50,7 +57,7 @@ export function getEventChangesHtml(userName: string, changes: EventChange[]) {
 
   return `
   <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
-  <html dir="ltr" lang="en">
+  <html dir="ltr" lang="${language}">
     <head>
       <meta content="width=device-width" name="viewport" />
       <meta content="text/html; charset=UTF-8" http-equiv="Content-Type" />
@@ -89,8 +96,7 @@ export function getEventChangesHtml(userName: string, changes: EventChange[]) {
                       </h1>
                       <p
                         style="margin:0;padding:0;font-size:1em;padding-top:0.5em;padding-bottom:0.5em;color:#d4d4dc;line-height:160%">
-                        Hi ${escapeHtml(userName)}, this is what changed on events you are
-                        attending.
+                        ${t("eventChanges.intro", { name: escapeHtml(userName) })}
                       </p>
                       <table
                         align="center"
@@ -106,8 +112,7 @@ export function getEventChangesHtml(userName: string, changes: EventChange[]) {
                       </table>
                       <p
                         style="margin:0;padding:0;font-size:12px;padding-top:0.5em;padding-bottom:0.5em;color:#6b6b75;line-height:160%">
-                        You are getting this because you are on the guest list. Turn it off
-                        under Email me when, in settings.
+                        ${t("eventChanges.why")}
                       </p>
                       <table
                         align="center"

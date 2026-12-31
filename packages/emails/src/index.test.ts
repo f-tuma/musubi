@@ -68,6 +68,17 @@ async function main() {
   // PNG, not SVG: Gmail drops SVG outright and the header would silently go.
   assert.equal(attachment.content.subarray(1, 4).toString(), "PNG");
 
+  const { loadLanguage } = await import("@musubi/i18n/load");
+  const { getEventChangesHtml } = await import("./event_changes");
+  await loadLanguage("cs");
+  const moved = [{ kind: "moved" as const, title: "Tea & talk", wasWhen: "1 May", when: "2 May" }];
+  const english = getEventChangesHtml("<Ann>", moved, "en");
+  const czech = getEventChangesHtml("<Ann>", moved, "cs");
+  assert.ok(english.includes("2 May — was 1 May") && english.includes('lang="en"'));
+  // A name goes through the text escaped, in every language.
+  for (const html of [english, czech]) assert.ok(html.includes("&lt;Ann&gt;") && !html.includes("<Ann>"));
+  assert.ok(czech.includes('lang="cs"') && !czech.includes("was 1 May"));
+
   console.log("SMTP startup capability self-check: OK");
 }
 

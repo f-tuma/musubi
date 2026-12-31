@@ -1,9 +1,11 @@
-import { counted } from "@musubi/calendar/text";
+import type { Language } from "@musubi/i18n";
+import { settings } from "@musubi/i18n/areas/settings";
+import { providerName } from "@musubi/i18n/providers";
+import { useLanguage, useText } from "@musubi/i18n/react";
 import {
   caldavHasFailedCalendar,
   parseInviteLink,
   providerAccessLeft,
-  providerDisplayName,
   providerFlavor,
   type Calendar,
   type ParsedInvite,
@@ -54,7 +56,13 @@ type ConnectedAccount = {
   serverUrl?: string | null;
 };
 
-function connectedAccounts(calendars: Calendar[]): ConnectedAccount[] {
+const ACCESS_LINKS = {
+  "https://account.live.com/consent/Manage": "microsoftPersonal",
+  "https://myaccount.google.com/permissions": "google",
+  "https://myapps.microsoft.com": "microsoftWork",
+} as const satisfies Record<ProviderAccessLeft["links"][number]["href"], string>;
+
+function connectedAccounts(language: Language, calendars: Calendar[]): ConnectedAccount[] {
   const map = new Map<string, ConnectedAccount>();
   for (const calendar of calendars) {
     // Federated servers have their own status source below, which remains
@@ -71,9 +79,9 @@ function connectedAccounts(calendars: Calendar[]): ConnectedAccount[] {
     map.set(key, {
       accountId: calendar.accountId,
       flavor: providerFlavor(calendar),
-      label: calendar.accountLabel ?? providerDisplayName(calendar),
+      label: calendar.accountLabel ?? providerName(language, calendar),
       provider: calendar.provider,
-      providerName: providerDisplayName(calendar),
+      providerName: providerName(language, calendar),
       reconnect,
       serverUrl: calendar.serverUrl,
     });
@@ -83,6 +91,7 @@ function connectedAccounts(calendars: Calendar[]): ConnectedAccount[] {
 
 /** Outside calendars: accounts, how to add one, and shared calendars by link. */
 export function ConnectionsPanel({ calendars, importFailed, importing, onNotice, userId }: ConnectionsPanelProps) {
+  const t = useText(settings);
   const connections = useConnections(userId);
   const federated = useFederatedWorkspace(userId);
   const { busy: actionBusy, error, run, setError } = useAsyncAction();
@@ -101,10 +110,10 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
 
   const providers = connections.capabilities.data?.syncProviders ?? [];
-  const accounts = connectedAccounts(calendars);
+  const accounts = connectedAccounts(useLanguage(), calendars);
   const federatedServers = federated.data?.servers ?? [];
   const unreadLabel = (id: string) =>
-    accounts.find((account) => account.provider === "caldav" && account.accountId === id)?.label ?? "the new account";
+    accounts.find((account) => account.provider === "caldav" && account.accountId === id)?.label ?? t("accounts.newAccount");
 
   async function connectSocial(provider: "google" | "microsoft") {
     // Better Auth redirects the page to the provider. Only an early error
@@ -120,7 +129,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
         scopes: providerConnectionScopes(provider, connections.capabilities.data?.googleAvailability),
       });
       if (result?.error) throw new Error(result.error.message);
-    }, "Could not start the connection.");
+    }, t("connect.failed"));
   }
 
   function openCaldav(draft: CaldavDraft, trigger: HTMLElement) {
@@ -150,11 +159,11 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
     const disconnected = await run(async () => {
       const response = await connections.disconnectAccount({ accountId: account.accountId, provider: account.provider });
       return { left: providerAccessLeft(response) };
-    }, "Could not disconnect the account.");
+    }, t("accounts.disconnectFailed"));
     if (!disconnected) return;
     if (account.provider === "caldav") setCaldavUnread(userId, account.accountId, undefined);
     setAccessLeft(disconnected.left);
-    onNotice(`${account.label} disconnected.`);
+    onNotice(t("accounts.disconnected", { name: account.label }));
   }
 
   async function previewInvite(event: FormEvent<HTMLFormElement>) {
@@ -163,7 +172,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
     const parsed = parseInviteLink(inviteValue, window.location.origin);
     if (!parsed) {
       setInvite(undefined);
-      setError("Paste a Musubi invite link.");
+      setError(t("invite.notALink"));
       return;
     }
     await run(async () => {
@@ -171,7 +180,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
         ? await getFederatedInvitePreview(parsed.server, parsed.token)
         : await getInvitePreview(parsed.token);
       setInvite({ parsed, preview });
-    }, "That invite could not be opened — it may have expired. Nothing was joined; ask for a fresh link.");
+    }, t("invite.openFailed"));
   }
 
   async function retryUnread({ account, failed }: CaldavUnread) {
@@ -184,11 +193,11 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
       setCaldavUnread(userId, account.id, result.left && { account: result.left, failed: result.failed ?? failed });
       if (result.error) throw result.error;
       return result;
-    }, "Its calendars could not be read.");
+    }, t("unread.retryFailed"));
     setRetryingUnread(undefined);
     if (!checked) return;
     if (checked.left && (checked.failed ?? failed)) return;
-    if (!checked.left) onNotice("All calendars read.");
+    if (!checked.left) onNotice(t("unread.allRead"));
     // Try again is gone; focus stays with the accounts.
     requestAnimationFrame(() => refreshButtonRef.current?.focus());
   }
@@ -218,9 +227,9 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
     const joined = await run(async () => {
       await connections.acceptInvite(invite.parsed);
       return true;
-    }, "Could not join that calendar.");
+    }, t("invite.joinFailed"));
     if (joined) {
-      onNotice(`Joined ${invite.preview.name}.`);
+      onNotice(t("invite.joined", { name: invite.preview.name }));
       setInvite(undefined);
       setInviteValue("");
       focusInviteInput();
@@ -228,9 +237,9 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
   }
 
   const refreshAction = (
-    <Hint label="Refresh">
+    <Hint label={t("accounts.refresh")}>
       <Button
-        aria-label="Refresh connected calendars"
+        aria-label={t("accounts.refreshAll")}
         className="-my-2"
         ref={refreshButtonRef}
         disabled={busy || importing}
@@ -241,8 +250,8 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           setErrorArea("accounts");
           void run(async () => {
             await refreshAll();
-            onNotice("Connected calendars refreshed.");
-          }, "Could not refresh connected calendars.");
+            onNotice(t("accounts.refreshed"));
+          }, t("accounts.refreshFailed"));
         }}
       >
         <RefreshCw aria-hidden="true" strokeWidth={1.7} />
@@ -255,12 +264,12 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
       <section aria-busy={busy || undefined} aria-labelledby="connections-accounts-title" className="flex min-w-0 flex-col gap-3">
         <div className="flex min-h-5 items-center justify-between gap-2">
           <SectionLabel id="connections-accounts-title" level={3}>
-            Connected accounts
+            {t("accounts.title")}
           </SectionLabel>
           {refreshAction}
         </div>
         {accounts.length > 0 ? (
-          <ItemGroup aria-label="Connected accounts" role="list">
+          <ItemGroup aria-label={t("accounts.title")} role="list">
             {accounts.map((account) => (
               <Row
                 detail={account.providerName}
@@ -271,7 +280,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
                     <span className="truncate" title={account.label}>
                       {account.label}
                     </span>
-                    {account.reconnect ? <Badge variant="warning">Needs attention</Badge> : null}
+                    {account.reconnect ? <Badge variant="warning">{t("accounts.needsAttention")}</Badge> : null}
                   </>
                 }
                 layout={account.reconnect ? "responsive-actions" : "default"}
@@ -286,12 +295,12 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
                         onClick={(event) => reconnect(account, event.currentTarget)}
                       >
                         <RefreshCw aria-hidden="true" />
-                        Reconnect
+                        {t("accounts.reconnect")}
                       </Button>
                     ) : null}
-                    <Hint label="Disconnect">
+                    <Hint label={t("accounts.disconnect")}>
                       <Button
-                        aria-label={`Disconnect ${account.label}`}
+                        aria-label={t("accounts.disconnectNamed", { name: account.label })}
                         disabled={busy}
                         size="icon-compact"
                         variant="ghost"
@@ -311,9 +320,9 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
                 missing account, and saying "none" while one is arriving is how
                 someone concludes the connection failed and does it again. */}
             <Row
-              detail={importing ? "Fetching its calendars" : importFailed ? undefined : "Add one below"}
+              detail={importing ? t("accounts.importingDetail") : importFailed ? undefined : t("accounts.addBelow")}
               icon={<Link2 />}
-              label={importing ? "Importing…" : importFailed ? "Nothing imported yet" : "No connected accounts"}
+              label={importing ? t("accounts.importing") : importFailed ? t("accounts.importFailed") : t("accounts.none")}
               role={importing ? "status" : undefined}
             />
           </ItemGroup>
@@ -321,12 +330,12 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
         {accessLeft ? (
           <ItemGroup>
             <Row
-              label={`Musubi still has access at ${accessLeft.name}`}
+              label={t("accounts.accessLeft", { provider: accessLeft.name })}
               role="status"
               trailing={accessLeft.links.map((link) => (
                 <Button asChild key={link.href} size="compact" variant="link">
                   <a href={link.href} rel="noopener noreferrer" target="_blank">
-                    {link.label}
+                    {t(`accounts.accessLink.${ACCESS_LINKS[link.href]}`)}
                   </a>
                 </Button>
               ))}
@@ -346,7 +355,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           />
         ))}
         {importFailed && accounts.length === 0 ? (
-          <InlineError>The account is linked, but its calendars could not be fetched. {importFailed}</InlineError>
+          <InlineError>{t("accounts.importFailedDetail", { reason: importFailed })}</InlineError>
         ) : null}
         {error && errorArea === "accounts" ? <InlineError>{error}</InlineError> : null}
       </section>
@@ -359,7 +368,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           onReconnect={() => void connectSocial("google")}
           onRefresh={async () => {
             await refreshAll();
-            onNotice("Connected calendars refreshed.");
+            onNotice(t("accounts.refreshed"));
           }}
         />
       ) : null}
@@ -367,17 +376,17 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
       {federatedServers.length > 0 ? (
         <section aria-labelledby="connections-servers-title" className="flex min-w-0 flex-col gap-3">
           <SectionLabel id="connections-servers-title" level={3}>
-            Musubi servers
+            {t("servers.title")}
           </SectionLabel>
-          <ItemGroup aria-label="Connected Musubi servers" role="list">
+          <ItemGroup aria-label={t("servers.list")} role="list">
           {federatedServers.map((server) => {
             const status =
-              server.state === "active" ? null : server.state === "unauthorized" ? "Needs a new invite" : "Unreachable";
+              server.state === "active" ? null : server.state === "unauthorized" ? t("servers.needsInvite") : t("servers.unreachable");
             return (
               <Row
                 // The version because federation is the one clock nobody here
                 // winds: that server updates when its owner decides to.
-                detail={server.version ? `Musubi ${server.version}` : "Musubi server"}
+                detail={server.version ? t("servers.version", { version: server.version }) : t("servers.unknownVersion")}
                 icon={<ProviderIcon flavor={null} />}
                 key={server.connectionId}
                 label={
@@ -391,19 +400,19 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
                   <>
                     {server.state === "unreachable" ? (
                       <Button
-                        aria-label={`Retry ${server.label}`}
+                        aria-label={t("servers.retry", { name: server.label })}
                         disabled={busy}
                         size="compact"
                         variant="secondary"
                         onClick={() => void federated.refetch()}
                       >
                         <RefreshCw aria-hidden="true" />
-                        Retry
+                        {t("common.retry")}
                       </Button>
                     ) : null}
-                    <Hint label="Disconnect">
+                    <Hint label={t("accounts.disconnect")}>
                       <Button
-                        aria-label={`Disconnect ${server.label}`}
+                        aria-label={t("accounts.disconnectNamed", { name: server.label })}
                         disabled={busy}
                         size="icon-compact"
                         variant="ghost"
@@ -411,8 +420,8 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
                           setErrorArea("accounts");
                           void run(async () => {
                             await connections.disconnectFederatedServer(server.server);
-                            onNotice(`${server.label} disconnected.`);
-                          }, "Could not disconnect the server.");
+                            onNotice(t("accounts.disconnected", { name: server.label }));
+                          }, t("servers.disconnectFailed"));
                         }}
                       >
                         <Unlink aria-hidden="true" strokeWidth={1.7} />
@@ -427,13 +436,13 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
         </section>
       ) : null}
 
-      <SettingsSection title="Add a connection" variant="plain">
+      <SettingsSection title={t("connect.title")} variant="plain">
         {connections.capabilities.isPending ? (
           <p aria-live="polite" className="text-13 text-muted-foreground">
-            Loading connection options…
+            {t("connect.loading")}
           </p>
         ) : connections.capabilities.isError ? (
-          <InlineError>Connection options could not be loaded.</InlineError>
+          <InlineError>{t("connect.loadFailed")}</InlineError>
         ) : providers.length > 0 ? (
           <div className="flex flex-col gap-3">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -477,12 +486,12 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
             </div>
           </div>
         ) : (
-          <p className="text-13 text-muted-foreground">This server offers no outside connections.</p>
+          <p className="text-13 text-muted-foreground">{t("connect.none")}</p>
         )}
         {error && errorArea === "add" ? <InlineError>{error}</InlineError> : null}
       </SettingsSection>
 
-      <SettingsSection title="Join a shared calendar" variant="plain">
+      <SettingsSection title={t("invite.title")} variant="plain">
         {invite ? (
           <InvitePreview
             busy={busy}
@@ -498,7 +507,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
           <form onSubmit={(event) => void previewInvite(event)}>
             <InputGroup>
               <InputGroupInput
-                aria-label="Invite link"
+                aria-label={t("invite.link")}
                 disabled={busy}
                 placeholder="https://server/invite/…"
                 ref={inviteInputRef}
@@ -507,7 +516,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
               />
               <InputGroupAddon align="inline-end">
                 <Button disabled={!inviteValue.trim()} loading={busy} size="compact" type="submit">
-                  Open invite
+                  {t("invite.open")}
                 </Button>
               </InputGroupAddon>
             </InputGroup>
@@ -531,7 +540,7 @@ export function ConnectionsPanel({ calendars, importFailed, importing, onNotice,
               setCaldavUnread(userId, connectedAccount.id, { account: connectedAccount, failed: caldavHasFailedCalendar(connectedAccount) });
             else {
               if (notAllowed) setCaldavUnread(userId, notAllowed.id, { account: notAllowed, failed: false });
-              onNotice("Calendar connected.");
+              onNotice(t("connect.connected"));
             }
             return true;
           }}
@@ -555,20 +564,21 @@ function InvitePreview({
   onCancel: () => void;
   onJoin: () => void;
 }) {
-  const memberCount = invite.preview.members.length;
-  const eventCount = invite.preview.events.length;
-  const source = invite.parsed.server ? new URL(invite.parsed.server).host : "This server";
+  const t = useText(settings);
+  const members = t("invite.members", { count: invite.preview.members.length });
+  const events = t("invite.events", { count: invite.preview.events.length });
+  const source = invite.parsed.server ? new URL(invite.parsed.server).host : t("calendars.thisServer");
 
   return (
-    <div aria-label="Invite preview" className="flex flex-col gap-3" role="region">
+    <div aria-label={t("invite.preview")} className="flex flex-col gap-3" role="region">
       <ItemGroup>
         <Row
-          detail={`${counted(memberCount, "member")} · ${counted(eventCount, "event")} this month`}
+          detail={t("invite.content", { events, members })}
           icon={<CalendarDot color={invite.preview.color} />}
           label={
             <>
               <span className="truncate">{invite.preview.name}</span>
-              <Badge variant="muted">View only</Badge>
+              <Badge variant="muted">{t("invite.viewOnly")}</Badge>
             </>
           }
           value={source}
@@ -576,10 +586,10 @@ function InvitePreview({
       </ItemGroup>
       <div className="flex justify-end gap-2">
         <Button autoFocus disabled={busy} variant="secondary" onClick={onCancel}>
-          Cancel
+          {t("common.cancel")}
         </Button>
         <Button loading={busy} onClick={onJoin}>
-          Join calendar
+          {t("invite.join")}
         </Button>
       </div>
     </div>

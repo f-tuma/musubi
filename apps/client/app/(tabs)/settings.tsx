@@ -4,6 +4,11 @@ import {
   SettingRowOptions,
   SettingRowToggle,
 } from "@/components/SettingRow";
+import { reminders as remindersArea } from "@musubi/i18n/areas/reminders";
+import { settings } from "@musubi/i18n/areas/settings";
+import { settingsPhone } from "@musubi/i18n/areas/settings-phone";
+import { useText } from "@musubi/i18n/react";
+import { reminderLabel, reminderOptions } from "@musubi/i18n/reminders";
 import InputModal from "@/components/TextInputModal";
 import { colors, fonts, styles } from "@/constants/theme";
 import {
@@ -12,7 +17,6 @@ import {
   DEFAULT_NOTIFICATION_EMAILS,
   DEFAULT_REMINDER_RULE,
   NotificationEmails,
-  optionsFor,
   ReminderRule,
   SettingsPatch,
   isSilentRule,
@@ -38,7 +42,6 @@ import { useRefreshData } from "@/hooks/useRefreshData";
 import { Btn } from "@/components/ui/Btn";
 import { Tap } from "@/components/ui/Tap";
 import { success, warn } from "@/lib/haptics";
-import { reminderLabel } from "@/lib/reminderLabel";
 import { Avatar } from "@/components/Avatar";
 import { pickAvatarBase64 } from "@/lib/avatar";
 import { Feather } from "@expo/vector-icons";
@@ -67,6 +70,9 @@ const PRIVACY_URL = "https://musubi.pro/privacy/";
 const TERMS_URL = "https://musubi.pro/terms/";
 
 export default function SettingsTab() {
+  const t = useText(settings);
+  const tPhone = useText(settingsPhone);
+  const tReminders = useText(remindersArea);
   const [deliveryVisible, setDeliveryVisible] = useState(false);
   const api = useApi();
   const { authClient, apiUrl } = useServer();
@@ -129,6 +135,8 @@ export default function SettingsTab() {
   };
 
   /**
+   * i18n-english: we read the report.
+   *
    * Hand the whole report to the share sheet.
    *
    * It used to be a `mailto:` with the diagnostics in the body, and a body is
@@ -187,7 +195,7 @@ export default function SettingsTab() {
     } catch {
       warn();
       showToast({
-        message: `Could not open sharing. Email us at ${SUPPORT_EMAIL}.`,
+        message: tPhone("help.reportFailed", { email: SUPPORT_EMAIL }),
       });
     }
   };
@@ -204,7 +212,7 @@ export default function SettingsTab() {
       warn();
       console.error("Avatar upload failed:", e);
       showToast({
-        message: userFacingError(e, "Could not update your photo."),
+        message: userFacingError(e, t("profile.photo.failed")),
       });
     } finally {
       setAvatarBusy(false);
@@ -220,7 +228,7 @@ export default function SettingsTab() {
     } catch (e) {
       warn();
       console.error("Name update failed:", e);
-      showToast({ message: userFacingError(e, "Could not update your name.") });
+      showToast({ message: userFacingError(e, t("editName.failed")) });
     }
   };
 
@@ -228,7 +236,7 @@ export default function SettingsTab() {
     const next = value.trim().toLowerCase();
     const current = userSession.data?.user.email;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next)) {
-      showToast({ message: "That does not look like an email address." });
+      showToast({ message: tPhone("account.notAnEmail") });
       return;
     }
     if (!current || next === current.toLowerCase()) return;
@@ -243,14 +251,14 @@ export default function SettingsTab() {
       // the server answers the same either way, on purpose.
       showToast({
         message: userSession.data?.user.emailVerified
-          ? `Check ${current} — approve the change from there.`
-          : `Check ${next} for a link to confirm the new address.`,
+          ? t("editEmail.checkCurrent", { email: current })
+          : t("editEmail.checkNew", { email: next }),
       });
     } catch (e) {
       warn();
       console.error("Email change failed:", e);
       showToast({
-        message: userFacingError(e, "Could not start the email change."),
+        message: userFacingError(e, t("editEmail.failed")),
       });
     }
   };
@@ -264,8 +272,8 @@ export default function SettingsTab() {
     } catch (e) {
       console.error(e);
       showToast({
-        message: userFacingError(e, "Could not refresh settings."),
-        actionLabel: "Retry",
+        message: userFacingError(e, tPhone("refreshFailed")),
+        actionLabel: t("common.retry"),
         onAction: () =>
           setTimeout(() => {
             void runRefresh();
@@ -324,8 +332,7 @@ export default function SettingsTab() {
     void requestEventNotificationPermission().then((granted) => {
       if (granted) return;
       showToast({
-        message:
-          "Reminders are saved, but this device blocks notifications for Musubi. Turn them on in system settings.",
+        message: tPhone("remindersBlocked"),
       });
     });
   };
@@ -357,8 +364,8 @@ export default function SettingsTab() {
     });
     showToast({
       message: next.toggled
-        ? "Developer mode on. Diagnostics is below."
-        : "Developer mode off.",
+        ? tPhone("developerOn")
+        : tPhone("developerOff"),
     });
   };
 
@@ -367,7 +374,7 @@ export default function SettingsTab() {
       warn();
       console.error("Settings save failed:", e);
       showToast({
-        message: userFacingError(e, "This setting could not be saved."),
+        message: userFacingError(e, tPhone("saveFailed")),
       });
     });
   };
@@ -383,14 +390,13 @@ export default function SettingsTab() {
     } catch (error) {
       warn();
       throw new Error(
-        userFacingError(error, "Your account could not be deleted."),
+        userFacingError(error, tPhone("account.deleteFailed")),
       );
     }
 
     success();
     showToast({
-      message:
-        "Check your email — open the link we sent to permanently delete your account.",
+      message: t("deleteAccount.sent"),
     });
   };
 
@@ -398,13 +404,13 @@ export default function SettingsTab() {
     if (v === userSession.data?.user.name!) {
       return { ok: true, error: "" };
     }
-    return { ok: false, error: "Name does not match..." };
+    return { ok: false, error: tPhone("account.nameMismatch") };
   };
 
   return (
     <View style={styles.screen}>
       <View style={styles.header}>
-        <Text style={styles.screenTitle}>Settings</Text>
+        <Text style={styles.screenTitle}>{t("window.title")}</Text>
       </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -427,7 +433,7 @@ export default function SettingsTab() {
             onPress={changeAvatar}
             disabled={avatarBusy}
             scaleTo={0.95}
-            accessibilityLabel="Change profile photo"
+            accessibilityLabel={t("profile.photo.choose")}
           >
             <View style={{ opacity: avatarBusy ? 0.5 : 1 }}>
               <Avatar
@@ -458,7 +464,9 @@ export default function SettingsTab() {
             onPress={() => setNameModalVisible(true)}
             scaleTo={1}
             style={{ flex: 1, gap: 2 }}
-            accessibilityLabel={`Change display name. Current name ${userSession.data?.user.name ?? "unknown"}`}
+            accessibilityLabel={tPhone("account.changeName", {
+              name: userSession.data?.user.name ?? tPhone("account.unknownName"),
+            })}
           >
             <View
               style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
@@ -496,19 +504,24 @@ export default function SettingsTab() {
         </View>
 
         <Text style={[styles.sectionLabel, local.sectionHeading]}>
-          Appearance
+          {t("appearance.title")}
         </Text>
         <SettingRowOptions
-          label="Theme"
+          label={t("appearance.theme")}
           value={theme}
           options={["system", "dark", "light"]}
+          labels={{
+            system: t("appearance.themes.system"),
+            dark: t("appearance.themes.dark"),
+            light: t("appearance.themes.light"),
+          }}
           onChange={(v) => {
             setTheme(v as "system" | "dark" | "light");
             save({ theme: v as "system" | "dark" | "light" });
           }}
         />
         <SettingRowToggle
-          label="Tab Labels"
+          label={tPhone("tabLabels")}
           toggle={tabBarLabels}
           onToggle={() => {
             setTabBarLabels(!tabBarLabels);
@@ -516,10 +529,15 @@ export default function SettingsTab() {
           }}
         />
         <SettingRowOptions
-          label="Default View"
+          label={tPhone("defaultView")}
           value={defaultCalendarView}
           options={["day", "week", "month", "schedule"]}
-          labels={{ schedule: "Agenda" }}
+          labels={{
+            day: t("appearance.views.day"),
+            week: t("appearance.views.week"),
+            month: t("appearance.views.month"),
+            schedule: t("appearance.views.schedule"),
+          }}
           onChange={(v) => {
             const next = v as CalendarView;
             setDefaultCalendarView(next);
@@ -527,28 +545,40 @@ export default function SettingsTab() {
           }}
         />
         <SettingRowOptions
-          label="Week Starts on"
+          label={tPhone("weekStartsOn")}
           value={weekStartsOn}
           options={["sunday", "monday"]}
+          labels={{
+            sunday: t("dateTime.weekStarts.sunday"),
+            monday: t("dateTime.weekStarts.monday"),
+          }}
           onChange={(v) => {
             setWeekStartsOn(v as "monday" | "sunday");
             save({ weekStartsOn: v as "monday" | "sunday" });
           }}
         />
         <SettingRowOptions
-          label="Time Format"
+          label={tPhone("timeFormat")}
           value={timeFormat}
           options={["24h", "12h"]}
+          labels={{
+            "24h": tPhone("timeFormats.24h"),
+            "12h": tPhone("timeFormats.12h"),
+          }}
           onChange={(v) => {
             setTimeFormat(v as "12h" | "24h");
             save({ timeFormat: v as "12h" | "24h" });
           }}
         />
         <SettingRowOptions
-          label="Date Format"
+          label={tPhone("dateFormat")}
           value={dateFormat}
           options={["dmy", "mdy", "ymd"]}
-          labels={{ dmy: "D/M/Y", mdy: "M/D/Y", ymd: "Y-M-D" }}
+          labels={{
+            dmy: t("dateTime.dateFormats.dmy"),
+            mdy: t("dateTime.dateFormats.mdy"),
+            ymd: t("dateTime.dateFormats.ymd"),
+          }}
           onChange={(v) => {
             setDateFormat(v as "dmy" | "mdy" | "ymd");
             save({ dateFormat: v as "dmy" | "mdy" | "ymd" });
@@ -556,29 +586,29 @@ export default function SettingsTab() {
         />
 
         <Text style={[styles.sectionLabel, local.sectionHeading]}>
-          Reminders
+          {t("reminders.title")}
         </Text>
         <SettingRowAction
-          label="Timed Events"
-          detail="Meetings and anything with a time"
-          value={reminderLabel(defaultReminder, "timed")}
+          label={tPhone("timedEvents")}
+          detail={tPhone("timedEventsDetail")}
+          value={reminderLabel(tReminders, defaultReminder, "timed")}
           onPress={() =>
             pickReminder(
-              "Timed events",
-              optionsFor(defaultReminder, "timed"),
+              t("reminders.timed"),
+              reminderOptions(tReminders, defaultReminder, "timed"),
               timedValue(defaultReminder),
               (value) => saveDefaultReminder(withTimed(defaultReminder, value)),
             )
           }
         />
         <SettingRowAction
-          label="All-day Events"
-          detail="Birthdays, holidays, anything without a time"
-          value={reminderLabel(defaultReminder, "allDay")}
+          label={tPhone("allDayEvents")}
+          detail={tPhone("allDayEventsDetail")}
+          value={reminderLabel(tReminders, defaultReminder, "allDay")}
           onPress={() =>
             pickReminder(
-              "All-day events",
-              optionsFor(defaultReminder, "allDay"),
+              t("reminders.allDay"),
+              reminderOptions(tReminders, defaultReminder, "allDay"),
               allDayValue(defaultReminder),
               (value) =>
                 saveDefaultReminder(withAllDay(defaultReminder, value)),
@@ -587,10 +617,10 @@ export default function SettingsTab() {
         />
 
         <Text style={[styles.sectionLabel, local.sectionHeading]}>
-          Email Me When
+          {tPhone("emailMeWhen")}
         </Text>
         <SettingRowToggle
-          label="An Event Moves or Is Cancelled"
+          label={tPhone("eventChanged")}
           toggle={notificationEmails.eventChanged}
           onToggle={() =>
             saveNotificationEmails({
@@ -600,93 +630,91 @@ export default function SettingsTab() {
         />
 
         <Text style={[styles.sectionLabel, local.sectionHeading]}>
-          Help & About
+          {tPhone("help.title")}
         </Text>
         <SettingRowAction
-          label="Feedback & Roadmap"
-          detail="Suggest ideas, vote, and see what is planned"
+          label={tPhone("help.feedback")}
+          detail={tPhone("help.feedbackDetail")}
           external
           onPress={() =>
             void openExternal(
               FEEDBACK_URL,
-              "Feedback is available at feedback.musubi.pro.",
+              tPhone("help.feedbackAt"),
             )
           }
         />
         <SettingRowAction
-          label="Report a Problem"
-          detail="Shows you the diagnostics, then you choose where to send them"
+          label={tPhone("help.report")}
+          detail={tPhone("help.reportDetail")}
           onPress={() => void openProblemReport()}
         />
         <SettingRowAction
-          label="Support Us"
-          detail="Buy us a coffee on Ko-fi"
+          label={tPhone("help.support")}
+          detail={tPhone("help.supportDetail")}
           external
           onPress={() =>
-            void openExternal(KOFI_URL, "Support us at ko-fi.com/frgtn.")
+            void openExternal(KOFI_URL, tPhone("help.supportAt"))
           }
         />
         <SettingRowAction
-          label="Privacy Policy"
+          label={t("about.privacy")}
           external
           onPress={() =>
             void openExternal(
               PRIVACY_URL,
-              "Privacy policy is available at musubi.pro/privacy.",
+              tPhone("help.privacyAt"),
             )
           }
         />
         <SettingRowAction
-          label="Terms of Service"
+          label={t("about.terms")}
           external
           onPress={() =>
             void openExternal(
               TERMS_URL,
-              "Terms are available at musubi.pro/terms.",
+              tPhone("help.termsAt"),
             )
           }
         />
         <SettingRowAction
-          label="Version"
+          label={t("about.version")}
           value={`${appVersion} (${appBuild})`}
           onPress={tapVersion}
           secret
         />
         {developer ? (
           <SettingRowAction
-            label="Diagnostics"
-            detail="Checks this device, this server, and reminder delivery"
+            label={tPhone("diagnostics")}
+            detail={tPhone("diagnosticsDetail")}
             onPress={() => router.push("/debug")}
           />
         ) : null}
 
-        <Text style={[styles.sectionLabel, local.sectionHeading]}>Sync & delivery</Text>
-        <SettingRowAction label="Delivery status" detail="All pending deliveries, failures, and provider confirmations" onPress={() => setDeliveryVisible(true)} />
+        <Text style={[styles.sectionLabel, local.sectionHeading]}>{tPhone("sync")}</Text>
+        <SettingRowAction label={tPhone("delivery")} detail={tPhone("deliveryDetail")} onPress={() => setDeliveryVisible(true)} />
 
-        <Text style={[styles.sectionLabel, local.sectionHeading]}>Account</Text>
+        <Text style={[styles.sectionLabel, local.sectionHeading]}>{t("section.account")}</Text>
         <View style={{ paddingHorizontal: 16, paddingBottom: 32, gap: 10 }}>
           <Btn
-            label="Change Email"
+            label={tPhone("account.changeEmail")}
             variant="secondary"
             onPress={() =>
               emailEnabled
                 ? setEmailModalVisible(true)
                 : showToast({
-                    message:
-                      "This server can't send email, so a change can't be confirmed here. Ask your server's administrator.",
+                    message: tPhone("account.emailNeedsServer"),
                   })
             }
           />
-          <Btn label="Sign Out" variant="secondary" onPress={handleSignOut} />
+          <Btn label={tPhone("account.signOut")} variant="secondary" onPress={handleSignOut} />
           <Btn
-            label="Delete Account"
+            label={tPhone("account.delete")}
             variant="destructive"
             onPress={() =>
               emailEnabled
                 ? setConfirmDeleteVisible(true)
                 : showToast({
-                    message:
-                      "This server can't send email, so deletion can't be confirmed here. Ask your server's administrator to remove your account.",
+                    message: tPhone("account.deleteNeedsServer"),
                   })
             }
           />
@@ -695,22 +723,22 @@ export default function SettingsTab() {
       <EventDeliveryModal visible={deliveryVisible} onClose={() => setDeliveryVisible(false)} />
       <InputModal
         visible={emailModalVisible}
-        title="New email address"
+        title={tPhone("account.newEmail")}
         placeholder={userSession.data?.user.email ?? "you@example.com"}
         onClose={() => setEmailModalVisible(false)}
         onConfirm={changeEmail}
       />
       <InputModal
         visible={nameModalVisible}
-        title="Display name"
-        placeholder={userSession.data?.user.name ?? "Your name"}
+        title={t("profile.name")}
+        placeholder={userSession.data?.user.name ?? tPhone("account.yourName")}
         onClose={() => setNameModalVisible(false)}
         onConfirm={changeName}
       />
       <InputModal
         visible={confrimDeleteVisible}
         isDelete
-        title="Type your exact display name to delete your account"
+        title={tPhone("account.deleteConfirm")}
         placeholder={userSession.data?.user.name!}
         onClose={() => setConfirmDeleteVisible(false)}
         onTest={(value) => testDeleteConfirm(value)}
