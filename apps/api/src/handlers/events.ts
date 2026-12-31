@@ -10,10 +10,8 @@ import { ProviderEventWriteError } from "../sync/event_write";
 import { prepareGoogleOccurrence } from "../sync/google_scope";
 import { config } from "@musubi/config";
 import {
-  calendarsHiddenFrom,
   EventRevisionConflict,
   eventMutationIdentity,
-  eventShownTo,
   runEventWrite,
   sendEventConflict,
   type EventWriteIdentity,
@@ -66,6 +64,7 @@ import {
   prepareEventWrites,
   type CalendarEventWrite,
 } from "../sync/engine";
+import { calendarsHiddenFrom, shownTo, shownWith, type NamesCalendars } from "../event_visibility";
 import { committedFailure } from "./event_commit";
 import { assertCanViewEvent } from "../permissions";
 import {
@@ -99,36 +98,42 @@ export function eventStreamPayload(result: Record<string, unknown>, actorID: str
 async function notifyEvent(
   calendars: string[],
   type: "event_created" | "event_updated" | "event_removed",
-  result: Record<string, unknown>,
+  result: NamesCalendars & Record<string, unknown>,
   actorID: string,
 ) {
-  await notifyMembersOf(calendars, type, eventStreamPayload(result, actorID));
+  await notifyMembersOf(calendars, type, (seen) => eventStreamPayload(shownWith(result, (id) => seen.has(id)), actorID));
 }
 
 /** The local commit is final. Never claim a provider failure undid it, and never
- * expose internal account/resource identities in a collaborator's receipt. */
+ * expose internal account/resource identities in a collaborator's receipt, nor a
+ * calendar the person is not in. */
 async function sendCommitted(
   res: Response,
   deliver: Awaited<ReturnType<typeof prepareEventWrites>>,
   event: Event,
-  result: unknown,
+  result: NamesCalendars & Record<string, unknown>,
   status = 200,
   afterCommit: () => Promise<void> = async () => {},
 ) {
+  const userID = res.req.user!.id;
   try {
     await afterCommit();
     await deliver(undefined, event.revision);
+    return res.status(status).json(await shownTo(userID, result));
   } catch (error) {
-    const failure = committedFailure(error, [event]);
     // Reconciliation is optional. Purge or database failure cannot erase commit truth.
-    let current: Event | undefined;
-    try { current = await eventShownTo(res.req.user!.id, await currentEvent(event.id)); } catch { /* retained receipt below */ }
+    // Until it is known which calendars the person is in, the receipt names none.
+    let committed = shownWith(event, () => false), current: Event | undefined;
+    try {
+      committed = await shownTo(userID, event);
+      current = await shownTo(userID, await currentEvent(event.id));
+    } catch { /* retained receipt below */ }
+    const failure = committedFailure(error, [committed]);
     return res.status(failure.status).json({
       ...failure.body,
       ...(current ? { current, currentRevision: current.revision } : {}),
     });
   }
-  return res.status(status).json(result);
 }
 
 function validateCalendars(event: Event) {
@@ -334,8 +339,7 @@ async function updateEvent(
   const previous = await currentEvent(request.id);
   if (previous.revision !== request.expectedRevision || previous.deletedAt)
     throw new EventRevisionConflict(previous);
-  // A client can only send the calendars its person sees. The others stay, and
-  // the answer does not name them.
+  // A client can only send the calendars its person sees. The others stay.
   const hidden = await calendarsHiddenFrom(req.user!.id, previous.calendars);
   const patch = request.patch.calendars?.length
     ? { ...request.patch, calendars: [...request.patch.calendars, ...hidden] }
@@ -352,8 +356,7 @@ async function updateEvent(
 
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");
   if (saved.status === "conflict") throw new EventRevisionConflict(saved.current);
-  const shown = { ...saved.event, calendars: saved.event.calendars.filter((id) => !hidden.includes(id)) };
-  return sendCommitted(res, deliver, shown, shown, 200, async () => {
+  return sendCommitted(res, deliver, saved.event, saved.event, 200, async () => {
   if (saved.changed) {
     await notifyEvent(
       [...saved.previous.calendars, ...saved.event.calendars],

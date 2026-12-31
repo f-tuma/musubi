@@ -8,6 +8,7 @@ import {
   type EventMutation,
 } from "@musubi/db";
 import type { Event } from "@musubi/types";
+import { shownTo } from "../event_visibility";
 import { requireUUID } from "../request_validation";
 
 /** Optional transport identity for an explicit retry. A request without the
@@ -23,18 +24,6 @@ export function eventMutationIdentity(req: Request) {
   };
 }
 
-/** The calendars among these that the person is not in. */
-export async function calendarsHiddenFrom(userID: string, calendarIDs: string[]) {
-  const roles = await Promise.all(calendarIDs.map((id) => getUserRoleForCalendar(userID, id)));
-  return calendarIDs.filter((_id, index) => !roles[index]);
-}
-
-/** The event as this person may see it: it names no calendar they are not in. */
-export async function eventShownTo<T extends Event>(userID: string, event: T): Promise<T> {
-  const hidden = await calendarsHiddenFrom(userID, event.calendars);
-  return { ...event, calendars: event.calendars.filter((id) => !hidden.includes(id)) };
-}
-
 /** The write was checked against a revision the event no longer has. */
 export class EventRevisionConflict extends Error {
   constructor(readonly current: Event) {
@@ -44,7 +33,7 @@ export class EventRevisionConflict extends Error {
 }
 
 export async function sendEventConflict(res: Response, actorID: string, latest: Event) {
-  const current = await eventShownTo(actorID, latest);
+  const current = await shownTo(actorID, latest);
   return res.status(409).json({
     error: "This event changed after editing began. Your draft was kept. Refresh and reconcile before saving again.",
     code: "event-revision-conflict",
@@ -80,7 +69,7 @@ async function sendReplay(res: Response, mutation: EventMutation, operation: Ope
   ]);
   res.setHeader("Cache-Control", "private, no-store");
   if (operation === "remove") {
-    res.json({ id, revision, calendars, removed, ...(readable ? { event: current } : {}) });
+    res.json(await shownTo(mutation.actorID, { id, revision, calendars, removed, ...(readable ? { event: current } : {}) }));
     return true;
   }
   if (!readable || current.deletedAt) res.status(409).json({
@@ -88,7 +77,7 @@ async function sendReplay(res: Response, mutation: EventMutation, operation: Ope
     code: "event-mutation-no-longer-active",
     localCommitted: true,
   });
-  else res.status(operation === "fork" ? 201 : 200).json(await eventShownTo(mutation.actorID, current));
+  else res.status(operation === "fork" ? 201 : 200).json(await shownTo(mutation.actorID, current));
   return true;
 }
 

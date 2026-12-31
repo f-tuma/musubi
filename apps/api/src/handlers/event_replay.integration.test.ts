@@ -250,7 +250,7 @@ async function main() {
       assert.deepEqual(await send("DELETE", "/events", body, { key, as: other }), first);
       await send("PATCH", "/events", rename(id, "Private", 2));
       const later = await send("DELETE", "/events", body, { key, as: other });
-      assert.deepEqual(later, { status: 200, body: { id, revision: 2, calendars: [copy.id], removed: false } });
+      assert.deepEqual(later, { status: 200, body: { id, revision: 2, calendars: [], removed: false } });
     },
     async "a repeated edit does not name a calendar the person cannot see"() {
       const { id } = await event([home.id, copy.id]), key = randomUUID();
