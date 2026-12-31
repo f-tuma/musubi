@@ -38,6 +38,7 @@ variable and what to write, and never repeats the value. Switches take only
 | `BETTER_AUTH_URL` | Yes | — | Better Auth base URL, emails, invites, avatar URLs |
 | `BETTER_AUTH_SECRET` | Yes | — | Session signing and OAuth-token encryption; outside `dev`, at least 32 non-placeholder characters |
 | `API_SERVER_PORT` | No | `7531` | Public API listener |
+| `ENABLED_SERVICES` | No | all three | The services this server offers: `calendar`, `tasks`, `people`, separated by commas. At least one. See [Services](#services) |
 | `EXTERNAL_SYNC_INTERVAL_MIN` | No | `5` | Provider polling interval in minutes, from `0` to `35791`; `0` disables scheduled provider pulls. An empty value stops the server at start |
 | `EXTERNAL_DELIVERY_RECOVERY_MODE` | No | `independent` | Background event/task/move recovery at boot and every 15 seconds. `independent` runs even with polling disabled; `legacy` runs only with a positive polling interval; `disabled` stops scheduled recovery. Request-triggered delivery remains enabled in every mode |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, `error`, or `silent` |
@@ -299,6 +300,26 @@ sessions and leaves the stored provider sign-ins unreadable: the API refuses to
 start until the previous value is back, and changes nothing. Back up both outside the database before rotating or restoring.
 </Aside>
 
+## Services
+
+`ENABLED_SERVICES` picks what the server offers its people:
+
+```dotenv
+ENABLED_SERVICES=calendar,tasks
+```
+
+- A service left out exists for nobody on this server. Apps read the list from
+  `GET /api/v1/server` and show nothing of it.
+- It does not sync either: connected accounts are neither read nor written for
+  it, and it sends no notifications.
+- Nothing is deleted or disconnected. Changes waiting for a provider stay
+  waiting, and once the service is offered again they are sent and the accounts
+  are read again.
+- An unknown name stops the server at start. Restart the API after a change.
+
+An app older than this setting does not know the list and still shows
+everything.
+
 ## Capability discovery
 
 The public `GET /api/v1/server` response lets one mobile build adapt to any
@@ -307,12 +328,14 @@ self-hosted server:
 ```json
 {
   "minClientVersion": "0.1.1",
+  "services": ["calendar", "tasks", "people"],
   "socials": ["google", "apple"],
   "syncProviders": ["google", "microsoft", "caldav"],
   "email": true
 }
 ```
 
+- `services` is what the operator offers, set with `ENABLED_SERVICES`.
 - `socials` depends on runtime sign-in configuration.
 - `syncProviders` requires the full credential/key pair for each adapter.
 - `email` is true only when the SMTP connection and authentication handshake succeeds during API startup. Restart the API after changing SMTP settings.

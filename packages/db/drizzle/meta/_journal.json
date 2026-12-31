@@ -673,6 +673,13 @@
       "when": 1798702882829,
       "tag": "0095_calendar_member_takes_my_time",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798703148953,
+      "tag": "0096_settings_hidden_parts",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,4 @@
+import { offers } from "../services";
 import { withDeliveryBudgetScope, providerDeferral } from "./provider_budget";
 import { currentSyncWorkParking } from "./work_coordinator";
 import * as budgetPersistence from "@musubi/db";
@@ -27,6 +28,7 @@ async function admitted(row: TaskOutboxRow, allowDeletedTask = false, pinned = f
  * HTTP, and an expired/ambiguous CREATE can only be observed, never replayed. */
 export async function deliverTaskOutbox(id: string, adapterFor: AdapterFor, options: DeliveryAttemptOptions = {}) {
   validateDeliveryAttemptOptions(options);
+  if (!offers("tasks")) return undefined; // waits until the service is offered again
   const row = await claimTaskOutbox(id);
   if (!row?.leaseToken) return undefined;
   const token = row.leaseToken;

@@ -6,6 +6,7 @@ import {
   saveOutlookMovePreview, pendingOutlookMoves, releaseOutlookMove, stopOutlookMove, outlookMoveChildStatus, deferOutlookMove, postponeOutlookMove,
   sameOutlookMoveFamily, sameCaldavScopeContext as same, outlookMoveTime, outlookMoveZone, providerStateVersion, saveGraphOccurrenceContent,
 } from "@musubi/db";
+import { offers } from "../services";
 import { microsoftAdapter } from "./adapters/microsoft";
 import { providerDeferral } from "@musubi/sync-runtime";
 import { currentSyncWorkParking, kickSyncWork, submitSyncWork, syncWorkCoordinatorEnabled } from "./work_coordinator";
@@ -45,6 +46,7 @@ export async function advanceOutlookMove(id: string) {
 }
 
 export async function executeOutlookMove(id: string) {
+  if (!offers("calendar")) return;
   const row = await claimOutlookMove(id);
   if (!row) return;
   const item = row.journal.items.find(n => n.status !== "completed");

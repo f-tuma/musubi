@@ -1,4 +1,5 @@
 import { beginAvailabilityDiscovery, outboxDueAtMs, reconcileAvailabilitySources } from "@musubi/db";
+import { offers, offersCollection } from "../services";
 import { deliverEventOutbox } from "./event_delivery";
 import { deliverTaskOutbox as executeTaskOutbox } from "./task_delivery";
 import { diffTaskProjection, jsonTaskProjection, ProviderTaskWriteError } from "./task_write";
@@ -403,7 +404,7 @@ export async function discoverProviderAccount(
   await setAccountLabel(provider, userID, accountId, account.label, readWork);
 
   // 1. reconcile the calendar list
-  const availabilityContext = provider === "google" && config.api.googleAvailabilityEnabled ? await beginAvailabilityDiscovery(userID, accountId, readWork) : undefined;
+  const availabilityContext = provider === "google" && config.api.googleAvailabilityEnabled && offers("calendar") ? await beginAvailabilityDiscovery(userID, accountId, readWork) : undefined;
   const { calendars: remote, taskListsComplete, availabilityCalendars, eventCalendarsComplete = true, eventCalendarDiscoveryError } = await adapter.listCalendars(
     userID,
     accountId,
@@ -422,7 +423,7 @@ export async function discoverProviderAccount(
   // Google discovery only returns after all Events pages succeed; free/busy
   // grants are excluded from its authoritative detail-calendar set.
   const absent = (await getUserExternalCalendars(provider, userID, accountId)).filter(link =>
-    !remoteIDs.has(link.externalCalendarID) &&
+    offersCollection(link) && !remoteIDs.has(link.externalCalendarID) &&
     (!link.supportsEvents || eventCalendarsComplete) &&
     (!link.supportsTasks || taskListsComplete) &&
     (link.supportsEvents || link.supportsTasks || eventCalendarsComplete));
@@ -451,6 +452,7 @@ export async function discoverProviderAccount(
   );
   for (const cal of remote) {
     if (disabled.has(cal.externalId)) continue; // user opted this calendar out of sync
+    if (!offersCollection(cal)) continue; // a service that is off neither imports nor changes anything
     const desiredRole = cal.readOnly ? "viewer" : "owner";
     const capabilities = {
       supportsEvents: cal.supportsEvents ?? true,
@@ -490,9 +492,21 @@ export async function discoverProviderAccount(
   }
 
   const currentLinks = (await getUserExternalCalendars(provider, userID, accountId)).filter(link =>
-    (eventCalendarsComplete || link.supportsTasks && !link.supportsEvents) &&
+    offersCollection(link) && (eventCalendarsComplete || link.supportsTasks && !link.supportsEvents) &&
     (!(link.supportsTasks && !link.supportsEvents) || remoteIDs.has(link.externalCalendarID)));
-  return { links: currentLinks, changedCalendarIDs, eventCalendarDiscoveryError, remoteCount: remote.length };
+  return { links: currentLinks, changedCalendarIDs, eventCalendarDiscoveryError: offers("calendar") ? eventCalendarDiscoveryError : undefined, remoteCount: remote.length };
+}
+
+/** The one service read from a collection that holds events and tasks while the
+ * other is off. Its checkpoint says so, and serves only the same kind of read:
+ * once the other service is back, the collection is read whole again. */
+function onlyService(link: { supportsEvents: boolean; supportsTasks: boolean }) {
+  if (!link.supportsEvents || !link.supportsTasks || offers("calendar") === offers("tasks")) return undefined;
+  return offers("calendar") ? "calendar" : "tasks";
+}
+function readableCursor(cursor: string | null, only: ReturnType<typeof onlyService>) {
+  const [mark, service] = /^only-(calendar|tasks) /.exec(cursor ?? "") ?? [];
+  return !mark ? cursor : service === only ? cursor!.slice(mark.length) : null;
 }
 
 type ProviderCollection = Awaited<ReturnType<typeof getUserExternalCalendars>>[number];
@@ -514,7 +528,14 @@ export async function syncProviderCollection(
   const changedCalendarIDs: string[] = [];
   const accessContext = (provider === "caldav" || ["google", "microsoft"].includes(provider) && link.providerAccessRole !== null) && (link.supportsEvents || provider === "caldav" && link.supportsTasks) ? { provider: provider as "google" | "caldav" | "microsoft", linkID: link.sourceID, revision: link.providerAccessRevision, userID, accountID: accountId, externalCalendarID: link.externalCalendarID } : undefined;
   if (provider === "caldav" && caldavHasRead(link.providerAccessRole) === false) return { kind: "read-unavailable", changedCalendarIDs };
+  if (!offersCollection(link)) {
+    // A read asked for before the service was switched off: settled unread,
+    // with its checkpoint kept for when the service is back.
+    await setCursor(link.calendarID, link.cursor, accessContext, readWork);
+    return { kind: "complete", changedCalendarIDs };
+  }
   const taskOnly = link.supportsTasks && !link.supportsEvents;
+  const readsEvents = offers("calendar"), readsTasks = link.supportsTasks && offers("tasks"), only = onlyService(link);
   const graphRead = provider === "microsoft" && !taskOnly
     ? await beginGraphRead({ userID, accountID: accountId, calendarID: link.calendarID,
       sourceID: link.sourceID, configurationFingerprint: graphReadConfigurationFingerprint() })
@@ -555,7 +576,7 @@ export async function syncProviderCollection(
       userID,
       accountId,
       link.externalCalendarID,
-      graphRead ? graphRead.cursor : link.cursor,
+      graphRead ? graphRead.cursor : readableCursor(link.cursor, only),
       graphRead ? {
         excludedEventIDs: [...excludedEventIDs], excludedSeriesIDs: [...excludedSeriesIDs],
         knownEventIDs: graphRead.knownEventIDs,
@@ -661,16 +682,16 @@ export async function syncProviderCollection(
   const taskScope = { sourceID: link.sourceID, accountID: accountId, providerAccessRevision: link.providerAccessRevision, readStartedAt: taskReadStartedAt, readWork };
   try {
     changed += await reconcileExternalChanges(changes, reset, {
-      replaceResource: (resourceID, observations) => trackGoogleRead(replaceExternalEventResource(provider, userID, link.calendarID, link.externalCalendarID, resourceID, observations.map(event => {
+      replaceResource: (resourceID, observations) => !readsEvents ? Promise.resolve(false) : trackGoogleRead(replaceExternalEventResource(provider, userID, link.calendarID, link.externalCalendarID, resourceID, observations.map(event => {
         if (!event.timeModel || !event.icalUid) throw new Error("Resource observation requires a time model and UID.");
         return { providerState: event.providerState, externalId: event.externalId, values: toEventValues(event, link.calColor), etag: event.etag ?? null, icalUid: event.icalUid, time: { timeModel: event.timeModel, externalSeriesID: event.externalSeriesID, originalStart: event.originalStart, isCanceled: event.isCanceled } };
       }), accessContext, readWork)),
       deleteEvent: (externalID) =>
-        trackGoogleRead(deleteExternalEvent(provider, link.calendarID, externalID, onUnlink, accessContext, readWork)),
+        !readsEvents ? Promise.resolve(false) : trackGoogleRead(deleteExternalEvent(provider, link.calendarID, externalID, onUnlink, accessContext, readWork)),
       deleteTask: (externalID) =>
-        link.supportsTasks ? trackGoogleRead(deleteExternalTask(provider, link.calendarID, externalID, accessContext, taskScope)) : Promise.resolve(false),
+        readsTasks ? trackGoogleRead(deleteExternalTask(provider, link.calendarID, externalID, accessContext, taskScope)) : Promise.resolve(false),
       upsertEvent: (event) =>
-        trackGoogleRead(upsertExternalEventFromRead(
+        !readsEvents ? Promise.resolve(false) : trackGoogleRead(upsertExternalEventFromRead(
           readWork,
           provider,
           userID,
@@ -689,7 +710,7 @@ export async function syncProviderCollection(
           accessContext,
         )),
       upsertTask: (task) =>
-        link.supportsTasks ? trackGoogleRead(upsertExternalTask(
+        readsTasks ? trackGoogleRead(upsertExternalTask(
           provider,
           userID,
           link.calendarID,
@@ -703,7 +724,7 @@ export async function syncProviderCollection(
           adapter.projectTask?.({ ...toTaskValues(task), id: task.externalId, creatorID: userID, calendarID: link.calendarID }),
         )) : Promise.resolve(false),
       sweepEvents: (seenExternalIDs) =>
-        trackGoogleRead(sweepExternalEvents(
+        !readsEvents ? Promise.resolve(0) : trackGoogleRead(sweepExternalEvents(
           provider,
           link.calendarID,
           seenExternalIDs,
@@ -712,7 +733,7 @@ export async function syncProviderCollection(
           readWork,
         )),
       sweepTasks: (seenExternalIDs) =>
-        link.supportsTasks ? trackGoogleRead(sweepExternalTasks(provider, link.calendarID, seenExternalIDs, accessContext, taskScope)) : Promise.resolve(0),
+        readsTasks ? trackGoogleRead(sweepExternalTasks(provider, link.calendarID, seenExternalIDs, accessContext, taskScope)) : Promise.resolve(0),
     });
   } finally {
     // Earlier unlinks have committed even if a later resource fails.
@@ -726,7 +747,7 @@ export async function syncProviderCollection(
   }
 
   if (changed > 0) changedCalendarIDs.push(link.calendarID);
-  await setCursor(link.calendarID, nextCursor, accessContext, readWork);
+  await setCursor(link.calendarID, only && nextCursor !== null ? `only-${only} ${nextCursor}` : nextCursor, accessContext, readWork);
   recordSyncObjects(provider, changes.filter(({ kind }) => kind === "event").length, changes.filter(({ kind }) => kind === "task").length);
   logger.debug("sync.calendar.completed", {
     provider,
@@ -953,8 +974,14 @@ async function syncProviderQueued(adapter: CalendarAdapter, userID: string, acco
   return [...new Set(changed)];
 }
 
+/** The work of a service that is off stays stored and is not picked up. */
+function offeredWork(family: SyncWorkFamily) {
+  if (family === "pull") return offers("calendar") || offers("tasks");
+  return offers(family === "task-delivery" ? "tasks" : "calendar");
+}
+
 export function initializeSyncEngine(families: readonly SyncWorkFamily[]) {
-  initializeSyncWorkCoordinator({ families, async execute(reference: SyncWorkReference, signal) {
+  initializeSyncWorkCoordinator({ families: families.filter(offeredWork), async execute(reference: SyncWorkReference, signal) {
     if (reference.family === "pull") return executeSyncRead(reference.id, signal);
     if (reference.family === "outlook-move") {
       const result = await executeOutlookMove(reference.id);
@@ -1027,6 +1054,7 @@ export async function syncUser(
     report?: CalendarReadReport;
   } = {},
 ) {
+  if (!offeredWork("pull")) return [];
   const report = options.report ?? emptyCalendarReadReport();
   const changedCalendarIDs = await runProviderSyncs(
     Object.values(adapters),

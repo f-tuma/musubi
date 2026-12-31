@@ -13,6 +13,7 @@ import {
   getDispatchCursor,
   getRemindersDocument,
   pushSubscriptions,
+  saveUserSettings,
   setDispatchCursor,
   setEventReminder,
 } from "@musubi/db";
@@ -217,12 +218,14 @@ async function main() {
 /** The signal comes while the first of two people is notified. This process stays a server that stops. */
 async function finishesAPassAfterTheSignal() {
   const people = [0, 1].map(() => `reminder-stop-${randomUUID()}`);
+  // Hid the calendar in the browser, where these pushes go.
+  const hidden = `reminder-hidden-${randomUUID()}`;
   const savedPush = config.push, sendNotification = webpush.sendNotification;
   const savedCursor = await getDispatchCursor(CURSOR_NAME);
   const before = new Date("2026-07-01T07:29:00Z"), now = new Date("2026-07-01T07:31:00Z");
   const reached: string[] = [];
   try {
-    for (const id of people) {
+    for (const id of [hidden, ...people]) {
       await db.insert(user).values({ id, name: id, email: `${id}@example.test` });
       const calendar = await createCalendar({ creatorID: id, name: "Home", color: "red" });
       const [event] = await db.insert(events).values({
@@ -233,6 +236,8 @@ async function finishesAPassAfterTheSignal() {
       await setEventReminder(id, event.id, { minutesBefore: 30, allDay: null });
       await db.insert(pushSubscriptions).values({ userID: id, endpoint: `https://push.example.test/${id}`, p256dh: "key", auth: "auth" });
     }
+    await saveUserSettings(hidden, { hiddenPartsWeb: ["calendar"] });
+    await saveUserSettings(people[1]!, { hiddenPartsPhone: ["calendar"], hiddenPartsWeb: ["tasks"] });
     await setDispatchCursor(CURSOR_NAME, before);
     const keys = webpush.generateVAPIDKeys();
     config.push = { vapidPublicKey: keys.publicKey, vapidPrivateKey: keys.privateKey, vapidSubject: "mailto:test@example.test" };
@@ -244,13 +249,13 @@ async function finishesAPassAfterTheSignal() {
     const pass = nonOverlapping(async () => { await dispatchDueReminders(now); }, () => {});
     assert.equal(await pass(), "completed");
     // One cursor covers everybody, so half a pass would notify the first person again.
-    assert.deepEqual(reached.sort(), people.map(id => `https://push.example.test/${id}`).sort(), "everybody is reached once");
+    assert.deepEqual(reached.sort(), people.map(id => `https://push.example.test/${id}`).sort(), "everybody who shows the calendar in the browser is reached once");
     assert.deepEqual(await getDispatchCursor(CURSOR_NAME), now, "the next server goes on after this window");
     assert.equal(await pass(), "skipped", "no pass begins after the signal");
   } finally {
     webpush.sendNotification = sendNotification;
     config.push = savedPush;
-    for (const id of people) await db.delete(user).where(eq(user.id, id));
+    for (const id of [hidden, ...people]) await db.delete(user).where(eq(user.id, id));
     if (savedCursor) await setDispatchCursor(CURSOR_NAME, savedCursor);
     else await db.delete(dispatchCursors).where(eq(dispatchCursors.name, CURSOR_NAME));
   }
