@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPOSITORY = fileURLToPath(new URL("../", import.meta.url));
+const TS_AS_MODULES = new URL("ts-as-modules.mjs", import.meta.url).href;
 const SUITES = {
   "oauth-scopes": "packages/db/src/queries/behavior/oauth-scopes.json",
   "wire-timestamps": "packages/types/src/behavior/wire-timestamps.json",
@@ -199,7 +200,7 @@ async function runSuite(selection, options, { root, execute, env }) {
         ...(options.scenario ? ["--scenario", options.scenario] : [])], { cwd: root, env });
       results = runtimeResults(child.stdout, selection);
     } else if (["caldav-discovery", "task-delivery", "event-delivery", "google-rsvp-delivery"].includes(selection.name)) {
-      child = await execute(process.execPath, ["--experimental-test-module-mocks", "--experimental-default-type=module", "--import", "tsx",
+      child = await execute(process.execPath, ["--experimental-test-module-mocks", "--import", "tsx", "--import", TS_AS_MODULES,
         join(root, `apps/api/src/sync/behavior/${selection.name}-cli.ts`), "--json",
         ...(options.scenario ? ["--scenario", options.scenario] : [])], { cwd: root, env });
       results = runtimeResults(child.stdout, selection);

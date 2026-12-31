@@ -172,7 +172,8 @@ test("task delivery runs only its fixed module-port CLI and rejects another boun
   const root = await fixture(t), args = ["--suite", "task-delivery", "--scenario", "second"];
   const report = await runBehavior(args, { root, execute: async (command, childArgs) => {
     assert.equal(command, process.execPath);
-    assert.deepEqual(childArgs, ["--experimental-test-module-mocks", "--experimental-default-type=module", "--import", "tsx",
+    assert.deepEqual(childArgs, ["--experimental-test-module-mocks", "--import", "tsx",
+      "--import", new URL("ts-as-modules.mjs", import.meta.url).href,
       join(root, "apps/api/src/sync/behavior/task-delivery-cli.ts"), "--json", "--scenario", "second"]);
     return runtime([scenarios[1]], { suite: "task-delivery" });
   } });
