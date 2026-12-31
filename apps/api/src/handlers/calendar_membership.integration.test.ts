@@ -9,8 +9,8 @@ import { CalendarSchema, type Calendar } from "@musubi/types";
 import { dropIdleDatabase } from "../../../sync-reference/conformance/sessions.mjs";
 import { migrateUpTo } from "../../../../packages/db/src/queries/migration.fixture";
 
-// What a member chooses for themselves alone, on a database that was filled
-// before its column existed: the shape of a calendar.
+// The two choices a member makes for themselves alone, on a database that was
+// filled before their columns existed: shape and "takes my time".
 
 type Answer = { body: any; status: number };
 type Handler = (req: never, res: never) => Promise<unknown>;
@@ -80,42 +80,45 @@ async function check(ids: Awaited<ReturnType<typeof fill>>) {
     return Object.fromEntries(CalendarSchema.array().parse(body).map((calendar) => [calendar.id, calendar]));
   };
   const mine = async (userID: string) => Object.fromEntries(Object.entries(await list(userID))
-    .map(([id, { shape }]) => [id, shape]));
+    .map(([id, { shape, takesMyTime }]) => [id, [shape, takesMyTime]]));
 
-  // Members from before the columns: shapes in the order of joining.
+  // Members from before the columns: shapes in the order of joining, and only
+  // Ada's own calendars take her time.
   const [first, second] = await Promise.all([mine(ids.ada), mine(ids.ada)]);
   assert.deepEqual(first, {
-    [ids.home]: "circle", [ids.own]: "flower",
-    [ids.lent]: "sun", [ids.holidays]: "triangle",
+    [ids.home]: ["circle", true], [ids.own]: ["flower", true],
+    [ids.lent]: ["sun", false], [ids.holidays]: ["triangle", false],
   });
   assert.deepEqual(second, first, "Two devices that read first at once agree");
-  assert.deepEqual(await mine(ids.bo), { [ids.home]: "circle" });
-  assert.deepEqual(await mine(ids.guest), { [ids.home]: null }, "A guest's own client gives out the shape");
+  assert.deepEqual(await mine(ids.bo), { [ids.home]: ["circle", false] }, "Sharing a calendar does not pass on that it takes time");
+  assert.deepEqual(await mine(ids.guest), { [ids.home]: [null, false] }, "A guest's own client gives out the shape");
 
   // A viewer sets their own, and only their devices hear of it.
   const [ada, bo] = [await listen(ids.ada), await listen(ids.bo)];
   const patch = (userID: string, body: unknown, calendarId = ids.home) =>
     call(handlerPatchOwnMembership, userID, { body, params: { calendarId } });
   assert.deepEqual(await patch(ids.bo, { shape: "diamond" }),
-    { status: 200, body: { id: ids.home, shape: "diamond" } });
+    { status: 200, body: { id: ids.home, shape: "diamond", takesMyTime: false } });
+  assert.deepEqual((await patch(ids.bo, { takesMyTime: true })).body, { id: ids.home, shape: "diamond", takesMyTime: true });
   assert.deepEqual(ada.messages, []);
-  assert.deepEqual(bo.messages.map(({ type, payload }) => [type, payload.shape, payload.role, payload.color]), [
-    ["calendar_updated", "diamond", "viewer", "#FE967D"],
+  assert.deepEqual(bo.messages.map(({ type, payload }) => [type, payload.shape, payload.takesMyTime, payload.role, payload.color]), [
+    ["calendar_updated", "diamond", false, "viewer", "#FE967D"],
+    ["calendar_updated", "diamond", true, "viewer", "#FE967D"],
   ]);
   assert.deepEqual(await mine(ids.ada), first, "The other member keeps theirs");
   assert.equal((await patch(ids.guest, { shape: "sun" })).body.shape, "sun", "A member from another server chooses here too");
 
-  // The owner's edit of the shared calendar neither carries nor changes it.
+  // The owner's edit of the shared calendar neither carries nor changes them.
   const home = (await list(ids.ada))[ids.home]!;
   bo.messages.length = 0;
-  await call(handlerUpdateCalendar, ids.ada, { body: { ...home, color: "#FFD249", shape: "square" } });
+  await call(handlerUpdateCalendar, ids.ada, { body: { ...home, color: "#FFD249", shape: "square", takesMyTime: false } });
   assert.equal(bo.messages.length, 1);
-  assert.equal("shape" in bo.messages[0]!.payload, false);
-  // A phone from before the field sends the calendar without it.
-  const { shape: _shape, ...old } = home;
+  assert.equal("shape" in bo.messages[0]!.payload || "takesMyTime" in bo.messages[0]!.payload, false);
+  // A phone from before the fields sends the calendar without them.
+  const { shape: _shape, takesMyTime: _takesMyTime, ...old } = home;
   await call(handlerUpdateCalendar, ids.ada, { body: old });
-  assert.deepEqual((await mine(ids.ada))[ids.home], "circle");
-  assert.deepEqual((await mine(ids.bo))[ids.home], "diamond");
+  assert.deepEqual((await mine(ids.ada))[ids.home], ["circle", true]);
+  assert.deepEqual((await mine(ids.bo))[ids.home], ["diamond", true]);
   ada.close();
   bo.close();
 
@@ -125,10 +128,10 @@ async function check(ids: Awaited<ReturnType<typeof fill>>) {
 
   // Shapes stay when a calendar goes, and the free one is given out next.
   await removeCalendar(ids.own);
-  assert.deepEqual((await mine(ids.ada))[ids.lent], "sun");
+  assert.deepEqual((await mine(ids.ada))[ids.lent], ["sun", false]);
   await deleteUserWithCalendarRevisions(ids.bo);
   const left = await db.$client.query("select 1 from calendar_members where user_id = $1", [ids.bo]);
-  assert.equal(left.rowCount, 0, "Deleting the account deletes the choice");
+  assert.equal(left.rowCount, 0, "Deleting the account deletes the choices");
 }
 
 async function main() {
@@ -153,7 +156,7 @@ async function main() {
     await dropIdleDatabase((text: string, values: unknown[]) => admin.query(text, values), name);
     await admin.end();
   }
-  console.log("Calendar shape per member, upgraded database: OK");
+  console.log("Calendar shape and takes-my-time per member, upgraded database: OK");
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

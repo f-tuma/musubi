@@ -52,24 +52,35 @@ export const CalendarSchema = z.object({
   supportsEvents: z.boolean().nullish(),
   supportsTasks: z.boolean().nullish(),
   supportsTaskLinks: z.boolean().nullish(), // safe maintenance of a canonical live task membership
-  // The requesting person's own choice. No other member sees it and no provider
-  // gets it. It is missing in answers of servers from before it.
+  // The requesting person's own two choices. No other member sees them and no
+  // provider gets them. They are missing in answers of servers from before them.
   // A null shape is not given out yet: a guest from another server has calendars
   // here and there, so only their client knows which shapes are taken.
   shape: CalendarShapeSchema.nullish(),
+  takesMyTime: z.boolean().nullish(),
 });
 
 /** Changes only the caller's own choices, so any member may send it. */
 export const PatchCalendarMembershipRequestSchema = z
-  .object({ shape: CalendarShapeSchema.optional() })
-  .refine((body) => body.shape !== undefined, "Nothing to change.");
+  .object({ shape: CalendarShapeSchema.optional(), takesMyTime: z.boolean().optional() })
+  .refine((body) => body.shape !== undefined || body.takesMyTime !== undefined, "Nothing to change.");
 export type PatchCalendarMembershipRequest = z.infer<typeof PatchCalendarMembershipRequestSchema>;
 
 export const CalendarMembershipSchema = z.object({
   id: z.string(),
   shape: CalendarShapeSchema.nullable(),
+  takesMyTime: z.boolean(),
 });
 export type CalendarMembership = z.infer<typeof CalendarMembershipSchema>;
+
+/**
+ * Whether a calendar takes the time of a member who has not chosen: only their
+ * own does. A calendar shared by another member, one shared to their provider
+ * account and a subscribed one do not, even when they may write to it.
+ */
+export function takesMyTimeByDefault(member: { providerAccessRole: string | null; role: string }): boolean {
+  return member.role === "owner" && member.providerAccessRole !== "writer";
+}
 
 /** Independent copies only require task creation. Live memberships additionally
  * require verified update/delete semantics for their provider. */

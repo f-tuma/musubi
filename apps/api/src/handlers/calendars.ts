@@ -38,6 +38,7 @@ import {
 	ForbiddenError,
 	NotFoundError,
 	PatchCalendarMembershipRequestSchema,
+	takesMyTimeByDefault,
 	type User,
 } from "@musubi/types";
 import { assignCalendarShapes } from "@musubi/design-system";
@@ -273,6 +274,9 @@ export async function handlerGetCalendars(req: Request, res: Response) {
 			supportsTaskLinks: calendarSupportsTaskLinks({ provider: link?.provider, supportsTasks: link?.supportsTasks }),
 			supportsEvents: link?.supportsEvents ?? true,
 			shape: calendar.shape,
+			takesMyTime: calendar.takesMyTime ?? takesMyTimeByDefault({
+				role: calendar.role, providerAccessRole: link?.providerAccessRole ?? null,
+			}),
 		});
 	}
 
@@ -543,7 +547,7 @@ export async function handlerGetCalendarMembers(req: Request, res: Response) {
 }
 
 /**
- * The caller's own shape for one calendar. Being a member is
+ * The caller's own shape and "takes my time" for one calendar. Being a member is
  * enough, and nobody else is told: the message goes to the caller's other devices.
  */
 export async function handlerPatchOwnMembership(req: Request, res: Response) {
@@ -551,7 +555,7 @@ export async function handlerPatchOwnMembership(req: Request, res: Response) {
 	const calendarID = requireUUID(req.params.calendarId, "calendarId");
 	const body = PatchCalendarMembershipRequestSchema.safeParse(req.body);
 	if (!body.success) {
-		throw new BadRequestError("Body must have a known shape.");
+		throw new BadRequestError("Body must have a known shape, takesMyTime, or both.");
 	}
 	const membership = await setCalendarMembership(userID, calendarID, body.data)
 		? await getCalendarMembership(userID, calendarID)

@@ -666,6 +666,13 @@
       "when": 1798702833283,
       "tag": "0094_calendar_member_shape",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798702882829,
+      "tag": "0095_calendar_member_takes_my_time",
+      "breakpoints": true
     }
   ]
 }

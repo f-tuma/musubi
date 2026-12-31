@@ -23,7 +23,7 @@ import {
 	type NewCalendar,
 } from "../schema";
 import {
-	NotFoundError,
+	NotFoundError, takesMyTimeByDefault,
 	type CalendarMembership, type CalendarShape, type PatchCalendarMembershipRequest,
 } from "@musubi/types";
 
@@ -306,15 +306,19 @@ export async function saveMissingCalendarShapes(
 	});
 }
 
-/** The person's own choice for one calendar, or null when they are not a member. */
+/** The person's own two choices for one calendar, or null when they are not a member. */
 export async function getCalendarMembership(userID: string, calendarID: string): Promise<CalendarMembership | null> {
 	const [row] = await db
 		.select({
-			shape: calendarMembers.shape,
+			role: calendarMembers.role, shape: calendarMembers.shape, takesMyTime: calendarMembers.takesMyTime,
+			providerAccessRole: externalCalendars.providerAccessRole,
 		})
 		.from(calendarMembers)
+		.leftJoin(externalCalendars, eq(externalCalendars.calendarID, calendarMembers.calendarID))
 		.where(and(eq(calendarMembers.userID, userID), eq(calendarMembers.calendarID, calendarID)));
-	return row ? { id: calendarID, shape: row.shape } : null;
+	return row
+		? { id: calendarID, shape: row.shape, takesMyTime: row.takesMyTime ?? takesMyTimeByDefault(row) }
+		: null;
 }
 
 /** False when the person is not a member. Their role does not matter: only their own row changes. */
