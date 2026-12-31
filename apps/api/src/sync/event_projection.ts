@@ -20,7 +20,7 @@ export function toEventValues(n: NormalizedEvent, calColor: string) {
 
 /** One component of a complete CalDAV resource. */
 export function eventResourceObservation(event: NormalizedEvent, calColor: string): ExternalEventResourceObservation {
-  if (!event.timeModel || !event.icalUid) throw new Error("Incomplete CalDAV resource identity.");
+  if (!event.timeModel || !event.icalUid) throw new Error("Resource observation requires a time model and UID.");
   return { providerState: event.providerState, externalId: event.externalId, values: toEventValues(event, calColor), etag: event.etag ?? null, icalUid: event.icalUid,
     time: { timeModel: event.timeModel, externalSeriesID: event.externalSeriesID, originalStart: event.originalStart, isCanceled: event.isCanceled } };
 }
