@@ -10,8 +10,11 @@ import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { useShownEvents } from "@/services/eventChanges";
 import { Feather } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
-import { Alert, Linking, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Alert, Linking, RefreshControl, ScrollView, View } from "react-native";
 import { useRefreshData } from "@/hooks/useRefreshData";
+import { frame } from "@musubi/i18n/areas/frame";
+import { useText } from "@musubi/i18n/react";
+import { PageHeader } from "@/components/frame/PageHeader";
 import { Btn } from "@/components/ui/Btn";
 import { Empty } from "@/components/ui/Empty";
 import { confirm } from "@/lib/confirm";
@@ -21,7 +24,8 @@ import { userFacingError } from "@/lib/network";
 import { queueSettingsPatch } from "@/services/settingsSync";
 
 
-export default function CalendarsTab() {
+export default function CalendarsPage() {
+  const t = useText(frame);
   const api = useApi();
   const { calendars, addCalendar, removeCalendar, updateCalendar } = useCalendarsStore();
   const events = useShownEvents();
@@ -146,9 +150,7 @@ export default function CalendarsTab() {
 
   return (
     <View style={styles.screen}>
-      <View style={styles.header}>
-        <Text style={styles.screenTitle}>Calendars</Text>
-      </View>
+      <PageHeader title={t("calendars.title")} />
       <View style={[styles.modalButtons, { backgroundColor: colors.surfaceCanvas }]}>
         <Btn
           label="Create Calendar"

@@ -39,7 +39,10 @@ import { Btn } from "@/components/ui/Btn";
 import { Tap } from "@/components/ui/Tap";
 import { success, warn } from "@/lib/haptics";
 import { reminderLabel } from "@/lib/reminderLabel";
+import { frame } from "@musubi/i18n/areas/frame";
+import { useText } from "@musubi/i18n/react";
 import { Avatar } from "@/components/Avatar";
+import { PageHeader } from "@/components/frame/PageHeader";
 import { pickAvatarBase64 } from "@/lib/avatar";
 import { Feather } from "@expo/vector-icons";
 import { requestSignOut } from "@/lib/signOut";
@@ -66,7 +69,8 @@ const KOFI_URL = "https://ko-fi.com/frgtn";
 const PRIVACY_URL = "https://musubi.pro/privacy/";
 const TERMS_URL = "https://musubi.pro/terms/";
 
-export default function SettingsTab() {
+export default function SettingsPage() {
+  const t = useText(frame);
   const [deliveryVisible, setDeliveryVisible] = useState(false);
   const api = useApi();
   const { authClient, apiUrl } = useServer();
@@ -89,8 +93,6 @@ export default function SettingsTab() {
     setDateFormat,
     theme,
     setTheme,
-    tabBarLabels,
-    setTabBarLabels,
   } = useSettingsStore();
 
   const [confrimDeleteVisible, setConfirmDeleteVisible] = useState(false);
@@ -403,9 +405,7 @@ export default function SettingsTab() {
 
   return (
     <View style={styles.screen}>
-      <View style={styles.header}>
-        <Text style={styles.screenTitle}>Settings</Text>
-      </View>
+      <PageHeader title={t("settings")} />
       <ScrollView
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -495,6 +495,8 @@ export default function SettingsTab() {
           </Tap>
         </View>
 
+        <SettingRowAction label={t("calendars.title")} onPress={() => router.push("/calendars")} />
+
         <Text style={[styles.sectionLabel, local.sectionHeading]}>
           Appearance
         </Text>
@@ -505,14 +507,6 @@ export default function SettingsTab() {
           onChange={(v) => {
             setTheme(v as "system" | "dark" | "light");
             save({ theme: v as "system" | "dark" | "light" });
-          }}
-        />
-        <SettingRowToggle
-          label="Tab Labels"
-          toggle={tabBarLabels}
-          onToggle={() => {
-            setTabBarLabels(!tabBarLabels);
-            save({ tabBarLabels: !tabBarLabels });
           }}
         />
         <SettingRowOptions

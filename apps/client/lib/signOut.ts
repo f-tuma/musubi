@@ -71,6 +71,8 @@ async function leaveAccount() {
   } catch {
     /* not signed in via Google */
   }
+  // Settings lies over the spaces; they must not stay under the welcome screen.
+  if (router.canDismiss()) router.dismissAll();
   router.replace("/(auth)/welcome");
 }
 

@@ -8,6 +8,7 @@ export type FrameTexts = {
   "add.event": {};
   "add.task": {};
   "account": {};
+  "settings": {};
   "back": {};
   "close": {};
   "title.calendarHint": {};
