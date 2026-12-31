@@ -252,6 +252,39 @@ async function main() {
     const left = (await getEventSnapshot(both.id))!;
     assert.deepEqual([left.calendars, left.deletedAt], [[shared.id], null]);
 
+    // A person sends the calendars they see. The others stay, and the answer does not name them.
+    const joined = await createCalendar({ creatorID: id("owner"), name: "Joined", color: "red" });
+    await db.insert(calendarMembers).values({ calendarID: joined.id, userID: id("stranger"), role: "editor" });
+    const plain = (calendars: string[]) => createEvent({
+      id: randomUUID(), creatorID: id("owner"), organizer: id("owner"), title: "Plain", color: "red", originCalendarID: calendars[0],
+      start: new Date("2026-09-01T09:00:00Z"), end: new Date("2026-09-01T10:00:00Z"),
+    }, calendars);
+    const [a, b, c] = [joined.id, own.id, shared.id];
+    const change = async (name: keyof typeof people, eventID: string, revision: number, patch: object) => {
+      const { status, answer } = await send(name, { method: "patch", path: "/events", body: { id: eventID, expectedRevision: revision, patch } });
+      const { calendars, revision: savedRevision } = (await getEventSnapshot(eventID))!;
+      return { status, answer, revision: savedRevision, saved: [...calendars].sort() };
+    };
+    for (const [before, sent, patch] of [
+      ["A and C", [a, b], {}], ["A, B and C", [a], {}],
+      // Old clients send every field, so even a new title carries the calendars.
+      ["A, B and C", [a, b], { title: "Renamed" }],
+    ] as const) {
+      const { id: eventID } = await plain(before === "A and C" ? [a, c] : [a, b, c]);
+      const changed = await change("stranger", eventID, 1, { ...patch, calendars: sent });
+      assert.equal(changed.status, 200, JSON.stringify(changed.answer));
+      assert.deepEqual(changed.saved, [...sent, c].sort(), `${before}: the calendar they cannot see stays`);
+      assert.deepEqual([...changed.answer.calendars as string[]].sort(), [...sent].sort());
+      assert(!JSON.stringify(changed.answer).includes(c), "the answer names no calendar they cannot see");
+      const late = await change("stranger", eventID, 1, { calendars: [a] });
+      assert.equal(late.status, 409);
+      assert(!JSON.stringify(late.answer).includes(c), "nor does the answer to a late edit");
+    }
+    const seen = await plain([a, c]);
+    assert.deepEqual((await change("owner", seen.id, 1, { calendars: [a] })).saved, [a], "who sees a calendar can still take the event out of it");
+    const unchanged = await plain([a, c]);
+    assert.equal((await change("stranger", unchanged.id, 1, { calendars: [a] })).revision, 1, "sending what they see changes nothing");
+
     // The answers stay the same where a server has these edits turned off.
     for (const flag of flags) config.api[flag] = false;
     for (const calls of [(target: string) => edits(target, own.id), others, aboutOwnSource]) await sameAnswer(calls, event.id);

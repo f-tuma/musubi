@@ -250,7 +250,16 @@ async function main() {
       assert.deepEqual(await send("DELETE", "/events", body, { key, as: other }), first);
       await send("PATCH", "/events", rename(id, "Private", 2));
       const later = await send("DELETE", "/events", body, { key, as: other });
-      assert.deepEqual(later, { status: 200, body: { id, revision: 2, calendars: [copy.id], removed: false } });
+      assert.deepEqual(later, { status: 200, body: { id, revision: 2, calendars: [], removed: false } });
+    },
+    async "a repeated edit does not name a calendar the person cannot see"() {
+      const { id } = await event([home.id, copy.id]), key = randomUUID();
+      const body = { id, expectedRevision: 1, patch: { calendars: [home.id, shared.id] } };
+      const first = await send("PATCH", "/events", body, { key, as: other });
+      assert.deepEqual([first.status, [...first.body.calendars].sort()], [200, [home.id, shared.id].sort()]);
+      const again = await send("PATCH", "/events", body, { key, as: other });
+      assert.deepEqual([again.status, [...again.body.calendars].sort()], [200, [home.id, shared.id].sort()]);
+      assert.equal((await getEventSnapshot(id))!.calendars.length, 3);
     },
     async "a repeat shows nothing to someone who lost access"() {
       const guest = await person("replay-guest");
@@ -285,7 +294,10 @@ async function main() {
         const key = randomUUID();
         const first = await send(method, path, body, { key });
         assert(first.status < 300, JSON.stringify(first.body));
-        assert.deepEqual(await send(method, path, body, { key }), first);
+        const again = await send(method, path, body, { key });
+        // An event's calendars are a set: the server names them in no fixed order.
+        for (const answer of [first, again]) answer.body.calendars?.sort();
+        assert.deepEqual(again, first);
         return first.body;
       };
       const untimed = await event();

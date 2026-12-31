@@ -290,6 +290,7 @@ export function EventEditorForm({
 		const validationError = validateEventForm(
 			values,
 			federatedConnectionMap(calendars),
+			calendarLocked,
 		);
 
 		if (validationError) {

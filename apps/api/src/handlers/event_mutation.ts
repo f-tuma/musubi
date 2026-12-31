@@ -8,6 +8,7 @@ import {
   type EventMutation,
 } from "@musubi/db";
 import type { Event } from "@musubi/types";
+import { shownTo } from "../event_visibility";
 import { requireUUID } from "../request_validation";
 
 /** Optional transport identity for an explicit retry. A request without the
@@ -31,7 +32,8 @@ export class EventRevisionConflict extends Error {
   }
 }
 
-export function sendEventConflict(res: Response, current: Event) {
+export async function sendEventConflict(res: Response, actorID: string, latest: Event) {
+  const current = await shownTo(actorID, latest);
   return res.status(409).json({
     error: "This event changed after editing began. Your draft was kept. Refresh and reconcile before saving again.",
     code: "event-revision-conflict",
@@ -67,7 +69,7 @@ async function sendReplay(res: Response, mutation: EventMutation, operation: Ope
   ]);
   res.setHeader("Cache-Control", "private, no-store");
   if (operation === "remove") {
-    res.json({ id, revision, calendars, removed, ...(readable ? { event: current } : {}) });
+    res.json(await shownTo(mutation.actorID, { id, revision, calendars, removed, ...(readable ? { event: current } : {}) }));
     return true;
   }
   if (!readable || current.deletedAt) res.status(409).json({
@@ -75,7 +77,7 @@ async function sendReplay(res: Response, mutation: EventMutation, operation: Ope
     code: "event-mutation-no-longer-active",
     localCommitted: true,
   });
-  else res.status(operation === "fork" ? 201 : 200).json(current);
+  else res.status(operation === "fork" ? 201 : 200).json(await shownTo(mutation.actorID, current));
   return true;
 }
 
@@ -109,7 +111,7 @@ export async function runEventWrite(
     await write({ ...identity, keyed });
   } catch (error) {
     if (keyed && await sendReplay(res, keyed, operation)) return;
-    if (error instanceof EventRevisionConflict) return void sendEventConflict(res, error.current);
+    if (error instanceof EventRevisionConflict) return void await sendEventConflict(res, identity.actorID, error.current);
     throw error;
   }
 }

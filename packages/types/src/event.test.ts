@@ -14,6 +14,7 @@ import {
   editedEvent,
   EventMutationError,
   ACCOUNT_WAIT_LIMIT_MS,
+  sendEventUpdate,
 } from "./event";
 
 const event = EventSchema.parse({
@@ -160,3 +161,28 @@ assert.equal(JSON.stringify(EventSchema.parse({ ...event, providerReadRetiredRev
     assert.ok(wait > ACCOUNT_WAIT_LIMIT_MS - 1_000 && wait <= ACCOUNT_WAIT_LIMIT_MS, `${date}: ${wait}`);
   }
 }
+
+// A choice of calendars says which ones it was made from.
+const other = "e96f7826-360d-4f25-ae0a-1d57c732794f";
+const joined = editedEvent(event, { ...event, calendars: [...event.calendars, other] });
+assert.deepEqual(eventPatchRequest(joined).knownCalendars, event.calendars);
+assert.equal("knownCalendars" in eventPatchRequest(editedEvent(event, { ...event, title: "New" })), false, "other edits stay as they were");
+
+// Only a plain 400 of a server from before the field is answered with the older request.
+async function sendAgainst(status: number | undefined, write = joined) {
+  const bodies: object[] = [];
+  const failure = Object.assign(new Error("refused"), { status });
+  await sendEventUpdate(write, async ({ body }) => {
+    bodies.push(body);
+    if (bodies.length === 1) throw failure;
+  }, () => status).catch((error) => assert.equal(error, failure));
+  return bodies;
+}
+async function checkOlderServers() {
+  const [sent, older] = await sendAgainst(400) as [object, object];
+  assert.deepEqual(sent, { ...older, knownCalendars: event.calendars });
+  assert.equal("knownCalendars" in older, false);
+  for (const status of [403, 409, 500, undefined]) assert.equal((await sendAgainst(status)).length, 1);
+  assert.equal((await sendAgainst(400, editedEvent(event, { ...event, title: "New" }))).length, 1);
+}
+void checkOlderServers();

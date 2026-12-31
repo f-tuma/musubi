@@ -28,8 +28,8 @@ import {
   EventScopeResponseSchema,
   EventScopeRequestSchema,
   type EventScopeRequest,
-  eventUpdateOperation,
   requireEventRevision,
+  sendEventUpdate,
   EventMutationError,
   InviteSchema,
   RemindersDocumentSchema,
@@ -60,7 +60,7 @@ import { setReminderWriter } from "@/services/notifications";
 import { OutlookMoveRequestError } from "@/lib/outlookMoveSession";
 import { SettingsConflictError } from "@/lib/settingsConflict";
 import { notifySessionExpired } from "@/lib/signOut";
-import { answerTimes, fetchWithTimeout } from "@/lib/network";
+import { answerTimes, fetchWithTimeout, statusOf } from "@/lib/network";
 import type { AttendanceChoice } from "@/lib/attendance";
 
 // Federation: calendars shared from another Musubi server live at that server.
@@ -598,33 +598,34 @@ export function useApi() {
     },
 
     async updateEvent(event: Event, attempt?: WriteAttempt) {
-      const operation = eventUpdateOperation(event);
-      const remote = remoteOf(eventHome(event));
-      if (remote) {
-        return readWire(
-          EventSchema,
-          await fedFetch<Event>(remote, `/api/${apiVersion}${operation.path}`, {
+      return sendEventUpdate(event, async (operation) => {
+        const remote = remoteOf(eventHome(event));
+        if (remote) {
+          return readWire(
+            EventSchema,
+            await fedFetch<Event>(remote, `/api/${apiVersion}${operation.path}`, {
+              method: operation.method,
+              headers: attemptHeaders(attempt),
+              body: JSON.stringify(operation.body),
+            }),
+            `${operation.method} ${operation.path} (federated)`,
+          );
+        }
+        const { error, data } = await authClient.$fetch<Event>(
+          `${apiUrl}/api/${apiVersion}${operation.path}`,
+          {
             method: operation.method,
-            headers: attemptHeaders(attempt),
+            headers: {
+              "content-type": "application/json",
+              ...attemptHeaders(attempt),
+            },
             body: JSON.stringify(operation.body),
-          }),
-          `${operation.method} ${operation.path} (federated)`,
-        );
-      }
-      const { error, data } = await authClient.$fetch<Event>(
-        `${apiUrl}/api/${apiVersion}${operation.path}`,
-        {
-          method: operation.method,
-          headers: {
-            "content-type": "application/json",
-            ...attemptHeaders(attempt),
           },
-          body: JSON.stringify(operation.body),
-        },
-      );
-      throwOnError(error);
+        );
+        throwOnError(error);
 
-      return readWire(EventSchema, data, `${operation.method} ${operation.path}`);
+        return readWire(EventSchema, data, `${operation.method} ${operation.path}`);
+      }, statusOf);
     },
 
     async removeEvent(event: Event, unlinkCalendarID?: string, attempt?: WriteAttempt) {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { editedEvent, eventPatchRequest, EventSchema } from "@musubi/types";
 import { seriesEditWrites, withSeriesEditIntent } from "./recurrence-edit";
 
 type TestEvent = {
@@ -149,5 +150,23 @@ for (const scope of ["occurrence", "following", "series"] as const) {
 }
 const deletion = { updates: [{ ...master, recurrence: "FREQ=WEEKLY;COUNT=1" }], creates: [] };
 assert.deepEqual(JSON.parse(JSON.stringify(withSeriesEditIntent(deletion))).updates[0].scopeEdit.creates, []);
+
+// The form was opened before the series was seen in another calendar.
+{
+  const [home, later] = ["e96f7826-360d-4f25-ae0a-1d57c732793f", "e96f7826-360d-4f25-ae0a-1d57c732794f"];
+  const series = EventSchema.parse({
+    ...master, id: "e96f7826-360d-4f25-ae0a-1d57c732792f", calendars: [home, later], color: "red",
+    creatorID: "owner", hasAttendees: false, isAllDay: false, isCanceled: false, organizer: "owner", revision: 2,
+  });
+  const opened = { ...series, start: occurrence.start, end: occurrence.end, calendars: [home] };
+  for (const scope of ["occurrence", "following"] as const) {
+    const { updates } = withSeriesEditIntent(seriesEditWrites({
+      edited: editedEvent(opened, { ...opened, title: "Moved" }), master: series, newId: () => later, occurrence: opened, scope,
+    }));
+    const request = eventPatchRequest(updates[0]!);
+    assert.deepEqual(request.knownCalendars, [home]);
+    assert.equal(request.scopeEdit?.creates.length, 1);
+  }
+}
 
 console.log("recurrence edit scope self-check: OK");

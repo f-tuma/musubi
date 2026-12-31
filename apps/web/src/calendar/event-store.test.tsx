@@ -242,6 +242,15 @@ describe("deleting", () => {
   });
 });
 
+describe("deleting an event whose home this person cannot see", () => {
+  it("waits for the server, which knows whether it lives on", () => {
+    const visiting = { ...saved, originCalendarID: "theirs" } as Event;
+    seed([visiting]);
+    expect(store.remove(visiting)).toBeUndefined();
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("what waits for the server", () => {
   const series = { ...saved, recurrence: "RRULE:FREQ=DAILY" } as Event;
   const cases: Array<[string, Event, (event: Event) => EventWriteRequest]> = [

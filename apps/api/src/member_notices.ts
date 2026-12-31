@@ -10,12 +10,14 @@ const RETRY_DELAYS_MS = [1_000, 5_000, 30_000];
 /** Reads that one message asks many clients for are spread over this time. */
 const READ_SPREAD_MS = 3_000;
 
+type Payload = Record<string, unknown>;
+
 type Ports = {
   connected: () => string[];
   /** The calendar and those that show events or tasks of it. */
   linked: (calendarID: string) => Promise<string[]>;
   members: (calendarID: string) => Promise<{ userID: string }[]>;
-  notify: (userIDs: string[], type: string, payload: Record<string, unknown>) => void;
+  notify: (userIDs: string[], type: string, payload: Payload) => void;
   random: () => number;
   /** Run once after `ms`. */
   wait: (ms: number, run: () => void) => void;
@@ -29,9 +31,15 @@ export function createMemberNotices(ports: Ports) {
   let users = new Set<string>();
   let waiting = false;
 
+  /** Each person once, with those of the calendars they are in. */
   async function audience(calendarIDs: Iterable<string>, also: Iterable<string>) {
-    const members = await Promise.all([...new Set(calendarIDs)].map((id) => ports.members(id)));
-    return [...new Set([...also, ...members.flat().map((member) => member.userID)])];
+    const asked = [...new Set(calendarIDs)];
+    const members = await Promise.all(asked.map((id) => ports.members(id)));
+    const told = new Map([...also].map((userID) => [userID, new Set<string>()]));
+    members.forEach((list, index) => list.forEach(({ userID }) => {
+      told.set(userID, (told.get(userID) ?? new Set()).add(asked[index]!));
+    }));
+    return told;
   }
 
   async function linkedTo(calendarIDs: Iterable<string>) {
@@ -53,7 +61,7 @@ export function createMemberNotices(ports: Ports) {
       users = new Set();
       try {
         const changed = [...askedCalendars, ...await linkedTo(askedOrigins)];
-        ports.notify(await audience(changed, askedUsers), "external_sync", {});
+        ports.notify([...(await audience(changed, askedUsers)).keys()], "external_sync", {});
       } catch (error) {
         if (attempt + 1 < RETRY_DELAYS_MS.length) {
           for (const id of askedCalendars) calendars.add(id);
@@ -88,18 +96,22 @@ export function createMemberNotices(ports: Ports) {
    *
    * Members of the calendars that `except` finds are left out. It runs here, so
    * that its failure counts as one of the message.
+   *
+   * A payload that depends on who reads it is a function of the calendars, among
+   * those told, that the reader is in.
    */
   async function notifyMembersOf(
     calendarIDs: readonly string[],
     type: string,
-    payload: Record<string, unknown>,
+    payload: Payload | ((calendarIDs: ReadonlySet<string>) => Payload),
     also: readonly string[] = [],
     except?: () => Promise<readonly string[]>,
   ) {
     try {
       const told = await audience(calendarIDs, also);
-      const leftOut = except && new Set(await audience(await except(), []));
-      ports.notify(leftOut ? told.filter((id) => !leftOut.has(id)) : told, type, payload);
+      if (except) for (const userID of (await audience(await except(), [])).keys()) told.delete(userID);
+      if (typeof payload !== "function") ports.notify([...told.keys()], type, payload);
+      else for (const [userID, calendarIDs] of told) ports.notify([userID], type, payload(calendarIDs));
     } catch (error) {
       failed("retrying", error);
       for (const id of calendarIDs) calendars.add(id);

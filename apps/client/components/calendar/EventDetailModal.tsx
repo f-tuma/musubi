@@ -722,7 +722,11 @@ export default function EventDetailModal({
 												confirm(
 													{
 														title: "Delete event",
-														message: "This removes the event from all calendars.",
+														// Whoever may edit the home deletes the event everywhere,
+														// but only while the event is in its home.
+														message: event.originCalendarID && event.calendars.includes(event.originCalendarID)
+															? "This removes the event from all calendars."
+															: "This removes the event from the calendars you can edit.",
 														confirmLabel: "Delete",
 													},
 													deleteAll,

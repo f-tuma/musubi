@@ -31,6 +31,7 @@ import {
   getEventSnapshot,
   readEventCreateReceipt,
   getExternalLinkForCalendar,
+  getSeriesSplit,
   readGraphSeriesCreateReceipt,
   getOwnProviderEventObservation,
   getEventAttendees,
@@ -64,6 +65,7 @@ import {
   prepareEventWrites,
   type CalendarEventWrite,
 } from "../sync/engine";
+import { calendarsUnknownTo, shownTo, shownWith, type NamesCalendars } from "../event_visibility";
 import { committedFailure } from "./event_commit";
 import { assertCanViewEvent } from "../permissions";
 import {
@@ -97,36 +99,42 @@ export function eventStreamPayload(result: Record<string, unknown>, actorID: str
 async function notifyEvent(
   calendars: string[],
   type: "event_created" | "event_updated" | "event_removed",
-  result: Record<string, unknown>,
+  result: NamesCalendars & Record<string, unknown>,
   actorID: string,
 ) {
-  await notifyMembersOf(calendars, type, eventStreamPayload(result, actorID));
+  await notifyMembersOf(calendars, type, (seen) => eventStreamPayload(shownWith(result, (id) => seen.has(id)), actorID));
 }
 
 /** The local commit is final. Never claim a provider failure undid it, and never
- * expose internal account/resource identities in a collaborator's receipt. */
+ * expose internal account/resource identities in a collaborator's receipt, nor a
+ * calendar the person is not in. */
 async function sendCommitted(
   res: Response,
   deliver: Awaited<ReturnType<typeof prepareEventWrites>>,
   event: Event,
-  result: unknown,
+  result: NamesCalendars & Record<string, unknown>,
   status = 200,
   afterCommit: () => Promise<void> = async () => {},
 ) {
+  const userID = res.req.user!.id;
   try {
     await afterCommit();
     await deliver(undefined, event.revision);
+    return res.status(status).json(await shownTo(userID, result));
   } catch (error) {
-    const failure = committedFailure(error, [event]);
     // Reconciliation is optional. Purge or database failure cannot erase commit truth.
-    let current: Event | undefined;
-    try { current = await currentEvent(event.id); } catch { /* retained receipt below */ }
+    // Until it is known which calendars the person is in, the receipt names none.
+    let committed = shownWith(event, () => false), current: Event | undefined;
+    try {
+      committed = await shownTo(userID, event);
+      current = await shownTo(userID, await currentEvent(event.id));
+    } catch { /* retained receipt below */ }
+    const failure = committedFailure(error, [committed]);
     return res.status(failure.status).json({
       ...failure.body,
       ...(current ? { current, currentRevision: current.revision } : {}),
     });
   }
-  return res.status(status).json(result);
 }
 
 function validateCalendars(event: Event) {
@@ -174,13 +182,21 @@ function plannedWrites(
   ];
 }
 
+/** The calendars a split part stays in although its author does not know of them.
+ * A part with another home than the series is an event of its own. */
+async function calendarsKeptBySplit(userID: string, series: (Event & { deletedAt?: Date | null }) | undefined, part: Event, known?: string[]) {
+  if (!series?.originCalendarID || series.deletedAt || series.originCalendarID !== (part.originCalendarID ?? part.calendars[0])) return [];
+  return (await calendarsUnknownTo(userID, series.calendars, known)).filter((id) => !part.calendars.includes(id));
+}
+
 async function prepareUpdate(
   userID: string,
   request: EventPatchRequest,
+  patch: EventPatchRequest["patch"],
   previous: Event,
   identity: ReturnType<typeof eventMutationIdentity>,
 ) {
-  const event = { ...previous, ...request.patch };
+  const event = { ...previous, ...patch };
   validateCalendars(event);
   for (const id of event.calendars.filter(
     (id) => !previous.calendars.includes(id),
@@ -223,7 +239,7 @@ async function prepareUpdate(
         ...writes,
         {
           event: create,
-          calendarIDs: create.calendars,
+          calendarIDs: [...create.calendars, ...await calendarsKeptBySplit(userID, event, create, request.knownCalendars)],
           action: "create" as const,
         },
       ]
@@ -235,9 +251,10 @@ async function prepareUpdate(
 async function sendExistingCreate(res: Response, actorID: string, event: Event) {
   const receipt = await readEventCreateReceipt(actorID, event);
   if (receipt.kind === "missing") return false;
+  const saved = receipt.kind === "unavailable" ? undefined : await shownTo(actorID, receipt.event);
   res.setHeader("Cache-Control", "private, no-store");
-  if (receipt.kind === "matching") res.status(202).json({ ...receipt.event, localCommitted: true, replayed: true });
-  else res.status(409).json({ code: "event-create-changed", error: "This creation was saved, but its event changed or is no longer available. Refresh and reconcile.", localCommitted: true, ...(receipt.kind === "changed" ? { current: receipt.event } : {}) });
+  if (receipt.kind === "matching") res.status(202).json({ ...saved, localCommitted: true, replayed: true });
+  else res.status(409).json({ code: "event-create-changed", error: "This creation was saved, but its event changed or is no longer available. Refresh and reconcile.", localCommitted: true, ...(saved ? { current: saved } : {}) });
   return true;
 }
 
@@ -253,22 +270,27 @@ export async function handlerCreateEvent(req: Request, res: Response) {
   if (await sendExistingCreate(res, req.user!.id, { ...event, creatorID: req.user!.id })) return;
   for (const id of event.calendars)
     await assertEventCalendarAccess(req.user!.id, id);
+  // Its author may edit the home, which was just checked as one of the calendars.
+  const split = { actorID: req.user!.id, partID: event.id };
+  const cut = await getSeriesSplit(split);
+  const kept = cut ? await calendarsKeptBySplit(req.user!.id, await getEventSnapshot(cut.seriesID), event, cut.knownCalendars) : [];
+  const calendars = [...event.calendars, ...kept];
   const deliver = await prepareEventWrites([
-    { event, calendarIDs: event.calendars, action: "create" },
+    { event: { ...event, calendars }, calendarIDs: calendars, action: "create" },
   ], identity);
   let created;
   try {
-    created = await createEvent({ ...event, creatorID: req.user!.id }, event.calendars, deliver.outbox);
+    created = await createEvent({ ...event, creatorID: req.user!.id }, calendars, deliver.outbox, cut ? split : undefined);
   } catch (error) {
     // A concurrent first request may have committed after the initial lookup.
     if (await sendExistingCreate(res, req.user!.id, { ...event, creatorID: req.user!.id })) return;
     throw error;
   }
 
-  const result = { ...created, providerReadRetiredRevision: created.providerReadRetiredRevision ?? undefined, calendars: event.calendars };
+  const result = { ...created, providerReadRetiredRevision: created.providerReadRetiredRevision ?? undefined, calendars };
 
   return sendCommitted(res, deliver, result, result, 201, () =>
-    notifyEvent(event.calendars, "event_created", result, req.user!.id));
+    notifyEvent(calendars, "event_created", result, req.user!.id));
 }
 
 export async function handlerCreateEventTime(req: Request, res: Response) {
@@ -331,14 +353,20 @@ async function updateEvent(
   const previous = await currentEvent(request.id);
   if (previous.revision !== request.expectedRevision || previous.deletedAt)
     throw new EventRevisionConflict(previous);
-  const deliver = await prepareUpdate(req.user!.id, request, previous, identity);
+  // A client can only choose among the calendars it knows. The others stay.
+  const patch = request.patch.calendars?.length
+    ? { ...request.patch, calendars: [...new Set([...request.patch.calendars, ...await calendarsUnknownTo(req.user!.id, previous.calendars, request.knownCalendars)])] }
+    : request.patch;
+  const deliver = await prepareUpdate(req.user!.id, request, patch, previous, identity);
+  const part = request.scopeEdit?.creates[0];
   const saved = await patchEventAndCalendarLinks(
     request.id,
     request.expectedRevision,
-    request.patch,
+    patch,
     false,
     deliver.outbox,
     identity.keyed,
+    part && { actorID: req.user!.id, partID: part.id, knownCalendars: request.knownCalendars },
   );
 
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");
@@ -433,7 +461,7 @@ export async function handlerEventScope(req: Request, res: Response) {
   }
   if (result.status === "provider_required" || result.status === "caldav_required" || result.status === "graph_delete_required") throw new Error("Missing provider scope preparation.");
   if (result.status === "not_found") throw new NotFoundError("Event not found...");
-  if (result.status === "conflict") return sendEventConflict(res, result.current);
+  if (result.status === "conflict") return sendEventConflict(res, req.user!.id, result.current);
   if (result.status === "replayed") return res.json({ ...result.outcome, localCommitted: true, replayed: true });
   try {
     const previous = new Map(result.previous.map(event => [event.id, event]));

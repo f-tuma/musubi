@@ -68,6 +68,10 @@ const patchRequest = z
     id: z.string().uuid(),
     expectedRevision: EventRevisionSchema,
     patch: EventPatchSchema,
+    /** The calendars the client had loaded for the event. The server keeps the
+     * event in any other: the person never saw it, so they did not remove it.
+     * Clients before this field do not send it. */
+    knownCalendars: z.array(z.string().uuid()).optional(),
   })
   .strict();
 export const ScopeEditIntentSchema = z
@@ -136,6 +140,7 @@ export const EventForkRequestSchema = EventLinkRequestSchema;
 // EventSchema strips these fields before any cache, SSE or provider use.
 export type EventWriteRequest = Event & {
   contentPatch?: EventPatch;
+  knownCalendars?: string[];
   timeEdit?: EventTimeEdit;
   scopeEdit?: { updates: EventWriteRequest[]; creates: Event[] };
 };
@@ -183,14 +188,19 @@ export function eventPatchRequest(event: EventWriteRequest): EventPatchRequest {
         ),
       ),
   };
+  // Only a choice of calendars needs it: for this event, or for a split part.
+  const known = event.knownCalendars && (request.patch.calendars || event.scopeEdit?.creates.length)
+    ? { knownCalendars: event.knownCalendars } : {};
   return {
     ...request,
+    ...known,
     ...(event.scopeEdit
       ? {
           scopeEdit: {
-            updates: event.scopeEdit.updates.map((update) =>
-              eventPatchRequest({ ...update, scopeEdit: undefined }),
-            ),
+            updates: event.scopeEdit.updates.map((update) => ({
+              ...eventPatchRequest({ ...update, knownCalendars: undefined, scopeEdit: undefined }),
+              ...known,
+            })),
             creates: event.scopeEdit.creates.map(eventCreateRequest),
           },
         }
@@ -213,6 +223,22 @@ export function eventUpdateOperation(event: EventWriteRequest): { path: `/events
   return { path: `/events/${encodeURIComponent(event.id)}/time`, method: "PUT" as const, body };
 }
 
+/** Sends an edit. A server from before `knownCalendars` refuses the whole request
+ * with a plain 400 and saves nothing, so it gets the edit without that field. */
+export async function sendEventUpdate<T>(
+  event: EventWriteRequest,
+  send: (operation: ReturnType<typeof eventUpdateOperation>) => Promise<T>,
+  statusOf: (error: unknown) => number | undefined,
+): Promise<T> {
+  const operation = eventUpdateOperation(event);
+  try {
+    return await send(operation);
+  } catch (error) {
+    if (!("knownCalendars" in operation.body) || statusOf(error) !== 400) throw error;
+    return send(eventUpdateOperation({ ...event, knownCalendars: undefined }));
+  }
+}
+
 export function eventCreateRequest(
   event: Event,
 ): z.infer<typeof EventCreateRequestSchema> {
@@ -227,6 +253,7 @@ export function editedEvent(baseline: Event, edited: Event): EventWriteRequest {
     ...edited,
     revision: baseline.revision,
     contentPatch: eventContentPatch(baseline, edited),
+    knownCalendars: baseline.calendars,
   };
 }
 

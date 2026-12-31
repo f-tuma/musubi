@@ -41,7 +41,8 @@ export function createSeriesSplit(request: SplitRequest, send: (event: EventWrit
       key ??= crypto.randomUUID();
       const [write] = withSeriesEditIntent({
         creates: recurrence === rule ? [part] : [],
-        updates: [editedEvent(master, { ...master, recurrence })],
+        // The part was made from the calendars of the series as it was then.
+        updates: [{ ...editedEvent(master, { ...master, recurrence }), knownCalendars: request.master.calendars }],
       }).updates;
       try {
         master = await send(write!, key);

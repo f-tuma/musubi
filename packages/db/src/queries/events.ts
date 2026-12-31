@@ -1,5 +1,6 @@
 import { appendEventOutbox, reserveEventMutation, type EventOutboxIntent } from "./event-outbox";
 import { lockCalendarLifecycle } from "./calendar-lifecycle";
+import { dropSeriesSplit, type SeriesSplit } from "./series-split";
 import { and, eq, getTableColumns, gt, gte, isNotNull, isNull, lt, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "..";
@@ -78,12 +79,13 @@ export async function createEventInTransaction(
 	return result;
 }
 
-export function createEvent(event: NewEvent, calendars: string[], outbox: readonly EventOutboxIntent[] = []) {
+export function createEvent(event: NewEvent, calendars: string[], outbox: readonly EventOutboxIntent[] = [], split?: SeriesSplit) {
 	return db.transaction(async (tx) => {
 		await lockCalendarLifecycle(tx, [...calendars, ...(event.originCalendarID ? [event.originCalendarID] : [])], "shared");
 		await reserveEventMutation(tx, event.id!, outbox);
 		const created = await createEventInTransaction(tx, event, calendars);
 		await appendEventOutbox(tx, { ...created, calendars }, outbox);
+		if (split) await dropSeriesSplit(tx, split);
 		return created;
 	});
 }

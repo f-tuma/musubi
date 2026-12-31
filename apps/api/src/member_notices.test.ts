@@ -62,6 +62,17 @@ test("every member hears of a change once, with its content", async () => {
   assert.equal(it.timers.length, 0);
 });
 
+test("a payload can depend on the calendars its reader is in", async () => {
+  const it = await server(0);
+  await it.tell(["family", "work"], "event_updated", (seen) => ({ calendars: [...seen] }), ["ann", "eve"]);
+  assert.deepEqual(it.sent, [
+    [["ann"], "event_updated", { calendars: ["family"] }],
+    [["eve"], "event_updated", { calendars: [] }],
+    [["bob"], "event_updated", { calendars: ["family", "work"] }],
+    [["cid"], "event_updated", { calendars: ["work"] }],
+  ]);
+});
+
 test("a failed notice is reported to the caller, and later asks the members to read again", async () => {
   const before = await failures("retrying");
   const it = await server(2);

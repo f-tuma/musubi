@@ -13,7 +13,8 @@ type SavedEvent = { id: string; revision: number; calendars: string[]; deletedAt
 export async function getEventMutationReceipt(actorID: string, mutationID: string) {
   const [receipt] = await db.select().from(eventMutations)
     .where(and(eq(eventMutations.actorID, actorID), eq(eventMutations.mutationID, mutationID)));
-  return receipt;
+  if (!receipt || "kind" in receipt.result) return undefined;
+  return { ...receipt, result: receipt.result };
 }
 
 /** Call before any event lock. Requests with the same key run one after another,

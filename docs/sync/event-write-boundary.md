@@ -182,6 +182,11 @@ for new persisted intents. Automatic recovery still belongs to K08b.
   nothing and answers from the receipt with the event as it is now; the same key
   with another request returns 409 `event-mutation-duplicate`. Two requests at once
   wait on the key's lock, so one writes and the other answers from its receipt.
+- `event_mutations` also holds the cuts of split series. A split is an edit that
+  names the new part, then a create; the row with the fingerprint `series-split`
+  names the series and the calendars the author's client had loaded, so the part
+  stays in the others, which its author cannot see or did not know of.
+  Its ID is derived, never a client's key, and the create of the part removes it.
 - A receipt holds the event ID, revision and calendars, never event content, and is
   removed after 30 days. Only a saved change makes one, so a refused request may be
   sent again under its key. A replay checks access again: when the event was
@@ -216,6 +221,14 @@ for new persisted intents. Automatic recovery still belongs to K08b.
   compatibility PUT alias, delete, unlink, link and fork. Creates start at server
   revision 1. Optional read revisions exist only for old caches, which cannot save.
   Scope metadata belongs to request envelopes, never Events, disk, providers or URLs.
+- A PATCH that chooses calendars, or names the new part of a split series, carries
+  `knownCalendars`: the calendars the client had loaded for the event. Joining a
+  calendar does not change the revision, so without it the server cannot tell a
+  calendar the client did not know of from one the person removed. The event stays
+  in every calendar that is not in the list or that the person cannot see. The
+  field is optional: without it only calendars the person cannot see are kept. A
+  server from before the field refuses it with a 400, and clients then send the
+  edit once more without it.
 - Handlers freshly authorize and preflight the entire known write intent, then use
   event-locked transactional CAS before calling conditional delivery. A stale local
   revision causes no local mutation and **zero remote mutations**, including no-ops.

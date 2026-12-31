@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { EventSchema } from "@musubi/types";
+import { editedEvent, EventSchema } from "@musubi/types";
 import { resolveEventTimeEdit } from "@musubi/calendar";
 
 const h = vi.hoisted(() => ({ fetch: vi.fn(), remote: false }));
@@ -32,4 +32,16 @@ it.each([false, true])("preserves explicit-time create through native transport 
   expect(created.start).toEqual(event.start);
   await expect(api.createEvent(event)).rejects.toThrow(/time-model-aware copy/);
   expect(h.fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])("sends the loaded calendars, and leaves them out for a server that does not know them (remote=%s)", async (remote) => {
+  h.remote = remote;
+  const [home, other] = ["00000000-0000-4000-8000-000000000019", "00000000-0000-4000-8000-000000000020"];
+  const event = EventSchema.parse({ id: "00000000-0000-4000-8000-000000000018", revision: 3, title: "Plan", color: "red", creatorID: "owner", organizer: "owner", start: new Date(0), end: new Date(1), calendars: [home, other], isAllDay: false, isCanceled: false });
+  h.fetch.mockResolvedValueOnce({ data: null, error: { status: 400, error: "Request contains invalid data." } })
+    .mockResolvedValueOnce({ data: JSON.parse(JSON.stringify({ ...event, calendars: [home], revision: 4 })), error: null });
+  expect((await useApi().updateEvent(editedEvent(event, { ...event, calendars: [home] }))).calendars).toEqual([home]);
+  const [first, second] = h.fetch.mock.calls.map(([, options]) => JSON.parse(options.body));
+  expect(first).toEqual({ ...second, knownCalendars: [home, other] });
+  expect(second).toEqual({ id: event.id, expectedRevision: 3, patch: { calendars: [home] } });
 });

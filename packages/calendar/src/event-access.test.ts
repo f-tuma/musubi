@@ -25,6 +25,10 @@ assert.equal(eventCalendarOffered({ ...base, supportsEvents: false }), false, "A
 const readable = { ...base, id: "readable", role: "viewer" as const };
 assert.equal(eventRemovedWhole({ ...event, calendars: ["here", "readable"] }, [base, readable]), false);
 assert.equal(eventRemovedWhole(event, [base, readable]), true);
+// A person receives only the calendars they are in, so the list can be shorter than the event's own.
+for (const originCalendarID of ["elsewhere", null, undefined])
+  assert.equal(eventRemovedWhole({ ...event, originCalendarID }, [base, readable]), false, `Home ${originCalendarID}: it may live on where this person cannot see`);
+assert.equal(eventRemovedWhole({ ...event, originCalendarID: "readable" }, [base, { ...readable, role: "owner" }]), false, "A home the event is not in decides nothing");
 const mixed = { ...event, calendars: ["readable", "here"] };
 for (const calendars of [[readable, base], [base, readable]])
   assert.equal(eventRemovable(mixed, calendars), true, "One editable calendar is enough to remove an event");

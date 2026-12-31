@@ -29,7 +29,8 @@ export function eventRemovable(event: Event, calendars: readonly Calendar[]): bo
   return !isCalendarTask(event) && calendars.some(calendar => event.calendars.includes(calendar.id) && eventCalendarEditable(calendar));
 }
 
-/** Without edit rights in every calendar, removing only takes the event out of some. */
+/** Whether removing is sure to delete the event. A person receives only the calendars they are in,
+ * so without its home among them the event may live on in others, and only the server can tell. */
 export function eventRemovedWhole(event: Event, calendars: readonly Calendar[]): boolean {
-  return event.calendars.every(id => eventCalendarEditable(calendars.find(calendar => calendar.id === id)));
+  return !!event.originCalendarID && event.calendars.includes(event.originCalendarID) && event.calendars.every(id => eventCalendarEditable(calendars.find(calendar => calendar.id === id)));
 }

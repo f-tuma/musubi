@@ -936,6 +936,27 @@ it("new native composer retains its creation UUID through failed and edited retr
 });
 
 
+it("says which calendars the form was opened with, although the event is in more by now", async () => {
+  state.persistent = true;
+  const later = "00000000-0000-4000-8000-000000000199";
+  const event = { ...master, recurrence: null };
+  const props = { visible: true, calendars: useCalendarsStore.getState().calendars, event, onClose: vi.fn(), onSave: vi.fn(), onEdit: vi.fn().mockResolvedValue(false) };
+  const render = (privacyEvent?: typeof event) => {
+    state.index = 0; state.refIndex = 0; state.effectIndex = 0;
+    const tree = AddEventModal({ ...props, privacyEvent });
+    state.effects.splice(0).forEach(effect => effect());
+    return tree;
+  };
+  render();
+  titleInput(render())!.onChangeText("New title");
+  const refreshed = { ...event, calendars: [...event.calendars, later], description: "Refreshed" };
+  render(refreshed);
+  await saveButton(render(refreshed))!.onPress!();
+  const [sent] = props.onEdit.mock.calls[0]!;
+  expect(sent.knownCalendars).toEqual(event.calendars);
+  expect(sent.contentPatch).toEqual({ title: "New title" });
+});
+
 it.each([false, true])("privacy refresh preserves field deltas and accepted revision (all private fields edited: %s)", async (editExtras) => {
   state.persistent = true;
   const before = { ...master, recurrence: null, description: "Provider note", location: "Private room", url: "https://private.example" };
@@ -1220,4 +1241,36 @@ it("leaves the refused values alone when the saved event is read again", async (
   useEventsStore.setState({ events: [{ ...single, revision: 2, title: "Read again" }] });
   useEditComposerStore.getState().refreshPrivateSnapshots({ ...single, revision: 2, title: "Read again" });
   expect(titleInput(renderComposer(true))!.value).toBe("Mine");
+});
+
+it("keeps a saved event in its home calendar and offers another home only for a new one", () => {
+  type Pill = { accessibilityLabel?: string; accessibilityHint?: string; accessibilityState?: { selected: boolean }; disabled?: boolean; onPress: () => void; onLongPress?: () => void; children?: ReactNode };
+  const pill = (node: ReactNode, name: string): Pill | undefined => {
+    if (Array.isArray(node)) return node.map((child) => pill(child, name)).find(Boolean);
+    if (!isValidElement<Pill>(node)) return;
+    if (node.props.accessibilityLabel?.startsWith(`${name} calendar`)) return node.props;
+    return pill(node.props.children, name);
+  };
+  const other = "00000000-0000-4000-8000-000000000156";
+  useCalendarsStore.getState().loadCalendars([
+    { id: master.originCalendarID, creatorID: "owner", role: "owner", name: "First", color: "#7A8BA3" },
+    { id: other, creatorID: "owner", role: "owner", name: "Second", color: "#B3492F" },
+  ] as any);
+
+  let tree = renderComposer(true);
+  expect(pill(tree, "First")).toMatchObject({ accessibilityLabel: "First calendar, Home calendar", disabled: true });
+  expect(pill(tree, "Second")!.onLongPress).toBeUndefined();
+  expect(pill(tree, "Second")!.accessibilityHint).toBe("Double tap to include.");
+  pill(tree, "Second")!.onPress();
+  tree = renderComposer();
+  expect(pill(tree, "Second")!.accessibilityState).toEqual({ selected: true });
+
+  const composer = () => {
+    state.index = 0;
+    return AddEventModal({ calendars: useCalendarsStore.getState().calendars, onClose: vi.fn(), onEdit: vi.fn(), onSave: vi.fn(), userID: "owner", visible: true } as any);
+  };
+  state.values = [];
+  expect(pill(composer(), "First")!.disabled).toBeFalsy();
+  pill(composer(), "Second")!.onLongPress!();
+  expect(pill(composer(), "Second")!.accessibilityLabel).toBe("Second calendar, Home calendar");
 });
