@@ -1,0 +1,54 @@
+{
+  "tab": {
+    "calendar": "Calendar",
+    "tasks": "Tasks"
+  },
+  "add": {
+    "event": "New event",
+    "task": "New task"
+  },
+  "account": "Account and settings",
+  "back": "Back",
+  "close": "Close",
+  "title": {
+    "calendarHint": "Opens views, the month and calendars",
+    "tasksHint": "Opens the lists",
+    "tasks": "Tasks",
+    "period": "{{first}} – {{last}}"
+  },
+  "view": {
+    "label": "View",
+    "day": "Day",
+    "week": "Week",
+    "month": "Month",
+    "agenda": "Agenda"
+  },
+  "month": {
+    "previous": "Previous month",
+    "next": "Next month",
+    "today": "Today",
+    "todayDay": "{{day}}, today"
+  },
+  "calendars": {
+    "title": "Calendars",
+    "lists": "Lists",
+    "sync": "Sync details",
+    "off": "off",
+    "onlyThis": "Show only this one",
+    "readOnly": "Read only",
+    "showAll": "Show all",
+    "inProfile_one": "{{count, number}} more calendar",
+    "inProfile_other": "{{count, number}} more calendars",
+    "none": "No calendars yet",
+    "noLists": "No lists yet",
+    "manage": "Manage calendars"
+  },
+  "profile": {
+    "label": "Profiles",
+    "changed": "{{name}}, changed",
+    "revert": "Revert",
+    "save": "Save",
+    "saveFailed": "The profile could not be saved.",
+    "conflict": "This profile was changed elsewhere. Here is the new version; your change was not saved."
+  }
+}
