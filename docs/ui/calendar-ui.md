@@ -121,7 +121,7 @@ Klávesová cesta tím nepřijde o nic, což je ta nediskutovatelná část.
 
 **R11c — Vyplněná plocha je vlastní kontext, ne výjimka.** Vybraný řádek nebo
 filled chip musí zachovat kontrast textu i vnořených akcí. Kontext a jeho stavy
-vlastní sdílená komponenta (například `data-inverse` pro quiet akce na sumi
+vlastní sdílená komponenta (například `data-inverse` pro quiet akce na tmavé
 ploše), nikoli descendant selektor obrazovky. Kontrast ověř v obou tématech
 i při hoveru, focusu a disabled stavu.
 
