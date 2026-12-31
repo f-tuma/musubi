@@ -28,8 +28,8 @@ export type DayRunRow<E extends OverlapItem, K extends { id: string; at: number 
  *
  * `events` are the drawn timed blocks, `time` the split of that day from
  * `freeTime`. They differ on purpose: what is drawn need not take my time, and
- * what is off still does. Free time shows only between events and only what is
- * left of it. A task has a place in the day but does not divide the free time.
+ * what is off still does. Free time shows only between events, so it ends at the
+ * last one even if that takes no time, and only what is left of it. A task has a place in the day but does not divide the free time.
  * `freeAllDay` is a loaded day with no timed event and nothing that takes time.
  */
 export function dayRun<E extends OverlapItem, K extends { id: string; at: number }>(
@@ -51,8 +51,9 @@ export function dayRun<E extends OverlapItem, K extends { id: string; at: number
     // Free time that began before the first event is counted from its end.
     const begins = events.some(event => event.start < span.start) ? span.start : firstEnd;
     const start = Math.max(begins, now);
-    if (start >= span.end || start > lastStart) continue;
-    rows.push({ kind: "free", start, end: span.end, writeStart: false, writeEnd: false });
+    const end = Math.min(span.end, lastStart);
+    if (start >= end) continue;
+    rows.push({ kind: "free", start, end, writeStart: false, writeEnd: false });
   }
   for (const task of tasks) rows.push({ kind: "task", start: task.at, task });
 

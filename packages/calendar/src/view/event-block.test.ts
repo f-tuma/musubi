@@ -33,6 +33,8 @@ assert.deepEqual(eventBlock(lunch, viewer(), NOW), {
   kind: "event", calendarID: "osobni", homeID: "osobni", otherIDs: ["rodina"],
   look: "certain", sign: null, phase: { is: "ahead" }, gradient: true,
 });
+const homeSecond = drawn(eventBlock(event(["rodina", "prace"], { originCalendarID: "prace" }), viewer(), NOW));
+assert.deepEqual([homeSecond.calendarID, homeSecond.otherIDs], ["prace", ["rodina"]], "home, also below another calendar");
 const homeOff = drawn(eventBlock(lunch, viewer(["osobni"]), NOW));
 assert.deepEqual([homeOff.calendarID, homeOff.homeID, homeOff.otherIDs], ["rodina", "osobni", []]);
 assert.equal(eventBlock(lunch, viewer(["osobni", "rodina"]), NOW), null, "all its calendars off");

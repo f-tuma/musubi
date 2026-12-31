@@ -23,6 +23,12 @@ assert.equal(task.due!.toISOString(), "2026-09-15T14:00:00.000Z");
 
 assert.equal(calendarTasks([{ ...task, isAllDay: true, start: task.due }], [calendar]).length, 1);
 
+// A Google list keeps one day, and its time is not a second mark.
+const google = CalendarSchema.parse({ ...calendar, provider: "google", supportsTasks: true });
+const oneDay = { ...task, start: null, due: new Date("2026-09-15T00:00:00Z"), isAllDay: true };
+assert.deepEqual(calendarTasks([oneDay], [google]).map(item => [item.id, item.isAllDay]), [["calendar-task:one:start", true]]);
+assert.deepEqual(calendarTasks([{ ...oneDay, start: new Date("2026-09-15T14:00:00Z"), due: new Date("2026-09-15T21:59:00Z"), isAllDay: false }], [google], { consumerTimeZone: "Europe/Prague" }).map(item => [item.id, item.isAllDay]), [["calendar-task:one:start", false]]);
+
 const previousZone = process.env.TZ;
 for (const zone of ["Europe/Prague", "America/Los_Angeles", "Pacific/Auckland"]) {
   process.env.TZ = zone;

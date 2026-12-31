@@ -91,6 +91,14 @@ const colorRoles = {
   // the ten.
   pigment: "var(--pigment, var(--calendar-off))",
   "pigment-ink": "var(--pigment-ink, var(--text-primary))",
+  // The same colour in time: the gradient of what is still ahead, and what is
+  // over with the text on it.
+  "pigment-top": "var(--pigment-top, var(--pigment))",
+  "pigment-bottom": "var(--pigment-bottom, var(--pigment))",
+  "pigment-past": "var(--pigment-past, var(--pigment))",
+  "pigment-past-ink": "var(--pigment-past-ink, var(--pigment-ink))",
+  // A selected event in the dark scheme; in the light one it is `pigment-ink`.
+  "pigment-tint": "color-mix(in srgb, var(--pigment) 25%, white)",
   // Allows `bg-transparent`, `text-current` and friends.
   transparent: "transparent",
   current: "currentColor",
@@ -248,28 +256,6 @@ function renderInlineTheme(): string {
   return `@theme inline {\n${declarations(entries)}\n}`;
 }
 
-/**
- * What an event block has room for, asked of the block itself rather than of
- * its duration: the block is a size container named `event-block`
- * (`@container-size/event-block`), and these reveal its rows as it grows. The
- * title is always there; the time comes next, then a second title line, then
- * the location. One scale for every density and zoom, because it reads the box.
- */
-const eventBlockVariants = {
-  "block-time": 30,
-  "block-wrap": 44,
-  "block-meta": 58,
-} as const;
-
-function renderVariants(): string {
-  return Object.entries(eventBlockVariants)
-    .map(
-      ([name, height]) =>
-        `@custom-variant ${name} (@container event-block (min-height: ${height}px));`,
-    )
-    .join("\n");
-}
-
 function renderUtilities(): string {
   const motion = (Object.keys(motionDurations.web) as MotionRole[]).map(
     (role) =>
@@ -286,7 +272,11 @@ function renderUtilities(): string {
   // keyboard ring is drawn inward instead of being cut off at the edge.
   const focus = "@utility focus-inset {\n  outline-offset: -2px;\n}";
 
-  return [...motion, ...zLayers, focus].join("\n\n");
+  // One part of a running event: what is over and what is left are two layers of
+  // the same block, each cut at the present, so text keeps its contrast on both.
+  const clip = "@utility clip-part {\n  clip-path: var(--clip-part);\n}";
+
+  return [...motion, ...zLayers, focus, clip].join("\n\n");
 }
 
 /**
@@ -299,7 +289,6 @@ export function renderTailwindThemeCss(): string {
   return [
     GENERATED_FILE_HEADER,
     '@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));',
-    renderVariants(),
     renderStaticTheme(),
     renderInlineTheme(),
     renderUtilities(),

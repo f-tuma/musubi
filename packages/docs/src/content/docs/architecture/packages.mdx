@@ -85,8 +85,20 @@ their calendars are always passed in:
 | `overlaps.ts` | steps, columns and the card for four or more at once |
 | `day-hours.ts` | which night hours fold |
 | `day-run.ts` | the phone's day: events, tasks and the free time between them |
-| `free-time.ts` | free, busy and unknown time |
+| `free-time.ts` | free, busy and unknown time, and where it is known at all |
 | `days.ts` | days as numbers, with day starts that hold across clock changes |
+
+The `@musubi/calendar/tasks` subpath holds the same kind of rules for tasks:
+
+| Module | Decides |
+| --- | --- |
+| `task-dates.ts` | "I will do it" and "at the latest", what a provider keeps, moving a task to another day or list |
+| `task-list.ts` | groups, order, steps, the circle, "Move to today" with its undo |
+| `task-time.ts` | time a task takes, where it fits, and the times "Find time" offers |
+
+A Google list keeps one day for a task. It is stored in `due` and means "I will
+do it", so read and write task dates through `task-dates.ts`, never straight
+from `start` and `due`.
 
 <Aside type="caution">
 Only ever expand recurring events for the **visible window** — never expand an unbounded series into memory. All-day recurrence needs the UTC-midnight anchor from `eventDay()`; treating those timestamps as normal times causes timezone-dependent off-by-one-day bugs.
