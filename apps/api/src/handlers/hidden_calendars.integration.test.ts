@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import express from "express";
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { resolveEventTimeEdit } from "@musubi/calendar";
 import { config } from "@musubi/config";
-import { calendarMembers, createCalendar, createEvent, db, getEventSnapshot, replaceMemberToken, user } from "@musubi/db";
+import { calendarMembers, createCalendar, createEvent, db, eventMutations, getEventSnapshot, replaceMemberToken, user } from "@musubi/db";
 import { CLIENT_VERSION_HEADER, PRODUCT_VERSION } from "@musubi/types";
 import { issueMemberToken } from "../federation_tokens";
 import { middlewareErrorHandler } from "../middleware/error_handler";
 import { requireAuth } from "../middleware/require_auth";
-import { handlerEditEventTime, handlerForkEvent, handlerLinkEvent, handlerRemoveEvent, handlerUpdateEvent } from "./events";
+import { handlerCreateEvent, handlerEditEventTime, handlerForkEvent, handlerLinkEvent, handlerRemoveEvent, handlerUpdateEvent } from "./events";
 import { handlerStream, notifyCalendarMembers } from "./stream";
 
 type Name = "author" | "owner" | "guest";
@@ -19,7 +19,7 @@ type Message = { type: string; payload: Record<string, any> };
 
 /** One event in Home, Shared and Secret. The author sees Home and Shared, the
  * guest only Shared, the owner all three. Nobody is told of a calendar they are
- * not in. */
+ * not in, and no write of theirs takes the event out of it. */
 async function main() {
   assert.equal(process.env.ENVIRONMENT, "test", "Requires a disposable test database");
   const run = randomUUID();
@@ -43,6 +43,7 @@ async function main() {
 
   const app = express();
   app.use(express.json());
+  app.post("/events", requireAuth, handlerCreateEvent);
   app.patch("/events", requireAuth, handlerUpdateEvent);
   app.delete("/events", requireAuth, handlerRemoveEvent);
   app.put("/events/:eventId/time", requireAuth, handlerEditEventTime);
@@ -131,12 +132,92 @@ async function main() {
         if (payload.event) assert.deepEqual(sorted(payload.event.calendars), expected, `${label}, message to ${name}`);
       }
     }
+
+    // A series is split by two requests: the cut names the new part, then the
+    // part is created with the calendars its author sees.
+    const rule = "RRULE:FREQ=DAILY;COUNT=2";
+    const split = async (name: Name, calendars: string[], sent: string[], extra: object = {}) => {
+      const seriesID = await newEvent(calendars, { recurrence: "RRULE:FREQ=DAILY;COUNT=6" });
+      const part = {
+        id: randomUUID(), creatorID: id("owner"), title: "Part", color: "#112233", organizer: id("owner"), isCanceled: false, hasAttendees: false, isAllDay: false,
+        start: "2026-09-03T09:00:00.000Z", end: "2026-09-03T10:00:00.000Z", recurrence: "RRULE:FREQ=DAILY;COUNT=4", calendars: sent, originCalendarID: sent[0], ...extra,
+      };
+      const update = { id: seriesID, expectedRevision: 1, patch: { recurrence: rule } };
+      const cut = await send(name, "PATCH", "/events", { ...update, scopeEdit: { updates: [update], creates: [part] } }, randomUUID());
+      assert.equal(cut.status, 200, JSON.stringify(cut.body));
+      hides(cut.body, [secret], "cut");
+      return { seriesID, part };
+    };
+    const intents = (name: Name) => db.select().from(eventMutations).where(and(eq(eventMutations.actorID, id(name)), eq(eventMutations.fingerprint, "series-split")));
+
+    const { part } = await split("author", all, [home, shared]);
+    assert.equal((await intents("author")).length, 1);
+    let created!: Answer;
+    const heard = await messagesDuring(async () => { created = await send("author", "POST", "/events", part); });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.deepEqual(await saved(part.id), sorted(all), "the new part stays in the calendar its author cannot see");
+    assert.deepEqual(sorted(created.body.calendars), sorted([home, shared]));
+    hides(created.body, [secret], "create");
+    assert.deepEqual([heard.author, heard.guest, heard.owner].map(([message]) => sorted(message!.payload.calendars)), [sorted([home, shared]), [shared], sorted(all)]);
+    assert.equal((await intents("author")).length, 0, "the cut serves one create");
+    const again = await send("author", "POST", "/events", part);
+    assert.equal(again.status, 202, JSON.stringify(again.body));
+    assert.equal(again.body.replayed, true);
+    hides(again.body, [secret], "repeated create");
+    assert.deepEqual(await saved(part.id), sorted(all));
+
+    // The author left Shared out of the part, and that is kept.
+    const narrowed = await split("author", all, [home]);
+    assert.equal((await send("author", "POST", "/events", narrowed.part)).status, 201);
+    assert.deepEqual(await saved(narrowed.part.id), sorted([home, secret]));
+
+    // What counts is the series at the time of the create, not of the cut.
+    const left = await split("author", all, [home, shared]);
+    assert.equal((await send("owner", "DELETE", "/events", { id: left.seriesID, expectedRevision: 2, unlinkCalendarID: secret })).status, 200);
+    assert.equal((await send("author", "POST", "/events", left.part)).status, 201);
+    assert.deepEqual(await saved(left.part.id), sorted([home, shared]));
+    const joined = await split("author", all, [home, shared]);
+    await db.insert(calendarMembers).values({ calendarID: secret, userID: id("author"), role: "viewer" });
+    assert.equal((await send("author", "POST", "/events", joined.part)).status, 201);
+    assert.deepEqual(await saved(joined.part.id), sorted([home, shared]), "a calendar they see now is theirs to choose");
+    await db.delete(calendarMembers).where(and(eq(calendarMembers.calendarID, secret), eq(calendarMembers.userID, id("author"))));
+
+    // It is of use only to its author, only for the same home, and only while
+    // they may still edit it.
+    const foreign = await split("author", all, [home, shared]);
+    assert.equal((await send("guest", "POST", "/events", { ...foreign.part, calendars: [shared], originCalendarID: shared })).status, 201);
+    assert.deepEqual(await saved(foreign.part.id), [shared]);
+    const moved = await split("author", all, [own]);
+    assert.equal((await send("author", "POST", "/events", moved.part)).status, 201);
+    assert.deepEqual(await saved(moved.part.id), [own]);
+    const demoted = await split("author", all, [home, shared]);
+    const grant = and(eq(calendarMembers.calendarID, home), eq(calendarMembers.userID, id("author")));
+    await db.update(calendarMembers).set({ role: "viewer" }).where(grant);
+    assert.equal((await send("author", "POST", "/events", demoted.part)).status, 403);
+    assert.equal(await getEventSnapshot(demoted.part.id), undefined);
+    await db.update(calendarMembers).set({ role: "editor" }).where(grant);
+
+    // The stored cut is no answered request: its ID is free as a key.
+    const keyed = await split("author", all, [home, shared]);
+    const other = await newEvent([home]);
+    assert.equal((await send("author", "PATCH", "/events", { id: other, expectedRevision: 1, patch: { title: "Keyed" } }, keyed.part.id)).status, 200);
+    assert.equal((await send("author", "POST", "/events", keyed.part)).status, 201);
+    assert.deepEqual(await saved(keyed.part.id), sorted(all));
+
+    // A cut taken back and made again names the same part.
+    const repeated = await split("author", all, [home, shared]);
+    const back = { id: repeated.seriesID, expectedRevision: 2, patch: { recurrence: "RRULE:FREQ=DAILY;COUNT=6" } };
+    assert.equal((await send("author", "PATCH", "/events", back)).status, 200);
+    const update = { id: repeated.seriesID, expectedRevision: 3, patch: { recurrence: rule } };
+    assert.equal((await send("author", "PATCH", "/events", { ...update, scopeEdit: { updates: [update], creates: [repeated.part] } })).status, 200);
+    assert.equal((await send("author", "POST", "/events", repeated.part)).status, 201);
+    assert.deepEqual(await saved(repeated.part.id), sorted(all));
   } finally {
     config.api.eventTimeEditsEnabled = flag;
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     await db.delete(user).where(inArray(user.id, names.map(id)));
   }
-  console.log("Nobody is told of a calendar they are not in: OK");
+  console.log("Nobody is told of a calendar they are not in, and a split keeps the new part in it: OK");
 }
 main().finally(() => db.$client.end());

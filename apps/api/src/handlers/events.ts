@@ -31,6 +31,7 @@ import {
   getEventSnapshot,
   readEventCreateReceipt,
   getExternalLinkForCalendar,
+  getSplitSeriesID,
   readGraphSeriesCreateReceipt,
   getOwnProviderEventObservation,
   getEventAttendees,
@@ -181,6 +182,13 @@ function plannedWrites(
   ];
 }
 
+/** The calendars a split part stays in although its author does not see them.
+ * A part with another home than the series is an event of its own. */
+async function calendarsKeptBySplit(userID: string, series: (Event & { deletedAt?: Date | null }) | undefined, part: Event) {
+  if (!series?.originCalendarID || series.deletedAt || series.originCalendarID !== (part.originCalendarID ?? part.calendars[0])) return [];
+  return calendarsHiddenFrom(userID, series.calendars);
+}
+
 async function prepareUpdate(
   userID: string,
   request: EventPatchRequest,
@@ -231,7 +239,7 @@ async function prepareUpdate(
         ...writes,
         {
           event: create,
-          calendarIDs: create.calendars,
+          calendarIDs: [...create.calendars, ...await calendarsKeptBySplit(userID, event, create)],
           action: "create" as const,
         },
       ]
@@ -243,9 +251,10 @@ async function prepareUpdate(
 async function sendExistingCreate(res: Response, actorID: string, event: Event) {
   const receipt = await readEventCreateReceipt(actorID, event);
   if (receipt.kind === "missing") return false;
+  const saved = receipt.kind === "unavailable" ? undefined : await shownTo(actorID, receipt.event);
   res.setHeader("Cache-Control", "private, no-store");
-  if (receipt.kind === "matching") res.status(202).json({ ...receipt.event, localCommitted: true, replayed: true });
-  else res.status(409).json({ code: "event-create-changed", error: "This creation was saved, but its event changed or is no longer available. Refresh and reconcile.", localCommitted: true, ...(receipt.kind === "changed" ? { current: receipt.event } : {}) });
+  if (receipt.kind === "matching") res.status(202).json({ ...saved, localCommitted: true, replayed: true });
+  else res.status(409).json({ code: "event-create-changed", error: "This creation was saved, but its event changed or is no longer available. Refresh and reconcile.", localCommitted: true, ...(saved ? { current: saved } : {}) });
   return true;
 }
 
@@ -261,22 +270,27 @@ export async function handlerCreateEvent(req: Request, res: Response) {
   if (await sendExistingCreate(res, req.user!.id, { ...event, creatorID: req.user!.id })) return;
   for (const id of event.calendars)
     await assertEventCalendarAccess(req.user!.id, id);
+  // Its author may edit the home, which was just checked as one of the calendars.
+  const split = { actorID: req.user!.id, partID: event.id };
+  const seriesID = await getSplitSeriesID(split);
+  const kept = seriesID ? await calendarsKeptBySplit(req.user!.id, await getEventSnapshot(seriesID), event) : [];
+  const calendars = [...event.calendars, ...kept];
   const deliver = await prepareEventWrites([
-    { event, calendarIDs: event.calendars, action: "create" },
+    { event: { ...event, calendars }, calendarIDs: calendars, action: "create" },
   ], identity);
   let created;
   try {
-    created = await createEvent({ ...event, creatorID: req.user!.id }, event.calendars, deliver.outbox);
+    created = await createEvent({ ...event, creatorID: req.user!.id }, calendars, deliver.outbox, seriesID ? split : undefined);
   } catch (error) {
     // A concurrent first request may have committed after the initial lookup.
     if (await sendExistingCreate(res, req.user!.id, { ...event, creatorID: req.user!.id })) return;
     throw error;
   }
 
-  const result = { ...created, providerReadRetiredRevision: created.providerReadRetiredRevision ?? undefined, calendars: event.calendars };
+  const result = { ...created, providerReadRetiredRevision: created.providerReadRetiredRevision ?? undefined, calendars };
 
   return sendCommitted(res, deliver, result, result, 201, () =>
-    notifyEvent(event.calendars, "event_created", result, req.user!.id));
+    notifyEvent(calendars, "event_created", result, req.user!.id));
 }
 
 export async function handlerCreateEventTime(req: Request, res: Response) {
@@ -345,6 +359,7 @@ async function updateEvent(
     ? { ...request.patch, calendars: [...request.patch.calendars, ...hidden] }
     : request.patch;
   const deliver = await prepareUpdate(req.user!.id, request, patch, previous, identity);
+  const part = request.scopeEdit?.creates[0];
   const saved = await patchEventAndCalendarLinks(
     request.id,
     request.expectedRevision,
@@ -352,6 +367,7 @@ async function updateEvent(
     false,
     deliver.outbox,
     identity.keyed,
+    part && { actorID: req.user!.id, partID: part.id },
   );
 
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");

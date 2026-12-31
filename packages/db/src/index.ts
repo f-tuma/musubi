@@ -6,6 +6,7 @@ export * from './queries/users';
 export * from './queries/events';
 export * from './queries/event-outbox';
 export * from './queries/event-mutations';
+export * from './queries/series-split';
 export { purgeFinishedRecords, type UnreadableRow } from './queries/finished-deliveries';
 export { removeDeletedContent } from './queries/deleted-content';
 export { taskProjectionWithoutContent, withoutContent } from './queries/content-redaction';

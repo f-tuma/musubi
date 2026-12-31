@@ -182,6 +182,10 @@ for new persisted intents. Automatic recovery still belongs to K08b.
   nothing and answers from the receipt with the event as it is now; the same key
   with another request returns 409 `event-mutation-duplicate`. Two requests at once
   wait on the key's lock, so one writes and the other answers from its receipt.
+- `event_mutations` also holds the cuts of split series. A split is an edit that
+  names the new part, then a create; the row with the fingerprint `series-split`
+  names the series, so the part stays in its calendars that the author cannot see.
+  Its ID is derived, never a client's key, and the create of the part removes it.
 - A receipt holds the event ID, revision and calendars, never event content, and is
   removed after 30 days. Only a saved change makes one, so a refused request may be
   sent again under its key. A replay checks access again: when the event was

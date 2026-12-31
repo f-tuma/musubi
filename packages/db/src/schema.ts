@@ -1333,13 +1333,19 @@ export type EventMutationResult = {
   removed: boolean;
 };
 
+/** The fingerprint of a row that is no answer, but a series waiting for the
+ * create of its split part. A fingerprint of a request is a SHA-256 in hex. */
+export const SERIES_SPLIT = "series-split" as const;
+export type SeriesSplitResult = { kind: typeof SERIES_SPLIT; seriesID: string };
+
 // One saved event write that carried an Idempotency-Key. IDs and revisions only:
 // the answer to a repeat reads the event itself, under the reader's access.
+// Rows with the SERIES_SPLIT fingerprint belong to queries/series-split.
 export const eventMutations = pgTable("event_mutations", {
   actorID: text("actor_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   mutationID: uuid("mutation_id").notNull(),
   fingerprint: text("fingerprint").notNull(),
-  result: jsonb("result").$type<EventMutationResult>().notNull(),
+  result: jsonb("result").$type<EventMutationResult | SeriesSplitResult>().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, table => [
   primaryKey({ columns: [table.actorID, table.mutationID] }),
