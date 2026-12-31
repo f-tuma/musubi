@@ -102,6 +102,10 @@ VTODO properties with conditional writes. `VALARM`, unrelated properties,
 `VTIMEZONE` and unrelated components remain intact. Wire timestamps have iCalendar
 second precision without truncating the canonical Musubi value.
 
+A task's estimated duration stays in Musubi. In a `VTODO`, `DURATION` counted from
+`DTSTART` sets when the task is due ([RFC 5545, section 3.8.2.5](https://www.rfc-editor.org/rfc/rfc5545#section-3.8.2.5)),
+so writing the expected effort there would move the deadline in other apps.
+
 Creation uses a deterministic resource address with `If-None-Match: *`. An
 uncertain result can be reconciled by reading that address rather than issuing
 another CREATE. Multiple provider projections for a recurring task are refused

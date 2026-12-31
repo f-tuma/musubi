@@ -1,8 +1,8 @@
 import { taskHomeCalendarID } from "./task-sharing";
 import type { Document, Fields } from "./fields";
-import type { Task, TaskContentPatch, TaskCreate, TaskUpdate } from "@musubi/types";
+import { estimatedMinutes, type Task, type TaskContentPatch, type TaskCreate, type TaskUpdate } from "@musubi/types";
 
-const CONTENT = ["title", "description", "priority", "relatedTo", "url"] as const;
+const CONTENT = ["title", "description", "priority", "relatedTo", "estimatedDuration", "url"] as const;
 type ContentField = (typeof CONTENT)[number];
 export type TaskField = ContentField | "progress" | "time";
 
@@ -10,12 +10,18 @@ export type TaskField = ContentField | "progress" | "time";
 export type TaskProgress = Readonly<{ completedAt: string | null; percentComplete: number; status: Task["status"] }>;
 
 export const TASK_FIELD_LABELS: Record<TaskField, string> = {
-  description: "Notes", priority: "Priority", progress: "Status", relatedTo: "Related task", time: "Time", title: "Title", url: "Link",
+  description: "Notes", estimatedDuration: "Duration", priority: "Priority", progress: "Status", relatedTo: "Related task", time: "Time", title: "Title", url: "Link",
 };
 
 export const TASK_STATUS_LABELS: Record<Task["status"], string> = {
   cancelled: "Cancelled", completed: "Completed", "in-process": "In progress", "needs-action": "Needs action",
 };
+
+/** A task's length in words, such as "1 h 30 min". */
+export function taskDurationText(value: string): string {
+  const minutes = estimatedMinutes(value) ?? 0, hours = Math.floor(minutes / 60);
+  return [hours && `${hours} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(" ");
+}
 
 /** What choosing a status does to the task. */
 export function taskProgress(task: Task, status: Task["status"]) {
@@ -69,7 +75,9 @@ export function changedFields(seen: Task, edited: TaskUpdate): Fields {
   const before = taskFields(seen);
   // A reopened task starts again, as it does on the server.
   const reopened = seen.status === "completed" && edited.status !== "completed" && edited.percentComplete === 100;
-  const after = taskFields(reopened ? { ...edited, percentComplete: 0 } : edited);
+  // An editor that does not show the length says nothing about it.
+  const { estimatedDuration = seen.estimatedDuration } = edited;
+  const after = taskFields({ ...edited, estimatedDuration, ...(reopened && { percentComplete: 0 }) });
   return Object.fromEntries(Object.entries(after).filter(([field, value]) => !same(value, before[field])));
 }
 

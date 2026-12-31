@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HiddenPartsSchema } from "./parts";
 import { NotificationEmailsSchema, ReminderRuleSchema } from "./reminder";
 
 export const CalendarViewSchema = z.enum(["week", "month", "day", "schedule"]);
@@ -58,6 +59,10 @@ export const SettingsSchema = z.object({
   // hide shared updates. Optional without a default so an older client's PUT
   // cannot reset a marker it does not know about.
   lastSeenProjectNews: z.string().max(64).optional(),
+  // The parts turned off in the browser and in the phone app, each on its own.
+  // Optional: a client that does not know them must not turn them back on.
+  hiddenPartsWeb: HiddenPartsSchema.optional(),
+  hiddenPartsPhone: HiddenPartsSchema.optional(),
 });
 
 export type Settings = z.infer<typeof SettingsSchema>;
@@ -68,6 +73,8 @@ export const SettingsPatchSchema = z
     dateFormat: z.enum(["dmy", "mdy", "ymd"]).optional(),
     defaultCalendarView: CalendarViewSchema.optional(),
     defaultReminder: ReminderRuleSchema.optional(),
+    hiddenPartsPhone: HiddenPartsSchema.optional(),
+    hiddenPartsWeb: HiddenPartsSchema.optional(),
     lastSeenAnnouncement: z.string().max(64).optional(),
     lastSeenProjectNews: z.string().max(64).optional(),
     notificationEmails: NotificationEmailsSchema.optional(),

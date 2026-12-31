@@ -96,6 +96,8 @@ export async function getDuePendingNotifications(now: Date, ids?: string[]) {
       email: sql<string | null>`case when not ${user.isExternal} then ${user.email}
         when not exists (select 1 from "user" local where not local.is_external and local.email_verified
           and lower(local.email) = lower(${user.contactEmail})) then ${user.contactEmail} end`,
+      hiddenPartsPhone: userSettings.hiddenPartsPhone,
+      hiddenPartsWeb: userSettings.hiddenPartsWeb,
       id: pendingNotifications.id,
       kind: pendingNotifications.kind,
       name: user.name,

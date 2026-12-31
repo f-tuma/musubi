@@ -179,6 +179,12 @@ function walk(
       report(`${keyword} ${JSON.stringify(wasValue)} was dropped`, at);
       continue;
     }
+    // The same alternatives, such as a nullable object, are each held to the
+    // rules above; a different number of them is a change.
+    if (keyword === "anyOf" && Array.isArray(wasValue) && Array.isArray(nowValue) && wasValue.length === nowValue.length) {
+      wasValue.forEach((alternative, index) => walk(alternative, nowValue[index], direction, document, `${at}.${index}`, breaks));
+      continue;
+    }
     walk(wasValue, nowValue, direction, document, at, breaks);
   }
 

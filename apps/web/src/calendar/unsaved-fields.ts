@@ -1,7 +1,7 @@
 import { hasKnownEventTime, type Event, type Settings } from "@musubi/types";
 import { getEventDateLabel, getEventRangeLabel } from "./calendar-math";
 import { EVENT_FIELD_LABELS, withFields, type ShownField } from "@musubi/calendar/event-fields";
-import { TASK_FIELD_LABELS, TASK_STATUS_LABELS, type TaskField, type TaskProgress, type TaskTime } from "@musubi/calendar/task-fields";
+import { TASK_FIELD_LABELS, TASK_STATUS_LABELS, taskDurationText, type TaskField, type TaskProgress, type TaskTime } from "@musubi/calendar/task-fields";
 import { formatTaskDate } from "./task-format";
 
 type Formats = Pick<Settings, "dateFormat" | "timeFormat">;
@@ -28,6 +28,7 @@ function timeText({ due, isAllDay, recurrence, start }: TaskTime, formats: Forma
 export function taskFieldText(name: string, value: unknown, formats: Formats): string | undefined {
   if (isEmpty(value)) return undefined;
   if (name === "time") return timeText(value as TaskTime, formats);
+  if (name === "estimatedDuration") return taskDurationText(value as string);
   if (name === "progress") return TASK_STATUS_LABELS[(value as TaskProgress).status];
   if (name === "priority") return value === 0 ? undefined : String(value);
   return String(value);

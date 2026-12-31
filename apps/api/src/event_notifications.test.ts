@@ -89,6 +89,8 @@ const base = {
     eligible: true,
     dueAt: new Date("2026-08-20T08:00:00Z"),
     email: "filip@example.com",
+    hiddenPartsPhone: null,
+    hiddenPartsWeb: null,
     id: "row-1",
     kind: "event_changed",
     name: "Filip",
@@ -114,6 +116,11 @@ const base = {
   assert.deepEqual(unreachable.deliveries, []);
   assert.deepEqual(unreachable.discard, ["row-1"]);
 
+  // An email belongs to no device: it stops once the calendar is hidden on both.
+  assert.deepEqual(planDeliveries([row({ hiddenPartsPhone: ["calendar"] })]).discard, []);
+  const hidden = planDeliveries([row({ hiddenPartsPhone: ["calendar"], hiddenPartsWeb: ["calendar", "people"] })]);
+  assert.deepEqual([hidden.deliveries, hidden.discard], [[], ["row-1"]]);
+
   // Two changes for one person are one email, not two.
   const { deliveries } = planDeliveries([
     row(),
@@ -132,6 +139,8 @@ const base = {
       eligible: true,
     dueAt: new Date(),
       email: "no@example.com",
+      hiddenPartsPhone: [],
+      hiddenPartsWeb: [],
       id: "row-9",
       kind: "event_changed",
       name: "Nope",
@@ -185,7 +194,7 @@ console.log("event_notifications.test.ts ok");
 async function dispatchRace() {
   const rows = ["first", "later"].map(id => ({
     id, userID: id, email: `${id}@example.test`, name: id, eligible: true,
-    kind: "event_changed", dueAt: new Date(), notificationEmails: null,
+    kind: "event_changed", dueAt: new Date(), hiddenPartsPhone: null, hiddenPartsWeb: null, notificationEmails: null,
     payload: { kind: "cancelled", title: "Private title", start: base.start.toISOString(), isAllDay: false },
     subjectID: id, timezone: "UTC",
   }));

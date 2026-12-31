@@ -36,7 +36,7 @@ async function start(env: Record<string, string>) {
 async function main() {
   Object.assign(process.env, required);
   const { parseCaldavEncKey, parseEnvironment, parseExternalSyncInterval, parseFlag, parsePort,
-    parseProviderBudgetLimits, parseSignUpAllowlist, parseTrustedProxies } = await import("./index");
+    parseProviderBudgetLimits, parseServices, parseSignUpAllowlist, parseTrustedProxies } = await import("./index");
 
   const refuses = (name: string, value: string, parse: () => unknown) =>
     assert.throws(parse, (error: unknown) => {
@@ -76,6 +76,10 @@ async function main() {
     refuses("CALDAV_ENC_KEY", value, () => parseCaldavEncKey(value));
   }
 
+  for (const value of [undefined, "", " "]) assert.deepEqual(parseServices(value), ["calendar", "tasks", "people"]);
+  assert.deepEqual(parseServices("tasks, Calendar"), ["calendar", "tasks"]);
+  for (const value of [",", "calender", "calendar,private-config-value"]) refuses("ENABLED_SERVICES", value, () => parseServices(value));
+
   // Lists name the position of the entry, not the entry.
   refuses("ENVIRONMENT", "production", () => parseEnvironment("production"));
   refuses("TRUSTED_PROXIES entry 2", "cloudflare", () => parseTrustedProxies("10.0.0.1, cloudflare"));
@@ -88,10 +92,10 @@ async function main() {
   // Every variable reaches its parser when the server starts.
   const s3 = { S3_BUCKET: "media", S3_REGION: "eu-central-1" };
   const [empty, on, ...refused] = await Promise.all([
-    start({ ...s3, ...Object.fromEntries([...flags, "API_SERVER_PORT", "SMTP_PORT", "CALDAV_ENC_KEY"].map((name) => [name, ""])) }),
+    start({ ...s3, ...Object.fromEntries([...flags, "API_SERVER_PORT", "SMTP_PORT", "CALDAV_ENC_KEY", "ENABLED_SERVICES"].map((name) => [name, ""])) }),
     start({ ...s3, ...Object.fromEntries(flags.map((name) => [name, "true"])), SMTP_HOST: "smtp.example.com",
       SMTP_PORT: "465", API_SERVER_PORT: "8080", EXTERNAL_SYNC_INTERVAL_MIN: "0.5", CALDAV_ENC_KEY: key }),
-    ...[...flags, "API_SERVER_PORT", "SMTP_PORT", "EXTERNAL_SYNC_INTERVAL_MIN", "CALDAV_ENC_KEY"].map(async (name) =>
+    ...[...flags, "API_SERVER_PORT", "SMTP_PORT", "EXTERNAL_SYNC_INTERVAL_MIN", "CALDAV_ENC_KEY", "ENABLED_SERVICES"].map(async (name) =>
       ({ name, ...await start({ ...s3, [name]: "private-config-value" }) })),
   ]);
   const switches = ({ config: { api, media, security } }: typeof on) => [
