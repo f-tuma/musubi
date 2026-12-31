@@ -1,7 +1,8 @@
+import { calendarPigment } from "@musubi/design-system";
 import { counted } from "@musubi/calendar/text";
 import { Calendar, providerFlavor } from "@musubi/types";
 import { ProviderIcon } from "./ProviderIcon";
-import { colors, fonts, styles } from "@/constants/theme";
+import { colors, fonts, styles, nativeShadow } from "@/constants/theme";
 import { Tap } from "@/components/ui/Tap";
 import { tap as tapHaptic, thump } from "@/lib/haptics";
 import { Feather } from "@expo/vector-icons";
@@ -9,6 +10,9 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, SharedValue, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+
+// Outside the component: the animated style reads it on the UI thread.
+const LIFTED = nativeShadow("lifted");
 
 // ── Reorder tuning ───────────────────────────────────────────────────────────
 const HOLD_MS = 300;          // hold before a row/group lifts
@@ -272,11 +276,7 @@ function PositionedItem({ id, y, dragged, baseY, dragY, lift, registry, onMeasur
     top: dragged ? baseY + dragY.get() : topSV.get(),
     zIndex: dragged ? 10 : 0,
     transform: [{ scale: dragged ? lift.get() : 1 }],
-    elevation: dragged ? 6 : 0,
-    shadowColor: "#000",
-    shadowOpacity: dragged ? 0.18 : 0,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 5 },
+    boxShadow: dragged ? LIFTED : [],
   }));
 
   // backgroundColor stays OUT of the worklet: reading `colors` inside a worklet
@@ -285,7 +285,7 @@ function PositionedItem({ id, y, dragged, baseY, dragY, lift, registry, onMeasur
   // depends on `dragged` (a prop), so apply it in the plain style at render.
   return (
     <Animated.View
-      style={[style, { backgroundColor: dragged ? colors.bg1 : "transparent" }]}
+      style={[style, { backgroundColor: dragged ? colors.surfacePanel : "transparent" }]}
       onLayout={onMeasure ? e => onMeasure(e.nativeEvent.layout.height) : undefined}
     >
       {children}
@@ -322,13 +322,13 @@ function SectionHeader({ group, draggable, onDisconnect, onReconnect, onDragStar
 
   return (
     <GestureDetector gesture={gesture}>
-      <View style={{ height: HEADER_H, flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, backgroundColor: colors.bg1 }}>
+      <View style={{ height: HEADER_H, flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, backgroundColor: colors.surfacePanel }}>
         <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, marginRight: 12 }}>
-          {draggable && <Feather name="menu" size={11} color={colors.fg4} />}
+          {draggable && <Feather name="menu" size={11} color={colors.textSecondary} />}
           <View style={{ flex: 1 }}>
-            <Text numberOfLines={1} style={{ fontFamily: fonts.sansMedium, fontSize: 11, color: colors.fg3, letterSpacing: 0.5, textTransform: "uppercase" }}>{group.title}</Text>
+            <Text numberOfLines={1} style={{ fontFamily: fonts.sansSemibold, fontSize: 11, color: colors.textSecondary }}>{group.title}</Text>
             {onReconnect ? (
-              <Text style={{ fontFamily: fonts.sansMedium, fontSize: 10, color: colors.accent }}>
+              <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 11, color: colors.accentPrimary }}>
                 {/* A federated server can't be re-authorized in place — the
                     member token is replaced by accepting a new invite. */}
                 {group.syncErrorCode === "federation_unauthorized"
@@ -346,7 +346,7 @@ function SectionHeader({ group, draggable, onDisconnect, onReconnect, onDragStar
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
               hitSlop={4}
             >
-              <Feather name="refresh-cw" size={13} color={colors.accent} />
+              <Feather name="refresh-cw" size={13} color={colors.accentPrimary} />
             </Tap>
           ) : null}
           {onDisconnect ? (
@@ -356,7 +356,7 @@ function SectionHeader({ group, draggable, onDisconnect, onReconnect, onDragStar
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
               hitSlop={4}
             >
-              <Feather name="log-out" size={13} color={colors.fg4} />
+              <Feather name="log-out" size={13} color={colors.textSecondary} />
             </Tap>
           ) : null}
         </View>
@@ -403,18 +403,18 @@ const RowItem = memo(function RowItem({ cal, meta, draggable, onOpen, onDragStar
         >
           <View style={[styles.container, { overflow: "hidden", flexDirection: "row", justifyContent: "space-between", gap: 18 }]}>
             <View style={styles.calendarCircle}>
-              <View style={[styles.calendarCircleInner, { backgroundColor: cal.color }]} />
+              <View style={[styles.calendarCircleInner, { backgroundColor: calendarPigment(cal.color).color }]} />
             </View>
             <View style={{ flex: 1, justifyContent: "center" }}>
-              <Text style={{ fontFamily: fonts.sansMedium, color: colors.fg2 }}>{cal.name}</Text>
-              <Text style={{ fontFamily: fonts.sans, color: colors.fg3, fontSize: 10 }}>{meta}</Text>
+              <Text style={{ fontFamily: fonts.sansSemibold, color: colors.textPrimary }}>{cal.name}</Text>
+              <Text style={{ fontFamily: fonts.sans, color: colors.textSecondary, fontSize: 11 }}>{meta}</Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <ProviderIcon provider={providerFlavor(cal)} />
-              <Feather name="chevron-right" size={14} color={colors.fg4} />
+              <Feather name="chevron-right" size={14} color={colors.textSecondary} />
             </View>
           </View>
-          <View style={{ height: 1, backgroundColor: colors.line }} />
+          <View style={{ height: 1, backgroundColor: colors.borderSubtle }} />
         </Tap>
       </View>
     </GestureDetector>

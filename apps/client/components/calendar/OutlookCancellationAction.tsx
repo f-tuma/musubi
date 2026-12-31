@@ -32,7 +32,7 @@ export function OutlookCancellationAction({ event }: { event: Event }) {
     finally { pending.current = false; if (active.current) setBusy(false); }
   }
   return <>
-    {queued ? <Text accessibilityLiveRegion="polite" style={{ fontFamily: fonts.sans, color: colors.fg2 }}>{outlookCancellationQueued}</Text> : <Btn variant="secondary" label={error ? "Retry cancellation" : "Cancel Outlook meeting"} loading={busy} onPress={() => void choose()} />}
-    {error ? <Text accessibilityRole="alert" style={{ fontFamily: fonts.sans, color: colors.fg2 }}>{error}</Text> : null}
+    {queued ? <Text accessibilityLiveRegion="polite" style={{ fontFamily: fonts.sans, color: colors.textSecondary }}>{outlookCancellationQueued}</Text> : <Btn variant="secondary" label={error ? "Retry cancellation" : "Cancel Outlook meeting"} loading={busy} onPress={() => void choose()} />}
+    {error ? <Text accessibilityRole="alert" style={{ fontFamily: fonts.sans, color: colors.textSecondary }}>{error}</Text> : null}
   </>;
 }

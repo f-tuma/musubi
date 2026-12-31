@@ -34,7 +34,7 @@ vi.mock("@/components/calendar/ProviderIcon", () => ({ ProviderIcon: "ProviderIc
 vi.mock("@/components/ui/Btn", () => ({ Btn: "Btn" }));
 vi.mock("@/components/ui/Tap", () => ({ Tap: "Tap" }));
 vi.mock("@/hooks/useModalAnimation", () => ({ useModalAnimation: (_visible: boolean, close: () => void) => ({ handleClose: close }) }));
-vi.mock("@/constants/theme", () => ({ colors: {}, fonts: {}, styles: {} }));
+vi.mock("@/constants/theme", () => ({ colors: {}, fonts: {}, styles: {}, switchColors: () => ({}) }));
 vi.mock("@/store/useSettingsStore", () => ({
   useSettingsStore: (selector: (state: { dateFormat: string; timeFormat: string }) => unknown) => selector({ dateFormat: "ymd", timeFormat: h.timeFormat }),
 }));

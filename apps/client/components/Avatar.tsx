@@ -13,10 +13,10 @@ export function Avatar({ name, image, size = 36 }: { name?: string; image?: stri
   return (
     <View style={{
       width: size, height: size, borderRadius: radius,
-      backgroundColor: colors.bg3, borderWidth: 1, borderColor: colors.line2,
+      backgroundColor: colors.surfaceAvatar,
       alignItems: "center", justifyContent: "center",
     }}>
-      <Text style={{ fontFamily: fonts.sans, fontSize: size * 0.4, color: colors.fg2 }}>
+      <Text style={{ fontFamily: fonts.sans, fontSize: size * 0.4, color: colors.textSecondary }}>
         {(name ?? "?").charAt(0).toUpperCase()}
       </Text>
     </View>

@@ -73,6 +73,7 @@ vi.mock("@/constants/theme", () => ({
   fonts: {},
   styles: {},
   activeScheme: () => "light",
+  switchColors: () => ({}),
 }));
 vi.mock("@/contexts/ServerContext", () => ({
   useServer: () => ({

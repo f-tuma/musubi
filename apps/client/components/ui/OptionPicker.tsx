@@ -1,3 +1,4 @@
+import { nativeRadii } from "@musubi/design-system";
 import { useState, type ComponentProps } from "react";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
@@ -70,7 +71,7 @@ export function OptionPicker({
         accessibilityLabel={option.label}
         style={{
           alignItems: "center",
-          borderColor: colors.line,
+          borderColor: colors.borderSubtle,
           // Dividers between, not around: a line above the first row
           // would fence the list off from its own title.
           borderTopWidth: index === 0 ? 0 : 1,
@@ -80,10 +81,10 @@ export function OptionPicker({
           paddingVertical: 12,
         }}
       >
-        {option.icon ? <Feather name={option.icon} size={17} color={colors.fg3} accessible={false} /> : null}
+        {option.icon ? <Feather name={option.icon} size={17} color={colors.textSecondary} accessible={false} /> : null}
         <Text
           style={{
-            color: selected ? colors.fg : colors.fg2,
+            color: selected ? colors.textPrimary : colors.textSecondary,
             flex: 1,
             fontFamily: fonts.sans,
             fontSize: 15,
@@ -92,7 +93,7 @@ export function OptionPicker({
           {option.label}
         </Text>
         {selected ? (
-          <Feather name="check" size={16} color={colors.accent} />
+          <Feather name="check" size={16} color={colors.textPrimary} />
         ) : null}
       </Tap>
     );
@@ -130,24 +131,24 @@ export function OptionPicker({
         >
           <View
             style={{
-              backgroundColor: colors.bg3,
-              borderRadius: 15,
+              backgroundColor: colors.surfaceOverlay,
+              borderRadius: nativeRadii.surface,
               gap: 16,
               padding: 16,
             }}
           >
             <View style={{ gap: 4 }}>
-              <Text style={{ color: colors.fg, fontFamily: fonts.serif, fontSize: 18 }}>
+              <Text style={{ color: colors.textPrimary, fontFamily: fonts.display, fontSize: 18 }}>
                 {title}
               </Text>
               {message ? (
-                <Text style={{ color: colors.fg4, fontFamily: fonts.sans, fontSize: 13 }}>
+                <Text style={{ color: colors.textSecondary, fontFamily: fonts.sans, fontSize: 13 }}>
                   {message}
                 </Text>
               ) : null}
             </View>
 
-            {searchable ? <TextInput accessibilityLabel={`Search ${title}`} placeholder="Search city or time zone" placeholderTextColor={colors.fg4} value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} style={[styles.fieldValueText, { backgroundColor: colors.bg1, borderRadius: 8, padding: 12 }]} /> : null}
+            {searchable ? <TextInput accessibilityLabel={`Search ${title}`} placeholder="Search city or time zone" placeholderTextColor={colors.textSecondary} value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} style={[styles.fieldValueText, { backgroundColor: colors.surfacePanel, borderRadius: 8, padding: 12 }]} /> : null}
             {searchable ? (
               <FlatList
                 style={{ height: 260 }}
@@ -159,7 +160,7 @@ export function OptionPicker({
                 maxToRenderPerBatch={8}
                 windowSize={5}
                 keyboardShouldPersistTaps="handled"
-                ListEmptyComponent={<Text style={{ color: colors.fg3 }}>No time zones found</Text>}
+                ListEmptyComponent={<Text style={{ color: colors.textSecondary }}>No time zones found</Text>}
               />
             ) : <View>{filtered.map(renderOption)}</View>}
 

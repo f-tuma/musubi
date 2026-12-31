@@ -12,7 +12,7 @@ import { Feather } from "@expo/vector-icons";
 import { Tap } from "@/components/ui/Tap";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { uuidv7 } from "uuidv7";
-import { spacing } from "@musubi/design-system";
+import { spacing, nativeRadii } from "@musubi/design-system";
 import {
   organizerDraft,
   organizerRequest,
@@ -24,7 +24,7 @@ import type {
   ProviderEventStateResponse,
   ProviderOrganizerRequest,
 } from "@musubi/types";
-import { colors, fonts, styles } from "@/constants/theme";
+import { colors, fonts, styles, switchColors } from "@/constants/theme";
 import { Btn } from "@/components/ui/Btn";
 import { ModalPortal } from "@/components/ui/ModalPortal";
 import { useApi } from "@/services/api";
@@ -78,7 +78,7 @@ function OrganizerCreateActionBody({
         accessibilityLabel="New meeting"
         style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
         onPress={() => setOpen(true)}
-      ><Feather name="users" size={24} color={colors.fg2} /></Tap>
+      ><Feather name="users" size={24} color={colors.textSecondary} /></Tap>
       {open && (
         <ProviderOrganizerEditor
           organizerAddresses={organizerAddresses}
@@ -226,7 +226,7 @@ export function ProviderOrganizerEditor({
   const occurrence = observation?.organizerEdit?.scope === "occurrence";
   const personalOccurrence = provider === "microsoft" && (occurrence || wholeSeries) && observation?.state?.attendeesComplete && observation.state.attendees.length === 0;
   const locked = busy || submitted || !canUpdate,
-    copy = { fontFamily: fonts.sans, color: colors.fg2 };
+    copy = { fontFamily: fonts.sans, color: colors.textSecondary };
   const fields: [keyof OrganizerDraft, string][] = [
     ["title", "Title"],
     ["description", "Notes"],
@@ -240,7 +240,7 @@ export function ProviderOrganizerEditor({
     <Tap accessibilityLabel={title} accessibilityHint="Shows more information"
       onPress={() => Alert.alert(title, message)}
       style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-      <Feather name="info" size={18} color={colors.fg3} />
+      <Feather name="info" size={18} color={colors.textSecondary} />
     </Tap>
   );
   const icons = {
@@ -250,7 +250,7 @@ export function ProviderOrganizerEditor({
   const renderField = ([key, label]: [keyof OrganizerDraft, string]) => (
                   <View key={key} style={styles.fieldContainer}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: spacing[2], marginBottom: spacing[2] }}>
-                      <Feather name={icons[key as keyof typeof icons]} size={16} color={colors.fg3} />
+                      <Feather name={icons[key as keyof typeof icons]} size={16} color={colors.textSecondary} />
                       <Text style={[styles.fieldLabel, { marginBottom: 0 }]}>
                         {key === "start" ? "Starts" : key === "end" ? "Ends" : label}
                       </Text>
@@ -261,7 +261,7 @@ export function ProviderOrganizerEditor({
                         { fontFamily: fonts.sans, paddingVertical: spacing[2],
                           minHeight: key === "description" ? 80 : 40, textAlignVertical: "top" }]}
                       placeholder={key === "title" ? "Meeting title" : key === "guests" ? "name@example.com, …" : key === "description" ? "Add notes" : key === "location" ? "Add location" : label}
-                      placeholderTextColor={colors.fg4}
+                      placeholderTextColor={colors.textSecondary}
                       multiline={key === "description" || key === "title"}
                       autoCapitalize={key === "guests" || key === "timeZone" ? "none" : "sentences"}
                       keyboardType={key === "guests" ? "email-address" : "default"}
@@ -285,7 +285,7 @@ export function ProviderOrganizerEditor({
             {!personalOccurrence && info("Guest invitations", organizerNotificationNotice(provider, observation?.organizerEdit?.timeEdit))}
             <Tap accessibilityLabel="Close meeting editor" disabled={busy} onPress={close}
               style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-              <Feather name="x" size={20} color={colors.fg3} />
+              <Feather name="x" size={20} color={colors.textSecondary} />
             </Tap>
           </View>}>
           <ScrollView
@@ -306,7 +306,7 @@ export function ProviderOrganizerEditor({
                 {!event && provider === "caldav" && organizerAddresses?.length ? <View style={styles.fieldContainer}>
                   <Text style={styles.fieldLabel}>Organizer address</Text>
                   <Tap accessibilityLabel="Organizer address" disabled={locked} onPress={() => setAddressPickerOpen(true)} style={{ flexDirection: "row", alignItems: "center", gap: spacing[2], paddingVertical: spacing[2] }}>
-                    <Feather name="mail" size={16} color={colors.fg3} /><Text style={[styles.fieldValueText, { flex: 1 }]}>{draft.organizerAddress?.slice(7) ?? "Choose an address"}</Text><Feather name="chevron-down" size={16} color={colors.fg3} />
+                    <Feather name="mail" size={16} color={colors.textSecondary} /><Text style={[styles.fieldValueText, { flex: 1 }]}>{draft.organizerAddress?.slice(7) ?? "Choose an address"}</Text><Feather name="chevron-down" size={16} color={colors.textSecondary} />
                   </Tap>
                   {addressPickerOpen ? <OptionPicker visible title="Organizer address" options={organizerAddresses.map(value => ({value, label:value.slice(7)}))} value={draft.organizerAddress} onSelect={value => patch("organizerAddress", value)} onClose={() => setAddressPickerOpen(false)} /> : null}
                 </View> : null}
@@ -323,20 +323,20 @@ export function ProviderOrganizerEditor({
                     ) : null}
                     <View style={styles.fieldContainer}>
                       {(["start", "end"] as const).map(key => <View key={key} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 56, paddingVertical: 6 }}>
-                        <Text style={[styles.fieldValueText, { color: colors.fg2 }]}>{key === "start" ? "Starts" : "Ends"}</Text>
+                        <Text style={[styles.fieldValueText, { color: colors.textSecondary }]}>{key === "start" ? "Starts" : "Ends"}</Text>
                         <View style={{ flexDirection: "row", gap: 8 }}>
-                          {!wholeSeries && <Tap disabled={locked} accessibilityLabel={`${key} date`} onPress={() => setPicker({ key, mode: "date" })} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.bg3 }}><Text style={styles.fieldValueText}>{draft[key] ? formatDateMedium(dateValue(draft[key]), dateFormat) : "Add date"}</Text></Tap>}
-                          {!draft.allDay && draft[key] ? <Tap disabled={locked} accessibilityLabel={`${key} time`} onPress={() => setPicker({ key, mode: "time" })} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.bg3 }}><Text style={styles.fieldValueText}>{formatTime(clockValue(draft[key]), timeFormat)}</Text></Tap> : null}
+                          {!wholeSeries && <Tap disabled={locked} accessibilityLabel={`${key} date`} onPress={() => setPicker({ key, mode: "date" })} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: nativeRadii.free, backgroundColor: colors.surfaceSunken }}><Text style={styles.fieldValueText}>{draft[key] ? formatDateMedium(dateValue(draft[key]), dateFormat) : "Add date"}</Text></Tap>}
+                          {!draft.allDay && draft[key] ? <Tap disabled={locked} accessibilityLabel={`${key} time`} onPress={() => setPicker({ key, mode: "time" })} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: nativeRadii.free, backgroundColor: colors.surfaceSunken }}><Text style={styles.fieldValueText}>{formatTime(clockValue(draft[key]), timeFormat)}</Text></Tap> : null}
                         </View>
                       </View>)}
                       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 56, paddingVertical: 6 }}>
-                        <Text style={[styles.fieldValueText, { color: colors.fg2 }]}>All-day</Text>
-                        <Switch accessibilityLabel="All day" value={draft.allDay} disabled={locked || (provider !== "google" && !!event)} thumbColor={draft.allDay ? colors.accent : colors.bg3} trackColor={{ false: colors.line, true: colors.line3 }} onValueChange={value => {
+                        <Text style={[styles.fieldValueText, { color: colors.textSecondary }]}>All-day</Text>
+                        <Switch accessibilityLabel="All day" value={draft.allDay} disabled={locked || (provider !== "google" && !!event)} {...switchColors(draft.allDay)} onValueChange={value => {
                           for (const key of ["start", "end"] as const) if (draft[key]) patch(key, value ? draft[key].slice(0, 10) : draft[key].includes("T") ? draft[key] : `${draft[key]}T${key === "start" ? "09" : "10"}:00:00`);
                           patch("allDay", value);
                         }} />
                       </View>
-                      {!draft.allDay ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Feather name="globe" size={14} color={colors.fg3} />
+                      {!draft.allDay ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Feather name="globe" size={14} color={colors.textSecondary} />
                         <TimeZonePicker accessibilityLabel="Event time zone" value={draft.timeZone} disabled={locked || (!!event && provider !== "google")} onChange={value => patch("timeZone", value)} />
                       </View> : null}
                     </View>
@@ -344,7 +344,7 @@ export function ProviderOrganizerEditor({
 
                   </>
                 )}
-                {detailsOpen ? fields.filter(([key]) => ["description", "location"].includes(key)).map(renderField) : <Tap onPress={() => setDetailsOpen(true)} style={[styles.fieldContainer, { flexDirection: "row", alignItems: "center", gap: 8 }]}><Feather name="plus" size={14} color={colors.fg3} /><Text style={[copy, { fontSize: 13 }]}>Add note or location</Text></Tap>}
+                {detailsOpen ? fields.filter(([key]) => ["description", "location"].includes(key)).map(renderField) : <Tap onPress={() => setDetailsOpen(true)} style={[styles.fieldContainer, { flexDirection: "row", alignItems: "center", gap: 8 }]}><Feather name="plus" size={14} color={colors.textSecondary} /><Text style={[copy, { fontSize: 13 }]}>Add note or location</Text></Tap>}
                 {canDelete && !submitted && (
                   <Btn
                     variant="secondary"
@@ -371,7 +371,7 @@ export function ProviderOrganizerEditor({
               </Text>
             )}
           </ScrollView>
-          <View style={[styles.modalButtons, { paddingBottom: spacing[4] + insets.bottom, borderTopWidth: 1, borderTopColor: colors.line }]}>
+          <View style={[styles.modalButtons, { paddingBottom: spacing[4] + insets.bottom, borderTopWidth: 1, borderTopColor: colors.borderSubtle }]}>
             <Btn style={{ flex: 1 }} variant="secondary" label="Close" disabled={busy} onPress={close} />
             {!notice && (
               <>

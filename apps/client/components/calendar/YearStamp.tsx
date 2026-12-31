@@ -9,8 +9,8 @@ import { Text, View } from "react-native";
  */
 export function YearStamp({ date, size = 12, full = false }: { date: Date; size?: number; full?: boolean }) {
   return (
-    <View style={{ borderTopWidth: 1, borderColor: colors.fg3, paddingTop: 1, alignSelf: "center" }}>
-      <Text style={{ fontFamily: fonts.serif, fontSize: size, color: colors.fg3, letterSpacing: 1 }}>
+    <View style={{ borderTopWidth: 1, borderColor: colors.textSecondary, paddingTop: 1, alignSelf: "center" }}>
+      <Text style={{ fontFamily: fonts.display, fontSize: size, color: colors.textSecondary }}>
         {full ? String(date.getFullYear()) : String(date.getFullYear()).slice(-2)}
       </Text>
     </View>
