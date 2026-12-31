@@ -1,0 +1,210 @@
+{
+  "title": "People",
+  "all": "All",
+  "favourites": "Favourites",
+  "groups": "Groups",
+  "savedIn": "Saved in",
+  "noName": "No name",
+  "count_one": "{{count, number}} person",
+  "count_other": "{{count, number}} people",
+  "soon": "Seeing soon",
+  "sections": "People lists",
+  "list": "People",
+  "loading": "Loading",
+  "offline": "As of {{time}}",
+  "offlineWaiting_one": "As of {{time}}, {{count, number}} change waits",
+  "offlineWaiting_other": "As of {{time}}, {{count, number}} changes wait",
+  "signIn": {
+    "again": "Sign in again",
+    "needed": "{{book}} needs you to sign in"
+  },
+  "letter": {
+    "other": "Other"
+  },
+  "empty": {
+    "connect": {
+      "title": "Where are your contacts?",
+      "text": "Connect an account and its people show up here.",
+      "action": "Connect an account"
+    },
+    "all": {
+      "title": "Nobody here yet",
+      "action": "Add a person"
+    },
+    "favourites": {
+      "title": "No favourites yet",
+      "text": "Star a person on their card."
+    },
+    "group": {
+      "title": "Nobody in this group"
+    },
+    "book": {
+      "title": "Nobody saved in {{book}}"
+    },
+    "groups": {
+      "title": "No groups",
+      "text": "Groups from your accounts show up here."
+    },
+    "card": {
+      "title": "Choose a person"
+    }
+  },
+  "when": {
+    "today": "today",
+    "tomorrow": "tomorrow",
+    "yesterday": "yesterday",
+    "at": "{{day}} {{time}}",
+    "on": "{{day}}, {{time}}",
+    "soon": "{{when}}, in {{left}}",
+    "now": "now, until {{time}}",
+    "minutes": "{{minutes, number}} min",
+    "hours": "{{hours, number}} h",
+    "hoursMinutes": "{{hours, number}} h {{minutes, number}} min",
+    "meeting": "{{title}}, {{when}}",
+    "untitled": "Untitled"
+  },
+  "card": {
+    "back": "Back",
+    "call": "Call",
+    "write": "Write",
+    "plan": "Plan",
+    "star": "Add to favourites",
+    "unstar": "Remove from favourites",
+    "reach": "Contact",
+    "together": "Together",
+    "older": "Older meetings",
+    "born": "Birthday {{date}}",
+    "savedIn": "Saved in {{books}}",
+    "readOnly": "{{books}} is read-only",
+    "edit": "Edit",
+    "photo": "Photo of {{name}}"
+  },
+  "kind": {
+    "label": "Kind",
+    "mobile": "mobile",
+    "home": "home",
+    "work": "work",
+    "other": "other"
+  },
+  "refused": {
+    "title": "{{book}} does not have the new {{fields}}",
+    "text": "It is saved in {{books}}.",
+    "alone": "The change is only in Musubi.",
+    "tryAgain": "Try again",
+    "undoJoin": "Undo join",
+    "giveUp": "Keep the old one",
+    "field": {
+      "name": "name",
+      "work": "company",
+      "phone": "phone",
+      "email": "email",
+      "address": "address",
+      "birthday": "birthday",
+      "note": "note"
+    }
+  },
+  "form": {
+    "new": "New person",
+    "edit": "Edit {{name}}",
+    "name": "Name",
+    "given": "First name",
+    "surname": "Last name",
+    "work": "Company and role",
+    "company": "Company",
+    "reach": "Contact",
+    "phone": "Phone",
+    "email": "Email",
+    "address": "Address",
+    "birthday": "Birthday",
+    "birthdayNone": "No date",
+    "day": "Day",
+    "month": "Month",
+    "year": "Year",
+    "clear": "Clear",
+    "note": "Note",
+    "add": "Add a phone, email or address",
+    "removePhone": "Remove phone {{value}}",
+    "removeEmail": "Remove email {{value}}",
+    "removeAddress": "Remove address {{value}}",
+    "saveTo": "Save to",
+    "saveToAll": "Both",
+    "savesTo": "Saves to {{books}}.",
+    "savesToOnly": "Saves to {{books}}. {{others}} is read-only.",
+    "save": "Save",
+    "delete": "Delete",
+    "badEmail": "Check the email",
+    "badDate": "There is no such day",
+    "leave": {
+      "title": "Discard your changes?",
+      "stay": "Keep editing",
+      "discard": "Discard"
+    }
+  },
+  "remove": {
+    "title": "Delete {{name}}?",
+    "text": "The card is deleted from {{books}}.",
+    "confirm": "Delete",
+    "done": "{{name}} deleted",
+    "undo": "Undo"
+  },
+  "twice": {
+    "offer_one": "{{count, number}} person may be here twice",
+    "offer_other": "{{count, number}} people may be here twice",
+    "open": "Go through",
+    "title": "Is this one person?",
+    "position": "{{index, number}} of {{total, number}}",
+    "same": "same",
+    "different": "They are two people",
+    "later": "Decide later",
+    "result": "How it will look",
+    "whichName": "Which name is right?",
+    "whichBirthday": "Which birthday is right?",
+    "note": "Nothing is deleted. Both cards stay in their accounts and you can undo the join. What you change here from now on changes in both.",
+    "join": "Join",
+    "joined": "{{name}} is one person now",
+    "keptApart": "They stay two people",
+    "undoJoin": "Undo join",
+    "undone": "The join is undone",
+    "none": {
+      "title": "Nobody is here twice"
+    }
+  },
+  "plan": {
+    "title": "With {{name}}",
+    "name": "Title",
+    "placeholder": "Add a title, or leave it like this",
+    "invited": "Invitation to {{email}}",
+    "notInvited": "No invitation will be sent",
+    "when": "When you are free",
+    "length": "Length",
+    "lengthOther": "Other",
+    "minutes": "Minutes",
+    "none": "No free time this long in the next two weeks",
+    "unknown": "Your calendar is not loaded, so free time is not known",
+    "more": "More days",
+    "calendar": "Calendar",
+    "from": "In {{calendar}} ({{account}})",
+    "invite": "Invite for {{when}}",
+    "add": "Add on {{when}}",
+    "done": "Planned with {{name}}",
+    "event": "Event",
+    "task": "Task",
+    "close": "Close"
+  },
+  "group": {
+    "savedIn_one": "{{count, number}} person, saved in {{book}}",
+    "savedIn_other": "{{count, number}} people, saved in {{book}}",
+    "writeAll": "Write to all",
+    "noEmail_one": "{{names}} has no email.",
+    "noEmail_other": "{{count, number}} have no email: {{names}}."
+  },
+  "search": {
+    "label": "Search people and meetings",
+    "placeholder": "Search",
+    "close": "Close",
+    "people": "People",
+    "calendar": "Calendar",
+    "none": "Nothing found",
+    "add": "Add \"{{query}}\" as a person"
+  }
+}
