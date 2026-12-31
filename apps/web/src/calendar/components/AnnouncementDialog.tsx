@@ -43,7 +43,7 @@ export function AnnouncementBody({ body }: { body: string }) {
     <>
       {announcementParagraphs(body).map((segments, index) => (
         // Prostý text: zlom řádku uvnitř odstavce autor napsal schválně.
-        <p className="text-14 leading-relaxed whitespace-pre-wrap text-foreground-secondary [&+&]:mt-3" key={index}>
+        <p className="text-14 leading-relaxed whitespace-pre-wrap text-muted-foreground [&+&]:mt-3" key={index}>
           {segments.map((segment, segmentIndex) =>
             segment.type === "link" ? (
               <a
@@ -95,7 +95,7 @@ export function AnnouncementDialogView({
         <DialogBody>
           {announcements.map((announcement) => (
             <section className="flex flex-col gap-2" key={announcement.id}>
-              <h3 className="font-serif text-16 font-normal text-foreground">{announcement.title}</h3>
+              <h3 className="font-display text-16 font-bold text-foreground">{announcement.title}</h3>
               <AnnouncementBody body={announcement.body} />
             </section>
           ))}

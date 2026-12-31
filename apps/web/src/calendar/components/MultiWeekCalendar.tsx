@@ -1,3 +1,4 @@
+import { calendarPigment } from "@musubi/design-system";
 import { counted } from "@musubi/calendar/text";
 import { isWaiting } from "../use-change-store";
 import { bucketEventsByDay, getDaySegments } from "@musubi/calendar/layout";
@@ -13,7 +14,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover
 import { calendarLaneSpans, visibleLaneLimit } from "../all-day-lanes";
 import { getEventDateLabel, getEventRangeLabel } from "../calendar-math";
 import { toDateKey } from "../date-key";
-import { getReadableEventTextColor } from "../event-color";
 import { overlapPlacement } from "../time-grid-math";
 import type { EventActionHandlers } from "./EventDetailsPopover";
 import { EventDetailsPopover } from "./EventDetailsPopover";
@@ -53,7 +53,7 @@ const VISIBLE_MINUTES = (VISIBLE_END_HOUR - VISIBLE_START_HOUR) * 60;
  * canvas, so the lines are the only thing drawn.
  */
 const BLOCK_GRID_STYLE = {
-  "--hour-lines": `repeating-linear-gradient(to bottom, var(--border-subtle) 0 1px, var(--surface-canvas) 1px calc(100% / ${
+  "--hour-lines": `repeating-linear-gradient(to bottom, var(--border-subtle) 0 1px, var(--surface-panel) 1px calc(100% / ${
     VISIBLE_END_HOUR - VISIBLE_START_HOUR
   }))`,
 } as CSSProperties;
@@ -188,9 +188,9 @@ function WeekBlock({
         day: "numeric",
         month: "long",
       })}`}
-      className="relative flex min-h-0 flex-col overflow-hidden rounded-md border border-border-subtle bg-canvas"
+      className="relative flex min-h-0 flex-col overflow-hidden rounded-block border border-border bg-panel"
     >
-      <header className="grid flex-none grid-cols-7 border-b border-border-subtle bg-raised">
+      <header className="grid flex-none grid-cols-7 border-b border-border bg-sunken">
         {days.map((day) => {
           const dayKey = toDateKey(day);
           const today = dayKey === todayKey;
@@ -200,7 +200,7 @@ function WeekBlock({
             // than the rest of its row and break the comparison the matrix
             // exists for.
             <div
-              className="flex items-baseline justify-center gap-1 overflow-hidden px-0.5 py-1 text-11 whitespace-nowrap not-first:border-l not-first:border-border-subtle"
+              className="flex items-baseline justify-center gap-1 overflow-hidden px-0.5 py-1 text-11 whitespace-nowrap not-first:border-l not-first:border-border"
               data-today={today ? "" : undefined}
               key={dayKey}
             >
@@ -215,8 +215,8 @@ function WeekBlock({
               <span
                 className={
                   today
-                    ? "rounded-sm bg-shu px-1 font-medium text-shu-foreground tabular-nums"
-                    : "text-foreground-secondary tabular-nums"
+                    ? "rounded-bar px-1 font-bold text-foreground tabular-nums ring-2 ring-now ring-inset"
+                    : "text-muted-foreground tabular-nums"
                 }
               >
                 {day.getDate() === 1
@@ -255,8 +255,8 @@ function WeekBlock({
             <div
               className={
                 dayKey === todayKey
-                  ? "relative min-w-0 bg-shu/6 not-first:border-l not-first:border-border-subtle"
-                  : "relative min-w-0 not-first:border-l not-first:border-border-subtle"
+                  ? "relative min-w-0 bg-today not-first:border-l not-first:border-border"
+                  : "relative min-w-0 not-first:border-l not-first:border-border"
               }
               data-today={dayKey === todayKey ? "" : undefined}
               data-week-block-day={dayKey}
@@ -287,7 +287,7 @@ function WeekBlock({
                         day: "numeric",
                         month: "long",
                       })}`}
-                      className="absolute top-(--block-top) right-0.5 z-2 h-3 rounded-sm bg-panel px-0.5 text-10 leading-none text-foreground-secondary"
+                      className="absolute top-(--block-top) right-0.5 z-2 h-3 rounded-bar bg-panel px-0.5 text-11 leading-none text-muted-foreground"
                       style={
                         {
                           "--block-top": `${1 + visibleLaneCount * ALL_DAY_LANE_PX}px`,
@@ -387,7 +387,6 @@ function BlockEvent({
   weekStartsOn: Settings["weekStartsOn"];
 }) {
   const calendar = calendars.find((item) => event.calendars.includes(item.id));
-  const pigment = calendar?.color ?? event.color;
   const pending = isWaiting(busyEventIds, event);
 
   return (
@@ -407,8 +406,8 @@ function BlockEvent({
         )}, ${calendar?.name ?? "calendar"}${savingLabel(pending)}`}
         className={
           timed
-            ? "absolute top-(--block-top) left-(--block-left) z-1 h-(--block-height) min-h-1.5 w-(--block-width) cursor-pointer overflow-hidden rounded-sm bg-pigment px-0.5 text-left text-10 leading-none text-ellipsis whitespace-nowrap text-pigment-ink focus-inset"
-            : "absolute top-(--block-top) left-(--block-left) z-1 h-(--block-height) w-(--block-width) cursor-pointer overflow-hidden rounded-sm bg-pigment px-0.5 text-left text-10 leading-none text-ellipsis whitespace-nowrap text-pigment-ink focus-inset"
+            ? "absolute top-(--block-top) left-(--block-left) z-1 h-(--block-height) min-h-1.5 w-(--block-width) cursor-pointer overflow-hidden rounded-bar bg-pigment px-0.5 text-left text-11 leading-none text-ellipsis whitespace-nowrap text-pigment-ink focus-inset"
+            : "absolute top-(--block-top) left-(--block-left) z-1 h-(--block-height) w-(--block-width) cursor-pointer overflow-hidden rounded-bar bg-pigment px-0.5 text-left text-11 leading-none text-ellipsis whitespace-nowrap text-pigment-ink focus-inset"
         }
         style={
           {
@@ -416,8 +415,8 @@ function BlockEvent({
             "--block-left": geometry.left,
             "--block-top": geometry.top,
             "--block-width": geometry.width,
-            "--pigment": pigment,
-            "--pigment-ink": getReadableEventTextColor(pigment),
+            "--pigment": calendarPigment(calendar?.color ?? event.color).color,
+            "--pigment-ink": calendarPigment(calendar?.color ?? event.color).ink,
           } as CSSProperties
         }
         type="button"

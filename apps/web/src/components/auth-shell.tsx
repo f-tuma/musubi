@@ -1,7 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { BrandMark } from "~/components/BrandMark";
-import { PageAmbient } from "~/components/page-ambient";
 import { Button, type ButtonProps } from "~/components/ui/button";
 import { InlineError } from "~/components/ui/inline-error";
 
@@ -28,11 +27,10 @@ type AuthShellProps = {
 export function AuthShell({ aside, children, footer, introduction, progress, title, utility }: AuthShellProps) {
   return (
     <main id="main-content" tabIndex={-1} className="relative isolate flex min-h-dvh w-full flex-col overflow-hidden bg-canvas outline-none">
-      <PageAmbient />
       <header className="flex h-20 items-center justify-between px-6">
-        <div aria-label="Musubi" className="flex items-center gap-2 text-10 tracking-wide text-foreground">
+        <div aria-label="Musubi" className="flex items-center gap-2 font-display text-18 font-bold text-foreground">
           <BrandMark aria-hidden="true" className="size-7" focusable="false" />
-          <span>MUSUBI</span>
+          <span>Musubi</span>
         </div>
         {utility}
       </header>
@@ -40,11 +38,11 @@ export function AuthShell({ aside, children, footer, introduction, progress, tit
       <div className="flex flex-1 justify-center px-4 pt-6 pb-20 sm:items-center sm:pt-0">
         <section
           aria-labelledby="auth-title"
-          className="flex w-full max-w-compact flex-col self-start rounded-sheet border border-border bg-panel p-8 shadow-overlay max-sm:px-5 max-sm:py-7 sm:self-center"
+          className="flex w-full max-w-compact flex-col self-start rounded-surface bg-panel p-8 shadow-floating max-sm:px-5 max-sm:py-7 sm:self-center"
         >
           {progress ? <div className="mb-6">{progress}</div> : null}
           <div className="mb-7 grid gap-2">
-            <h1 id="auth-title" className="font-serif text-display leading-tight font-normal text-balance text-foreground">
+            <h1 id="auth-title" className="font-display text-32 leading-tight font-bold text-balance text-foreground">
               {title}
             </h1>
             {introduction ? <p className="text-14 leading-relaxed text-muted-foreground">{introduction}</p> : null}
@@ -54,16 +52,16 @@ export function AuthShell({ aside, children, footer, introduction, progress, tit
 
           {aside ? (
             <div className="mt-6 grid gap-3">
-              <div className="flex items-center gap-3 text-11 tracking-label text-muted-foreground uppercase">
-                <span className="h-px flex-1 bg-border-subtle" />
+              <div className="flex items-center gap-3 text-13 text-muted-foreground">
+                <span className="h-px flex-1 bg-border" />
                 or
-                <span className="h-px flex-1 bg-border-subtle" />
+                <span className="h-px flex-1 bg-border" />
               </div>
               {aside}
             </div>
           ) : null}
 
-          {footer ? <div className="mt-7 border-t border-border-subtle pt-5">{footer}</div> : null}
+          {footer ? <div className="mt-7 border-t border-border pt-5">{footer}</div> : null}
         </section>
       </div>
     </main>
@@ -118,7 +116,7 @@ export function StepDots({ step, total }: { step: number; total: number }) {
           key={index}
           className={cn(
             "h-1 rounded-full transition-all duration-standard motion-reduce:transition-none",
-            index + 1 === step ? "w-6 bg-shu" : index + 1 < step ? "w-2 bg-foreground-secondary" : "w-2 bg-border-strong",
+            index + 1 === step ? "w-6 bg-primary" : index + 1 < step ? "w-2 bg-muted-foreground" : "w-2 bg-border-strong",
           )}
         />
       ))}

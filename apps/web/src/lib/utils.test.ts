@@ -6,6 +6,6 @@ describe("cn", () => {
   });
 
   it("merges Musubi radii and control heights", () => {
-    expect(cn("rounded-control h-control", "rounded-card h-control-compact")).toBe("rounded-card h-control-compact");
+    expect(cn("rounded-button h-control", "rounded-panel h-control-compact")).toBe("rounded-panel h-control-compact");
   });
 });

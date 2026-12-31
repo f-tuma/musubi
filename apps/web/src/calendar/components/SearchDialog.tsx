@@ -133,7 +133,7 @@ export function SearchDialog({ activeView, canCreateEvents, canCreateTasks, canC
       {items.map(record => {
         const index = shown.indexOf(record);
         const calendar = record.calendars.map(id => calendarMap.get(id)).find(calendar => calendar && visible.has(calendar.id)) ?? calendarMap.get(record.calendars[0] ?? "");
-        return <div key={record.key} className="overflow-hidden rounded-control has-data-active:bg-raised">
+        return <div key={record.key} className="overflow-hidden rounded-button has-data-active:bg-hover">
           <RowAction id={`${id}-${index}`} data-search-result data-active={selected === index || undefined}
             icon={<AccountMark size="compact" flavor={calendar ? providerFlavor(calendar) : null} color={calendar?.color} />}
             label={record.title} showChevron={false}
@@ -177,9 +177,9 @@ export function SearchDialog({ activeView, canCreateEvents, canCreateTasks, canC
             {!normalized ? <Empty icon={<Search />} title="Find events and tasks" /> : !shown.length ? <Empty title={loading ? "Looking for matches…" : "No matches"} /> : null}
             {matches.length > limit ? <Button className="self-start" variant="ghost" onClick={() => setLimit(value => value + 40)}>Show {matches.length - limit} more</Button> : null}
           </div>
-          <aside className="grid min-w-0 content-start gap-1 max-sm:border-t max-sm:border-border-subtle max-sm:pt-4 sm:border-l sm:border-border-subtle sm:pl-5" aria-label="Actions">
+          <aside className="grid min-w-0 content-start gap-1 max-sm:border-t max-sm:border-border max-sm:pt-4 sm:border-l sm:border-border sm:pl-5" aria-label="Actions">
             <SectionLabel className="mb-2">Actions</SectionLabel>
-            {actions.map((action, index) => <div key={action.label} className="overflow-hidden rounded-control has-data-active:bg-raised">
+            {actions.map((action, index) => <div key={action.label} className="overflow-hidden rounded-button has-data-active:bg-hover">
               <RowAction id={`${id}-${shown.length + index}`} data-search-result data-active={selected === shown.length + index || undefined} label={action.label} showChevron={false}
                 icon={action.label === "New meeting" ? <Users /> : action.label === "New task" ? <CheckSquare /> : action.label === "New event" ? <CalendarDays /> : <ArrowRight />}
                 trailing={action.shortcut ? <Kbd>{action.shortcut}</Kbd> : undefined} onFocus={() => setActive(shown.length + index)} onMouseEnter={() => setActive(shown.length + index)} onClick={() => run(action.onSelect)} />
