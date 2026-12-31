@@ -441,7 +441,7 @@ function CalendarEventDetailsPopover({
 				);
 			} else {
 				const result = await onRemoveEvent(master);
-				onNotice(result.removed ? "Event deleted." : "Event removed.");
+				onNotice(result.removed ? "Event deleted." : "Event removed from the calendars you can edit.");
 			}
 			setDeletePrompt(undefined);
 			handleOpenChange(false);
