@@ -13,6 +13,7 @@ import {
 	upsertMusubiAccount,
 } from "@musubi/db";
 import { BadRequestError, CLIENT_VERSION_HEADER, isCompatibleVersion, isInviteToken, MIN_PEER_VERSION, PRODUCT_VERSION, UnauthorizedError } from "@musubi/types";
+import { themeTokens } from "@musubi/design-system";
 import { decryptSecret, encryptSecret } from "../sync/crypto";
 import {
 	bearerMemberToken,
@@ -343,9 +344,9 @@ export function handlerInvitePage(origin: string) {
 			.send(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Musubi invite</title>
-<style>body{font-family:system-ui;background:#0c0c0e;color:#e8e4d9;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center}a{color:#c8553d;font-size:1.2rem}p{color:#a09c92}</style>
+<style>body{font-family:system-ui;background:${themeTokens.dark.surfaceCanvas};color:${themeTokens.dark.textPrimary};display:grid;place-items:center;min-height:100vh;margin:0;text-align:center}a{color:inherit;font-size:1.2rem}p{color:${themeTokens.dark.textSecondary}}</style>
 </head><body><div>
-<h1>結び</h1>
+<h1>Musubi</h1>
 <p>You've been invited to a Musubi calendar.</p>
 <p><a href="${appUrl}">Open in the Musubi app</a></p>
 <p>Don't have it? Get Musubi on <a href="https://play.google.com/store/apps/details?id=dev.frgtn.musubi">Google Play</a>.</p>

@@ -1,4 +1,4 @@
-import { brandUrl, logoMarkup } from "./brand";
+import { EMAIL_COLORS, brandUrl, logoMarkup } from "./brand";
 export function getSignInCodeHtml(code: string, expiresIn: string) {
   return `
   <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
@@ -13,7 +13,7 @@ export function getSignInCodeHtml(code: string, expiresIn: string) {
         content="telephone=no,address=no,email=no,date=no,url=no"
         name="format-detection" />
     </head>
-    <body style="background-color:#050507;padding-top:0;padding-bottom:0">
+    <body style="background-color:${EMAIL_COLORS.surfaceCanvas};padding-top:0;padding-bottom:0">
       <div
         style="display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0"
         data-skip-in-text="true">
@@ -32,7 +32,7 @@ export function getSignInCodeHtml(code: string, expiresIn: string) {
         <tbody>
           <tr>
             <td
-              style="font-family:-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, &#x27;Roboto&#x27;, &#x27;Oxygen&#x27;, &#x27;Ubuntu&#x27;, &#x27;Cantarell&#x27;, &#x27;Fira Sans&#x27;, &#x27;Droid Sans&#x27;, &#x27;Helvetica Neue&#x27;, sans-serif;font-size:14px;min-height:100%;line-height:155%;background-color:#050507;padding-top:48px;padding-bottom:48px">
+              style="font-family:-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, &#x27;Roboto&#x27;, &#x27;Oxygen&#x27;, &#x27;Ubuntu&#x27;, &#x27;Cantarell&#x27;, &#x27;Fira Sans&#x27;, &#x27;Droid Sans&#x27;, &#x27;Helvetica Neue&#x27;, sans-serif;font-size:14px;min-height:100%;line-height:155%;background-color:${EMAIL_COLORS.surfaceCanvas};padding-top:48px;padding-bottom:48px">
               <table
                 align="center"
                 width="100%"
@@ -40,28 +40,28 @@ export function getSignInCodeHtml(code: string, expiresIn: string) {
                 cellpadding="0"
                 cellspacing="0"
                 role="presentation"
-                style="max-width:600px;background-color:#0e0e12;width:100%;align:center;margin-top:48px;margin-bottom:48px;padding-top:40px;padding-right:40px;padding-bottom:40px;padding-left:40px;border-radius:12px;border-width:1px;border-color:#1f1f26;border-style:solid">
+                style="max-width:600px;background-color:${EMAIL_COLORS.surfacePanel};width:100%;align:center;margin-top:48px;margin-bottom:48px;padding-top:40px;padding-right:40px;padding-bottom:40px;padding-left:40px;border-radius:18px;border-width:1px;border-color:${EMAIL_COLORS.borderSubtle};border-style:solid">
                 <tbody>
                   <tr style="width:100%">
                     <td>
                       ${logoMarkup()}<h1
-                        style="margin:0;padding:0;font-size:26px;line-height:1.44em;padding-top:0.389em;font-weight:700;color:#ffffff;margin-bottom:16px">
+                        style="margin:0;padding:0;font-size:26px;line-height:1.44em;padding-top:0.389em;font-weight:700;color:${EMAIL_COLORS.textPrimary};margin-bottom:16px">
                         ${code}
                       </h1>
                       <p
-                        style="margin:0;padding:0;font-size:1em;padding-top:0.5em;padding-bottom:0.5em;color:#d4d4dc;line-height:160%">
+                        style="margin:0;padding:0;font-size:1em;padding-top:0.5em;padding-bottom:0.5em;color:${EMAIL_COLORS.textPrimary};line-height:160%">
 Type this code back into Musubi to confirm it is you. It
                         works once, and only on the page that asked for it.
                       </p>
                       <p
-                        style="margin:0;padding:0;font-size:13px;padding-top:0.5em;padding-bottom:0.5em;color:#8a8a94;line-height:160%">
+                        style="margin:0;padding:0;font-size:13px;padding-top:0.5em;padding-bottom:0.5em;color:${EMAIL_COLORS.textSecondary};line-height:160%">
                         The code expires in ${expiresIn}.
                       </p>
                       <hr
                         class="divider"
-                        style="width:100%;border:none;border-color:#1f1f26;border-top:1px solid #eaeaea;padding-bottom:1em;border-style:solid;border-width:0;border-top-width:2px;margin-top:32px;margin-bottom:24px" />
+                        style="width:100%;border:none;border-color:${EMAIL_COLORS.borderSubtle};border-top:1px solid ${EMAIL_COLORS.borderSubtle};padding-bottom:1em;border-style:solid;border-width:0;border-top-width:2px;margin-top:32px;margin-bottom:24px" />
                       <p
-                        style="margin:0;padding:0;font-size:12px;padding-top:0.5em;padding-bottom:0.5em;color:#6b6b75;line-height:160%">
+                        style="margin:0;padding:0;font-size:12px;padding-top:0.5em;padding-bottom:0.5em;color:${EMAIL_COLORS.textSecondary};line-height:160%">
 Didn&#x27;t ask for a code? Someone typed your address into
                         Musubi. Ignore this email — a code on its own does
                         nothing, and no account is created until it is used.
@@ -79,11 +79,11 @@ Didn&#x27;t ask for a code? Someone typed your address into
                           <tr>
                             <td>
                               <p
-                                style="margin:0;padding:0;font-size:12px;padding-top:0.5em;padding-bottom:0.5em;color:#6b6b75;line-height:160%">
+                                style="margin:0;padding:0;font-size:12px;padding-top:0.5em;padding-bottom:0.5em;color:${EMAIL_COLORS.textSecondary};line-height:160%">
                                 <a
                                   href="${brandUrl()}"
                                   rel="noopener noreferrer nofollow"
-                                  style="color:#C8553D;text-decoration-line:none;text-decoration:underline"
+                                  style="color:${EMAIL_COLORS.textPrimary};text-decoration-line:none;text-decoration:underline"
                                   target="_blank"
                                   >Musubi</a><br /><br />© ${new Date().getFullYear()} Filip Tůma
                               </p>
@@ -92,7 +92,7 @@ Didn&#x27;t ask for a code? Someone typed your address into
                         </tbody>
                       </table>
                       <p
-                        style="margin:0;padding:0;font-size:1em;padding-top:0.5em;padding-bottom:0.5em;color:#d4d4dc;line-height:160%">
+                        style="margin:0;padding:0;font-size:1em;padding-top:0.5em;padding-bottom:0.5em;color:${EMAIL_COLORS.textPrimary};line-height:160%">
                         <br />
                       </p>
                     </td>

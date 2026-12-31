@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { config, logger } from "@musubi/config";
+import { radii, themeTokens } from "@musubi/design-system";
 
 /**
  * The mark at the top of every email, and where its footer points.
@@ -9,6 +10,9 @@ import { config, logger } from "@musubi/config";
  * exists is that the wordmark in the footer had been `href="#"` in all of them
  * at once, and nobody was going to notice it five times.
  */
+
+/** The app's own dark theme. The mark is the light one, so the ground stays dark. */
+export const EMAIL_COLORS = themeTokens.dark;
 
 /** Referenced as `cid:musubi-logo` in the markup; `sendEmail` attaches it. */
 export const LOGO_CID = "musubi-logo";
@@ -59,16 +63,8 @@ export function brandUrl() {
 /**
  * The one button an email carries.
  *
- * Two tones, and they are the app's own (`packages/design-system` dark theme),
- * not a third vocabulary invented for mail:
- *
- * - `primary` is the cream control fill — confirm, reset, approve.
- * - `destructive` is the shu accent — and in the app that is what the accent
- *   MEANS. Every email used to be accent-filled, so the one button that
- *   permanently deletes an account looked exactly like the one that confirms an
- *   address. Now it is the only one wearing that colour.
- *
- * Black on the accent rather than white: it clears 4.5:1, and white does not.
+ * Two tones, the same as in the app: `primary` confirms, resets or approves;
+ * `destructive` is the only red button.
  *
  * The `<span>`s and `mso-` properties are Outlook's price for a padded link.
  */
@@ -78,12 +74,14 @@ export function button(
   tone: "destructive" | "primary" = "primary",
 ) {
   const [background, text] =
-    tone === "destructive" ? ["#c8553d", "#000000"] : ["#e8e4d9", "#0c0c0e"];
+    tone === "destructive"
+      ? [EMAIL_COLORS.accentPrimary, EMAIL_COLORS.accentOnPrimary]
+      : [EMAIL_COLORS.controlFill, EMAIL_COLORS.controlOnFill];
 
   return `<a
                                 class="button"
                                 href="${href}"
-                                style="line-height:100%;text-decoration:none;display:inline-block;max-width:100%;mso-padding-alt:0px;margin:0;padding:0;padding-top:12px;padding-right:24px;padding-bottom:12px;padding-left:24px;background-color:${background};color:${text};border-radius:8px;font-weight:500;font-size:0.875em;text-align:center;margin-top:24px;margin-bottom:24px"
+                                style="line-height:100%;text-decoration:none;display:inline-block;max-width:100%;mso-padding-alt:0px;margin:0;padding:0;padding-top:12px;padding-right:24px;padding-bottom:12px;padding-left:24px;background-color:${background};color:${text};border-radius:${radii.button}px;font-weight:600;font-size:0.875em;text-align:center;margin-top:24px;margin-bottom:24px"
                                 target="_blank"
                                 ><span></span><span
                                   style="max-width:100%;display:inline-block;line-height:120%;mso-padding-alt:0px;mso-text-raise:9px"

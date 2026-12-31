@@ -117,6 +117,9 @@ importers:
       '@musubi/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@musubi/design-system':
+        specifier: workspace:*
+        version: link:../../packages/design-system
       '@musubi/emails':
         specifier: workspace:*
         version: link:../../packages/emails
@@ -731,6 +734,9 @@ importers:
       '@musubi/config':
         specifier: workspace:*
         version: link:../config
+      '@musubi/design-system':
+        specifier: workspace:*
+        version: link:../design-system
       nodemailer:
         specifier: ^10.1.4
         version: 10.2.1
