@@ -2,7 +2,7 @@
 // apps/api. Cases are the real shapes seen in production logs.
 import assert from "node:assert";
 
-import { isOptionalTaskError, isTransientSyncError, ProviderAuthError, TaskScopeMissingError } from "./errors";
+import { isOptionalTaskError, isTransientSyncError, ProviderAuthError, ProviderReadUnavailableError, TaskScopeMissingError } from "./errors";
 
 // undici wraps the DNS failure as a bare "fetch failed" with the code on cause.
 const dnsFailure = Object.assign(new TypeError("fetch failed"), {
@@ -20,6 +20,8 @@ assert.equal(isTransientSyncError(new Error("Outlook 503: Service Unavailable"))
 assert.equal(isTransientSyncError(new Error("Collection query failed: 500 Internal Server Error. ")), true);
 assert.equal(isTransientSyncError(new Error("Google 429 Too Many Requests")), true);
 assert.equal(isTransientSyncError(new Error("Could not resolve p145-caldav.icloud.com.")), true);
+
+assert.equal(isTransientSyncError(new ProviderReadUnavailableError("the list of calendars", 408)), true);
 
 // A revoked grant is permanent and needs the user to reconnect.
 assert.equal(isTransientSyncError(new ProviderAuthError("google", "invalid_grant", undefined, true)), false);

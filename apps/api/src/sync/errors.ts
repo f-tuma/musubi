@@ -17,6 +17,21 @@ export class ProviderAuthError extends Error {
   }
 }
 
+/** A provider asked for a wait or was unavailable (408, 429, 5xx) while Musubi
+ * read from it. Nothing was written. A write that needed this read reports its
+ * own failure instead. */
+export class ProviderReadUnavailableError extends Error {
+  constructor(
+    /** What was read, in words for the message. Never an address or a name. */
+    what: string,
+    readonly providerStatus: number,
+    readonly retryAfterMs?: number,
+  ) {
+    super(`The calendar server answered ${providerStatus} when Musubi read ${what}.`);
+    this.name = "ProviderReadUnavailableError";
+  }
+}
+
 export function providerAuthErrorFields(error: unknown) {
   if (!(error instanceof ProviderAuthError)) return {};
   return {
@@ -60,6 +75,7 @@ const TRANSIENT_MESSAGE = /(?:^|\D)(?:408|429|5\d\d)(?:\D|$)|^Could not resolve 
  */
 export function isTransientSyncError(error: unknown): boolean {
   if (error instanceof ProviderAuthError) return !error.reconnectRequired && error.code !== STORED_CREDENTIALS_UNREADABLE;
+  if (error instanceof ProviderReadUnavailableError) return true;
 
   for (
     let cursor: unknown = error;

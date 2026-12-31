@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { assertDavReadResponse, canonicalDavReadXML, requestedDavHrefs, davMultistatus, successfulDavProperty, CALDAV, DavReadResponseError } from "./caldav_properties";
+import { assertDavReadResponse, canonicalDavReadXML, DAV_READ_TARGETS, requestedDavHrefs, davMultistatus, successfulDavProperty, CALDAV, DavReadResponseError } from "./caldav_properties";
 import { lookup } from "node:dns/promises";
 import type { LookupAddress } from "node:dns";
 import { config } from "@musubi/config";
@@ -7,6 +7,7 @@ import { createDAVClient } from "tsdav";
 import { type LookupAll } from "../federation_origin";
 import { assertCaldavTarget as sharedAssertCaldavTarget, createGuardedCaldavFetch as sharedGuardedCaldavFetch, createPinnedCaldavFetch } from "@musubi/provider-caldav/network";
 import { observedProviderFetch } from "./provider_http_metrics";
+import { ProviderReadUnavailableError } from "./errors";
 import { ProviderEventWriteError, providerRetryAfterMs } from "./event_write";
 import { copyCaldavDiscoveryMaterial, type CaldavDiscoveryMaterial } from "./caldav_discovery_material";
 import { budgetAttemptSignal, providerDeferral } from "./provider_budget";
@@ -58,6 +59,8 @@ export function createCaldavClient(
 	signal?: AbortSignal,
 	materialPort?: CaldavDiscoveryMaterialPort,
 	requestScope?: CaldavRequestScope,
+	/** A read that a change needs fails as that change, which was not written. */
+	purpose: "read" | "write" = "read",
 ) {
   signal?.throwIfAborted();
   const guarded = createGuardedCaldavFetch();
@@ -83,7 +86,9 @@ export function createCaldavClient(
     if (kind) {
       try {
       if (response.status === 429 || response.status === 408 || response.status >= 500)
-        throw new ProviderEventWriteError("provider-write-failed", "not-written", response.status, providerRetryAfterMs(response));
+        throw purpose === "write"
+          ? new ProviderEventWriteError("provider-write-failed", "not-written", response.status, providerRetryAfterMs(response))
+          : new ProviderReadUnavailableError(DAV_READ_TARGETS[kind], response.status, providerRetryAfterMs(response));
       if (response.status !== 207) throw new DavReadResponseError("http-status", { readKind: kind, httpStatus: response.status });
       if (response.headers.has("content-range")) throw new DavReadResponseError("http-partial", { readKind: kind, httpStatus: response.status });
       if (!/^(?:application|text)\/(?:[a-z0-9!#$&^_.+-]+\+)?xml(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) throw new DavReadResponseError("http-content-type", { readKind: kind, httpStatus: response.status });
@@ -131,6 +136,7 @@ export function createCaldavClient(
     // it never supplies collections, privilege evidence or a sync token.
     signal?.throwIfAborted();
     const material = materialPort?.material && copyCaldavDiscoveryMaterial(materialPort.material);
+    const cachedRoute = material !== undefined;
     const account = await client.createAccount({ account: { accountType: "caldav", ...material } });
     signal?.throwIfAborted();
     // These are exactly the account-default methods createDAVClient normally
@@ -195,6 +201,6 @@ export function createCaldavClient(
         return { responses, syncToken: context.token };
       });
     };
-    return Object.assign(client, { syncCollectionWithToken, invalidateDiscoveryMaterial: () => materialPort?.invalidate() });
+    return Object.assign(client, { syncCollectionWithToken, cachedRoute, invalidateDiscoveryMaterial: () => materialPort?.invalidate() });
   }).catch(error => { materialPort?.invalidate(); throw error; });
 }

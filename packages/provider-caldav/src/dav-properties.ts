@@ -5,6 +5,11 @@ export const davName = (namespace: string, local: string) => `{${namespace}}${lo
 export type DavNode = { name: string; text: string; children: DavNode[]; attributes: Record<string, string> };
 export type DavResponse = { href: string; status?: number; properties: Map<string, { status: number; value: DavNode }> };
 export type DavReadKind = "principal" | "home" | "discovery" | "listing" | "multiget" | "sync";
+/** What each read asks the server for, in words for an error message. */
+export const DAV_READ_TARGETS: Readonly<Record<DavReadKind, string>> = {
+  principal: "the account address", home: "the address of the calendars", discovery: "the list of calendars",
+  listing: "the list of events and tasks", multiget: "events and tasks", sync: "the changes of a calendar",
+};
 type DavReadFailureReason = "invalid-structure" | "invalid-xml" | "response-href-authority" | "response-href-invalid" | "response-href-duplicate" | "projection-namespace" | "partial-property" | "discovery-response-count" | "discovery-response-status" | "discovery-response-resource" | "discovery-property-unavailable" | "discovery-property-shape" | "discovery-target-shape" | "discovery-target-invalid" | "http-status" | "http-partial" | "http-content-type";
 type DavHrefRelation = "exact" | "collection-slash" | "different-origin" | "different-query" | "different-path";
 type DavDiscoveryResource = "root" | "principal-alias" | "account-principal" | "account-calendar-home" | "other";
@@ -13,7 +18,9 @@ export class DavReadResponseError extends Error {
   // counts/statuses: DAV XML, resource paths and credential data must stay out.
   cause: { code: "caldav-read-response-invalid"; reason: DavReadFailureReason; readKind?: DavReadKind; responseCount?: number; responseStatus?: number; propertyStatus?: number; httpStatus?: number; hrefRelation?: DavHrefRelation; providerKind?: "icloud" | "other"; requestResource?: DavDiscoveryResource; responseResource?: DavDiscoveryResource; homeTargetMatchesPrincipalID?: boolean };
   constructor(reason: DavReadFailureReason, details: Omit<DavReadResponseError["cause"], "code" | "reason"> = {}) {
-    super("CalDAV property response is incomplete or ambiguous.");
+    super(reason === "http-status" && details.readKind && details.httpStatus
+      ? `The calendar server answered ${details.httpStatus} when Musubi read ${DAV_READ_TARGETS[details.readKind]}.`
+      : "CalDAV property response is incomplete or ambiguous.");
     this.name = "DavReadResponseError";
     this.cause = { code: "caldav-read-response-invalid", reason, ...details };
   }

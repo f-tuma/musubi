@@ -99,8 +99,8 @@ async function main() {
     await assert.rejects(pending, error => error === abortReason);
     assert.equal(caldavDispatches, 1);
 
-    const [{ db }, { caldavAdapter }, { encryptSecret }, { ProviderEventWriteError }] = await Promise.all([
-      import("@musubi/db"), import("./adapters/caldav"), import("./crypto"), import("./event_write"),
+    const [{ db }, { caldavAdapter }, { encryptSecret }, { ProviderEventWriteError }, { ProviderReadUnavailableError }] = await Promise.all([
+      import("@musubi/db"), import("./adapters/caldav"), import("./crypto"), import("./event_write"), import("./errors"),
     ]);
     const row = (href: string, properties: string) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${properties}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
     const xml = (body: string) => new Response(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${body}</d:multistatus>`, { status: 207, headers: { "content-type": "application/xml" } });
@@ -110,6 +110,9 @@ async function main() {
         ? new Response(null, { status, headers: { "retry-after": "23" } })
         : xml(row(String(input), "<d:resourcetype><d:collection/></d:resourcetype>"));
       await assert.rejects(() => caldav.createCaldavClient(origin, "fixture", "fixture"), error =>
+        error instanceof ProviderReadUnavailableError && error.providerStatus === status && error.retryAfterMs === 23_000);
+      // The same read for a change is a change that was not written.
+      await assert.rejects(() => caldav.createCaldavClient(origin, "fixture", "fixture", undefined, undefined, undefined, "write"), error =>
         error instanceof ProviderEventWriteError && error.providerStatus === status && error.retryAfterMs === 23_000 && error.outcome === "not-written");
     }
     const reportController = new AbortController();
@@ -123,7 +126,7 @@ async function main() {
     };
     const reportClient = await caldav.createCaldavClient(origin, "fixture", "fixture", reportController.signal);
     await assert.rejects(() => reportClient.fetchCalendarObjects({ calendar: { url: `${origin}/home/calendar/` } as Parameters<typeof reportClient.fetchCalendarObjects>[0]["calendar"], objectUrls: [`${origin}/home/calendar/task.ics`] }), error =>
-      error instanceof ProviderEventWriteError && error.providerStatus === 503 && error.retryAfterMs === 29_000 && error.outcome === "not-written");
+      error instanceof ProviderReadUnavailableError && error.providerStatus === 503 && error.retryAfterMs === 29_000);
 
     const query = db.$client.query, encryptionKey = config.security.caldavEncKey;
     config.security.caldavEncKey = "11".repeat(32);

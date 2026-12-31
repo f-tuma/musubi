@@ -5,6 +5,7 @@ import * as database from "@musubi/db";
 import type { SyncWorkFamily, SyncWorkReference } from "@musubi/db";
 import { logger } from "@musubi/config";
 import { describeSyncWorkFailure } from "./work_failure";
+import { claimFailureLevel } from "./read_failure";
 
 type AuxiliaryReference = { readonly auxiliary: true; readonly execute: (signal: AbortSignal) => Promise<void> };
 type RuntimeReference = SyncWorkReference | AuxiliaryReference;
@@ -12,6 +13,10 @@ let coordinator: ReturnType<typeof createFairWorkCoordinator<RuntimeReference>> 
 const currentPermit = new AsyncLocalStorage<WorkPermit>();
 const currentController = new AsyncLocalStorage<AbortSignal>();
 const auxiliary = new Map<string, Promise<unknown>>();
+/** Reads that a sync waits for now. It gets their failure and reports it with
+ * the account, so the record here is only a note of the same failure. */
+const awaitedReads = new Map<string, number>();
+const reportedByCaller = new WeakSet<object>();
 
 /** Called only by the composition root after migration and singleton admission.
  * Direct mutation wakeups and every enabled background family share this pool. */
@@ -30,13 +35,20 @@ export function initializeSyncWorkCoordinator(options: {
     host: {
       candidates: input => database.getSyncWorkCandidates({ ...input, families }),
       execute: (candidate, permit, signal) => currentController.run(signal, () => currentPermit.run(permit, async () => {
-        if ("auxiliary" in candidate.hostRef) { signal.throwIfAborted(); await candidate.hostRef.execute(signal); return { kind: "settled" as const, changedCalendarIDs: [] }; }
-        return options.execute(candidate.hostRef, signal);
+        const reference = candidate.hostRef;
+        try {
+          if ("auxiliary" in reference) { signal.throwIfAborted(); await reference.execute(signal); return { kind: "settled" as const, changedCalendarIDs: [] }; }
+          return await options.execute(reference, signal);
+        } catch (error) {
+          if (!("auxiliary" in reference) && reference.family === "pull" && awaitedReads.has(reference.id) &&
+            typeof error === "object" && error !== null) reportedByCaller.add(error);
+          throw error;
+        }
       })),
       onFailure: (error, context) => {
         const { level, fields } = describeSyncWorkFailure(error, context);
         if (level === "warn") logger.info("sync.work.deferred", fields);
-        else logger.error("sync.work.failed", fields);
+        else logger[typeof error === "object" && error !== null && reportedByCaller.has(error) ? "warn" : claimFailureLevel(error)]("sync.work.failed", fields);
       },
     },
   });
@@ -123,5 +135,11 @@ export async function submitSyncWork(reference: SyncWorkReference): Promise<Work
   const candidate = await database.getSyncWorkCandidate(reference);
   if (!candidate) return { kind: "skipped", reason: "retired" };
   if (candidate.dueAtMs > Date.now()) return { kind: "deferred", retryAtMs: candidate.dueAtMs, changedCalendarIDs: [] };
-  return coordinator.submit(candidate);
+  if (reference.family !== "pull") return coordinator.submit(candidate);
+  awaitedReads.set(reference.id, (awaitedReads.get(reference.id) ?? 0) + 1);
+  try { return await coordinator.submit(candidate); }
+  finally {
+    const others = awaitedReads.get(reference.id)! - 1;
+    if (others > 0) awaitedReads.set(reference.id, others); else awaitedReads.delete(reference.id);
+  }
 }

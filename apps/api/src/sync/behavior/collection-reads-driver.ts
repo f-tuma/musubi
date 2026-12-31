@@ -23,6 +23,7 @@ const scenario = z
         maximumActive: z.number().int(),
         changed: z.number().int(),
         errorIndex: z.number().int().nullable(),
+        otherErrorIndexes: z.array(z.number().int()),
       })
       .strict(),
   })
@@ -86,6 +87,7 @@ export async function runCollectionReadsScenario(
       },
     },
   });
+  const others: unknown[] = [];
   let changed: string[] = [],
     caught: unknown;
   try {
@@ -110,6 +112,7 @@ export async function runCollectionReadsScenario(
             result.kind === "settled" ? result.changedCalendarIDs : [],
         };
       },
+      (error) => others.push(error),
     );
   } catch (error) {
     caught = error;
@@ -121,6 +124,7 @@ export async function runCollectionReadsScenario(
     maximumActive,
     changed: changed.length,
     errorIndex: caught === undefined ? null : errors.indexOf(caught as Error),
+    otherErrorIndexes: others.map((error) => errors.indexOf(error as Error)),
   };
   assert.deepEqual(summary, value.expected);
   return summary;

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { DeliveryAttemptInterrupted } from "./delivery_policy";
 import { createHash } from "node:crypto";
 import { ProviderDispatchDeferred } from "@musubi/sync-runtime";
-import { ProviderAuthError } from "./errors";
+import { DavReadResponseError } from "./caldav_properties";
+import { ProviderAuthError, ProviderReadUnavailableError } from "./errors";
 import { ReadAttemptInterrupted } from "./read_attempt";
 import { SyncWorkDeferred } from "./sync_outcome";
 import { describeSyncWorkFailure, type SyncWorkFailureContext } from "./work_failure";
@@ -59,6 +60,11 @@ assert.equal(describeSyncWorkFailure(Object.assign(new Error(privateValue), { ca
 const provider = Object.assign(new Error(privateValue), { name: "GraphTaskListDiscoveryHttpError", cause: { httpStatus: 400, graphCode: privateValue, url: privateValue } });
 assert.equal(describeSyncWorkFailure(provider).fields.httpStatus, 400);
 assert.equal(describeSyncWorkFailure(provider).level, "error");
+
+for (const unusable of [new DavReadResponseError("http-status", { readKind: "discovery", httpStatus: 503 }),
+  new ProviderReadUnavailableError("the list of calendars", 503)])
+  assert.deepEqual(describeSyncWorkFailure(unusable, context).fields,
+    { code: "sync-work-unavailable", phase: "execute", family: "pull", reason: "provider-http", httpStatus: 503 });
 
 const privateError = Object.assign(new Error(privateValue), {
   name: privateValue, stack: privateValue, code: "SECRT", token: privateValue, accountID: privateValue, query: privateValue, params: [privateValue],
