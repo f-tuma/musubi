@@ -1,0 +1,14 @@
+{
+  "window": {
+    "title": "Nastavení",
+    "close": "Zavřít nastavení",
+    "sections": "Části nastavení"
+  },
+  "section": {
+    "general": "Obecné",
+    "calendars": "Kalendáře",
+    "connections": "Účty",
+    "account": "Profil",
+    "about": "O aplikaci"
+  }
+}

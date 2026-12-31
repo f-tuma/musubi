@@ -235,6 +235,9 @@ importers:
       '@musubi/design-system':
         specifier: workspace:*
         version: link:../../packages/design-system
+      '@musubi/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@musubi/optimistic':
         specifier: workspace:*
         version: link:../../packages/optimistic
@@ -480,6 +483,9 @@ importers:
       '@musubi/design-system':
         specifier: workspace:*
         version: link:../../packages/design-system
+      '@musubi/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@musubi/optimistic':
         specifier: workspace:*
         version: link:../../packages/optimistic
@@ -746,6 +752,27 @@ importers:
       tsx:
         specifier: ^4.23.12
         version: 4.23.12
+
+  packages/i18n:
+    devDependencies:
+      '@types/node':
+        specifier: ^25.9.5
+        version: 25.9.5
+      '@types/react':
+        specifier: ~19.2.18
+        version: 19.2.18
+      react:
+        specifier: 19.2.3
+        version: 19.2.3
+      react-dom:
+        specifier: 19.2.3
+        version: 19.2.3(react@19.2.3)
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.12
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
 
   packages/optimistic:
     devDependencies:
