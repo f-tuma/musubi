@@ -1,4 +1,9 @@
-import { MUSUBI_CALENDAR_COLORS, type CalendarColorName } from "@musubi/types";
+import {
+  CALENDAR_SHAPES,
+  MUSUBI_CALENDAR_COLORS,
+  type CalendarColorName,
+  type CalendarShape,
+} from "@musubi/types";
 import { parseColor } from "./contrast";
 import type { ThemeScheme } from "./theme-tokens";
 
@@ -119,4 +124,39 @@ export function calendarPigment(stored: string): {
   const name = nearestCalendarColor(stored);
   const { flat, ink } = calendarTokens.light[name];
   return { name, color: flat, ink };
+}
+
+/**
+ * Shapes for the calendars of one person that have none yet. Those with a shape
+ * keep it.
+ *
+ * Two calendars shown in the same colour are told apart by shape alone, so the
+ * shape least used in that colour comes first, then the one least used at all,
+ * then the order of `CALENDAR_SHAPES`. Every server and client gives out shapes
+ * with this one function, so the same list always gets the same shapes.
+ */
+export function assignCalendarShapes(
+  calendars: readonly { id: string; color: string; shape?: CalendarShape | null }[],
+): Map<string, CalendarShape> {
+  const used: { color: CalendarColorName; shape: CalendarShape }[] = [];
+  for (const { color, shape } of calendars) {
+    if (shape) used.push({ color: nearestCalendarColor(color), shape });
+  }
+  const assigned = new Map<string, CalendarShape>();
+  for (const calendar of calendars) {
+    if (calendar.shape) continue;
+    const color = nearestCalendarColor(calendar.color);
+    const uses = (shape: CalendarShape) => {
+      const same = used.filter((entry) => entry.shape === shape);
+      return [same.filter((entry) => entry.color === color).length, same.length] as const;
+    };
+    const [shape] = [...CALENDAR_SHAPES].sort((a, b) => {
+      const [inColorA, allA] = uses(a);
+      const [inColorB, allB] = uses(b);
+      return inColorA - inColorB || allA - allB;
+    });
+    used.push({ color, shape: shape! });
+    assigned.set(calendar.id, shape!);
+  }
+  return assigned;
 }

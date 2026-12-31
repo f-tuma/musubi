@@ -29,6 +29,7 @@ import {
   handlerImportCalendar,
   handlerGetCalendarFromToken,
   handlerGetCalendarMembers,
+  handlerPatchOwnMembership,
   handlerSetMemberRole,
   handlerKickMember,
 } from "./handlers/calendars";
@@ -449,6 +450,11 @@ app.delete(
   "/api/v1/calendars/members/:calendarId",
   requireAuth,
   wrap(handlerLeaveCalendar),
+);
+app.patch(
+  "/api/v1/calendars/:calendarId/members/me",
+  requireAuth,
+  wrap(handlerPatchOwnMembership),
 );
 app.put(
   "/api/v1/calendars/:calendarId/members/:userId",

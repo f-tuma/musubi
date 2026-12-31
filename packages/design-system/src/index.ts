@@ -5,6 +5,7 @@ export {
   relativeLuminance,
 } from "./contrast";
 export {
+  assignCalendarShapes,
   calendarPigment,
   calendarTokens,
   nearestCalendarColor,

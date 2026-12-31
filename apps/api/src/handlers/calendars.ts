@@ -11,6 +11,7 @@ import {
 	getCalendarEvents,
 	getCalendarIDFromToken,
 	getCalendarMembers,
+	getCalendarMembership,
 	getExternalLinkForCalendar,
 	getUserRoleForCalendar,
 	getUsersCalendars,
@@ -20,7 +21,9 @@ import {
 	type NewCalendar,
 	removeCalendar,
 	removeCalendarMember,
+	saveMissingCalendarShapes,
 	setCalendarMemberRole,
+	setCalendarMembership,
 	transferCalendarOwnership,
 	updateCalendar,
 } from "@musubi/db";
@@ -34,11 +37,14 @@ import {
 	EventWriteError,
 	ForbiddenError,
 	NotFoundError,
+	PatchCalendarMembershipRequestSchema,
 	type User,
 } from "@musubi/types";
+import { assignCalendarShapes } from "@musubi/design-system";
 import { notifyMembersOf, notifyUser } from "../member_notices";
 import { assertCan } from "../permissions";
 import { getAdapter, prepareEventWrites } from "../sync/engine";
+import { requireUUID } from "../request_validation";
 import { buildInvitePreview } from "../invite_preview";
 import { assertOAuthEventWriteGrant } from "../sync/event_write";
 import { ProviderAuthError } from "../sync/errors";
@@ -229,6 +235,7 @@ export async function handlerUpdateCalendar(req: Request, res: Response) {
 }
 
 export async function handlerGetCalendars(req: Request, res: Response) {
+	await saveMissingCalendarShapes(req.user!.id, assignCalendarShapes);
 	const calendars = await getUsersCalendars(req.user!.id!);
 	const result: Calendar[] = [];
 
@@ -265,6 +272,7 @@ export async function handlerGetCalendars(req: Request, res: Response) {
 			supportsTasks: link?.supportsTasks ?? true,
 			supportsTaskLinks: calendarSupportsTaskLinks({ provider: link?.provider, supportsTasks: link?.supportsTasks }),
 			supportsEvents: link?.supportsEvents ?? true,
+			shape: calendar.shape,
 		});
 	}
 
@@ -532,6 +540,32 @@ export async function handlerGetCalendarMembers(req: Request, res: Response) {
 			role: m.role,
 		})),
 	);
+}
+
+/**
+ * The caller's own shape for one calendar. Being a member is
+ * enough, and nobody else is told: the message goes to the caller's other devices.
+ */
+export async function handlerPatchOwnMembership(req: Request, res: Response) {
+	const userID = req.user!.id;
+	const calendarID = requireUUID(req.params.calendarId, "calendarId");
+	const body = PatchCalendarMembershipRequestSchema.safeParse(req.body);
+	if (!body.success) {
+		throw new BadRequestError("Body must have a known shape.");
+	}
+	const membership = await setCalendarMembership(userID, calendarID, body.data)
+		? await getCalendarMembership(userID, calendarID)
+		: null;
+	if (!membership) throw new ForbiddenError("You're not a member of this calendar.");
+
+	// A device that does not have the calendar yet adds what it is told, so it
+	// gets the whole calendar.
+	notifyUser(userID, "calendar_updated", {
+		...await getCalendar(calendarID),
+		role: await getUserRoleForCalendar(userID, calendarID),
+		...membership,
+	});
+	res.status(200).json(membership);
 }
 
 export async function handlerSetMemberRole(req: Request, res: Response) {

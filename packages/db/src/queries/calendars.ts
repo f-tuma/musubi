@@ -19,9 +19,13 @@ import {
 	tasks,
 	taskOutbox,
 	memberTokens,
+	user,
 	type NewCalendar,
 } from "../schema";
-import { NotFoundError } from "@musubi/types";
+import {
+	NotFoundError,
+	type CalendarMembership, type CalendarShape, type PatchCalendarMembershipRequest,
+} from "@musubi/types";
 
 export type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -269,6 +273,60 @@ export async function getUsersCalendars(userID: string) {
 	});
 
 	return result;
+}
+
+/**
+ * Give the person's calendars without a shape one, and save it: a shape that was
+ * only worked out would change under them when another calendar goes away. A guest
+ * from another server is left out, because this server sees only some of their
+ * calendars.
+ */
+export async function saveMissingCalendarShapes(
+	userID: string,
+	assign: (calendars: { id: string; color: string; shape: CalendarShape | null }[]) => Map<string, CalendarShape>,
+) {
+	const missing = and(eq(calendarMembers.userID, userID), isNull(calendarMembers.shape), eq(user.isExternal, false));
+	const [first] = await db.select({ id: calendarMembers.id }).from(calendarMembers)
+		.innerJoin(user, eq(user.id, calendarMembers.userID)).where(missing).limit(1);
+	if (!first) return;
+	await db.transaction(async (tx) => {
+		// Two devices may read their first list at once; the second one waits here
+		// and finds nothing missing.
+		const rows = await tx
+			.select({ id: calendarMembers.calendarID, color: calendars.color, shape: calendarMembers.shape })
+			.from(calendarMembers)
+			.innerJoin(calendars, eq(calendars.id, calendarMembers.calendarID))
+			.where(eq(calendarMembers.userID, userID))
+			.orderBy(calendarMembers.createdAt, calendarMembers.id)
+			.for("update", { of: calendarMembers });
+		for (const [calendarID, shape] of assign(rows)) {
+			await tx.update(calendarMembers).set({ shape })
+				.where(and(eq(calendarMembers.userID, userID), eq(calendarMembers.calendarID, calendarID)));
+		}
+	});
+}
+
+/** The person's own choice for one calendar, or null when they are not a member. */
+export async function getCalendarMembership(userID: string, calendarID: string): Promise<CalendarMembership | null> {
+	const [row] = await db
+		.select({
+			shape: calendarMembers.shape,
+		})
+		.from(calendarMembers)
+		.where(and(eq(calendarMembers.userID, userID), eq(calendarMembers.calendarID, calendarID)));
+	return row ? { id: calendarID, shape: row.shape } : null;
+}
+
+/** False when the person is not a member. Their role does not matter: only their own row changes. */
+export async function setCalendarMembership(
+	userID: string,
+	calendarID: string,
+	changes: PatchCalendarMembershipRequest,
+) {
+	const [updated] = await db.update(calendarMembers).set(changes)
+		.where(and(eq(calendarMembers.userID, userID), eq(calendarMembers.calendarID, calendarID)))
+		.returning({ id: calendarMembers.id });
+	return updated !== undefined;
 }
 
 export async function getCalendarMembers(calendarID: string) {

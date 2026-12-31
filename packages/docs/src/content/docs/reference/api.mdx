@@ -404,11 +404,24 @@ compatibility is governed by the namespace, not that global baseline.
 | `POST /api/v1/calendars/members/:calendarId` | `{ token }`; join as viewer |
 | `DELETE /api/v1/calendars/members/:calendarId` | Leave; owner cannot leave |
 | `PUT /api/v1/calendars/:calendarId/members/:userId` | `{ role }`; ownership transfer is limited to non-default native calendars |
+| `PATCH /api/v1/calendars/:calendarId/members/me` | `{ shape }`; any member, also a viewer. Returns `{ id, shape }`. `403` for a non-member |
 | `DELETE /api/v1/calendars/:calendarId/members/:userId` | Remove member; owner cannot be removed |
 | `POST /api/v1/calendars/invites` | `Invite` |
 | `GET /api/v1/calendars/:calendarId/invites` | Active invite records |
 | `DELETE /api/v1/calendars/invites/:inviteId` | Revoke immediately |
 | `POST /api/v1/calendars/invites/:inviteId/send` | `{ email }`; mails the EXISTING link, so revoking still kills every copy. Needs `invite` on that calendar and is capped at 20/hour per **account** — an IP cap would punish an office and miss a roaming phone |
+
+`shape` (`circle`, `flower`, `sun`, `triangle`, `square` or `diamond`) is the
+caller's own value in `GET /api/v1/calendars`. It stays in Musubi: no provider gets
+it, no other member sees it, `PUT /api/v1/calendars` ignores it and the `.ics`
+export leaves it out. The colour stays shared.
+
+- The server gives a calendar without a shape one when its member reads the list,
+  and saves it. For a member from another Musubi server it stays `null` until they
+  choose: that server sees only some of their calendars, so their client gives out
+  the shape with `assignCalendarShapes` from `@musubi/design-system`.
+- A change reaches only the caller's devices, as `calendar_updated`.
+- The field is missing in answers of older servers.
 
 New invite members start as `viewer`. An invite can have nullable `expiresAt`
 (never expires) and nullable `maxUses` (unlimited); `uses` increments only for a
