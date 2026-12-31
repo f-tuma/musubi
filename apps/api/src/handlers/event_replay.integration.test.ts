@@ -294,7 +294,10 @@ async function main() {
         const key = randomUUID();
         const first = await send(method, path, body, { key });
         assert(first.status < 300, JSON.stringify(first.body));
-        assert.deepEqual(await send(method, path, body, { key }), first);
+        const again = await send(method, path, body, { key });
+        // An event's calendars are a set: the server names them in no fixed order.
+        for (const answer of [first, again]) answer.body.calendars?.sort();
+        assert.deepEqual(again, first);
         return first.body;
       };
       const untimed = await event();

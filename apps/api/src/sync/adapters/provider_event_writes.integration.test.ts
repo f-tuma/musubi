@@ -135,7 +135,7 @@ async function main() {
   let beforeEventRead: (() => Promise<void>) | undefined;
   let beforeMutationResponse: (() => Promise<void>) | undefined;
   let eventCreatesUntilFailure: number | undefined;
-  let deniedWriteAuth: string | undefined;
+  let acceptsOneWrite = false;
   const key = (auth: string, path: string) => `${auth}:${path}`;
   const fixture = createServer((req, res) => {
     let body = "";
@@ -218,7 +218,7 @@ async function main() {
           res.writeHead(303, { location: "/unexpected-redirect" });
           return res.end();
         }
-        if (deniedWriteAuth === auth) return json({}, 412);
+        if (acceptsOneWrite && mutationRequests().length > 1) return json({}, 412);
         if (writeStatus !== 200) {
           await beforeMutationResponse?.();
           return json({}, writeStatus);
@@ -1342,7 +1342,7 @@ async function main() {
     assert.equal((await getEvent(race.id)).revision, 2);
 
     // Known multi-target delivery: first conditional PATCH succeeds, second
-    // returns412. Public receipt reveals partial success, no account/resource IDs.
+    // returns 412, whichever calendar comes first. Public receipt reveals partial success, no account/resource IDs.
     const partialEvent = eventIn(mirrors.map((mirror) => mirror.id));
     await createEvent(partialEvent, partialEvent.calendars);
     const partialPath =
@@ -1365,7 +1365,7 @@ async function main() {
         '"partial-v1"',
       );
     }
-    deniedWriteAuth = "Bearer sibling-access";
+    acceptsOneWrite = true;
     requests.length = 0;
     const partialResponse = await rawPatch(partialEvent.id, 1, {
       title: "Locally saved partial",
@@ -1379,7 +1379,7 @@ async function main() {
     assert.equal(mutationRequests().length, 2);
     assert.ok(!JSON.stringify(receipt).includes("sibling-access"));
     assert.ok(!JSON.stringify(receipt).includes("http-partial"));
-    deniedWriteAuth = undefined;
+    acceptsOneWrite = false;
     // Provider failure, followed by a failed latest read or a concurrent purge.
     for (const mode of ["read-failure", "purge"] as const) {
       const faultEvent = eventIn([mirrors[0].id]);
