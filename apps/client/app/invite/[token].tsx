@@ -56,7 +56,8 @@ export default function Invite() {
     if (inviteToken || isSessionPending) return;
     console.warn("Refused an invitation link: its token is not an invite token.");
     showToast({ message: "This invitation link is not valid." });
-    router.replace(session ? "/(tabs)" : "/(auth)/welcome");
+    if (session) router.dismissTo("/(tabs)");
+    else router.replace("/(auth)/welcome");
   }, [inviteToken, isSessionPending, session, router]);
 
   // A calendar preview is private. Remember the invite before leaving this
@@ -107,7 +108,7 @@ export default function Invite() {
     if (!calendarData || !session?.user.id || remoteServer) return;
     const alreadyMember = calendarData.members.some(m => m.id === session.user.id);
     if (alreadyMember) {
-      router.replace("/(tabs)");
+      router.dismissTo("/(tabs)");
     }
   }, [calendarData, session, remoteServer, router]);
 
@@ -123,7 +124,7 @@ export default function Invite() {
   const previewEvents = expansion.events;
 
   const closeInvite = () => {
-    if (restoredAfterAuth || !router.canGoBack()) router.replace("/(tabs)");
+    if (restoredAfterAuth || !router.canGoBack()) router.dismissTo("/(tabs)");
     else router.back();
   };
 

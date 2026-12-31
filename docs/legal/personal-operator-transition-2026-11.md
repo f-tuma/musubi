@@ -29,7 +29,7 @@ direct HTTP check returned 403, so it supplied no independent current-page proof
 | Account deletion help | website `src/pages/account/delete.astro` | New mailbox and GDPR timing; receive and verify requests at the new mailbox |
 | Source links | website home, self-host page and two articles; root Compose download examples | Canonical `f-tuma/musubi` URLs |
 | Web problem report | `apps/web/src/calendar/components/settings/AboutPanel.tsx` | New mailbox; editable diagnostic draft remains user-controlled |
-| Mobile problem report | `apps/client/app/(tabs)/settings.tsx` | New mailbox; installed versions need a subsequent app update |
+| Mobile problem report | `apps/client/app/settings.tsx` | New mailbox; installed versions need a subsequent app update |
 | Email copyright | seven templates in `packages/emails/src` | Credit Filip Tůma, matching the existing MIT notice; this is author credit, not proof of server ownership |
 | Project/package author | root and eight workspace `package.json` files; README | Filip Tůma and personal website |
 | Public app documentation | `packages/docs/.../architecture/client.mdx`, `guides/google-play-release.mdx` | New support mailbox |
