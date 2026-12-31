@@ -10,8 +10,10 @@ import { ProviderEventWriteError } from "../sync/event_write";
 import { prepareGoogleOccurrence } from "../sync/google_scope";
 import { config } from "@musubi/config";
 import {
+  calendarsHiddenFrom,
   EventRevisionConflict,
   eventMutationIdentity,
+  eventShownTo,
   runEventWrite,
   sendEventConflict,
   type EventWriteIdentity,
@@ -120,7 +122,7 @@ async function sendCommitted(
     const failure = committedFailure(error, [event]);
     // Reconciliation is optional. Purge or database failure cannot erase commit truth.
     let current: Event | undefined;
-    try { current = await currentEvent(event.id); } catch { /* retained receipt below */ }
+    try { current = await eventShownTo(res.req.user!.id, await currentEvent(event.id)); } catch { /* retained receipt below */ }
     return res.status(failure.status).json({
       ...failure.body,
       ...(current ? { current, currentRevision: current.revision } : {}),
@@ -177,10 +179,11 @@ function plannedWrites(
 async function prepareUpdate(
   userID: string,
   request: EventPatchRequest,
+  patch: EventPatchRequest["patch"],
   previous: Event,
   identity: ReturnType<typeof eventMutationIdentity>,
 ) {
-  const event = { ...previous, ...request.patch };
+  const event = { ...previous, ...patch };
   validateCalendars(event);
   for (const id of event.calendars.filter(
     (id) => !previous.calendars.includes(id),
@@ -331,11 +334,17 @@ async function updateEvent(
   const previous = await currentEvent(request.id);
   if (previous.revision !== request.expectedRevision || previous.deletedAt)
     throw new EventRevisionConflict(previous);
-  const deliver = await prepareUpdate(req.user!.id, request, previous, identity);
+  // A client can only send the calendars its person sees. The others stay, and
+  // the answer does not name them.
+  const hidden = await calendarsHiddenFrom(req.user!.id, previous.calendars);
+  const patch = request.patch.calendars?.length
+    ? { ...request.patch, calendars: [...request.patch.calendars, ...hidden] }
+    : request.patch;
+  const deliver = await prepareUpdate(req.user!.id, request, patch, previous, identity);
   const saved = await patchEventAndCalendarLinks(
     request.id,
     request.expectedRevision,
-    request.patch,
+    patch,
     false,
     deliver.outbox,
     identity.keyed,
@@ -343,7 +352,8 @@ async function updateEvent(
 
   if (saved.status === "not_found") throw new NotFoundError("Event not found.");
   if (saved.status === "conflict") throw new EventRevisionConflict(saved.current);
-  return sendCommitted(res, deliver, saved.event, saved.event, 200, async () => {
+  const shown = { ...saved.event, calendars: saved.event.calendars.filter((id) => !hidden.includes(id)) };
+  return sendCommitted(res, deliver, shown, shown, 200, async () => {
   if (saved.changed) {
     await notifyEvent(
       [...saved.previous.calendars, ...saved.event.calendars],
@@ -433,7 +443,7 @@ export async function handlerEventScope(req: Request, res: Response) {
   }
   if (result.status === "provider_required" || result.status === "caldav_required" || result.status === "graph_delete_required") throw new Error("Missing provider scope preparation.");
   if (result.status === "not_found") throw new NotFoundError("Event not found...");
-  if (result.status === "conflict") return sendEventConflict(res, result.current);
+  if (result.status === "conflict") return sendEventConflict(res, req.user!.id, result.current);
   if (result.status === "replayed") return res.json({ ...result.outcome, localCommitted: true, replayed: true });
   try {
     const previous = new Map(result.previous.map(event => [event.id, event]));

@@ -953,6 +953,20 @@ describe("Workspace", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
+  it("says that an event left only some calendars when it lives on in others", async () => {
+    const user = userEvent.setup();
+    const onRemoveEvent = vi.fn(async (event) => ({ calendars: ["theirs"], id: event.id, removed: false }));
+    render(<Workspace {...commonProps} onRemoveEvent={onRemoveEvent} />);
+
+    await user.click(screen.getByRole("button", { name: /Board game pub/ }));
+    await user.click(screen.getByRole("button", { name: "More event actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText("Event removed from the calendars you can edit.")).toBeTruthy();
+    expect(screen.queryByText("Event deleted.")).toBeNull();
+  });
+
   it("also confirms provider-backed event deletion", async () => {
     const user = userEvent.setup();
     const onRemoveEvent = vi.fn(async (event) => ({

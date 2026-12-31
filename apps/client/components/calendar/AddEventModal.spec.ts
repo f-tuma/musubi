@@ -1221,3 +1221,35 @@ it("leaves the refused values alone when the saved event is read again", async (
   useEditComposerStore.getState().refreshPrivateSnapshots({ ...single, revision: 2, title: "Read again" });
   expect(titleInput(renderComposer(true))!.value).toBe("Mine");
 });
+
+it("keeps a saved event in its home calendar and offers another home only for a new one", () => {
+  type Pill = { accessibilityLabel?: string; accessibilityHint?: string; accessibilityState?: { selected: boolean }; disabled?: boolean; onPress: () => void; onLongPress?: () => void; children?: ReactNode };
+  const pill = (node: ReactNode, name: string): Pill | undefined => {
+    if (Array.isArray(node)) return node.map((child) => pill(child, name)).find(Boolean);
+    if (!isValidElement<Pill>(node)) return;
+    if (node.props.accessibilityLabel?.startsWith(`${name} calendar`)) return node.props;
+    return pill(node.props.children, name);
+  };
+  const other = "00000000-0000-4000-8000-000000000156";
+  useCalendarsStore.getState().loadCalendars([
+    { id: master.originCalendarID, creatorID: "owner", role: "owner", name: "First", color: "#7A8BA3" },
+    { id: other, creatorID: "owner", role: "owner", name: "Second", color: "#B3492F" },
+  ] as any);
+
+  let tree = renderComposer(true);
+  expect(pill(tree, "First")).toMatchObject({ accessibilityLabel: "First calendar, Home calendar", disabled: true });
+  expect(pill(tree, "Second")!.onLongPress).toBeUndefined();
+  expect(pill(tree, "Second")!.accessibilityHint).toBe("Double tap to include.");
+  pill(tree, "Second")!.onPress();
+  tree = renderComposer();
+  expect(pill(tree, "Second")!.accessibilityState).toEqual({ selected: true });
+
+  const composer = () => {
+    state.index = 0;
+    return AddEventModal({ calendars: useCalendarsStore.getState().calendars, onClose: vi.fn(), onEdit: vi.fn(), onSave: vi.fn(), userID: "owner", visible: true } as any);
+  };
+  state.values = [];
+  expect(pill(composer(), "First")!.disabled).toBeFalsy();
+  pill(composer(), "Second")!.onLongPress!();
+  expect(pill(composer(), "Second")!.accessibilityLabel).toBe("Second calendar, Home calendar");
+});

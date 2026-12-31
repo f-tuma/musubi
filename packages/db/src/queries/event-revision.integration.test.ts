@@ -49,7 +49,7 @@ async function main() {
     const raceRevision = (await getEvent(event.id)).revision;
     const racers = await Promise.all([
       patchEventAndCalendarLinks(event.id, raceRevision, { title: "race A", calendars: [home.id, copy.id] }),
-      patchEventAndCalendarLinks(event.id, raceRevision, { title: "race B", calendars: [copy.id] }),
+      patchEventAndCalendarLinks(event.id, raceRevision, { title: "race B", calendars: [home.id] }),
     ]);
     assert.deepEqual(racers.map((r) => r.status).sort(), ["conflict", "saved"]);
     const winner = racers.find((r) => r.status === "saved")!;
@@ -71,6 +71,25 @@ async function main() {
     assert.equal((await getEvent(event.id)).revision, winner.event.revision + 1);
     assert.deepEqual(await getEventCalendars(event.id), []);
     assert.equal((await patchEventAndCalendarLinks(event.id, winner.event.revision, { title: "revive" })).status, "conflict");
+
+    // Whoever holds the home owns the event, so it cannot stay in others without it.
+    const shared = await createEvent({ id: randomUUID(), creatorID: userID, ...values }, [home.id, copy.id]);
+    for (const tombstoneIfOrphaned of [false, true])
+      await assert.rejects(() => patchEventAndCalendarLinks(shared.id, 1, { title: "homeless", calendars: [copy.id] }, tombstoneIfOrphaned), /leave its home calendar/);
+    assert.deepEqual((await getEventCalendars(shared.id)).sort(), [home.id, copy.id].sort());
+    assert.deepEqual([(await getEvent(shared.id)).revision, (await getEvent(shared.id)).title], [1, values.title]);
+    assert.equal((await patchEventAndCalendarLinks(shared.id, 1, { calendars: [home.id] })).status, "saved", "another calendar can go");
+    assert.equal((await patchEventAndCalendarLinks(shared.id, 2, { calendars: [] }, true)).status, "saved", "it can go from all at once");
+    assert.ok((await getEvent(shared.id)).deletedAt);
+
+    // An event that left its home before this rule stays editable and removable.
+    const stray = await createEvent({ id: randomUUID(), creatorID: userID, ...values, originCalendarID: home.id }, [copy.id]);
+    assert.equal((await patchEventAndCalendarLinks(stray.id, 1, { title: "Edited" })).status, "saved");
+    assert.equal((await patchEventAndCalendarLinks(stray.id, 2, { calendars: [home.id, copy.id] })).status, "saved", "it can return home");
+    await assert.rejects(() => patchEventAndCalendarLinks(stray.id, 3, { calendars: [copy.id] }), /leave its home calendar/);
+    const secondStray = await createEvent({ id: randomUUID(), creatorID: userID, ...values, originCalendarID: home.id }, [copy.id]);
+    assert.equal((await patchEventAndCalendarLinks(secondStray.id, 1, { calendars: [] }, true)).status, "saved");
+    assert.ok((await getEvent(secondStray.id)).deletedAt);
 
     // Pause actual removal after its affected-event SELECT. New admissions
     // must wait BEFORE taking the unrelated event's row lock.

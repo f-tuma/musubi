@@ -10,7 +10,7 @@ import { assertExternalCalendarAccess, type ExternalCalendarAccessContext } from
 import { assertNoPendingGraphSeriesCreate } from "./graph-series-create";
 import { caldavSeriesDesired } from "./caldav-series-scope";
 import { expandRecurringEvents } from "@musubi/calendar";
-import { unreadTaskDates, TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
+import { unreadTaskDates, TaskSchema, ProviderReminderEditSchema, ProviderEventStateSchema, type ProviderEventState, type ProviderSettingTimeEvidence, hasKnownEventTime, BadRequestError, EventWriteError, EventTimeModelSchema, OccurrenceStartSchema, type EventTimeModel, type OccurrenceStart } from "@musubi/types";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { recordedTaskState, type TaskOutboxErrorCode } from "./task-delivery-codes";
@@ -607,6 +607,11 @@ async function patchEventAndCalendarLinksInTransaction(
     if (child || (isOccurrence && !(current.seriesID && await isSeriesRemoved(tx, current.seriesID))))
       throw new BadRequestError("This removal requires an occurrence-aware scope operation. No changes were saved.");
   }
+  // The home owns the event: without it, nobody could be sure to edit it or to
+  // delete it everywhere. An event that is already outside its home can still change.
+  if (incoming.length && current.originCalendarID && removedCalendarIDs.includes(current.originCalendarID))
+    throw new EventWriteError("event-write", "unsupported",
+      "An event cannot leave its home calendar and stay in others. Delete it to remove it everywhere. No changes were saved.");
   const deletedAt =
     tombstoneIfOrphaned && incoming.length === 0 ? new Date() : null;
   const changed =

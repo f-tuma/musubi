@@ -23,6 +23,18 @@ export function eventMutationIdentity(req: Request) {
   };
 }
 
+/** The calendars among these that the person is not in. */
+export async function calendarsHiddenFrom(userID: string, calendarIDs: string[]) {
+  const roles = await Promise.all(calendarIDs.map((id) => getUserRoleForCalendar(userID, id)));
+  return calendarIDs.filter((_id, index) => !roles[index]);
+}
+
+/** The event as this person may see it: it names no calendar they are not in. */
+export async function eventShownTo<T extends Event>(userID: string, event: T): Promise<T> {
+  const hidden = await calendarsHiddenFrom(userID, event.calendars);
+  return { ...event, calendars: event.calendars.filter((id) => !hidden.includes(id)) };
+}
+
 /** The write was checked against a revision the event no longer has. */
 export class EventRevisionConflict extends Error {
   constructor(readonly current: Event) {
@@ -31,7 +43,8 @@ export class EventRevisionConflict extends Error {
   }
 }
 
-export function sendEventConflict(res: Response, current: Event) {
+export async function sendEventConflict(res: Response, actorID: string, latest: Event) {
+  const current = await eventShownTo(actorID, latest);
   return res.status(409).json({
     error: "This event changed after editing began. Your draft was kept. Refresh and reconcile before saving again.",
     code: "event-revision-conflict",
@@ -75,7 +88,7 @@ async function sendReplay(res: Response, mutation: EventMutation, operation: Ope
     code: "event-mutation-no-longer-active",
     localCommitted: true,
   });
-  else res.status(operation === "fork" ? 201 : 200).json(current);
+  else res.status(operation === "fork" ? 201 : 200).json(await eventShownTo(mutation.actorID, current));
   return true;
 }
 
@@ -109,7 +122,7 @@ export async function runEventWrite(
     await write({ ...identity, keyed });
   } catch (error) {
     if (keyed && await sendReplay(res, keyed, operation)) return;
-    if (error instanceof EventRevisionConflict) return void sendEventConflict(res, error.current);
+    if (error instanceof EventRevisionConflict) return void await sendEventConflict(res, identity.actorID, error.current);
     throw error;
   }
 }
