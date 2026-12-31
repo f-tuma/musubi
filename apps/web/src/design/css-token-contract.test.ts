@@ -11,7 +11,7 @@ function wrongTokenKinds(css: string): string[] {
   const colorProperties = /^(?:color|background-color|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?-color|outline-color|fill|stroke)$/;
   const dimensionProperties = /^(?:padding(?:-[\w-]+)?|margin(?:-[\w-]+)?|(?:row-|column-)?gap|(?:min-|max-)?(?:width|height|inline-size|block-size)|border(?:-[\w-]+)?-radius|font-size|letter-spacing)$/;
   const dimensionToken = /^--(?:space-|radius-|text-\d|control-height|compact-control-height|layer-(?:inline|body-block|viewport-gutter))/;
-  const colorToken = /^--(?:surface-|text-(?:primary|secondary|muted)$|border-(?:subtle|medium|strong)$|accent-(?:primary|on-primary)$|control-(?:fill|on-fill)$|status-(?:pass|warn|fail)$)/;
+  const colorToken = /^--(?:surface-|text-(?:primary|secondary)$|border-(?:subtle|medium|strong)$|accent-(?:primary|on-primary)$|control-(?:fill|on-fill)$|status-accepted$)/;
   for (const [, property, value] of source.matchAll(/([\w-]+)\s*:\s*([^;{}]+);/g)) {
     // A single-token background is unambiguously a color slot. Other background
     // shorthands may legitimately use dimensions for position or image size.

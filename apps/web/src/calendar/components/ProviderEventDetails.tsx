@@ -154,10 +154,10 @@ function ProviderEventDetailsBody({ providerFlavor, presentation = "default", ev
         <dd className="min-w-0 flex-1 wrap-anywhere text-foreground">{metadataValue(row)}</dd>
       </div>)}
     </dl>
-  </div> : <p className="text-13 leading-normal whitespace-pre-wrap wrap-anywhere text-foreground-secondary">
+  </div> : <p className="text-13 leading-normal whitespace-pre-wrap wrap-anywhere text-muted-foreground">
     {settingsLabel}
     {settingsHelp}{"\n\n"}
-    {details.rows.map(row => <span key={row.label}><strong className="font-medium text-foreground">{row.label}: </strong>{metadataValue(row)}{"\n"}</span>)}
+    {details.rows.map(row => <span key={row.label}><strong className="font-semibold text-foreground">{row.label}: </strong>{metadataValue(row)}{"\n"}</span>)}
   </p>;
   const actionButton = "w-fit";
   const actions = <>

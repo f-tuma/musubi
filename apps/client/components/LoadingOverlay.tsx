@@ -30,9 +30,9 @@ export function LoadingOverlay({ ready }: Props) {
   return (
     <Animated.View
       pointerEvents={ready ? "none" : "box-only"}
-      style={[StyleSheet.absoluteFill, styles.container, { backgroundColor: colors.bg }, animStyle]}
+      style={[StyleSheet.absoluteFill, styles.container, { backgroundColor: colors.surfaceCanvas }, animStyle]}
     >
-      <Text style={[styles.wordmark, { color: colors.fg }]}>Musubi</Text>
+      <Text style={[styles.wordmark, { color: colors.textPrimary }]}>Musubi</Text>
     </Animated.View>
   );
 }
@@ -45,8 +45,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   wordmark: {
-    fontFamily: fonts.serif,
-    fontSize: 42,
-    letterSpacing: 1,
+    fontFamily: fonts.display,
+    fontSize: 32,
   },
 });

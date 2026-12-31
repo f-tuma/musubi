@@ -13,7 +13,7 @@ import { unsavedErrorText, useUnsavedChanges, type Choice, type UnsavedEntry } f
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { useUnsavedBarStore } from "@/store/useUnsavedBarStore";
 
-const copy = () => ({ color: colors.fg2, fontFamily: fonts.sans, fontSize: typeSizes[13] });
+const copy = () => ({ color: colors.textSecondary, fontFamily: fonts.sans, fontSize: typeSizes[13] });
 
 function Entry({ entry, onLeave }: { entry: UnsavedEntry; onLeave: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -29,15 +29,15 @@ function Entry({ entry, onLeave }: { entry: UnsavedEntry; onLeave: () => void })
     finally { setBusy(false); }
   }
 
-  return <View style={{ borderBottomColor: colors.line, borderBottomWidth: 1, gap: spacing[3], paddingVertical: spacing[4] }}>
+  return <View style={{ borderBottomColor: colors.borderSubtle, borderBottomWidth: 1, gap: spacing[3], paddingVertical: spacing[4] }}>
     <View style={{ gap: spacing[1] }}>
-      <Text accessibilityRole="header" style={{ color: colors.fg, fontFamily: fonts.sansMedium, fontSize: typeSizes[15] }}>{title}</Text>
+      <Text accessibilityRole="header" style={{ color: colors.textPrimary, fontFamily: fonts.sansSemibold, fontSize: typeSizes[15] }}>{title}</Text>
       <Text style={copy()}>{reason}</Text>
     </View>
     {fields.map(({ label, mine, name, theirs }) => <View key={name} style={{ gap: spacing[1] }}>
       <Text style={styles.sectionLabel}>{label}</Text>
-      <Text selectable style={[copy(), { color: colors.fg }]}>{theirs === undefined ? mine : `Yours: ${mine}`}</Text>
-      {theirs === undefined ? null : <Text selectable style={[copy(), { color: colors.fg }]}>{`Theirs: ${theirs}`}</Text>}
+      <Text selectable style={[copy(), { color: colors.textPrimary }]}>{theirs === undefined ? mine : `Yours: ${mine}`}</Text>
+      {theirs === undefined ? null : <Text selectable style={[copy(), { color: colors.textPrimary }]}>{`Theirs: ${theirs}`}</Text>}
     </View>)}
     {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
     <View style={{ flexDirection: "row", gap: spacing[2] }}>
@@ -86,13 +86,13 @@ export function UnsavedChanges({ inline = false, onLeave }: { inline?: boolean; 
     <View accessibilityLiveRegion="polite" onLayout={inline ? undefined : ({ nativeEvent }) => {
       useUnsavedBarStore.setState({ height: nativeEvent.layout.height });
     }} style={{
-      alignItems: "center", backgroundColor: colors.bg3, borderTopColor: colors.line3, borderTopWidth: 1,
+      alignItems: "center", backgroundColor: colors.surfaceSunken, borderTopColor: colors.borderMedium, borderTopWidth: 1,
       flexDirection: "row", gap: spacing[3], paddingLeft: spacing[4],
       ...(!inline && { bottom: tabBarHeight(insets.bottom, tabBarLabels), left: 0, position: "absolute", right: 0 }),
     }}>
-      <Text numberOfLines={3} style={[copy(), { color: colors.fg, flex: 1, paddingVertical: spacing[2] }]}>{notice}</Text>
+      <Text numberOfLines={3} style={[copy(), { color: colors.textPrimary, flex: 1, paddingVertical: spacing[2] }]}>{notice}</Text>
       <Tap accessibilityRole="button" onPress={action.run} style={{ justifyContent: "center", minHeight: 48, paddingHorizontal: spacing[4] }}>
-        <Text style={{ color: colors.accent, fontFamily: fonts.sansMedium, fontSize: typeSizes[13] }}>{action.label}</Text>
+        <Text style={{ color: colors.accentPrimary, fontFamily: fonts.sansSemibold, fontSize: typeSizes[13] }}>{action.label}</Text>
       </Tap>
     </View>
     {reviewing ? <UnsavedSheet entries={entries} onClose={() => setReviewing(false)} onLeave={onLeave} /> : null}

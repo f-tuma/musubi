@@ -292,7 +292,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                         toggle={includeTasks}
                         onToggle={() => { if (!loadingProvider) setIncludeTasks(!includeTasks); }}
                       />
-                      <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[12], color: colors.fg2 }}>
+                      <Text style={{ fontFamily: fonts.sans, fontSize: typeSizes[12], color: colors.textSecondary }}>
                         When off, no new Tasks permission is requested. Previously granted access is not revoked.
                       </Text>
                     </>
@@ -301,7 +301,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                     <Btn
                       label="Google Calendar"
                       variant="secondary"
-                      icon={<Ionicons name="logo-google" size={16} color={colors.fg2} />}
+                      icon={<Ionicons name="logo-google" size={16} color={colors.textSecondary} />}
                       loading={loadingProvider === "google"}
                       onPress={startGoogle}
                     />
@@ -310,7 +310,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                     <Btn
                       label="Outlook"
                       variant="secondary"
-                      icon={<Ionicons name="logo-microsoft" size={16} color={colors.fg2} />}
+                      icon={<Ionicons name="logo-microsoft" size={16} color={colors.textSecondary} />}
                       loading={loadingProvider === "microsoft"}
                       onPress={handleMicrosoft}
                     />
@@ -320,13 +320,13 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                       <Btn
                         label="Apple / iCloud"
                         variant="secondary"
-                        icon={<Ionicons name="logo-apple" size={16} color={colors.fg2} />}
+                        icon={<Ionicons name="logo-apple" size={16} color={colors.textSecondary} />}
                         onPress={() => setStep("apple")}
                       />
                       <Btn
                         label="Other (CalDAV)"
                         variant="secondary"
-                        icon={<Ionicons name="cloud" size={16} color={colors.fg2} />}
+                        icon={<Ionicons name="cloud" size={16} color={colors.textSecondary} />}
                         onPress={() => setStep("caldav")}
                       />
                     </>
@@ -337,7 +337,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                   <Btn
                     label="Musubi server"
                     variant="secondary"
-                    icon={<Ionicons name="git-network" size={16} color={colors.fg2} />}
+                    icon={<Ionicons name="git-network" size={16} color={colors.textSecondary} />}
                     onPress={() => void openMusubi()}
                   />
                 </View>
@@ -346,17 +346,17 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
               {step === "musubi" && (
                 <>
                   <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 12 }}>
-                    <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.fg2, lineHeight: 21 }}>
+                    <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.textSecondary, lineHeight: 21 }}>
                       Calendars shared from another Musubi server. Paste an invite
                       link to join one — your server does the handshake and keeps
                       the credentials, so nothing secret lands on this phone.
                     </Text>
                     <View style={styles.fieldContainer}>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Invite link</Text>
+                    <Text style={styles.fieldLabel}>Invite link</Text>
                     <TextInput
-                      style={[styles.fieldValueBig, { fontFamily: fonts.sans }]}
+                      style={styles.fieldValueBig}
                       placeholder="https://server/invite/…"
-                      placeholderTextColor={colors.fg4}
+                      placeholderTextColor={colors.textSecondary}
                       value={inviteLink}
                       onChangeText={(value) => { setInviteLink(value); setError(""); }}
                       autoCapitalize="none"
@@ -367,7 +367,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                     />
                     </View>
                     {error ? (
-                      <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.accent }}>{error}</Text>
+                      <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.accentPrimary }}>{error}</Text>
                     ) : null}
                   </View>
                   <View style={styles.modalButtonsColumn}>
@@ -377,9 +377,9 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                   <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 10 }}>
                     <Text style={[styles.sectionLabel, { paddingHorizontal: 0 }]}>Connected</Text>
                     {serversBusy && servers.length === 0 ? (
-                      <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg3 }}>Loading…</Text>
+                      <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary }}>Loading…</Text>
                     ) : servers.length === 0 ? (
-                      <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg3 }}>
+                      <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary }}>
                         No other servers yet. An invite link is the only way in — there is no directory to search.
                       </Text>
                     ) : (
@@ -389,10 +389,10 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                           style={{ flexDirection: "row", alignItems: "center", gap: 12 }}
                         >
                           <View style={{ flex: 1 }}>
-                            <Text style={{ fontFamily: fonts.sansMedium, fontSize: 15, color: colors.fg }}>
+                            <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 15, color: colors.textPrimary }}>
                               {account.label}
                             </Text>
-                            <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.fg3 }}>
+                            <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.textSecondary }}>
                               {needsInvite(account) ? "Needs a new invite" : "Connected"}
                             </Text>
                           </View>
@@ -414,14 +414,14 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
               {step === "google" && (
                 <>
                   <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4, gap: 12 }}>
-                    <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.fg2, lineHeight: 21 }}>
+                    <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.textSecondary, lineHeight: 21 }}>
                       Musubi will access the calendars and events you select to display them in Musubi and synchronize changes both ways. You can create, edit, and delete events and calendars you own. Synced calendar data and OAuth credentials are stored by your Musubi server so synchronization can continue in the background.
                     </Text>
-                    <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.fg2, lineHeight: 21 }}>
+                    <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.textSecondary, lineHeight: 21 }}>
                       Google Calendar data is not used for advertising, profiling, or AI training. You can disconnect your account at any time to remove stored credentials and synchronized copies.
                     </Text>
                     <Tap onPress={() => Linking.openURL(PRIVACY_URL)}>
-                      <Text style={{ fontFamily: fonts.sansMedium, fontSize: 14, color: colors.accent }}>
+                      <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 14, color: colors.accentPrimary }}>
                         Privacy Policy
                       </Text>
                     </Tap>
@@ -442,43 +442,43 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
               {step === "apple" && (
                 <>
                   <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4, gap: 6 }}>
-                    <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.fg2 }}>
-                      iCloud needs an <Text style={{ fontFamily: fonts.sansMedium }}>app-specific password</Text> — not your Apple ID password.
+                    <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.textSecondary }}>
+                      iCloud needs an <Text style={{ fontFamily: fonts.sansSemibold }}>app-specific password</Text> — not your Apple ID password.
                     </Text>
-                    <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.fg3 }}>
+                    <Text style={{ fontFamily: fonts.sans, fontSize: 12, color: colors.textSecondary }}>
                       1. Open account.apple.com → Sign-In & Security.{"\n"}
                       2. App-Specific Passwords → generate one (name it “Musubi”).{"\n"}
                       3. Paste it below with your Apple ID.
                     </Text>
                     <Tap onPress={() => Linking.openURL("https://account.apple.com")}>
-                      <Text style={{ fontFamily: fonts.sansMedium, fontSize: 13, color: colors.accent }}>
+                      <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 13, color: colors.accentPrimary }}>
                         Open account.apple.com →
                       </Text>
                     </Tap>
                   </View>
 
                   <View style={styles.fieldContainer}>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Apple ID</Text>
+                    <Text style={styles.fieldLabel}>Apple ID</Text>
                     <TextInput
                       value={username}
                       onChangeText={setUsername}
                       autoCapitalize="none"
                       keyboardType="email-address"
                       placeholder="you@icloud.com"
-                      placeholderTextColor={colors.fg4}
-                      style={[styles.fieldValueBig, { fontFamily: fonts.sans }]}
+                      placeholderTextColor={colors.textSecondary}
+                      style={styles.fieldValueBig}
                     />
                   </View>
                   <View style={styles.fieldContainer}>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>App-specific password</Text>
+                    <Text style={styles.fieldLabel}>App-specific password</Text>
                     <TextInput
                       value={password}
                       onChangeText={setPassword}
                       autoCapitalize="none"
                       secureTextEntry
                       placeholder="xxxx-xxxx-xxxx-xxxx"
-                      placeholderTextColor={colors.fg4}
-                      style={[styles.fieldValueBig, { fontFamily: fonts.sans }]}
+                      placeholderTextColor={colors.textSecondary}
+                      style={styles.fieldValueBig}
                     />
                   </View>
                   {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -492,35 +492,35 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
               {step === "caldav" && (
                 <>
                   <View style={styles.fieldContainer}>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Server URL</Text>
+                    <Text style={styles.fieldLabel}>Server URL</Text>
                     <TextInput
                       value={serverUrl}
                       onChangeText={setServerUrl}
                       autoCapitalize="none"
                       placeholder="https://your.caldav.server"
-                      placeholderTextColor={colors.fg4}
-                      style={[styles.fieldValueBig, { fontFamily: fonts.sans }]}
+                      placeholderTextColor={colors.textSecondary}
+                      style={styles.fieldValueBig}
                     />
                   </View>
                   <View style={styles.fieldContainer}>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Username</Text>
+                    <Text style={styles.fieldLabel}>Username</Text>
                     <TextInput
                       value={username}
                       onChangeText={setUsername}
                       autoCapitalize="none"
-                      placeholderTextColor={colors.fg4}
-                      style={[styles.fieldValueBig, { fontFamily: fonts.sans }]}
+                      placeholderTextColor={colors.textSecondary}
+                      style={styles.fieldValueBig}
                     />
                   </View>
                   <View style={styles.fieldContainer}>
-                    <Text style={[styles.fieldLabel, { fontFamily: fonts.sans }]}>Password</Text>
+                    <Text style={styles.fieldLabel}>Password</Text>
                     <TextInput
                       value={password}
                       onChangeText={setPassword}
                       autoCapitalize="none"
                       secureTextEntry
-                      placeholderTextColor={colors.fg4}
-                      style={[styles.fieldValueBig, { fontFamily: fonts.sans }]}
+                      placeholderTextColor={colors.textSecondary}
+                      style={styles.fieldValueBig}
                     />
                   </View>
                   {error ? <Text style={styles.errorText}>{error}</Text> : null}

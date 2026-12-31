@@ -74,7 +74,7 @@ export const InlineRow: Story = {
     const [date, setDate] = useState("2026-10-06");
     const [time, setTime] = useState("14:00");
     return (
-      <div className="flex items-center gap-4 rounded-card border border-border bg-panel px-4">
+      <div className="flex items-center gap-4 rounded-panel border border-border bg-panel px-4">
         <DatePicker label="Date" value={date} variant="inline" weekStartsOn="monday" onChange={setDate} />
         <TimePicker label="Start time" timeFormat="24h" value={time} variant="inline" onChange={setTime} />
       </div>
@@ -109,7 +109,7 @@ export const Dial: Story = {
     const [phase, setPhase] = useState<"hour" | "minute">("hour");
     const [[hour, minute], setTime] = useState([15, 45]);
     return (
-      <div className="w-80 rounded-card border border-border bg-canvas">
+      <div className="w-80 rounded-panel border border-border bg-canvas">
         <TimeDial
           format="24h"
           hour={hour!}

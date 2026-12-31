@@ -1,47 +1,51 @@
 @import "@musubi/design-system/colors.css";
 @import "@musubi/design-system/foundations.css";
 
+/* The two families the theme names, both under the SIL Open Font License 1.1
+   (LICENSE_FONT in each package) and served from our own origin. */
 @font-face {
   font-display: swap;
-  font-family: "Inter Tight";
+  font-family: "Figtree";
   font-style: normal;
   font-weight: 400;
-  src: url("@expo-google-fonts/inter-tight/400Regular/InterTight_400Regular.ttf")
+  src: url("@expo-google-fonts/figtree/400Regular/Figtree_400Regular.ttf")
     format("truetype");
 }
 
 @font-face {
   font-display: swap;
-  font-family: "Inter Tight";
+  font-family: "Figtree";
   font-style: normal;
-  font-weight: 500;
-  src: url("@expo-google-fonts/inter-tight/500Medium/InterTight_500Medium.ttf")
+  font-weight: 600;
+  src: url("@expo-google-fonts/figtree/600SemiBold/Figtree_600SemiBold.ttf")
     format("truetype");
 }
 
 @font-face {
   font-display: swap;
-  font-family: "Noto Serif";
+  font-family: "Figtree";
   font-style: normal;
-  font-weight: 400;
-  src: url("@expo-google-fonts/noto-serif/400Regular/NotoSerif_400Regular.ttf")
+  font-weight: 700;
+  src: url("@expo-google-fonts/figtree/700Bold/Figtree_700Bold.ttf")
+    format("truetype");
+}
+
+@font-face {
+  font-display: swap;
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 700;
+  src: url("@expo-google-fonts/bricolage-grotesque/700Bold/BricolageGrotesque_700Bold.ttf")
     format("truetype");
 }
 
 :root {
-  --font-sans: "Inter Tight", system-ui, -apple-system, sans-serif;
-  --font-serif: "Noto Serif", Georgia, serif;
-  --font-kanji: "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif", serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
-
   /* A block that is not (yet) real: the create draft, and the trace a dragged
      event leaves behind. A veil of the canvas itself — light on the light theme,
      dark on the dark one — so it mutes the grid under it without introducing a
      colour of its own. Translucent, because both blocks sit *on* the grid rather
      than replacing it. */
   --draft-fill: color-mix(in srgb, var(--surface-canvas) 72%, transparent);
-
-  --event-radius: 6px;
 
   --sidebar-width: 244px;
   /* Shared width for the desktop object inspector overlay. */
@@ -68,7 +72,7 @@
      drifts against the time it points at. */
   --hour-height: 64px;
 
-  --focus-ring: 2px solid var(--accent-primary);
+  --focus-ring: 2px solid var(--text-primary);
 }
 
 @media (max-width: 599px) {

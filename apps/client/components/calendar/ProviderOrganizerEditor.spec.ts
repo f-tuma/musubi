@@ -51,7 +51,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ bottom: 0 }),
 }));
-vi.mock("@/constants/theme", () => ({ colors: {}, fonts: {}, styles: {} }));
+vi.mock("@/constants/theme", () => ({ colors: {}, fonts: {}, styles: {}, switchColors: () => ({}) }));
 vi.mock("@/components/ui/Btn", () => ({ Btn: "Btn" }));
 vi.mock("@/components/ui/ModalPortal", () => ({ ModalPortal: "Modal" }));
 vi.mock("@/components/ui/OptionPicker", () => ({

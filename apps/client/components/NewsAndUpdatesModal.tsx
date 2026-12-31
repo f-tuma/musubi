@@ -1,3 +1,4 @@
+import { nativeRadii } from "@musubi/design-system";
 import {
   announcementParagraphs,
   newestAnnouncementId,
@@ -24,7 +25,7 @@ function Body({ body }: { body: string }) {
         <Text
           key={index}
           style={{
-            color: colors.fg2,
+            color: colors.textSecondary,
             fontFamily: fonts.sans,
             fontSize: 14,
             lineHeight: 22,
@@ -37,7 +38,7 @@ function Body({ body }: { body: string }) {
                 accessibilityRole="link"
                 key={segmentIndex}
                 onPress={() => void Linking.openURL(segment.url)}
-                style={{ color: colors.accent, textDecorationLine: "underline" }}
+                style={{ color: colors.accentPrimary, textDecorationLine: "underline" }}
               >
                 {segment.value}
               </Text>
@@ -120,10 +121,8 @@ export default function NewsAndUpdatesModal() {
       >
         <View
           style={{
-            backgroundColor: colors.bg2,
-            borderColor: colors.line2,
-            borderRadius: 16,
-            borderWidth: 1,
+            backgroundColor: colors.surfaceOverlay,
+            borderRadius: nativeRadii.surface,
             gap: 16,
             maxHeight: "80%",
             paddingBottom: 20,
@@ -133,7 +132,7 @@ export default function NewsAndUpdatesModal() {
           }}
         >
           <Text
-            style={{ color: colors.fg, fontFamily: fonts.serif, fontSize: 22 }}
+            style={{ color: colors.textPrimary, fontFamily: fonts.display, fontSize: 24 }}
           >
             News and updates
           </Text>
@@ -146,7 +145,7 @@ export default function NewsAndUpdatesModal() {
               >
                 <Text
                   style={{
-                    color: colors.fg,
+                    color: colors.textPrimary,
                     fontFamily: fonts.sans,
                     fontSize: 16,
                     marginBottom: 6,

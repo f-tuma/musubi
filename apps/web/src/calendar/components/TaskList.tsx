@@ -519,12 +519,12 @@ function TaskGroup({
   const [collapsed, setCollapsed] = useState(false);
   const bodyId = useId();
   if (!tasks.length && !kanban) return null;
-  const placeholder = <li key="drop-placeholder" className="grid h-(--kanban-drag-height) place-items-center rounded-card border border-dashed border-foreground-secondary p-4 text-13 text-foreground-secondary duration-standard animate-in fade-in-0 motion-reduce:animate-none" data-drop-placeholder aria-hidden="true">Move to {label.toLowerCase()}</li>;
+  const placeholder = <li key="drop-placeholder" className="grid h-(--kanban-drag-height) place-items-center rounded-panel border border-dashed border-border-strong p-4 text-13 text-muted-foreground duration-standard animate-in fade-in-0 motion-reduce:animate-none" data-drop-placeholder aria-hidden="true">Move to {label.toLowerCase()}</li>;
   const heading = <span className="flex items-center gap-2 group-data-drop-active/column:text-foreground"><span aria-hidden="true" className="inline-flex">{icon}</span>{label}{" "}<span className="inline-flex tabular-nums">{tasks.length}</span></span>;
   return (
     <section
       className={kanban
-        ? "group/column relative flex min-h-0 min-w-0 flex-col gap-3 not-first:before:absolute not-first:before:inset-y-0 not-first:before:-left-2 not-first:before:border-l not-first:before:border-border-subtle max-md:w-80 max-md:flex-none"
+        ? "group/column relative flex min-h-0 min-w-0 flex-col gap-3 not-first:before:absolute not-first:before:inset-y-0 not-first:before:-left-2 not-first:before:border-l not-first:before:border-border max-md:w-80 max-md:flex-none"
         : "mb-7 grid gap-3"}
       aria-label={label}
       data-drop-active={dropActive || undefined}
@@ -535,7 +535,7 @@ function TaskGroup({
           {kanban ? heading :
             /* A heading that folds its group: the small-caps label stays the
                label, so this is not a Button with its own type and fill. */
-            <button type="button" className="-mx-2 inline-flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1 transition-colors duration-fast hover:bg-raised hover:text-foreground" aria-expanded={!collapsed} aria-controls={bodyId} onClick={() => setCollapsed(value => !value)}>
+            <button type="button" className="-mx-2 inline-flex cursor-pointer items-center gap-2 rounded-bar px-2 py-1 transition-colors duration-fast hover:bg-hover hover:text-foreground" aria-expanded={!collapsed} aria-controls={bodyId} onClick={() => setCollapsed(value => !value)}>
               <ChevronDown size={14} aria-hidden="true" className={cn("transition-transform duration-fast motion-reduce:transition-none", collapsed && "-rotate-90")} />
               {heading}
             </button>}
@@ -543,10 +543,10 @@ function TaskGroup({
         {kanban && onCreate ? <Button variant="ghost" size="compact" disabled={busy} onClick={onCreate}><Plus aria-hidden="true" />Add task</Button> : null}
       </div>
       <div id={bodyId} hidden={!kanban && collapsed} className={kanban ? "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain pb-4 focus-inset" : undefined} data-kanban-column-scroll={kanban ? "" : undefined} tabIndex={kanban ? 0 : undefined} role={kanban ? "region" : undefined} aria-label={kanban ? `${label} tasks` : undefined}>
-      {kanban && !tasks.length && !dropActive ? <p className="p-5 text-center text-13 text-foreground-secondary">No tasks</p> : null}
+      {kanban && !tasks.length && !dropActive ? <p className="p-5 text-center text-13 text-muted-foreground">No tasks</p> : null}
       <ul className={kanban
         ? "grid flex-none grid-cols-1 gap-3"
-        : "flex flex-col divide-y divide-border-subtle overflow-hidden rounded-card border border-border bg-panel"}>
+        : "flex flex-col divide-y divide-border overflow-hidden rounded-panel border border-border bg-panel"}>
         {tasks.map((task) => {
           const calendar = taskDisplayCalendar(task, [...calendarById.values()]);
           const complete = task.status === "completed";
@@ -565,13 +565,13 @@ function TaskGroup({
           ].filter(Boolean).join(" · ");
           const detail = <span className="inline-flex items-center gap-1 *:first:flex-none">{providerMark}<span>{detailText}</span></span>;
           const title = (
-            <span className={cn("wrap-anywhere", complete && "text-foreground-secondary line-through")}>{task.title}</span>
+            <span className={cn("wrap-anywhere", complete && "text-muted-foreground line-through")}>{task.title}</span>
           );
           if (kanban) return (
             <Fragment key={task.id}>
             {dropActive && placeholderBeforeId === task.id ? placeholder : null}
             <li
-              className="flex min-w-0 flex-col gap-3 rounded-card border border-border-subtle bg-panel p-4 transition-shadow duration-standard data-dragging:not-data-drag-preview:opacity-25 data-drag-preview:border-foreground-secondary data-drag-preview:shadow-overlay data-draggable:cursor-grab data-draggable:select-none data-draggable:active:cursor-grabbing data-draggable:**:touch-manipulation motion-reduce:transition-none"
+              className="flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-panel p-4 transition-shadow duration-standard data-dragging:not-data-drag-preview:opacity-25 data-drag-preview:border-border-strong data-drag-preview:shadow-floating data-draggable:cursor-grab data-draggable:select-none data-draggable:active:cursor-grabbing data-draggable:**:touch-manipulation motion-reduce:transition-none"
               key={task.id} aria-busy={waiting || undefined} data-pending={waiting ? "" : undefined} data-task-id={task.id} data-editable={editable || undefined} data-dragging={draggingId === task.id || undefined}
               data-draggable={editable && !busy || undefined}
               onPointerDown={event => {
@@ -579,7 +579,7 @@ function TaskGroup({
                 if (event.target.closest('button, a, input, textarea, select, [role="combobox"], [contenteditable="true"]')) return;
                 onDragTask(task, event);
               }}>
-              <div className="relative flex min-h-5 items-center justify-between gap-2 pr-7 text-12 text-foreground-secondary">
+              <div className="relative flex min-h-5 items-center justify-between gap-2 pr-7 text-12 text-muted-foreground">
                 <span className="inline-flex min-w-0 items-center gap-2 *:first:flex-none"><span className="inline-flex">{providerMark}</span><span className="truncate">{calendar?.name ?? "Unknown calendar"}</span></span>
                 {editable ? <Button
                   variant="ghost"
@@ -592,9 +592,9 @@ function TaskGroup({
                   onClick={event => { if (event.detail === 0) onEdit(task); }}><GripVertical aria-hidden="true" /></Button> : <span className="truncate">Read only</span>}
               </div>
               {/* The card's own heading: prose that wraps, not a one-line control label. */}
-              {editable || readableDetail ? <button type="button" className="block min-w-0 cursor-pointer rounded-sm text-left text-15 leading-normal font-medium text-foreground wrap-anywhere hover:underline hover:decoration-border-strong hover:underline-offset-4 disabled:cursor-default" disabled={busy} onClick={() => onEdit(task)}>{title}</button> : <p className="min-w-0 text-15 leading-normal font-medium text-foreground wrap-anywhere">{title}</p>}
-              {task.description ? <p className="line-clamp-2 text-13 text-foreground-secondary wrap-anywhere">{task.description}</p> : null}
-              <div className="flex flex-wrap gap-x-3 gap-y-2 text-12 text-foreground-secondary">
+              {editable || readableDetail ? <button type="button" className="block min-w-0 cursor-pointer rounded-bar text-left text-15 leading-normal font-semibold text-foreground wrap-anywhere hover:underline hover:decoration-border-strong hover:underline-offset-4 disabled:cursor-default" disabled={busy} onClick={() => onEdit(task)}>{title}</button> : <p className="min-w-0 text-15 leading-normal font-semibold text-foreground wrap-anywhere">{title}</p>}
+              {task.description ? <p className="line-clamp-2 text-13 text-muted-foreground wrap-anywhere">{task.description}</p> : null}
+              <div className="flex flex-wrap gap-x-3 gap-y-2 text-12 text-muted-foreground">
                 {due ? <span className="inline-flex items-center gap-1"><CalendarDays size={14} aria-hidden="true" className="flex-none" />{due}</span> : <span>No due date</span>}
                 {task.recurrence ? <span className="inline-flex items-center gap-1" title={taskRecurrenceSummary(task.recurrence, task.start, task.isAllDay)}><Repeat2 size={14} aria-hidden="true" className="flex-none" />Repeats</span> : null}
               </div>
@@ -654,7 +654,7 @@ function TaskEditorSurface({ busy, inspectorPresentation, ...props }: TaskEditor
     <InspectorContent accessibleTitle={props.title} onFocusOutside={event => event.preventDefault()}
       onOpenAutoFocus={event => { event.preventDefault(); props.initialFocus?.current?.focus(); }}>
       <header data-inspector-header="" className="flex flex-none items-start justify-between gap-4 px-6 pt-6 pb-5 max-sm:pt-7">
-        <h2 className="font-serif text-22 leading-tight font-normal text-foreground">{props.title}</h2>
+        <h2 className="font-display text-24 leading-tight font-bold text-foreground">{props.title}</h2>
         <InspectorHeaderActions>
           <Button variant="ghost" size="icon-compact" aria-label="Close task editor" title="Close task editor" disabled={busy} onClick={() => props.onOpenChange(false)}>
             <X aria-hidden="true" strokeWidth={1.6} />

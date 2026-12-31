@@ -95,7 +95,7 @@ export function RecurrenceScopeDialog({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <DialogBody>
-          {consequence ? <p className="text-13 leading-normal text-foreground-secondary">{consequence}</p> : null}
+          {consequence ? <p className="text-13 leading-normal text-muted-foreground">{consequence}</p> : null}
           {error ? <InlineError requestId={error.requestId}>{error.message}</InlineError> : null}
           <ItemGroup>
             {OPTION_LABELS[action]

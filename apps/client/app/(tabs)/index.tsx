@@ -37,7 +37,7 @@ import { useCalendarsStore } from "@/store/useCalendarsStore";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { useApi } from "@/services/api";
 import { useRefreshData } from "@/hooks/useRefreshData";
-import { eventColor } from "@/lib/eventColor";
+import { eventPigment } from "@/lib/eventPigment";
 import { useServer } from "@/contexts/ServerContext";
 import { warn } from "@/lib/haptics";
 import { showToast } from "@/components/ui/Toast";
@@ -335,8 +335,8 @@ export default function MainTab() {
     () => new Map(calendars.map((c) => [c.id, c])),
     [calendars],
   );
-  const eventColorOf = useCallback(
-    (e: Event) => eventColor(e, calendarById),
+  const eventPigmentOf = useCallback(
+    (e: Event) => eventPigment(e, calendarById),
     [calendarById],
   );
 
@@ -413,7 +413,7 @@ export default function MainTab() {
           base={base}
           events={visibleEvents}
           weekStartsOn={weekStartsOn === "sunday" ? 0 : 1}
-          eventColorOf={eventColorOf}
+          eventPigmentOf={eventPigmentOf}
           onDayPress={openDrill}
           onPageChange={onPageChange}
           onPressEvent={openEventDetail}

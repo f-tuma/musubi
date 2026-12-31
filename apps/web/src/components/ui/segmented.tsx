@@ -116,20 +116,20 @@ export function Segmented<Value extends string>({
       aria-label={label}
       aria-orientation="horizontal"
       className={cn(
-        "group/segmented relative inline-flex min-w-0 rounded-full border border-border bg-panel p-0.5",
+        "group/segmented relative inline-flex min-w-0 rounded-column bg-sunken p-1 in-data-[slot=item-group]:bg-panel",
         size === "control" ? "h-control" : "h-control-compact",
         className,
       )}
       role="radiogroup"
     >
-      <span ref={indicatorRef} aria-hidden="true" className="pointer-events-none absolute top-0 left-0 invisible rounded-full bg-primary group-data-[indicator-ready]/segmented:visible group-data-[indicator-ready]/segmented:transition-all group-data-[indicator-ready]/segmented:duration-standard group-data-[indicator-ready]/segmented:ease-out data-[disabled]:opacity-50 motion-reduce:transition-none" data-disabled={disabled || selectedOption?.disabled || undefined} />
+      <span ref={indicatorRef} aria-hidden="true" className="pointer-events-none absolute top-0 left-0 invisible rounded-block bg-primary group-data-[indicator-ready]/segmented:visible group-data-[indicator-ready]/segmented:transition-all group-data-[indicator-ready]/segmented:duration-standard group-data-[indicator-ready]/segmented:ease-out motion-reduce:transition-none" data-disabled={disabled || selectedOption?.disabled || undefined} />
       {options.map((option, index) => {
         const selected = option.value === value;
 
         return (
           <button
             aria-checked={selected}
-            className="relative z-10 inline-flex min-w-0 flex-auto cursor-pointer items-center justify-center overflow-hidden rounded-full px-3 text-12 text-foreground-secondary transition-colors duration-fast hover:enabled:text-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-checked:text-primary-foreground hover:enabled:aria-checked:text-primary-foreground group-not-data-[indicator-ready]/segmented:aria-checked:bg-primary motion-reduce:transition-none"
+            className="relative z-10 inline-flex min-w-0 flex-auto cursor-pointer items-center justify-center overflow-hidden rounded-block px-3 text-13 font-semibold text-muted-foreground transition-colors duration-fast hover:enabled:text-foreground disabled:cursor-not-allowed aria-checked:text-primary-foreground hover:enabled:aria-checked:text-primary-foreground group-not-data-[indicator-ready]/segmented:aria-checked:bg-primary motion-reduce:transition-none"
             disabled={disabled || option.disabled}
             key={option.value}
             ref={(node) => {

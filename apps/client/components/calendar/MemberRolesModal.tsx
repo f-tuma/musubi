@@ -1,3 +1,4 @@
+import { nativeRadii } from "@musubi/design-system";
 import { colors, fonts, styles } from "@/constants/theme";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { Pressable, Text, View, ScrollView } from "react-native";
@@ -126,27 +127,27 @@ export default function MemberRolesModal({ calendar, visible, onClose }: Props) 
                 const isOwner = m.id === calendar?.creatorID;
                 const kickable = canManage && !isOwner;
                 const row = (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: colors.bg1 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: colors.surfacePanel }}>
                     <Avatar name={m.name} image={m.image} size={40} />
                     <View style={{ flex: 1 }}>
-                      <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.fg }}>{m.name}</Text>
+                      <Text style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.textPrimary }}>{m.name}</Text>
                     </View>
                     {isOwner ? (
                       // Non-clickable pill, sized to line up with the role toggle below.
                       <View style={{
-                        borderWidth: 1, borderColor: colors.line2, borderRadius: 999, padding: 2,
+                        backgroundColor: colors.surfaceSunken, borderRadius: nativeRadii.pill, padding: 2,
                       }}>
                         <View style={{ paddingHorizontal: 12, paddingVertical: 5 }}>
-                          <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.fg3 }}>Owner</Text>
+                          <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary }}>Owner</Text>
                         </View>
                       </View>
                     ) : !canManage ? (
                       // Non-owners see the role in the same non-clickable pill.
                       <View style={{
-                        borderWidth: 1, borderColor: colors.line2, borderRadius: 999, padding: 2,
+                        backgroundColor: colors.surfaceSunken, borderRadius: nativeRadii.pill, padding: 2,
                       }}>
                         <View style={{ paddingHorizontal: 12, paddingVertical: 5 }}>
-                          <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.fg3 }}>
+                          <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary }}>
                             {m.role === "viewer" ? "Viewer" : "Editor"}
                           </Text>
                         </View>
@@ -154,7 +155,7 @@ export default function MemberRolesModal({ calendar, visible, onClose }: Props) 
                     ) : (
                       <View style={{
                         flexDirection: "row",
-                        borderWidth: 1, borderColor: colors.line2, borderRadius: 999, padding: 2, gap: 2,
+                        backgroundColor: colors.surfaceSunken, borderRadius: nativeRadii.pill, padding: 2, gap: 2,
                         opacity: pending === m.id ? 0.4 : 1,
                       }}>
                         {assignable.map((role) => (
@@ -164,13 +165,13 @@ export default function MemberRolesModal({ calendar, visible, onClose }: Props) 
                             disabled={pending === m.id || m.role === role}
                             onPress={() => role === "owner" ? confirmTransfer(m) : changeRole(m.id, role)}
                             style={{
-                              paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999,
-                              backgroundColor: m.role === role ? colors.fill : "transparent",
+                              paddingHorizontal: 12, paddingVertical: 5, borderRadius: nativeRadii.pill,
+                              backgroundColor: m.role === role ? colors.controlFill : "transparent",
                             }}
                           >
                             <Text style={{
                               fontFamily: fonts.sans, fontSize: 11,
-                              color: m.role === role ? colors.onFill : colors.fg2,
+                              color: m.role === role ? colors.controlOnFill : colors.textSecondary,
                             }}>
                               {role === "viewer" ? "View" : role === "editor" ? "Edit" : "Owner"}
                             </Text>
@@ -191,9 +192,9 @@ export default function MemberRolesModal({ calendar, visible, onClose }: Props) 
                     rightThreshold={48}
                     onSwipeableOpen={() => confirmKick(m, () => swipeRefs.current.get(m.id)?.close())}
                     renderRightActions={() => (
-                      <View style={{ backgroundColor: colors.accent, justifyContent: "center", alignItems: "center", width: 96 }}>
-                        <Feather name="user-minus" size={18} color={colors.bg} />
-                        <Text style={{ color: colors.bg, fontSize: 10, marginTop: 2 }}>Remove</Text>
+                      <View style={{ backgroundColor: colors.accentPrimary, justifyContent: "center", alignItems: "center", width: 96 }}>
+                        <Feather name="user-minus" size={18} color={colors.surfaceCanvas} />
+                        <Text style={{ color: colors.surfaceCanvas, fontSize: 11, marginTop: 2 }}>Remove</Text>
                       </View>
                     )}
                   >

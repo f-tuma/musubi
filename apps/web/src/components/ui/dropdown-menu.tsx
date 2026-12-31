@@ -87,7 +87,7 @@ function DropdownMenuRadioGroup(props: React.ComponentProps<typeof DropdownMenuP
 }
 
 const surface =
-  "min-w-48 overflow-x-hidden overflow-y-auto rounded-card border border-border bg-panel p-1 text-foreground shadow-overlay duration-fast data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95";
+  "min-w-48 overflow-x-hidden overflow-y-auto rounded-control bg-popover p-1 text-foreground shadow-floating duration-fast data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95";
 
 function DropdownMenuContent({
   className,
@@ -118,7 +118,7 @@ function DropdownMenuContent({
 }
 
 const item =
-  "relative flex min-h-control-compact cursor-pointer items-center gap-3 rounded-md px-3 text-14 outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-raised [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4";
+  "relative flex min-h-control-compact cursor-pointer items-center gap-3 rounded-block px-3 text-14 outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:text-muted-foreground data-[highlighted]:bg-hover [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4";
 
 function DropdownMenuItem({
   className,
@@ -136,7 +136,7 @@ function DropdownMenuItem({
       data-variant={variant}
       className={cn(
         item,
-        "data-[inset]:pl-10 data-[variant=destructive]:text-shu data-[variant=destructive]:[&_svg]:text-shu",
+        "data-[inset]:pl-10 data-[variant=destructive]:text-destructive data-[variant=destructive]:[&_svg]:text-destructive",
         className,
       )}
       {...props}
@@ -197,7 +197,7 @@ function DropdownMenuLabel({
     <DropdownMenuPrimitive.Label
       data-slot="dropdown-menu-label"
       data-inset={inset}
-      className={cn("px-3 pt-2 pb-1 text-11 font-medium tracking-label text-muted-foreground uppercase data-[inset]:pl-10", className)}
+      className={cn("px-3 pt-2 pb-1 text-13 font-semibold text-muted-foreground data-[inset]:pl-10", className)}
       {...props}
     />
   );
@@ -207,7 +207,7 @@ function DropdownMenuSeparator({ className, ...props }: React.ComponentProps<typ
   return (
     <DropdownMenuPrimitive.Separator
       data-slot="dropdown-menu-separator"
-      className={cn("-mx-1 my-1 h-px bg-border-subtle", className)}
+      className={cn("-mx-1 my-1 h-px bg-border", className)}
       {...props}
     />
   );
@@ -229,7 +229,7 @@ function DropdownMenuSubTrigger({
     <DropdownMenuPrimitive.SubTrigger
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
-      className={cn(item, "data-[inset]:pl-10 data-[state=open]:bg-raised", className)}
+      className={cn(item, "data-[inset]:pl-10 data-[state=open]:bg-hover", className)}
       {...props}
     >
       {children}

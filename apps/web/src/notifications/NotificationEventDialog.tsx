@@ -25,7 +25,7 @@ export function NotificationEventDialog({ event, error, loading, timeFormat, ret
     <DialogContent aria-describedby={undefined} size="form" closeLabel="Close event" returnFocus={returnFocus}>
       <DialogHeader>
         <DialogTitle>{readable?.title ?? "Event"}</DialogTitle>
-        {readable?.isCanceled ? <div><Badge variant="warning">Cancelled</Badge></div> : null}
+        {readable?.isCanceled ? <div><Badge variant="attention">Cancelled</Badge></div> : null}
       </DialogHeader>
       <DialogBody>
         {error ? <InlineError actions={<Button size="compact" variant="secondary" loading={loading} onClick={onRetry}>Retry</Button>}>Could not load event</InlineError> : readable ? (

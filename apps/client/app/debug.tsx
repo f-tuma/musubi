@@ -1,3 +1,4 @@
+import { nativeRadii } from "@musubi/design-system";
 // The diagnostics screen, reached from the row that appears after ten taps on
 // the version.
 //
@@ -46,14 +47,9 @@ import {
   syncScheduledReminders,
 } from "@/services/notifications";
 
-// ponytail: three constants, not a token layer — this screen is their only
-// reader. The red is the app's existing destructive colour; the green is a
-// muted moss chosen to sit in the same warm palette rather than a stock #0f0.
-const STATUS_COLOR: Record<CheckStatus, string> = {
-  fail: "#C8553D",
-  pass: "#5F7A4F",
-  warn: "#C08A2E",
-};
+// Read at render, because the theme can swap at runtime.
+const statusColor = (status: CheckStatus) =>
+  ({ fail: colors.accentPrimary, pass: colors.statusAccepted, warn: colors.textPrimary })[status];
 
 // Shape as well as colour. Red/green is the commonest colour blindness there
 // is, and a column of dots that differ only in hue says nothing to those
@@ -82,8 +78,8 @@ function SectionLabel({ children }: { children: string }) {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <View style={local.row}>
-      <Text style={[local.rowLabel, { color: colors.fg4 }]}>{label}</Text>
-      <Text style={[local.rowValue, { color: colors.fg2 }]} selectable>
+      <Text style={[local.rowLabel, { color: colors.textSecondary }]}>{label}</Text>
+      <Text style={[local.rowValue, { color: colors.textSecondary }]} selectable>
         {value}
       </Text>
     </View>
@@ -108,7 +104,7 @@ function Fold({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <View style={[local.fold, { borderColor: colors.line }]}>
+    <View style={[local.fold, { borderColor: colors.borderSubtle }]}>
       <Tap
         onPress={() => setOpen((current) => !current)}
         scaleTo={1}
@@ -118,13 +114,13 @@ function Fold({
         accessibilityState={{ expanded: open }}
       >
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={[local.foldTitle, { color: colors.fg2 }]}>{title}</Text>
-          <Text style={[local.rowLabel, { color: colors.fg4 }]}>{summary}</Text>
+          <Text style={[local.foldTitle, { color: colors.textSecondary }]}>{title}</Text>
+          <Text style={[local.rowLabel, { color: colors.textSecondary }]}>{summary}</Text>
         </View>
         <Feather
           name={open ? "chevron-up" : "chevron-down"}
           size={16}
-          color={colors.fg4}
+          color={colors.textSecondary}
         />
       </Tap>
       {open ? <View style={local.foldBody}>{children}</View> : null}
@@ -198,7 +194,7 @@ export default function DebugScreen() {
           accessibilityLabel="Back"
           style={{ marginLeft: -6, padding: 6 }}
         >
-          <Feather name="chevron-left" size={22} color={colors.fg2} />
+          <Feather name="chevron-left" size={22} color={colors.textSecondary} />
         </Tap>
         <Text style={styles.screenTitle}>Diagnostics</Text>
       </View>
@@ -210,23 +206,23 @@ export default function DebugScreen() {
             style={[
               local.summary,
               {
-                backgroundColor: colors.bg2,
-                borderColor: running ? colors.line : STATUS_COLOR[overall],
+                backgroundColor: colors.surfaceSunken,
+                borderColor: running ? colors.borderSubtle : statusColor(overall),
               },
             ]}
           >
             {running ? (
               // A spinner rather than a static "loader" glyph, which reads as a
               // broken icon when it does not turn.
-              <ActivityIndicator size="small" color={colors.fg4} />
+              <ActivityIndicator size="small" color={colors.textSecondary} />
             ) : (
               <Feather
                 name={STATUS_ICON[overall]}
                 size={18}
-                color={STATUS_COLOR[overall]}
+                color={statusColor(overall)}
               />
             )}
-            <Text style={[local.summaryText, { color: colors.fg }]}>
+            <Text style={[local.summaryText, { color: colors.textPrimary }]}>
               {running ? "Checking…" : sentence(summarise(checks))}
             </Text>
           </View>
@@ -236,14 +232,14 @@ export default function DebugScreen() {
               <Feather
                 name={STATUS_ICON[check.status]}
                 size={14}
-                color={STATUS_COLOR[check.status]}
+                color={statusColor(check.status)}
                 style={{ marginTop: 2 }}
               />
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={[local.checkLabel, { color: colors.fg2 }]}>
+                <Text style={[local.checkLabel, { color: colors.textSecondary }]}>
                   {check.label}
                 </Text>
-                <Text style={[local.checkDetail, { color: colors.fg4 }]}>
+                <Text style={[local.checkDetail, { color: colors.textSecondary }]}>
                   {check.detail}
                 </Text>
               </View>
@@ -320,12 +316,12 @@ export default function DebugScreen() {
             }
           >
             {probe?.error ? <Row label="Error" value={probe.error} /> : null}
-            <Text style={[local.rowLabel, { color: colors.fg4 }]}>Answered</Text>
+            <Text style={[local.rowLabel, { color: colors.textSecondary }]}>Answered</Text>
             <ScrollView
               horizontal
-              style={[local.code, { backgroundColor: colors.bg3 }]}
+              style={[local.code, { backgroundColor: colors.surfaceSunken }]}
             >
-              <Text style={[local.codeText, { color: colors.fg3 }]} selectable>
+              <Text style={[local.codeText, { color: colors.textSecondary }]} selectable>
                 {JSON.stringify(probe?.body ?? null, null, 2)}
               </Text>
             </ScrollView>
@@ -398,9 +394,9 @@ export default function DebugScreen() {
           >
             <ScrollView
               horizontal
-              style={[local.code, { backgroundColor: colors.bg3 }]}
+              style={[local.code, { backgroundColor: colors.surfaceSunken }]}
             >
-              <Text style={[local.codeText, { color: colors.fg3 }]} selectable>
+              <Text style={[local.codeText, { color: colors.textSecondary }]} selectable>
                 {snapshot?.requests ?? "—"}
               </Text>
             </ScrollView>
@@ -419,7 +415,7 @@ export default function DebugScreen() {
         <SectionLabel>Reset</SectionLabel>
         <View style={local.section}>
           <Text
-            style={[local.checkDetail, local.resetNote, { color: colors.fg4 }]}
+            style={[local.checkDetail, local.resetNote, { color: colors.textSecondary }]}
           >
             These throw away local state. Nothing on the server is touched, and
             everything is fetched again on the next refresh.
@@ -478,13 +474,13 @@ const local = StyleSheet.create({
   buttons: { gap: 10, paddingTop: 4 },
   check: { flexDirection: "row", gap: 10, paddingVertical: 7 },
   checkDetail: { fontFamily: fonts.sans, fontSize: 12, lineHeight: 17 },
-  checkLabel: { fontFamily: fonts.sansMedium, fontSize: 14 },
-  code: { borderRadius: 6, marginTop: 6, maxHeight: 220, padding: 10 },
+  checkLabel: { fontFamily: fonts.sansSemibold, fontSize: 14 },
+  code: { borderRadius: nativeRadii.weekBar, marginTop: 6, maxHeight: 220, padding: 10 },
   codeText: {
     fontFamily: Platform.select({ android: "monospace", default: "Menlo" }),
     fontSize: 11,
   },
-  fold: { borderRadius: 10, borderWidth: 1, marginBottom: 8 },
+  fold: { borderRadius: nativeRadii.free, borderWidth: 1, marginBottom: 8 },
   foldBody: { paddingBottom: 12, paddingHorizontal: 12 },
   foldHeader: {
     alignItems: "center",
@@ -492,7 +488,7 @@ const local = StyleSheet.create({
     gap: 10,
     padding: 12,
   },
-  foldTitle: { fontFamily: fonts.sansMedium, fontSize: 14 },
+  foldTitle: { fontFamily: fonts.sansSemibold, fontSize: 14 },
   // Only what the shared header does not say: the back chevron beside the title.
   header: { alignItems: "center", flexDirection: "row", gap: 4 },
   heading: { paddingBottom: 8, paddingHorizontal: 16, paddingTop: 20 },
@@ -503,12 +499,12 @@ const local = StyleSheet.create({
   section: { paddingHorizontal: 16 },
   summary: {
     alignItems: "center",
-    borderRadius: 10,
+    borderRadius: nativeRadii.free,
     borderWidth: 1,
     flexDirection: "row",
     gap: 10,
     marginBottom: 8,
     padding: 14,
   },
-  summaryText: { fontFamily: fonts.sansMedium, fontSize: 15 },
+  summaryText: { fontFamily: fonts.sansSemibold, fontSize: 15 },
 });

@@ -1,3 +1,4 @@
+import { calendarPigment, nativeRadii } from "@musubi/design-system";
 import { sortCalendars } from "@/lib/calendarOrder";
 import { useSettingsStore } from "@/store/useSettingsStore";
 import { memo, useEffect, useState } from "react";
@@ -72,8 +73,8 @@ export const CalendarFilterBar = memo(function CalendarFilterBar({
       showsHorizontalScrollIndicator={false}
       style={{
         flexShrink: 0, flexDirection: "row",
-        backgroundColor: colors.bg1,
-        borderBottomWidth: 1, borderBottomColor: colors.line,
+        backgroundColor: colors.surfacePanel,
+        borderBottomWidth: 1, borderBottomColor: colors.borderSubtle,
         maxHeight: 52,
       }}
       contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 4, gap: 6, alignItems: "center" }}
@@ -100,31 +101,31 @@ export const CalendarFilterBar = memo(function CalendarFilterBar({
             <View style={{
               flexDirection: 'row', alignItems: 'center', gap: 6,
               paddingHorizontal: 12, paddingVertical: 6,
-              borderRadius: 999, borderCurve: 'continuous',
+              borderRadius: nativeRadii.pill, borderCurve: 'continuous',
               borderWidth: soloed ? 1.5 : 1,
               borderColor: soloed
-                ? colors.fg
-                : active ? colors.line3 : colors.line,
-              backgroundColor: active ? colors.bg2 : colors.line,
+                ? colors.textPrimary
+                : active ? colors.borderMedium : colors.borderSubtle,
+              backgroundColor: active ? colors.surfaceSunken : colors.borderSubtle,
             }}>
               {cal.provider === "google" ? (
-                <Ionicons name="logo-google" size={12} color={cal.color} style={{ opacity: active ? 1 : 0.5 }} />
+                <Ionicons name="logo-google" size={12} color={calendarPigment(cal.color).color} style={{ opacity: active ? 1 : 0.5 }} />
               ) : cal.provider === "microsoft" ? (
-                <Ionicons name="logo-microsoft" size={12} color={cal.color} style={{ opacity: active ? 1 : 0.5 }} />
+                <Ionicons name="logo-microsoft" size={12} color={calendarPigment(cal.color).color} style={{ opacity: active ? 1 : 0.5 }} />
               ) : providerFlavor(cal) === "apple" ? (
-                <Ionicons name="logo-apple" size={13} color={cal.color} style={{ opacity: active ? 1 : 0.5 }} />
+                <Ionicons name="logo-apple" size={13} color={calendarPigment(cal.color).color} style={{ opacity: active ? 1 : 0.5 }} />
               ) : cal.provider === "caldav" ? (
-                <Ionicons name="cloud" size={13} color={cal.color} style={{ opacity: active ? 1 : 0.5 }} />
+                <Ionicons name="cloud" size={13} color={calendarPigment(cal.color).color} style={{ opacity: active ? 1 : 0.5 }} />
               ) : (
                 <View style={{
                   width: 7, height: 7, borderRadius: 4,
-                  backgroundColor: cal.color,
+                  backgroundColor: calendarPigment(cal.color).color,
                   opacity: active ? 1 : 0.5,
                 }} />
               )}
               <Text style={{
                 fontFamily: fonts.sans, fontSize: 12,
-                color: active ? colors.fg : colors.fg3,
+                color: active ? colors.textPrimary : colors.textSecondary,
               }}>
                 {cal.name}
               </Text>

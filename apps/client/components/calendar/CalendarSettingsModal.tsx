@@ -314,7 +314,7 @@ export default function CalendarSettingsModal({ calendar, visible, onClose, onDe
                   flexDirection: "row",
                   justifyContent: "space-between",
                   borderTopWidth: 1,
-                  borderColor: colors.line,
+                  borderColor: colors.borderSubtle,
                   paddingBottom: insets.bottom,
                 }}
               >
@@ -334,12 +334,12 @@ export default function CalendarSettingsModal({ calendar, visible, onClose, onDe
                       <Feather
                         size={20}
                         name={action.icon}
-                        color={action.disabled ? colors.fg4 : action.destructive ? colors.accent : colors.fg2}
+                        color={action.disabled ? colors.textSecondary : action.destructive ? colors.accentPrimary : colors.textSecondary}
                       />
                       <Text
                         style={{
-                          color: action.disabled ? colors.fg4 : action.destructive ? colors.accent : colors.fg2,
-                          fontSize: 10,
+                          color: action.disabled ? colors.textSecondary : action.destructive ? colors.accentPrimary : colors.textSecondary,
+                          fontSize: 11,
                         }}
                       >
                         {action.label}
