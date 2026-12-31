@@ -13,15 +13,45 @@ export type DayRange = { startDay: DayNumber; endDay: DayNumber };
 const DAY = 86_400_000;
 const EPOCH = new Temporal.PlainDate(1970, 1, 1);
 
+/** Offsets at the UTC midnights already asked for. A Temporal object per event
+ * is too slow for a phone, and a list of events shares its days. */
+const midnightOffsets = new Map<string, Map<DayNumber, number>>();
+
+const temporalOffset = (instant: number, timeZone: string) =>
+  Temporal.Instant.fromEpochMilliseconds(instant).toZonedDateTimeISO(timeZone).offsetNanoseconds / 1e6;
+
+function midnightOffset(day: DayNumber, timeZone: string): number {
+  let offsets = midnightOffsets.get(timeZone);
+  if (!offsets) midnightOffsets.set(timeZone, offsets = new Map());
+  let offset = offsets.get(day);
+  if (offset === undefined) offsets.set(day, offset = temporalOffset(day * DAY, timeZone));
+  return offset;
+}
+
+/** What the zone's clock adds to UTC, in milliseconds. Only a day in which the
+ * clock changes needs a question of its own. */
+function offsetAt(instant: number, timeZone: string): number {
+  const day = Math.floor(instant / DAY), offset = midnightOffset(day, timeZone);
+  return offset === midnightOffset(day + 1, timeZone) ? offset : temporalOffset(instant, timeZone);
+}
+
 /** The day an instant falls on for a person in `timeZone`. */
 export function dayAt(instant: number, timeZone: string): DayNumber {
-  const date = Temporal.Instant.fromEpochMilliseconds(instant).toZonedDateTimeISO(timeZone);
-  return Date.UTC(date.year, date.month - 1, date.day) / DAY;
+  return Math.floor((instant + offsetAt(instant, timeZone)) / DAY);
+}
+
+/** The hour the clock shows at an instant, 0 to 23. */
+export function hourAt(instant: number, timeZone: string): number {
+  const wall = instant + offsetAt(instant, timeZone);
+  return Math.floor((wall - Math.floor(wall / DAY) * DAY) / 3_600_000);
 }
 
 /** The first instant of a day, which is not 00:00 where the clock skips midnight. */
 export function dayStart(day: DayNumber, timeZone: string): number {
-  return EPOCH.add({ days: day }).toZonedDateTime(timeZone).epochMilliseconds;
+  const offset = midnightOffset(day, timeZone);
+  return offset === midnightOffset(day - 1, timeZone) && offset === midnightOffset(day + 1, timeZone)
+    ? day * DAY - offset
+    : EPOCH.add({ days: day }).toZonedDateTime(timeZone).epochMilliseconds;
 }
 
 /** A day from start to start of the next: 23, 24 or 25 hours, or what the zone does. */
