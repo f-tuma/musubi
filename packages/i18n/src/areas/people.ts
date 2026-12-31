@@ -36,6 +36,7 @@ export type PeopleTexts = {
   "when.yesterday": {};
   "when.at": { day: number | string; time: number | string };
   "when.on": { day: number | string; time: number | string };
+  "when.span": { end: number | string; start: number | string };
   "when.soon": { left: number | string; when: number | string };
   "when.now": { time: number | string };
   "when.minutes": { minutes: number | string };
@@ -52,6 +53,7 @@ export type PeopleTexts = {
   "card.reach": {};
   "card.together": {};
   "card.older": {};
+  "card.allMeetings": {};
   "card.born": { date: number | string };
   "card.savedIn": { books: number | string };
   "card.readOnly": { books: number | string };
@@ -147,12 +149,11 @@ export type PeopleTexts = {
   "plan.invite": { when: number | string };
   "plan.add": { when: number | string };
   "plan.done": { name: number | string };
-  "plan.event": {};
-  "plan.task": {};
   "plan.close": {};
   "group.savedIn": { count: number; book: number | string };
   "group.writeAll": {};
   "group.noEmail": { count: number; names: number | string };
+  "group.noEmailMore": { count: number; names: number | string };
   "search.label": {};
   "search.placeholder": {};
   "search.close": {};

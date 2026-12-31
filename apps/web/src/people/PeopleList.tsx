@@ -48,13 +48,33 @@ function moveInList(event: KeyboardEvent<HTMLElement>) {
   rows[to]?.focus();
 }
 
-/** Everybody on show, under letters. Those I meet soon come first. */
+/** Everybody on show, under letters. Those I meet soon come first. A group is one list. */
 export function PeopleList({ space, selectedID }: { space: PeopleSpace; selectedID: string | null }) {
-  const { nameOf, now, sections, select, shown, soon, words } = space;
+  const { nameOf, now, sections, select, shown, soon, view, words } = space;
   const firstID = soon[0]?.item.id ?? shown[0]?.id;
   // The open person may be in the list twice; the keyboard stops at the first.
   const stopID = selectedID !== null && shown.some(entry => entry.id === selectedID) ? selectedID : firstID;
   const stopIsSoon = soon.some(({ item }) => item.id === stopID);
+  const soonRows = soon.map(({ item, meeting }) => (
+    <PersonRow
+      detail={words.t("when.meeting", { title: words.title(meeting), when: words.when(meeting, now) })}
+      entry={item}
+      isTabStop={item.id === stopID}
+      key={item.id}
+      name={nameOf(item)}
+      selected={item.id === selectedID}
+    />
+  ));
+  const rowFor = (entry: PersonEntry) => (
+    <PersonRow
+      detail={entry.work}
+      entry={entry}
+      isTabStop={!stopIsSoon && entry.id === stopID}
+      key={entry.id}
+      name={nameOf(entry)}
+      selected={entry.id === selectedID}
+    />
+  );
   return (
     <div
       aria-label={words.t("list")}
@@ -66,34 +86,16 @@ export function PeopleList({ space, selectedID }: { space: PeopleSpace; selected
       }}
       onKeyDown={moveInList}
     >
-      {soon.length > 0 ? (
-        <ListPart title={words.t("soon")}>
-          {soon.map(({ item, meeting }) => (
-            <PersonRow
-              detail={words.t("when.meeting", { title: words.title(meeting), when: words.when(meeting, now) })}
-              entry={item}
-              isTabStop={item.id === stopID}
-              key={item.id}
-              name={nameOf(item)}
-              selected={item.id === selectedID}
-            />
+      {view.kind === "group" ? (
+        <ItemGroup variant="tiles">{soonRows}{sections.flatMap(section => section.entries.map(rowFor))}</ItemGroup>
+      ) : (
+        <>
+          {soon.length > 0 ? <ListPart title={words.t("soon")}>{soonRows}</ListPart> : null}
+          {sections.map(section => (
+            <ListPart key={section.letter} title={section.letter === "#" ? words.t("letter.other") : section.letter}>{section.entries.map(rowFor)}</ListPart>
           ))}
-        </ListPart>
-      ) : null}
-      {sections.map(section => (
-        <ListPart key={section.letter} title={section.letter === "#" ? words.t("letter.other") : section.letter}>
-          {section.entries.map(entry => (
-            <PersonRow
-              detail={entry.work}
-              entry={entry}
-              isTabStop={!stopIsSoon && entry.id === stopID}
-              key={entry.id}
-              name={nameOf(entry)}
-              selected={entry.id === selectedID}
-            />
-          ))}
-        </ListPart>
-      ))}
+        </>
+      )}
     </div>
   );
 }

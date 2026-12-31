@@ -85,13 +85,13 @@ export function PersonCard({ entry, onMeetingOpen, space }: { entry: PersonEntry
   const canPlan = state.calendars.some(calendar => calendar.canWrite);
   const books = booksOf(person, state.books), bookNames = words.format.list(books.map(book => book.name));
   const canEdit = writableCards(person, state.books).length > 0;
-  const addresses = (card.addresses ?? []).map(address => ({ kind: words.kind(reachKind(address)), text: addressLine(address) })).filter(address => address.text);
+  const addresses = (card.addresses ?? []).map(address => ({ kind: words.kindOnCard(reachKind(address)), text: addressLine(address) })).filter(address => address.text);
   const hasReach = (card.phones?.length ?? 0) + (card.emails?.length ?? 0) + addresses.length > 0;
 
   return (
     <ItemPanel aria-label={name}>
       <header className="flex items-start gap-4">
-        <Button aria-label={t("card.back")} className="md:hidden" size="icon-compact" variant="ghost" onClick={() => select(null)}><ArrowLeft aria-hidden="true" /></Button>
+        <Button aria-label={t("card.back")} className="md:hidden" data-people-home size="icon-compact" variant="ghost" onClick={() => select(null)}><ArrowLeft aria-hidden="true" /></Button>
         <PersonFace entry={entry} size="card" />
         <div className="grid min-w-0 flex-1 gap-1 self-center">
           <h2 className="font-display text-24 leading-tight font-bold wrap-anywhere text-foreground lg:text-28">{name}</h2>
@@ -123,11 +123,11 @@ export function PersonCard({ entry, onMeetingOpen, space }: { entry: PersonEntry
                 href={item.features?.includes("fax") ? undefined : phoneURL(item.number)}
                 icon={item.features?.includes("fax") ? Printer : Phone}
                 key={item.number}
-                kind={words.kind(reachKind(item))}
+                kind={words.kindOnCard(reachKind(item))}
                 text={item.number}
               />
             ))}
-            {card.emails?.map(item => <ReachRow href={mailURL([item.address])} icon={Mail} key={item.address} kind={words.kind(reachKind(item))} text={item.address} />)}
+            {card.emails?.map(item => <ReachRow href={mailURL([item.address])} icon={Mail} key={item.address} kind={words.kindOnCard(reachKind(item))} text={item.address} />)}
             {addresses.map(item => <ReachRow icon={MapPin} key={item.text} kind={item.kind} text={item.text} />)}
           </ItemGroup>
         </CardPart>
@@ -144,7 +144,7 @@ export function PersonCard({ entry, onMeetingOpen, space }: { entry: PersonEntry
           <p className="text-13 leading-normal wrap-anywhere text-muted-foreground">{t(canEdit ? "card.savedIn" : "card.readOnly", { books: bookNames })}</p>
           {person.cards.length > 1 ? <Button className="justify-self-start" size="compact" variant="link" onClick={() => separate(person.id)}>{t("twice.undoJoin")}</Button> : null}
         </div>
-        {canEdit ? <Button variant="secondary" onClick={startEdit}><Pencil aria-hidden="true" />{t("card.edit")}</Button> : null}
+        {canEdit ? <Button data-people-home variant="secondary" onClick={startEdit}><Pencil aria-hidden="true" />{t("card.edit")}</Button> : null}
       </footer>
     </ItemPanel>
   );

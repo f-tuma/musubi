@@ -1,5 +1,5 @@
 import type { ContactCard, Phone } from "./contact";
-import type { AddressBook, Group, Guest, Meeting, PeopleState, Person, PlanCalendar, StoredCard } from "./model";
+import type { AddressBook, CardField, Group, Guest, Meeting, PeopleState, Person, PlanCalendar, StoredCard } from "./model";
 
 export { memorySource } from "./memory";
 
@@ -133,6 +133,15 @@ export const emptyState: PeopleState = { ...demoState, books: [], people: [], gr
 export const readOnlyState: PeopleState = {
   ...demoState,
   books: [{ id: ICLOUD, name: "iCloud", canWrite: false }, { id: GOOGLE, name: "Google", canWrite: false, needsSignIn: true }],
+};
+
+/** Google did not take the last change of the first person. */
+export const refusedState: PeopleState = {
+  ...demoState,
+  people: demoState.people.map((item, index) => {
+    const [first, ...others] = item.cards;
+    return index === 0 ? { ...item, cards: [first, ...others.map(other => ({ ...other, refused: ["birthday"] satisfies CardField[] }))] } : item;
+  }),
 };
 
 /** Cards that are hard to show. */

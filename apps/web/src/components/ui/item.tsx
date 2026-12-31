@@ -53,7 +53,7 @@ const itemVariants = cva(
         compact: "min-h-control px-3 py-1.5",
       },
       interactive: {
-        true: "cursor-pointer transition-colors duration-fast focus-inset hover:enabled:bg-hover active:enabled:bg-press disabled:cursor-not-allowed data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:hover:enabled:bg-primary-hover data-[selected]:active:enabled:bg-primary-press",
+        true: "cursor-pointer transition-colors duration-fast focus-inset hover:not-disabled:bg-hover active:not-disabled:bg-press disabled:cursor-not-allowed data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:hover:not-disabled:bg-primary-hover data-[selected]:active:not-disabled:bg-primary-press",
         false: "",
       },
       tone: {

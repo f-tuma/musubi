@@ -55,6 +55,7 @@
     "yesterday": "yesterday",
     "at": "{{day}} {{time}}",
     "on": "{{day}}, {{time}}",
+    "span": "{{start}} – {{end}}",
     "soon": "{{when}}, in {{left}}",
     "now": "now, until {{time}}",
     "minutes": "{{minutes, number}} min",
@@ -73,9 +74,10 @@
     "reach": "Contact",
     "together": "Together",
     "older": "Older meetings",
+    "allMeetings": "All meetings",
     "born": "Birthday {{date}}",
     "savedIn": "Saved in {{books}}",
-    "readOnly": "{{books}} is read-only",
+    "readOnly": "Read-only in {{books}}",
     "edit": "Edit",
     "photo": "Photo of {{name}}"
   },
@@ -187,8 +189,6 @@
     "invite": "Invite for {{when}}",
     "add": "Add on {{when}}",
     "done": "Planned with {{name}}",
-    "event": "Event",
-    "task": "Task",
     "close": "Close"
   },
   "group": {
@@ -196,7 +196,8 @@
     "savedIn_other": "{{count, number}} people, saved in {{book}}",
     "writeAll": "Write to all",
     "noEmail_one": "{{names}} has no email.",
-    "noEmail_other": "{{count, number}} have no email: {{names}}."
+    "noEmail_other": "{{names}} have no email.",
+    "noEmailMore": "{{count, number}} have no email, such as {{names}}."
   },
   "search": {
     "label": "Search people and meetings",

@@ -4,9 +4,9 @@ import { Cloud, CloudAlert, Star, Tag, UsersRound, type LucideIcon } from "lucid
 import { useId, type ReactNode } from "react";
 import { Button } from "~/components/ui/button";
 
-type SideRowProps = { count: number; icon: LucideIcon; isCurrent: boolean; label: string; note?: string; onSelect: () => void };
+type SideRowProps = { countText: string; icon: LucideIcon; isCurrent: boolean; label: string; note?: string; onSelect: () => void };
 
-function SideRow({ count, icon: Icon, isCurrent, label, note, onSelect }: SideRowProps) {
+function SideRow({ countText, icon: Icon, isCurrent, label, note, onSelect }: SideRowProps) {
   return (
     <li>
       <button
@@ -19,7 +19,7 @@ function SideRow({ count, icon: Icon, isCurrent, label, note, onSelect }: SideRo
         <Icon aria-hidden="true" className="size-4.5 flex-none" strokeWidth={1.7} />
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {note ? <span className="sr-only">{note}</span> : null}
-        <span className="flex-none text-13 tabular-nums">{count}</span>
+        <span className="flex-none text-13 tabular-nums">{countText}</span>
       </button>
     </li>
   );
@@ -28,30 +28,30 @@ function SideRow({ count, icon: Icon, isCurrent, label, note, onSelect }: SideRo
 function SidePart({ children, title }: { children: ReactNode; title: string }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className="grid gap-1">
+    <section aria-labelledby={id} className="grid grid-cols-1 gap-1">
       <h2 className="px-1.5 py-1 text-14 font-semibold text-foreground" id={id}>{title}</h2>
-      <ul className="grid gap-0.5">{children}</ul>
+      <ul className="grid grid-cols-1 gap-0.5">{children}</ul>
     </section>
   );
 }
 
 /** The left column of People: everybody, groups, and where people are saved. */
 export function PeopleSidebar({ space }: { space: PeopleSpace }) {
-  const { counts, pairs, show, state, view, words: { t } } = space;
+  const { counts, pairs, show, state, view, words: { format, t } } = space;
   const row = (next: PeopleView) => ({
     isCurrent: next.kind === view.kind && ("id" in next ? next.id : null) === ("id" in view ? view.id : null),
     onSelect: () => show(next),
   });
   return (
-    <nav aria-label={t("sections")} className="grid content-start gap-5">
+    <nav aria-label={t("sections")} className="grid grid-cols-1 content-start gap-5">
       <SidePart title={t("title")}>
-        <SideRow count={counts.all} icon={UsersRound} label={t("all")} {...row({ kind: "all" })} />
-        <SideRow count={counts.favourites} icon={Star} label={t("favourites")} {...row({ kind: "favourites" })} />
+        <SideRow countText={format.number(counts.all)} icon={UsersRound} label={t("all")} {...row({ kind: "all" })} />
+        <SideRow countText={format.number(counts.favourites)} icon={Star} label={t("favourites")} {...row({ kind: "favourites" })} />
       </SidePart>
       {state.groups.length > 0 ? (
         <SidePart title={t("groups")}>
           {state.groups.map(group => (
-            <SideRow count={counts.group(group.id)} icon={Tag} key={group.id} label={group.card.name?.trim() || t("noName")} {...row({ kind: "group", id: group.id })} />
+            <SideRow countText={format.number(counts.group(group.id))} icon={Tag} key={group.id} label={group.card.name?.trim() || t("noName")} {...row({ kind: "group", id: group.id })} />
           ))}
         </SidePart>
       ) : null}
@@ -59,7 +59,7 @@ export function PeopleSidebar({ space }: { space: PeopleSpace }) {
         <SidePart title={t("savedIn")}>
           {state.books.map(book => (
             <SideRow
-              count={counts.book(book.id)}
+              countText={format.number(counts.book(book.id))}
               icon={book.needsSignIn ? CloudAlert : Cloud}
               key={book.id}
               label={book.name}

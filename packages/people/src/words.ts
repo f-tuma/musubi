@@ -48,12 +48,20 @@ export function wordsFor({ language, timeZone, hour12 }: Reading) {
       : t("when.on", { day: start.name, time: time(span.start) });
   }
 
+  const kind = (value: ReachKind) => (typeof value === "object" ? value.text : t(`kind.${value}`));
+
   return {
     t,
     format,
     time,
     day: (instant: number, now: number) => day(instant, now).name,
+    /** The day standing alone, as the name of a row. */
+    dayTitle(instant: number, now: number) {
+      const { name } = day(instant, now);
+      return name.charAt(0).toLocaleUpperCase(language) + name.slice(1);
+    },
     length,
+    span: (start: number, end: number) => t("when.span", { start: time(start), end: time(end) }),
     when,
     /** On the card: also how long until then, for what is left of today. */
     whenLeft(meeting: Meeting, now: number) {
@@ -64,7 +72,9 @@ export function wordsFor({ language, timeZone, hour12 }: Reading) {
       return t("when.soon", { when: said, left: length(Math.ceil((span.start - now) / 60_000)) });
     },
     title: (meeting: Meeting) => meeting.title.trim() || t("when.untitled"),
-    kind: (kind: ReachKind) => (typeof kind === "object" ? kind.text : t(`kind.${kind}`)),
+    kind,
+    /** Beside a number on the card. "other" says nothing there. */
+    kindOnCard: (value: ReachKind) => (value === "other" ? undefined : kind(value)),
     fields: (fields: readonly CardField[]) => format.list(fields.map(field => t(`refused.field.${field}`))),
     birthday({ year, month, day: date }: PartialDate) {
       if (!month || !date) return "";

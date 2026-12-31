@@ -17,9 +17,9 @@ function shadesOf(color: string): CSSProperties {
   } as CSSProperties;
 }
 
-function Shape({ calendar, className }: { calendar: PlanCalendar; className?: string }) {
+function Shape({ calendar, className, style }: { calendar: PlanCalendar; className?: string; style?: CSSProperties }) {
   return (
-    <svg aria-hidden="true" className={cn("size-3", className)} viewBox={`0 0 ${CALENDAR_SHAPE_BOX} ${CALENDAR_SHAPE_BOX}`}>
+    <svg aria-hidden="true" className={cn("size-3", className)} style={style} viewBox={`0 0 ${CALENDAR_SHAPE_BOX} ${CALENDAR_SHAPE_BOX}`}>
       <path d={calendarShapePaths[calendar.shape]} fill="currentColor" />
     </svg>
   );
@@ -27,7 +27,7 @@ function Shape({ calendar, className }: { calendar: PlanCalendar; className?: st
 
 /** The shape and colour of a calendar beside its name. */
 export function CalendarMark({ calendar }: { calendar: PlanCalendar }) {
-  return <Shape calendar={calendar} className="flex-none text-pigment" {...{ style: shadesOf(calendar.color) }} />;
+  return <Shape calendar={calendar} className="flex-none text-pigment" style={shadesOf(calendar.color)} />;
 }
 
 type MeetingBlockProps = {

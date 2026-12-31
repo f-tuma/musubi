@@ -47,8 +47,16 @@ export function usePeopleSpace(source: PeopleSource, options: PeopleSpaceOptions
     const ids = new Set(peopleIn(view, state).map(person => person.id));
     return all.filter(entry => ids.has(entry.id));
   }, [all, view, state]);
-  const sections = useMemo(() => letterSections(shown), [shown]);
-  const soon = useMemo(() => (view.kind === "all" ? seeingSoon(all, byEmail, now, timeZone) : []), [all, byEmail, now, timeZone, view.kind]);
+  const soonest = useMemo(() => seeingSoon(all, byEmail, now, timeZone), [all, byEmail, now, timeZone]);
+  const soon = useMemo(() => {
+    if (view.kind === "all") return soonest;
+    return view.kind === "group" ? seeingSoon(shown, byEmail, now, timeZone, Infinity) : [];
+  }, [byEmail, now, shown, soonest, timeZone, view.kind]);
+  const sections = useMemo(() => {
+    if (view.kind !== "group") return letterSections(shown);
+    const first = new Set(soon.map(({ item }) => item.id)), entries = shown.filter(entry => !first.has(entry.id));
+    return entries.length > 0 ? [{ letter: "", entries }] : [];
+  }, [shown, soon, view.kind]);
   const pairs = useMemo(() => possiblePairs(state.people, state.keptApart), [state.people, state.keptApart]);
 
   const entryOf = useCallback(
@@ -94,9 +102,14 @@ export function usePeopleSpace(source: PeopleSource, options: PeopleSpaceOptions
     words,
     now,
     timeZone,
+    sortLanguage,
     view,
+    /** Everybody under letters. In a group only those not in `soon`, without a letter. */
     sections,
+    /** Who I meet within a week: above the letters, or first in a group. */
     soon,
+    /** The same over all people, for the search before anything is typed. */
+    soonest,
     shown,
     all,
     byEmail,

@@ -21,7 +21,7 @@ export function GroupCard({ group, space }: { group: Group; space: PeopleSpace }
         </p>
       </header>
       {addresses.length > 0 ? (
-        <Button asChild className="justify-self-start" variant="secondary"><a href={mailURL(addresses)}><Mail aria-hidden="true" />{t("group.writeAll")}</a></Button>
+        <Button asChild className="self-start" variant="secondary"><a href={mailURL(addresses)}><Mail aria-hidden="true" />{t("group.writeAll")}</a></Button>
       ) : null}
       {without.length > 0 ? (
         <p className="text-13 leading-normal wrap-anywhere text-muted-foreground">

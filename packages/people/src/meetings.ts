@@ -62,6 +62,7 @@ export function seeingSoon<Item extends { card: ContactCard }>(
   byEmail: MeetingsByEmail,
   now: number,
   timeZone: string,
+  limit = SOON_PEOPLE,
 ): { item: Item; meeting: Meeting }[] {
   const until = dayStart(dayAt(now, timeZone) + SOON_DAYS, timeZone);
   return items
@@ -70,7 +71,7 @@ export function seeingSoon<Item extends { card: ContactCard }>(
       return meeting && meetingSpan(meeting, timeZone).start < until ? [{ item, meeting }] : [];
     })
     .sort((a, b) => meetingSpan(a.meeting, timeZone).start - meetingSpan(b.meeting, timeZone).start)
-    .slice(0, SOON_PEOPLE);
+    .slice(0, limit);
 }
 
 /** A free slot of a day. `mention` is an event of that day with the person's name in it: shown, never a reason to leave the day out. */
