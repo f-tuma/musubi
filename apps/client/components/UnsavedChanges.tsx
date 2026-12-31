@@ -1,6 +1,7 @@
 import { spacing, typeSizes } from "@musubi/design-system";
 import { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomSheetFrame } from "@/components/ui/BottomSheetFrame";
 import { Btn } from "@/components/ui/Btn";
@@ -39,7 +40,7 @@ function Entry({ entry, onLeave }: { entry: UnsavedEntry; onLeave: () => void })
       <Text selectable style={[copy(), { color: colors.textPrimary }]}>{theirs === undefined ? mine : `Yours: ${mine}`}</Text>
       {theirs === undefined ? null : <Text selectable style={[copy(), { color: colors.textPrimary }]}>{`Theirs: ${theirs}`}</Text>}
     </View>)}
-    {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
+    {error ? <ErrorText>{error}</ErrorText> : null}
     <View style={{ flexDirection: "row", gap: spacing[2] }}>
       <Btn disabled={busy} label={drop.label} onPress={() => { void decide(drop); }} style={{ flex: 1 }} variant="secondary" />
       {keep ? <Btn label={keep.label} loading={busy} onPress={() => { void decide(keep); }} style={{ flex: 1 }} /> : null}

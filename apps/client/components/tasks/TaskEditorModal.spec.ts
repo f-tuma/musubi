@@ -32,6 +32,7 @@ vi.mock("@/components/ui/ModalPortal", () => ({ ModalPortal: "ModalPortal" }));
 vi.mock("@/components/ui/BottomSheetFrame", () => ({ BottomSheetFrame: "BottomSheetFrame" }));
 vi.mock("@/components/calendar/ProviderIcon", () => ({ ProviderIcon: "ProviderIcon" }));
 vi.mock("@/components/ui/Btn", () => ({ Btn: "Btn" }));
+vi.mock("@/components/ui/ErrorText", () => ({ ErrorText: "ErrorText" }));
 vi.mock("@/components/ui/Tap", () => ({ Tap: "Tap" }));
 vi.mock("@/hooks/useModalAnimation", () => ({ useModalAnimation: (_visible: boolean, close: () => void) => ({ handleClose: close }) }));
 vi.mock("@/constants/theme", () => ({ colors: {}, fonts: {}, styles: {}, switchColors: () => ({}) }));
@@ -181,7 +182,7 @@ describe.each([["Europe/Prague", false], ["Europe/London", true], ["UTC", true]]
     control(render(period), "All-day task").onValueChange(false);
     control(render(period), "Save").onPress(); await settle();
     expect(h.save).not.toHaveBeenCalled();
-    expect(nodes(render(period)).find(node => node.props.accessibilityRole === "alert")?.props.children)
+    expect(nodes(render(period)).find(node => node.type === "ErrorText")?.props.children)
       .toBe("Musubi could not move this task's extra dates in your time zone. Switch it back to save your other changes.");
   });
 });
@@ -197,7 +198,7 @@ it("keeps the title draft open after an explicit 426 upgrade rejection", async (
   expect(h.close).not.toHaveBeenCalled();
   expect(control(tree, "Task title").value).toBe("Keep this draft");
   expect(control(tree, "Task title").editable).toBe(true);
-  expect(nodes(tree).find(node => node.props.accessibilityRole === "alert")?.props.children)
+  expect(nodes(tree).find(node => node.type === "ErrorText")?.props.children)
     .toBe("Update Musubi to save tasks. Your task changes have not been saved.");
 });
 
@@ -254,7 +255,7 @@ describe("a refused change of an older version", () => {
     control(render(task, personal.id, refused(allDay)), "Save").onPress(); await settle();
     expect(h.save).not.toHaveBeenCalled();
     expect(h.close).not.toHaveBeenCalled();
-    expect(nodes(render(task, personal.id, refused(allDay))).find(node => node.props.accessibilityRole === "alert")?.props.children)
+    expect(nodes(render(task, personal.id, refused(allDay))).find(node => node.type === "ErrorText")?.props.children)
       .toBe("Musubi could not move this task's extra dates in your time zone. Switch it back to save your other changes.");
   });
 });

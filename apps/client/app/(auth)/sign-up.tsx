@@ -3,6 +3,7 @@ import { useServer } from "@/contexts/ServerContext";
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { View, Text, TextInput, Alert, KeyboardAvoidingView, Platform, ScrollView } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { Btn } from "@/components/ui/Btn";
 import { success, warn } from "@/lib/haptics";
 import SocialAuthButtons from "@/components/auth/SocialAuthButtons";
@@ -101,7 +102,7 @@ export default function SignUp() {
             <SocialAuthButtons separatorLabel="or simply, with email" />
             <View style={{ gap: 16 }}>
               <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>NAME</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Name</Text>
                 <TextInput
                   value={name}
                   onChangeText={setName}
@@ -116,10 +117,10 @@ export default function SignUp() {
                   returnKeyType="next"
                   onSubmitEditing={() => emailRef.current?.focus()}
                 />
-                {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
+                {nameError ? <ErrorText>{nameError}</ErrorText> : null}
               </View>
               <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>EMAIL</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Email</Text>
                 <TextInput
                   ref={emailRef}
                   value={email}
@@ -136,10 +137,10 @@ export default function SignUp() {
                   returnKeyType="next"
                   onSubmitEditing={() => passwordRef.current?.focus()}
                 />
-                {emailError ? <Text style={styles.errorText}>{emailError}</Text> : null}
+                {emailError ? <ErrorText>{emailError}</ErrorText> : null}
               </View>
               <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>PASSPHRASE</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Passphrase</Text>
                 <TextInput
                   ref={passwordRef}
                   value={password}
@@ -156,10 +157,10 @@ export default function SignUp() {
                   returnKeyType="next"
                   onSubmitEditing={() => confirmPasswordRef.current?.focus()}
                 />
-                {passwordError ? <Text style={styles.errorText}>{passwordError}</Text> : null}
+                {passwordError ? <ErrorText>{passwordError}</ErrorText> : null}
               </View>
               <View style={{ borderBottomWidth: 1, borderColor: colors.borderSubtle }}>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>CONFIRM PASSPHRASE</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Confirm passphrase</Text>
                 <TextInput
                   ref={confirmPasswordRef}
                   value={confirmPassword}
@@ -176,7 +177,7 @@ export default function SignUp() {
                   returnKeyType="done"
                   onSubmitEditing={handleSignUp}
                 />
-                {confirmPasswordError ? <Text style={styles.errorText}>{confirmPasswordError}</Text> : null}
+                {confirmPasswordError ? <ErrorText>{confirmPasswordError}</ErrorText> : null}
               </View>
             </View>
           </View>

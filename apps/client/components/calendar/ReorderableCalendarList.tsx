@@ -328,7 +328,7 @@ function SectionHeader({ group, draggable, onDisconnect, onReconnect, onDragStar
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={{ fontFamily: fonts.sansSemibold, fontSize: 11, color: colors.textSecondary }}>{group.title}</Text>
             {onReconnect ? (
-              <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 11, color: colors.accentPrimary }}>
+              <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 11, color: colors.textPrimary }}>
                 {/* A federated server can't be re-authorized in place — the
                     member token is replaced by accepting a new invite. */}
                 {group.syncErrorCode === "federation_unauthorized"
@@ -346,7 +346,7 @@ function SectionHeader({ group, draggable, onDisconnect, onReconnect, onDragStar
               style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
               hitSlop={4}
             >
-              <Feather name="refresh-cw" size={13} color={colors.accentPrimary} />
+              <Feather name="refresh-cw" size={13} color={colors.textPrimary} />
             </Tap>
           ) : null}
           {onDisconnect ? (

@@ -7,6 +7,7 @@ vi.mock("react-native", () => ({ ScrollView: "ScrollView", Text: "Text", View: "
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@/components/ui/BottomSheetFrame", () => ({ BottomSheetFrame: "BottomSheetFrame" }));
 vi.mock("@/components/ui/Btn", () => ({ Btn: "Btn" }));
+vi.mock("@/components/ui/ErrorText", () => ({ ErrorText: "Text" }));
 vi.mock("@/components/ui/ModalPortal", () => ({ ModalPortal: "ModalPortal" }));
 vi.mock("@/components/ui/Tap", () => ({ Tap: "Tap" }));
 vi.mock("@/constants/layout", () => ({ tabBarHeight: () => 48 }));

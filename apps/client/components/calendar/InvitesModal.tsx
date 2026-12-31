@@ -216,7 +216,7 @@ export default function InvitesModal({ calendar, visible, onClose }: Props) {
                             <Text numberOfLines={1} style={{ fontFamily: fonts.sans, fontSize: 14, color: colors.textPrimary }}>
                               {ruleLabel(i)}
                             </Text>
-                            <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: dead ? colors.accentPrimary : colors.textSecondary }}>
+                            <Text style={{ fontFamily: fonts.sans, fontSize: 11, color: colors.textSecondary }}>
                               {usageLabel(i)}
                             </Text>
                           </View>

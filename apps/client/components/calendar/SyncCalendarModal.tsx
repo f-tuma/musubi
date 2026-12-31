@@ -6,6 +6,7 @@ import { CaldavUnreadError, useApi } from "@/services/api";
 import { useModalAnimation } from "@/hooks/useModalAnimation";
 import { useEffect, useState } from "react";
 import { Text, Pressable, ScrollView, View, TextInput, Alert, Linking } from "react-native";
+import { ErrorText } from "@/components/ui/ErrorText";
 import { ModalPortal as Modal } from "@/components/ui/ModalPortal";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
@@ -367,7 +368,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                     />
                     </View>
                     {error ? (
-                      <Text style={{ fontFamily: fonts.sans, fontSize: 13, color: colors.accentPrimary }}>{error}</Text>
+                      <ErrorText>{error}</ErrorText>
                     ) : null}
                   </View>
                   <View style={styles.modalButtonsColumn}>
@@ -421,7 +422,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                       Google Calendar data is not used for advertising, profiling, or AI training. You can disconnect your account at any time to remove stored credentials and synchronized copies.
                     </Text>
                     <Tap onPress={() => Linking.openURL(PRIVACY_URL)}>
-                      <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 14, color: colors.accentPrimary }}>
+                      <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 14, color: colors.textPrimary, textDecorationLine: "underline" }}>
                         Privacy Policy
                       </Text>
                     </Tap>
@@ -451,7 +452,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                       3. Paste it below with your Apple ID.
                     </Text>
                     <Tap onPress={() => Linking.openURL("https://account.apple.com")}>
-                      <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 13, color: colors.accentPrimary }}>
+                      <Text style={{ fontFamily: fonts.sansSemibold, fontSize: 13, color: colors.textPrimary, textDecorationLine: "underline" }}>
                         Open account.apple.com →
                       </Text>
                     </Tap>
@@ -481,7 +482,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                       style={styles.fieldValueBig}
                     />
                   </View>
-                  {error ? <Text style={styles.errorText}>{error}</Text> : null}
+                  {error ? <ErrorText>{error}</ErrorText> : null}
                   <View style={styles.modalButtonsColumn}>
                     <Btn label="Connect" loading={isLoading} onPress={() => handleCaldav(ICLOUD_URL)} />
                     <Btn label="Back" variant="secondary" onPress={() => setStep("providers")} />
@@ -523,7 +524,7 @@ export default function SyncCalendarModal({ visible, onClose, onConnected, callb
                       style={styles.fieldValueBig}
                     />
                   </View>
-                  {error ? <Text style={styles.errorText}>{error}</Text> : null}
+                  {error ? <ErrorText>{error}</ErrorText> : null}
                   <View style={styles.modalButtonsColumn}>
                     <Btn label="Connect" loading={isLoading} onPress={() => handleCaldav(serverUrl)} />
                     <Btn label="Back" variant="secondary" onPress={() => setStep("providers")} />

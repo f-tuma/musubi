@@ -94,7 +94,7 @@ export function CalendarHeader({
             style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 6 }}
             accessibilityLabel="Go to today"
           >
-            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>TODAY</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Today</Text>
           </Tap>
           {onRefresh ? (
             refreshing ? (

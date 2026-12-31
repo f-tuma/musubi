@@ -38,7 +38,7 @@ function Body({ body }: { body: string }) {
                 accessibilityRole="link"
                 key={segmentIndex}
                 onPress={() => void Linking.openURL(segment.url)}
-                style={{ color: colors.accentPrimary, textDecorationLine: "underline" }}
+                style={{ color: colors.textPrimary, textDecorationLine: "underline" }}
               >
                 {segment.value}
               </Text>
