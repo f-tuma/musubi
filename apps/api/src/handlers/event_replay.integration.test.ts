@@ -252,6 +252,15 @@ async function main() {
       const later = await send("DELETE", "/events", body, { key, as: other });
       assert.deepEqual(later, { status: 200, body: { id, revision: 2, calendars: [copy.id], removed: false } });
     },
+    async "a repeated edit does not name a calendar the person cannot see"() {
+      const { id } = await event([home.id, copy.id]), key = randomUUID();
+      const body = { id, expectedRevision: 1, patch: { calendars: [home.id, shared.id] } };
+      const first = await send("PATCH", "/events", body, { key, as: other });
+      assert.deepEqual([first.status, [...first.body.calendars].sort()], [200, [home.id, shared.id].sort()]);
+      const again = await send("PATCH", "/events", body, { key, as: other });
+      assert.deepEqual([again.status, [...again.body.calendars].sort()], [200, [home.id, shared.id].sort()]);
+      assert.equal((await getEventSnapshot(id))!.calendars.length, 3);
+    },
     async "a repeat shows nothing to someone who lost access"() {
       const guest = await person("replay-guest");
       const member = { calendarID: home.id, userID: guest.id };
