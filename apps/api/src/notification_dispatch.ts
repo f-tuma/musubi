@@ -17,6 +17,7 @@ import { formatFor, textFor } from "@musubi/i18n";
 import { emails } from "@musubi/i18n/areas/emails";
 import type { EventChangePayload } from "./event_notifications";
 import { READER_LANGUAGE } from "./reader_language";
+import { notifiesAbout } from "./services";
 import { isStopping } from "./shutdown";
 
 /**
@@ -108,6 +109,11 @@ export function wants(
   return false;
 }
 
+/** An email belongs to no device, so the calendar has to be hidden on both. */
+function showsCalendar(row: Pick<DueRow, "hiddenPartsPhone" | "hiddenPartsWeb">) {
+  return notifiesAbout("calendar", row.hiddenPartsWeb) || notifiesAbout("calendar", row.hiddenPartsPhone);
+}
+
 /**
  * Group by person, because the whole point is one email each.
  *
@@ -123,7 +129,7 @@ export function planDeliveries(rows: DueRow[]) {
   const discard: string[] = [];
 
   for (const row of rows) {
-    if (!row.email || !row.eligible || !wants(row.notificationEmails, row.kind)) {
+    if (!row.email || !row.eligible || !showsCalendar(row) || !wants(row.notificationEmails, row.kind)) {
       discard.push(row.id);
       continue;
     }

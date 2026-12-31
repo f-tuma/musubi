@@ -16,6 +16,7 @@ import { formatFor } from "@musubi/i18n";
 import webpush from "web-push";
 import { recordReminderPush } from "./metrics";
 import { READER_LANGUAGE } from "./reader_language";
+import { notifiesAbout } from "./services";
 
 /**
  * Send event reminders to browsers that are not open.
@@ -162,6 +163,9 @@ export async function dispatchDueReminders(now = new Date()) {
           new Date(window.to.getTime() + 31 * 24 * 3_600_000),
         ),
       ]);
+
+      // Only browsers subscribe to these pushes, so the choice for the web decides.
+      if (!notifiesAbout("calendar", settings.hiddenPartsWeb)) continue;
 
       timezone = settings.timezone;
       due = resolveReminders({

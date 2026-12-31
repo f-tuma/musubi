@@ -1,3 +1,4 @@
+import { offers } from "../services";
 import { withDeliveryBudgetScope } from "./provider_budget";
 import { currentSyncWorkParking } from "./work_coordinator";
 import * as budgetPersistence from "@musubi/db";
@@ -60,7 +61,8 @@ export async function deliverEventOutbox(
   options: { timeoutMs?: number } = {},
 ): Promise<EventOutboxRow | undefined> {
   validateDeliveryAttemptOptions(options);
-  const row = await claimEventOutbox(id);
+  // Unclaimed work waits until the service is offered again.
+  const row = offers("calendar") ? await claimEventOutbox(id) : undefined;
   if (!row) return getEventOutboxRow(id);
   const token = row.leaseToken!;
   return withDeliveryBudgetScope(row.provider, row.userID, row.accountID, { operationId: row.id, attemptId: token,

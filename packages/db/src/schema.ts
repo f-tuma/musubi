@@ -239,6 +239,9 @@ export const userSettings = pgTable("user_settings", {
   // Separate from historical server-local read state; an old custom
   // announcement ID must never hide project-wide news.
   lastSeenProjectNews: text("last_seen_project_news").notNull().default(""),
+  // The parts of Musubi this person turned off, one list per kind of device.
+  hiddenPartsWeb: jsonb("hidden_parts_web").$type<string[]>().notNull().default([]),
+  hiddenPartsPhone: jsonb("hidden_parts_phone").$type<string[]>().notNull().default([]),
 });
 
 export type NewSettings = typeof userSettings.$inferInsert;

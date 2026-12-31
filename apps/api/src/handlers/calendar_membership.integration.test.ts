@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -8,38 +7,10 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { CalendarSchema, type Calendar } from "@musubi/types";
 import { dropIdleDatabase } from "../../../sync-reference/conformance/sessions.mjs";
 import { migrateUpTo } from "../../../../packages/db/src/queries/migration.fixture";
+import { call, listen } from "./handler.fixture";
 
 // The two choices a member makes for themselves alone, on a database that was
 // filled before their columns existed: shape and "takes my time".
-
-type Answer = { body: any; status: number };
-type Handler = (req: never, res: never) => Promise<unknown>;
-
-async function call(handler: Handler, userID: string, req: { body?: unknown; params?: Record<string, string> } = {}): Promise<Answer> {
-  const answer: Answer = { body: undefined, status: 0 };
-  const res = {
-    json(value: unknown) { answer.body = JSON.parse(JSON.stringify(value)); return res; },
-    status(code: number) { answer.status = code; return res; },
-  };
-  await handler({ params: {}, ...req, user: { id: userID, name: userID, email: `${userID}@example.test` } } as never, res as never);
-  return answer;
-}
-
-/** The messages one device of the person receives. */
-async function listen(userID: string) {
-  const { createStreamHandler } = await import("./stream");
-  const messages: { type: string; payload: Record<string, unknown> }[] = [];
-  const req = Object.assign(new EventEmitter(), { user: { id: userID, isExternal: true } });
-  const res = Object.assign(new EventEmitter(), {
-    end() {}, flushHeaders() {}, setHeader() {},
-    write(frame: string) {
-      const data = /^data: (.*)$/m.exec(frame);
-      if (data) messages.push(JSON.parse(data[1]!));
-    },
-  });
-  await createStreamHandler(async () => true)(req as never, res as never);
-  return { messages, close: () => res.emit("close") };
-}
 
 async function fill(pool: pg.Pool) {
   const ids = {
