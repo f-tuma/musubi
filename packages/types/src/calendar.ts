@@ -48,6 +48,9 @@ export const CalendarSchema = z.object({
   serverUrl: z.string().nullish(), // caldav only — icloud.com host = Apple Calendar
   syncStatus: z.enum(["active", "reconnect_required"]).nullish(),
   syncErrorCode: z.string().nullish(),
+  // When this server last finished reading the calendar from its provider, for
+  // the owner of the connected account only. Null: not read to the end yet.
+  readAt: z.coerce.date().nullish(),
   providerDefaultCalendar: z.boolean().nullish(),
   supportsEvents: z.boolean().nullish(),
   supportsTasks: z.boolean().nullish(),

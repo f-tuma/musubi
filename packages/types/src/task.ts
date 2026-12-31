@@ -8,6 +8,27 @@ export const TaskStatusSchema = z.enum([
   "cancelled",
 ]);
 
+const ESTIMATED_DURATION = /^PT(?=\d)(?:(\d+)H)?(?:(\d+)M)?$/;
+
+/** Minutes of a task's `estimatedDuration`, or null when it has none. */
+export function estimatedMinutes(value: string | null | undefined): number | null {
+  const parts = value ? ESTIMATED_DURATION.exec(value) : null;
+  const minutes = parts ? Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0) : 0;
+  return minutes > 0 && Number.isSafeInteger(minutes) ? minutes : null;
+}
+
+/** The `estimatedDuration` of this many whole minutes, or null for none. */
+export function estimatedDurationOf(minutes: number | null): string | null {
+  if (minutes === null || minutes <= 0 || !Number.isSafeInteger(minutes)) return null;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return `PT${hours ? `${hours}H` : ""}${rest ? `${rest}M` : ""}`;
+}
+
+/** Equal lengths have equal text, so `PT90M` is saved as `PT1H30M`. */
+const EstimatedDurationSchema = z.string()
+  .refine((value) => estimatedMinutes(value) !== null, "Use whole minutes above zero, such as PT45M.")
+  .transform((value) => estimatedDurationOf(estimatedMinutes(value)));
+
 export const TaskCapabilitiesSchema = z.object({
   edit: z.boolean(),
   delete: z.boolean(),
@@ -36,6 +57,10 @@ export const TaskSchema = z.object({
   priority: z.number().int().min(0).max(9).default(0),
   recurrence: z.string().nullish(),
   relatedTo: z.string().nullish(),
+  /** How long the task should take, not the span from `start` to `due`: an
+   * ISO 8601 duration such as `PT1H30M`. Null for none; absent from a server
+   * that cannot keep it. */
+  estimatedDuration: z.string().nullish(),
   sequence: z.number().int().nonnegative().default(0),
   url: z.string().nullish(),
 });
@@ -63,7 +88,7 @@ export const TaskCreateSchema = TaskSchema.omit({
   calendarIDs: true,
   revision: true,
   capabilities: true,
-});
+}).extend({ estimatedDuration: EstimatedDurationSchema.nullish() });
 export const TaskUpdateSchema = TaskCreateSchema.omit({ id: true }).extend({
   expectedRevision: z.number().int().positive().optional(),
   expectedProviderReadRetiredGeneration: z.number().int().nonnegative().optional(),
@@ -86,6 +111,7 @@ export const TaskContentPatchSchema = z.object({
   priority: z.number().int().min(0).max(9).optional(),
   recurrence: z.string().nullable().optional(),
   relatedTo: z.string().nullable().optional(),
+  estimatedDuration: EstimatedDurationSchema.nullable().optional(),
   url: z.string().nullable().optional(),
 }).strict();
 

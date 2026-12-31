@@ -1,0 +1,1 @@
+ALTER TABLE "tasks" ADD COLUMN "estimated_duration" text;

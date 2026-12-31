@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   TaskContentPatchSchema, TaskCreateSchema, TaskDeleteRequestSchema,
-  TaskPatchRequestSchema, TaskReplaceRequestSchema, TaskMutationResponseSchema, TaskSchema, requireTaskRevision,
+  estimatedDurationOf, estimatedMinutes, TaskPatchRequestSchema, TaskReplaceRequestSchema, TaskMutationResponseSchema, TaskSchema, requireTaskRevision,
 } from "./task";
 
 assert.deepEqual(TaskContentPatchSchema.parse({ title: "Changed" }), { title: "Changed" });
@@ -28,4 +28,16 @@ assert.equal(TaskMutationResponseSchema.safeParse({ task: legacy, localCommitted
 assert.equal(TaskMutationResponseSchema.safeParse({ task: { ...legacy, revision: 1 }, localCommitted: true }).success, true);
 assert.equal(TaskMutationResponseSchema.safeParse({ task: null, localCommitted: true }).success, true,
   "postcommit access loss remains success without leaking task content");
+for (const [value, minutes, saved] of [["PT45M", 45, "PT45M"], ["PT90M", 90, "PT1H30M"], ["PT2H", 120, "PT2H"], ["PT0H5M", 5, "PT5M"]] as const) {
+  assert.equal(estimatedMinutes(value), minutes);
+  assert.equal(estimatedDurationOf(minutes), saved);
+  assert.equal(TaskContentPatchSchema.parse({ estimatedDuration: value }).estimatedDuration, saved, "equal lengths are saved as equal text");
+}
+for (const value of ["", "45", "PT", "PT0M", "PT1M30S", "P1D", "-PT5M", `PT${"9".repeat(400)}H`]) {
+  assert.equal(TaskContentPatchSchema.safeParse({ estimatedDuration: value }).success, false, value);
+  assert.equal(estimatedMinutes(value), null, value);
+}
+assert.equal(TaskContentPatchSchema.parse({ estimatedDuration: null }).estimatedDuration, null);
+assert.equal("estimatedDuration" in TaskCreateSchema.parse({ id: "task", calendarID: "home", title: "Task" }), false, "an older client says nothing about it");
+assert.equal(estimatedDurationOf(null), null);
 console.log("task revision and patch contracts ok");

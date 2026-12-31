@@ -47,7 +47,7 @@ You rarely edit these — Better Auth's Drizzle adapter owns them. See [Auth in 
 | --- | --- | --- |
 | `calendars` | A calendar | `creatorID`, `color`, `isDefault` (one auto-created per user, undeletable) |
 | `events` | An event | `title`, `start`/`end`, `isAllDay`, `hasAttendees`, `recurrence`, `creatorID`, **`originCalendarID`**, `deletedAt` |
-| `tasks` | One canonical task | `title`, status/progress, start/due/completion, **`originCalendarID`**, `revision`, privacy generation, `deletedAt` |
+| `tasks` | One canonical task | `title`, status/progress, start/due/completion, `estimatedDuration` (kept only in Musubi), **`originCalendarID`**, `revision`, privacy generation, `deletedAt` |
 | `calendarInvites` | Share links | `calendarID`, `createdBy`, `expiresAt`, `maxUses` |
 
 <Aside type="caution">
@@ -141,7 +141,7 @@ and the [task API](/docs/reference/api/#tasks).
 
 | Table | Purpose | Unique constraint |
 | --- | --- | --- |
-| `externalCalendars` | maps a Musubi calendar ↔ a provider calendar | `(provider, accountID, externalCalendarID)` **and** `(calendarID)` |
+| `externalCalendars` | maps a Musubi calendar ↔ a provider calendar; `readAt` is when its last whole read was saved | `(provider, accountID, externalCalendarID)` **and** `(calendarID)` |
 | `externalEvents` | maps a Musubi event ↔ a provider event | `(provider, calendarID, externalEventID)` |
 | `eventOutbox` | durable event provider operations and delivery evidence | actor/mutation/position identity; separate from ordinary event mappings |
 | `externalTasks` | maps a canonical task ↔ a scoped provider projection | `(provider, calendarID, externalTaskID)` |

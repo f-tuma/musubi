@@ -133,7 +133,7 @@ export async function applyGraphReadBatch<T>(
       return !current || current.id !== previous.id || current.eventID !== previous.eventID;
     })) refuse();
     const result = await apply(tx, admission.accessContext);
-    const [accepted] = await tx.update(externalCalendars).set({ cursor: checkpoint.nextCursor, readCoverage: coverage, checkpointRevision: sql`${externalCalendars.checkpointRevision} + 1` }).where(and(
+    const [accepted] = await tx.update(externalCalendars).set({ cursor: checkpoint.nextCursor, readCoverage: coverage, readAt: sql`clock_timestamp()`, checkpointRevision: sql`${externalCalendars.checkpointRevision} + 1` }).where(and(
       eq(externalCalendars.id, admission.sourceID), eq(externalCalendars.provider, "microsoft"), eq(externalCalendars.calendarID, admission.calendarID), eq(externalCalendars.userID, admission.userID), eq(externalCalendars.accountID, admission.accountID),
       eq(externalCalendars.disabled, false), eq(externalCalendars.supportsEvents, true), eq(externalCalendars.sourceGeneration, admission.sourceGeneration), eq(externalCalendars.checkpointRevision, admission.checkpointRevision),
       eq(externalCalendars.providerAccessRevision, admission.providerAccessRevision), eq(externalCalendars.readConfigurationFingerprint, admission.configurationFingerprint), sql`${externalCalendars.cursor} is not distinct from ${admission.cursor}`,

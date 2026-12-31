@@ -120,6 +120,18 @@ assert.deepEqual(
   "a request may gain an optional field",
 );
 
+const nullable = (schema: unknown) => object({ a: { anyOf: [schema, { type: "null" }] } }, ["a"]);
+assert.deepEqual(
+  reasons(
+    compareWireContract(
+      readDoc(nullable(object({ b: { type: "string" } }, ["b"]))),
+      readDoc(nullable(object({ b: { type: "number" }, c: { type: "string" } }, ["b"]))),
+    ),
+  ),
+  ['changed from "string" to "number"'],
+  "a nullable object may gain a field, and a changed one in it is caught",
+);
+
 assert.deepEqual(
   reasons(
     compareWireContract(

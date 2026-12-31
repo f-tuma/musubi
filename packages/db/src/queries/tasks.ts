@@ -10,7 +10,7 @@ import { appendTaskOutbox, prepareTaskOutboxInTransaction, taskOutboxSnapshot,
 
 export type TaskMutation = Pick<NewTask,
   "calendarID" | "title" | "description" | "status" | "start" | "due" | "isAllDay" |
-  "completedAt" | "percentComplete" | "priority" | "recurrence" | "relatedTo" | "url">;
+  "completedAt" | "percentComplete" | "priority" | "recurrence" | "relatedTo" | "estimatedDuration" | "url">;
 export type TaskSnapshot = typeof tasks.$inferSelect & { calendars: string[] };
 export type TaskWriteOptions = {
   actorID: string;
@@ -37,12 +37,20 @@ async function taskWriteTransaction<T>(write: (tx: DbTransaction) => Promise<T>)
 }
 
 const contentFields = ["title", "description", "status", "start", "due", "isAllDay",
-  "completedAt", "percentComplete", "priority", "recurrence", "relatedTo", "url"] as const;
+  "completedAt", "percentComplete", "priority", "recurrence", "relatedTo", "estimatedDuration", "url"] as const;
 
 export function taskContentPatch(values: Partial<TaskMutation>): TaskContentPatch {
   const patch: TaskContentPatch = {};
   for (const field of contentFields) if (values[field] !== undefined) Object.assign(patch, { [field]: values[field] });
   return patch;
+}
+
+/** An edit of nothing but what no provider keeps. It is saved in Musubi and
+ * sent to no calendar, so a calendar can neither refuse it nor conflict. */
+export function staysInMusubi(task: typeof tasks.$inferSelect, values: TaskContentPatch | TaskMutation): boolean {
+  const { estimatedDuration, ...rest } = taskContentPatch(values);
+  return estimatedDuration !== undefined && Object.entries(rest).every(([field, value]) =>
+    JSON.stringify(value) === JSON.stringify(task[field as keyof typeof rest]));
 }
 
 export async function getTask(id: string) {
@@ -296,12 +304,13 @@ export async function updateTask(id: string, values: TaskContentPatch | TaskMuta
     if (!current || current.deletedAt || current.revision !== options.expectedRevision) return null;
     await assertHomeWrite(tx, options.actorID, current);
     if ((current.providerReadRetiredGeneration ?? 0) !== (options.expectedProviderReadRetiredGeneration ?? 0)) return null;
-    const patch = taskContentPatch(values);
+    const patch = taskContentPatch(values), local = staysInMusubi(current, patch);
     const [task] = await tx.update(tasks).set({ ...patch, revision: current.revision + 1,
-      sequence: sql`${tasks.sequence} + 1` }).where(and(eq(tasks.id, id), eq(tasks.revision, options.expectedRevision), isNull(tasks.deletedAt))).returning();
+      // SEQUENCE counts the versions a calendar gets.
+      ...(local ? {} : { sequence: sql`${tasks.sequence} + 1` }) }).where(and(eq(tasks.id, id), eq(tasks.revision, options.expectedRevision), isNull(tasks.deletedAt))).returning();
     if (!task) return null;
     return saveWithDelivery(tx, { ...task, calendars: current.calendars },
-      current.calendars.map((calendarID) => ({ calendarID, action: "update" })), options, "update");
+      local ? [] : current.calendars.map((calendarID) => ({ calendarID, action: "update" })), options, "update");
   });
 }
 
